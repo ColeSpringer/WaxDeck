@@ -280,6 +280,7 @@ class _FoldGroups extends ConsumerWidget {
       ),
     );
     if (confirmed != true) return;
+    final subject = 'unfold:${fold.entityType}:${fold.key}';
     try {
       await container
           .read(repositoryProvider)
@@ -292,17 +293,26 @@ class _FoldGroups extends ConsumerWidget {
         actionLabel: router == null ? null : l10n.commonOpenTasks,
         actionSemanticsId: SemanticsIds.openTasks,
         onAction: router == null ? null : () => router.go(WaxRoute.tasks),
+        channel: ShellChannel.folds,
+        subject: subject,
       );
     } on WaxDeckApiException catch (e) {
       if (e.code != 'not-found') {
-        asked.say(
+        asked.failed(
           explainError(l10n, e),
           about: NotificationKind.health,
           location: asked.location,
+          channel: ShellChannel.folds,
+          subject: subject,
+          name: which,
         );
         return;
       }
-      asked.messenger.answer(l10n.adminFoldsAlreadyUnfolded);
+      asked.messenger.answer(
+        l10n.adminFoldsAlreadyUnfolded,
+        channel: ShellChannel.folds,
+        subject: subject,
+      );
     }
     // The server holds the fold no longer either way. The rows read so far
     // stay, page two's included, where a listing is still up.
@@ -310,19 +320,36 @@ class _FoldGroups extends ConsumerWidget {
     try {
       await container.read(foldsProvider.notifier).drop(fold);
     } on WaxDeckApiException catch (e) {
-      asked.messenger.answer(explainError(l10n, e));
+      _notRead(asked, l10n, e);
     }
   }
 
   Future<void> _more(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     try {
       await ref.read(foldsProvider.notifier).loadMore();
+      asked.settled(ShellChannel.listing, _listed);
     } on WaxDeckApiException catch (e) {
-      messenger.answer(explainError(l10n, e));
+      _notRead(asked, l10n, e);
     }
   }
+
+  static const _listed = 'folds';
+
+  /// Says why the next page did not come.
+  static void _notRead(
+    AskedFrom asked,
+    AppLocalizations l10n,
+    WaxDeckApiException e,
+  ) => asked.failed(
+    explainError(l10n, e),
+    about: NotificationKind.health,
+    channel: ShellChannel.listing,
+    subject: _listed,
+    name: l10n.adminFoldsTitle,
+    location: asked.location,
+  );
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

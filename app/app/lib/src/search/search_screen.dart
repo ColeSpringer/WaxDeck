@@ -481,6 +481,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
           refusal,
           about: NotificationKind.radio,
           channel: ShellChannel.radio,
+          subject: entry.streamUrl,
+          name: entry.name,
         );
       }
     });
@@ -809,6 +811,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
           refusal,
           about: NotificationKind.podcasts,
           channel: ShellChannel.podcasts,
+          subject: entry.feedUrl,
+          name: entry.name,
         );
       }
     });

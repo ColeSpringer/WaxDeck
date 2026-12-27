@@ -913,7 +913,7 @@ paths:
         permanently (`mode` `permanent`, administrators only), as
         deleteLibraryItems deletes whole items. A copy goes alone; the
         primary or a part gives its place to a copy when the item has
-        one, which `warnings` names, and an item that loses its last file
+        one, which `notes` names, and an item that loses its last file
         is archived. `dryRun` answers the plan without deleting. Needs the
         `delete` permission or the admin role; the item must be visible
         to the caller and every file one of its files in a library the
@@ -1748,15 +1748,23 @@ components:
           type: array
           default: []
           description: >
-            What the deletion did beside removing files, in sentences: a
-            copy that took a deleted file's place, and a file it could
-            not remove, which is not counted in `entries`: one that
-            stayed, one a `permanent` deletion removed from the disk
+            Each file the deletion could not remove, a sentence each,
+            which is not counted in `entries`: one that stayed, one a `permanent` deletion removed from the disk
             though the catalog still lists it, or one that went to the
             trash though the catalog could not record it, which the
             catalog finishes when it next opens. A whole-item delete
-            names each under its item's name. Absent when there is
-            nothing to say.
+            names each under its item's name. Absent when every file
+            went.
+          items:
+            type: string
+        notes:
+          type: array
+          default: []
+          description: >
+            Each copy that took a deleted file's place, a sentence each,
+            which keeps the item in the library. A whole-item delete
+            names each under its item's name. Nothing in it wants
+            attention.
           items:
             type: string
         trashed:

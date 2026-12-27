@@ -8,6 +8,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/artwork_providers.dart';
+import '../diagnostics/defect_log.dart';
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
 import '../notifications/notifications_controller.dart';
@@ -164,8 +165,15 @@ class _HubOverflow extends ConsumerWidget {
     final String opml;
     try {
       opml = await ref.read(repositoryProvider).exportOpml();
+      messenger.withdraw(_opml, 'export');
     } on WaxDeckApiException catch (e) {
-      messenger.answer(explainError(l10n, e), channel: _opml);
+      messenger.problem(
+        explainError(l10n, e),
+        about: NotificationKind.podcasts,
+        channel: _opml,
+        subject: 'export',
+        name: l10n.podcastOpmlExport,
+      );
       return;
     }
     if (!context.mounted) return;
@@ -197,8 +205,14 @@ class _HubOverflow extends ConsumerWidget {
     // Read before the file is, as the hub can be left while it is.
     final subscriptions = ref.read(subscriptionsProvider.notifier);
     final l10n = context.l10n;
-    void say(String text) =>
-        asked.say(text, about: NotificationKind.podcasts, channel: _opml);
+    final defects = ref.read(defectLogProvider.notifier);
+    void notRead(String text) => asked.failed(
+      text,
+      about: NotificationKind.podcasts,
+      channel: _opml,
+      subject: 'import',
+      name: l10n.podcastOpmlImport,
+    );
     try {
       final file = await picker.pickFile(
         extensions: _opmlExtensions,
@@ -215,51 +229,56 @@ class _HubOverflow extends ConsumerWidget {
         utf8.decode(bytes.takeBytes(), allowMalformed: true),
       );
       if (outcomes.isEmpty) {
-        say(l10n.podcastOpmlNoFeeds);
+        notRead(l10n.podcastOpmlNoFeeds);
         return;
       }
-      final notAdded = outcomes.where((o) => o.failed).toList();
+      asked.settled(_opml, 'import');
+      final notAdded = <OpmlImportOutcome>[];
+      for (final outcome in outcomes) {
+        if (outcome.failed) {
+          notAdded.add(outcome);
+        } else {
+          settleFollowed(asked, outcome.feedUrl, outcome.pid);
+        }
+      }
       if (notAdded.isEmpty) {
-        say(l10n.podcastOpmlImported);
+        asked.say(
+          l10n.podcastOpmlImported,
+          about: NotificationKind.podcasts,
+          channel: _opml,
+        );
         return;
       }
       // One reason is said only when it is every failure's: a list that
       // failed for several would otherwise read as all failing for one.
       final reasons = {for (final o in notAdded) _whyNotAdded(l10n, o)};
-      // Over whatever is on screen by then: the page that asked may be gone.
-      void details() {
-        final screen = asked.screen;
-        if (screen == null) return;
-        unawaited(
-          showDocumentDialog(
-            screen,
-            title: l10n.podcastOpmlNotAddedTitle,
-            document: [
-              for (final o in notAdded)
-                '${o.feedUrl}\n${_whyNotAdded(l10n, o)}',
-            ].join('\n\n'),
-            documentKey: const Key('opml-not-added'),
-            closeLabel: l10n.commonClose,
-            copyLabel: l10n.podcastOpmlCopy,
-          ),
-        );
-      }
-
-      asked.say(
+      // The address too, which is what adding one by hand takes.
+      String feedOf(OpmlImportOutcome o) => switch (o.title) {
+        final title? => l10n.bellNameOf(title, o.feedUrl),
+        null => o.feedUrl,
+      };
+      asked.failed(
         reasons.length == 1
             ? l10n.podcastOpmlNotAdded(notAdded.length, reasons.single)
             : l10n.podcastOpmlNotAddedMixed(notAdded.length),
         about: NotificationKind.podcasts,
-        open: details,
-        actionLabel: l10n.podcastOpmlNotAddedDetails,
-        onAction: details,
         channel: _opml,
+        // By its feed, so each one followed later takes itself out.
+        subject: notAdded.first.feedUrl,
+        alsoSubjects: <String>[for (final o in notAdded.skip(1)) o.feedUrl],
+        names: <String, String>{
+          for (final o in notAdded)
+            o.feedUrl: reasons.length == 1
+                ? feedOf(o)
+                : l10n.bellNameOf(feedOf(o), _whyNotAdded(l10n, o)),
+        },
       );
     } on WaxDeckApiException catch (e) {
       // What was pasted in is what was refused, so the server's words.
-      say(explainRefusal(l10n, e));
-    } on Exception catch (e) {
-      say(l10n.podcastFileUnreadable('$e'));
+      notRead(explainRefusal(l10n, e));
+    } on Exception catch (e, stack) {
+      defects.record(source: 'opml', error: e, stack: stack);
+      notRead(l10n.podcastFileUnreadable);
     }
   }
 }
@@ -560,7 +579,7 @@ class _ShowTile extends ConsumerWidget {
       // A show is declared under this hub, so it is where it says it is
       // and the address bar follows.
       onTap: () => context.go(WaxRoute.show(show.pid)),
-      onPlay: () => unawaited(playShowLatest(context, ref, show.pid)),
+      onPlay: () => unawaited(playShowLatest(context, ref, show)),
       playLabel: context.l10n.podcastPlayLatest(show.title),
       onMore: () =>
           unawaited(showShowMenuSheet(context, ref, show, subscribed: true)),

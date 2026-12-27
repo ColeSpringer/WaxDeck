@@ -30,15 +30,40 @@ class EpisodeActions {
   /// fetch can refresh the rows that show its state.
   final String? showPid;
 
-  static void _answer(ShellMessenger messenger, String message) =>
-      messenger.answer(message, channel: ShellChannel.episodes);
+  static void _answer(
+    ShellMessenger messenger,
+    String subject,
+    String message,
+  ) => messenger.answer(
+    message,
+    channel: ShellChannel.episodes,
+    subject: subject,
+  );
 
-  static void _refused(AskedFrom asked, String refusal) => asked.say(
+  /// Says why a verb of [episode] did nothing; [what] is the verb, where
+  /// [refusal] does not say it.
+  static void _refused(
+    AskedFrom asked,
+    AppLocalizations l10n,
+    EpisodeSummary episode,
+    String subject,
+    String refusal, {
+    String? what,
+  }) => asked.failed(
     refusal,
     about: NotificationKind.podcasts,
     location: asked.location,
     channel: ShellChannel.episodes,
+    subject: subject,
+    name: what == null ? episode.title : l10n.bellNameOf(episode.title, what),
   );
+
+  /// What a message about one verb of one episode is about, which the
+  /// show's bulk verbs share.
+  static String queueOf(String pid) => 'queue:$pid';
+  static String fetchOf(String pid) => 'fetch:$pid';
+  static String playedOf(String pid) => 'played:$pid';
+  static String _removeOf(String pid) => 'remove:$pid';
 
   /// What a verb that awaits reads before it does: the container, which
   /// outlives the row or screen that asked, and where it was asked, to
@@ -102,13 +127,23 @@ class EpisodeActions {
 
   /// Appends the episode to whatever is playing.
   void enqueue(BuildContext context, EpisodeSummary episode) {
-    final messenger = ref.read(shellMessengerProvider);
+    final subject = queueOf(episode.pid);
     if (!playable(episode)) {
-      _answer(messenger, context.l10n.podcastNoAudioToQueue);
+      _refused(
+        AskedFrom.of(context),
+        context.l10n,
+        episode,
+        subject,
+        context.l10n.podcastNoAudioToQueue,
+      );
       return;
     }
     ref.read(nowPlayingProvider.notifier).enqueue(<ItemSummary>[episode]);
-    _answer(messenger, context.l10n.podcastAddedToQueue);
+    _answer(
+      ref.read(shellMessengerProvider),
+      subject,
+      context.l10n.podcastAddedToQueue,
+    );
   }
 
   /// Queues a server-side fetch.
@@ -119,9 +154,20 @@ class EpisodeActions {
     final (:container, :asked) = _asked(context);
     try {
       await _fetch(container, episode);
-      _answer(asked.messenger, l10n.podcastFetchingToServer);
+      _answer(
+        asked.messenger,
+        fetchOf(episode.pid),
+        l10n.podcastFetchingToServer,
+      );
     } on WaxDeckApiException catch (e) {
-      _refused(asked, explainError(l10n, e));
+      _refused(
+        asked,
+        l10n,
+        episode,
+        fetchOf(episode.pid),
+        explainError(l10n, e),
+        what: l10n.podcastDownload,
+      );
     }
   }
 
@@ -137,9 +183,20 @@ class EpisodeActions {
     final (:container, :asked) = _asked(context);
     try {
       await _fetch(container, episode);
-      _answer(asked.messenger, l10n.podcastFetchingBeforePlay);
+      _answer(
+        asked.messenger,
+        fetchOf(episode.pid),
+        l10n.podcastFetchingBeforePlay,
+      );
     } on WaxDeckApiException catch (e) {
-      _refused(asked, explainError(l10n, e));
+      _refused(
+        asked,
+        l10n,
+        episode,
+        fetchOf(episode.pid),
+        explainError(l10n, e),
+        what: l10n.podcastDownload,
+      );
     }
   }
 
@@ -161,9 +218,16 @@ class EpisodeActions {
         await container.read(repositoryProvider).removeEpisodeDownload(pid);
         writes.landed();
       }
-      _answer(asked.messenger, l10n.podcastRemovedFromServer);
+      _answer(asked.messenger, _removeOf(pid), l10n.podcastRemovedFromServer);
     } on WaxDeckApiException catch (e) {
-      _refused(asked, explainError(l10n, e));
+      _refused(
+        asked,
+        l10n,
+        episode,
+        _removeOf(pid),
+        explainError(l10n, e),
+        what: l10n.podcastRemoveDownload,
+      );
     }
   }
 
@@ -192,12 +256,21 @@ class EpisodeActions {
       );
       final marked = done;
       if (marked == null) return;
-      _answer(
-        asked.messenger,
-        marked ? l10n.podcastMarkedAsPlayed : l10n.podcastNoDurationToFinish,
-      );
+      final subject = playedOf(episode.pid);
+      if (marked) {
+        _answer(asked.messenger, subject, l10n.podcastMarkedAsPlayed);
+      } else {
+        _refused(asked, l10n, episode, subject, l10n.podcastNoDurationToFinish);
+      }
     } on WaxDeckApiException catch (e) {
-      _refused(asked, explainError(l10n, e));
+      _refused(
+        asked,
+        l10n,
+        episode,
+        playedOf(episode.pid),
+        explainError(l10n, e),
+        what: l10n.podcastMarkPlayed,
+      );
     }
   }
 

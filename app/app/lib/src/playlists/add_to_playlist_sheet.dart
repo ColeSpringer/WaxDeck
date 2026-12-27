@@ -47,12 +47,15 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
 
   // In the sheet while it is still there: swiped away it is mounted
   // until it has gone, with nobody to read it.
-  void _refused(AskedFrom from, String message) => from.refused(
-    message,
-    inline: (message) => setState(() => _refusal = message),
-    about: NotificationKind.playlists,
-    channel: ShellChannel.playlists,
-  );
+  void _refused(AskedFrom from, String subject, String name, String message) =>
+      from.refused(
+        message,
+        inline: (message) => setState(() => _refusal = message),
+        about: NotificationKind.playlists,
+        channel: ShellChannel.playlists,
+        subject: subject,
+        name: name,
+      );
 
   @override
   void initState() {
@@ -84,6 +87,7 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
     });
     final from = AskedFrom.of(context);
     final l10n = context.l10n;
+    final subject = playlistAddSubject(widget.item.pid, playlist.pid);
     try {
       await ref.read(playlistsProvider.notifier).appendTo(playlist, <String>[
         widget.item.pid,
@@ -94,9 +98,15 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
       from.messenger.answer(
         l10n.playlistAddedTo(widget.item.title, playlist.name),
         channel: ShellChannel.playlists,
+        subject: subject,
       );
     } on WaxDeckApiException catch (e) {
-      _refused(from, explainError(l10n, e));
+      _refused(
+        from,
+        subject,
+        l10n.bellNameOf(playlist.name, widget.item.title),
+        explainError(l10n, e),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -129,10 +139,16 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
       from.messenger.answer(
         l10n.playlistAddedTo(widget.item.title, name),
         channel: ShellChannel.playlists,
+        subject: playlistCreateSubject(name),
       );
     } on WaxDeckApiException catch (e) {
       // A name somebody just typed, so the server's own refusal.
-      _refused(from, explainRefusal(l10n, e));
+      _refused(
+        from,
+        playlistCreateSubject(name),
+        l10n.bellNameOf(name, widget.item.title),
+        explainRefusal(l10n, e),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }

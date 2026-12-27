@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import '../artwork/art_slot.dart';
 import '../artwork/art_source_label.dart';
 import '../books/book_dimension.dart';
 import '../l10n/l10n.dart';
@@ -19,14 +20,17 @@ import '../shell/forbidden_page.dart';
 import '../shell/in_flight.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'acquisition_sheet.dart';
 import 'artwork_manager.dart';
 import 'chapter_section.dart';
+import 'edit_refused.dart';
 import 'enrich_preview_sheet.dart';
 import 'metadata_controller.dart';
 import 'metadata_form.dart';
+import 'tags_owed.dart';
 
 /// Asks whether unsaved edits may be dropped, for a move that would drop
 /// them; true once the person says discard.
@@ -164,6 +168,9 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
   /// list beside the save bar; a partial tag write is not an error.
   List<WriteBackFailure> _writeBackFailures = const [];
 
+  /// Why the last save was refused, said beside Save.
+  SheetLine? _note;
+
   @override
   void initState() {
     super.initState();
@@ -194,9 +201,37 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     super.dispose();
   }
 
-  Future<void> _run(_Work work, Future<void> Function() action) {
+  /// What a failure of [work] is about.
+  String _subjectOf(_Work work) => '${work.name}:${widget.pid}';
+
+  /// The line of a failure of [what], asked of the item.
+  String? _nameOf(AppLocalizations l10n, String what) {
+    final state = ref.read(metadataControllerProvider(widget.pid)).value;
+    final title = state?.metadata.fields['title'];
+    return title == null ? null : l10n.bellNameOf(title, what);
+  }
+
+  /// What [work] is called.
+  static String _labelOf(AppLocalizations l10n, _Work work) => switch (work) {
+    _Work.save => l10n.commonSave,
+    _Work.rematch => l10n.metadataRematch,
+    _Work.enrich => l10n.metadataFetch,
+    _Work.lock => l10n.metadataLockTitle,
+  };
+
+  /// Runs [action] as [work], and keeps why it was refused, about [subject]
+  /// or [_subjectOf] it, and as [what] or [_labelOf] it. What it says once it
+  /// went well names the same subject, which settles that.
+  Future<void> _run(
+    _Work work,
+    Future<void> Function() action, {
+    String? subject,
+    String? what,
+  }) {
+    final about = subject ?? _subjectOf(work);
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
+    final name = _nameOf(l10n, what ?? _labelOf(l10n, work));
     return runAs(work, () async {
       try {
         await action();
@@ -205,15 +240,36 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
         // which is the whole of what an administrator needs when three
         // were edited and one is locked. The client adds the half the
         // server cannot know - the switch on this page that overrides it.
-        asked.say(
+        asked.failed(
           e.code == 'field-locked'
               ? '${e.message}. ${l10n.metadataFieldLockedHint}'
               : explainError(l10n, e),
           about: NotificationKind.library,
           location: WaxRoute.metadata(widget.pid),
+          channel: ShellChannel.metadata,
+          subject: about,
+          name: name,
         );
       }
     });
+  }
+
+  /// Locks [field], or unlocks it. The row shows how that went.
+  Future<void> _toggleLock(MetadataEditorState state, String field) {
+    final asked = AskedFrom.of(context);
+    final subject = 'lock-$field:${widget.pid}';
+    final l10n = context.l10n;
+    return _run(
+      _Work.lock,
+      () async {
+        await ref
+            .read(metadataControllerProvider(widget.pid).notifier)
+            .setLock(field, locked: !state.isLocked(field));
+        asked.settled(ShellChannel.metadata, subject);
+      },
+      subject: subject,
+      what: l10n.metadataLockField(metadataFieldLabel(l10n, field)),
+    );
   }
 
   /// Whether write-back is offered at all: episodes never write back to
@@ -227,14 +283,15 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     final asked = AskedFrom.of(context);
     final changes = _draft.changes(state);
     if (changes.isEmpty) return;
+    final pid = widget.pid;
+    final location = WaxRoute.metadata(pid);
+    final writeBack = _canWriteBack(state) && _writeBack;
+    final title = state.metadata.fields['title'];
+    final name = _nameOf(l10n, _labelOf(l10n, _Work.save));
+    setState(() => _note = null);
     final outcome = await ref
         .read(metadataControllerProvider(widget.pid).notifier)
-        .saveAll(
-          changes,
-          writeBack: _canWriteBack(state) && _writeBack,
-          lock: _lock,
-          force: _force,
-        );
+        .saveAll(changes, writeBack: writeBack, lock: _lock, force: _force);
     if (mounted) {
       // Re-seed to what was sent only when everything landed: after a
       // refusal the parts that did not land must stay the user's edits.
@@ -242,28 +299,55 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       setState(() => _writeBackFailures = outcome.writeBackFailures);
       _reportDirty();
     }
-    // What it says is said where the visitor is, this pane up or not.
-    final messages = <String>[
-      // The banner beside Save is on the form, so this is said only where
-      // the form is not there to show it.
-      if (outcome.writeBackFailures.isNotEmpty &&
-          (!asked.stillThere || asked.left))
-        l10n.metadataWriteBackWarning,
-      ...outcome.warnings,
-      // A locked field keeps the server's sentence, which names the
-      // field, and gains the half the server cannot know: the switch on
-      // this page that overrides it.
-      if (outcome.refusal case final e?)
+    // Said where the visitor is, this pane up or not. The banner beside
+    // Save lists the files too, for as long as the form is there.
+    final failures = outcome.writeBackFailures;
+    final whole = outcome.refusal == null;
+    final titled = whole ? changes.fields['title'] ?? title : title;
+    if (failures.isNotEmpty || writeBack && whole) {
+      sayWriteBack(
+        asked,
+        l10n,
+        parts: tagsOwedOfAll(pid, writtenParts(changes)),
+        failures: failures,
+        titleOf: (_) => titled,
+        location: location,
+      );
+    }
+    sayEditWarnings(
+      asked,
+      l10n,
+      pid: pid,
+      title: titled,
+      changes: changes,
+      warnings: outcome.warnings,
+      whole: whole,
+      location: location,
+    );
+    final subject = _subjectOf(_Work.save);
+    if (outcome.refusal case final e?) {
+      // The read after it may have failed too, which takes the form away.
+      final formUp =
+          mounted && ref.read(metadataControllerProvider(pid)) is AsyncData;
+      sayEditRefused(
+        asked,
+        // A locked field keeps the server's sentence, which names the
+        // field, and gains the half the server cannot know: the switch on
+        // this page that overrides it.
         e.code == 'field-locked'
             ? '${e.message}. ${l10n.metadataFieldLockedHint}'
             : explainRefusal(l10n, e),
-    ];
-    if (messages.isNotEmpty) {
-      asked.say(
-        messages.join('\n'),
-        about: NotificationKind.library,
-        location: WaxRoute.metadata(widget.pid),
+        e,
+        location: location,
+        subject: subject,
+        name: name,
+        inline: asked.left || !formUp
+            ? null
+            : (refusal) =>
+                  setState(() => _note = (text: refusal, failed: true)),
       );
+    } else {
+      asked.settled(ShellChannel.metadata, subject);
     }
   });
 
@@ -289,6 +373,8 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
         .rematch();
     messenger.answer(
       l10n.metadataQueuedForIdentification,
+      channel: ShellChannel.metadata,
+      subject: _subjectOf(_Work.rematch),
       actionLabel: router == null ? null : l10n.commonOpenReview,
       actionSemanticsId: SemanticsIds.metadataOpenReview,
       onAction: router == null
@@ -329,6 +415,28 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     MediaType.podcast => const ['cover'],
   };
 
+  /// What went wrong on [preview] and still holds after its proposal came
+  /// to [result]: applying asks none of its sources again, only the
+  /// catalog's own, whose answer on a want is the later word. A track's
+  /// fields merge across sources, so one is still open where they are
+  /// warned of, whatever was applied.
+  static List<String> _unanswered(
+    EnrichPreview preview,
+    EnrichItemResult result,
+  ) {
+    // One warning can be of several wants: "cover, lyrics: ...".
+    List<String> wantsOf(String entry) => entry.split(':').first.split(', ');
+    final answered = <String>{
+      for (final entry in result.applied) ...wantsOf(entry),
+      for (final entry in result.skipped) ...wantsOf(entry),
+      for (final entry in result.warnings) ...wantsOf(entry),
+    }..remove('fields');
+    return <String>[
+      for (final warning in preview.warnings)
+        if (!answered.containsAll(wantsOf(warning))) warning,
+    ];
+  }
+
   /// Preview first, then commit what was approved: the sheet shows the
   /// providers' exact answer, and applying passes it back so the server
   /// writes those values rather than fetching fresh ones. An empty
@@ -341,6 +449,9 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
         final controller = ref.read(
           metadataControllerProvider(widget.pid).notifier,
         );
+        final pid = widget.pid;
+        final title = state.metadata.fields['title'];
+        final name = _nameOf(l10n, _labelOf(l10n, _Work.enrich));
         final wants = _wantsFor(state.metadata.mediaType);
         final preview = await controller.previewEnrich(wants);
         if (!mounted) return;
@@ -355,21 +466,62 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
           wants,
           proposal: preview.isEmpty ? null : preview.proposal,
         );
-        final parts = <String>[
+        final warnings = <String>[
+          if (!preview.isEmpty) ..._unanswered(preview, result),
+          ...result.warnings,
+        ];
+        final applied = <String>[
           if (result.applied.isNotEmpty)
             l10n.metadataEnrichApplied(result.applied.join(', ')),
+        ];
+        final skipped = <String>[
           if (result.skipped.isNotEmpty)
             l10n.metadataEnrichSkipped(result.skipped.join(', ')),
         ];
-        if (parts.isEmpty) {
-          asked.messenger.answer(l10n.metadataNothingToFetch);
-          return;
+        final subject = _subjectOf(_Work.enrich);
+        final location = WaxRoute.metadata(pid);
+        if (warnings.isNotEmpty) {
+          asked.failed(
+            <String>[
+              ...applied,
+              l10n.metadataEnrichFailed(warnings.join(', ')),
+              ...skipped,
+            ].join('. '),
+            about: NotificationKind.library,
+            location: location,
+            channel: ShellChannel.metadata,
+            subject: subject,
+            name: name,
+          );
+        } else if (applied.isEmpty && skipped.isEmpty) {
+          asked.messenger.answer(
+            l10n.metadataNothingToFetch,
+            channel: ShellChannel.metadata,
+            subject: subject,
+          );
+        } else {
+          asked.say(
+            <String>[...applied, ...skipped].join('. '),
+            about: NotificationKind.library,
+            location: location,
+            channel: ShellChannel.metadata,
+            subject: subject,
+          );
         }
-        asked.say(
-          parts.join('. '),
-          about: NotificationKind.library,
-          location: WaxRoute.metadata(widget.pid),
-        );
+        if (result.writeBackFailures.isNotEmpty) {
+          // A fetch leaves the cover it stored alone: only one chosen by
+          // hand and written to the file settles this.
+          final inFile = 'cover:$pid';
+          sayTagsOwed(
+            asked,
+            l10n,
+            subject: inFile,
+            names: {inFile: ?title},
+            text: l10n.artworkReplacedTagsFailed(ArtSlot.front.labelOf(l10n)),
+            failures: result.writeBackFailures,
+            location: location,
+          );
+        }
       });
 
   @override
@@ -434,6 +586,10 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
             writeBackFailures: _writeBackFailures,
             onDismissFailures: () =>
                 setState(() => _writeBackFailures = const []),
+            note: switch (_note) {
+              final note? => SheetNote(note.text, failed: note.failed),
+              null => null,
+            },
           ),
         ),
         _ => null,
@@ -456,12 +612,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
           state: state,
           draft: _draft,
           busy: busy,
-          onToggleLock: () => _run(
-            _Work.lock,
-            () => ref
-                .read(metadataControllerProvider(widget.pid).notifier)
-                .setLock('chapters', locked: !state.isLocked('chapters')),
-          ),
+          onToggleLock: () => _toggleLock(state, 'chapters'),
         ),
     ];
     final right = <Widget>[
@@ -469,6 +620,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       // write on one, so it is shown and not edited.
       ArtworkManager(
         pid: widget.pid,
+        title: state.metadata.fields['title'],
         hasArtwork: state.metadata.hasArtwork,
         // The cover applies when chosen, so it rides the switch as it
         // stands rather than the save.
@@ -536,12 +688,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
             state: state,
             draft: _draft,
             busy: busy,
-            onToggleLock: () => _run(
-              _Work.lock,
-              () => ref
-                  .read(metadataControllerProvider(widget.pid).notifier)
-                  .setLock(field.name, locked: !state.isLocked(field.name)),
-            ),
+            onToggleLock: () => _toggleLock(state, field.name),
             onAddGenre: () => _pickGenres(state),
           ),
           const SizedBox(height: WaxSpace.s12),
@@ -680,6 +827,9 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
                         : () => confirmSetKind(
                             context,
                             pids: [widget.pid],
+                            titles: {
+                              widget.pid: ?state.metadata.fields['title'],
+                            },
                             to: 'audiobook',
                           ),
                   )
@@ -694,6 +844,9 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
                         : () => confirmSetKind(
                             context,
                             pids: [widget.pid],
+                            titles: {
+                              widget.pid: ?state.metadata.fields['title'],
+                            },
                             to: 'music',
                           ),
                   ),
@@ -777,20 +930,24 @@ class _Header extends ConsumerWidget {
     final request = await showAcquisitionSheet(
       context,
       acquisition: state.metadata.acquisition,
+      pinned: state.metadata.lockedFields.contains('acquisition'),
     );
     if (request == null || !context.mounted) return;
     final repository = ref.read(repositoryProvider);
     // The answer outlives this editor when the visitor leaves meanwhile.
     final writes = ref.read(catalogWritesProvider);
+    final subject = 'origin:$pid';
+    final title = state.metadata.fields['title'];
     try {
+      final MetadataEditResult result;
       if (request.clear) {
-        await repository.clearItemAcquisition(
+        result = await repository.clearItemAcquisition(
           pid,
           writeBack: request.writeBack,
           force: true,
         );
       } else {
-        await repository.setItemAcquisition(
+        result = await repository.setItemAcquisition(
           pid,
           sourceType: request.sourceType,
           // Null leaves the stored address alone, which is what an
@@ -807,18 +964,38 @@ class _Header extends ConsumerWidget {
           force: true,
         );
       }
+      final failures = result.writeBackFailures;
       // The editor is among the reads this sweeps.
       writes.landed();
       asked.messenger.answer(
         request.clear ? l10n.metadataOriginRemoved : l10n.metadataOriginSaved,
+        channel: ShellChannel.metadata,
+        subject: subject,
       );
+      if (failures.isNotEmpty) {
+        sayTagsOwed(
+          asked,
+          l10n,
+          subject: subject,
+          names: tagsOwedNames(l10n, [subject], (_) => title),
+          failures: failures,
+          location: WaxRoute.metadata(pid),
+        );
+      } else if (request.writeBack) {
+        asked.settled(ShellChannel.tagsOwed, subject);
+      }
     } on WaxDeckApiException catch (e) {
       // A refusal of what was just typed keeps the server's own
       // sentence; anything else gets the client's wording.
-      asked.say(
+      asked.failed(
         explainRefusal(l10n, e),
         about: NotificationKind.library,
         location: WaxRoute.metadata(pid),
+        channel: ShellChannel.metadata,
+        subject: subject,
+        name: title == null
+            ? null
+            : l10n.bellNameOf(title, l10n.metadataOriginEditAction),
       );
     }
   }

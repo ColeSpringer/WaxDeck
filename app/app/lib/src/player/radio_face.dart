@@ -346,14 +346,20 @@ Future<void> saveNowPlayingSong(
 }) async {
   final asked = AskedFrom.of(context);
   final l10n = context.l10n;
+  final radio = ref.read(radioPlaybackProvider.notifier);
+  final song = ref.read(radioPlaybackProvider).nowPlaying;
+  final subject = savedSongSubject(song ?? '');
   try {
-    await ref.read(radioPlaybackProvider.notifier).toggleSaveNowPlaying();
+    await radio.toggleSaveNowPlaying();
+    asked.settled(ShellChannel.radio, subject);
   } on WaxDeckApiException catch (e) {
-    asked.say(
+    asked.failed(
       explainRefusal(l10n, e),
       about: NotificationKind.radio,
       location: location ?? asked.location,
       channel: ShellChannel.radio,
+      subject: subject,
+      name: song,
     );
   }
 }
@@ -385,13 +391,7 @@ class _FavoriteButton extends ConsumerWidget {
     final refusal = await ref
         .read(radioFavoritesProvider.notifier)
         .toggle(station.pid);
-    if (refusal == null) return;
-    asked.say(
-      radioPinRefusalMessage(l10n, refusal),
-      about: NotificationKind.radio,
-      location: asked.location,
-      channel: ShellChannel.radio,
-    );
+    sayRadioPin(asked, l10n, station.pid, refusal, name: station.name);
   }
 }
 

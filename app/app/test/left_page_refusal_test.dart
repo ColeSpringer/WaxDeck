@@ -12,18 +12,21 @@ import 'package:waxdeck/src/l10n/explain_error.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/deck_bar_host.dart';
+import 'package:waxdeck/src/player/entity_star_rating_row.dart';
 import 'package:waxdeck/src/player/item_star_rating_row.dart';
 import 'package:waxdeck/src/playlists/playlist_screen.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/review/review_entry_screen.dart';
 import 'package:waxdeck/src/review/review_screen.dart';
 import 'package:waxdeck/src/shell/commands.dart';
+import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/tools/tasks_screen.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'app_host.dart';
 import 'fakes.dart';
 import 'left_page.dart';
 import 'player_host.dart';
@@ -207,7 +210,7 @@ void main() {
     await answer(tester, repo.gate);
 
     final row = bellRows(container).single;
-    expect(row.words!(AppLocalizationsEn()), _said);
+    expect(row.text, _said);
     expect(row.kind, NotificationKind.administration);
   });
 
@@ -255,7 +258,7 @@ void main() {
     await answer(tester, repo.gate);
 
     final row = bellRows(container).single;
-    expect(row.words!(AppLocalizationsEn()), _said);
+    expect(row.text, _said);
     // The editor holds its account only as it was opened, so the row
     // leads to the list.
     expect(row.leadsTo, WaxRoute.people);
@@ -304,7 +307,7 @@ void main() {
     await answer(tester, repo.gate);
 
     final row = bellRows(container).single;
-    expect(row.words!(AppLocalizationsEn()), _said);
+    expect(row.text, _said);
     expect(row.kind, NotificationKind.playlists);
   });
 
@@ -331,7 +334,7 @@ void main() {
     await answer(tester, repo.gate);
 
     final row = bellRows(container).single;
-    expect(row.words!(AppLocalizationsEn()), _said);
+    expect(row.text, _said);
     expect(row.kind!.token, 'tasks');
     expect(row.kind!.location, WaxRoute.tasks);
   });
@@ -348,7 +351,9 @@ void main() {
       );
     final container = await openPushed(
       tester,
-      const Scaffold(body: ItemStarRatingRow(pid: pid)),
+      const Scaffold(
+        body: ItemStarRatingRow(pid: pid, title: 'So What'),
+      ),
       repo,
     );
 
@@ -358,6 +363,52 @@ void main() {
     await answer(tester, gate);
 
     expect(bellWords(container), [AppLocalizationsEn().playerRatingFailed]);
+  });
+
+  testWidgets('two songs and an album, one row that says which', (
+    tester,
+  ) async {
+    const song = 'tr-01JZX5N8QW3F4V9T2B7KD3M9R6';
+    const album = 'al-01JZX5N8QW3F4V9T2B7KDEXAMPLE';
+    final repo = FakeRepository();
+    final container = await openPushed(
+      tester,
+      const Scaffold(
+        body: Column(
+          children: [
+            ItemStarRatingRow(pid: song, title: 'So What'),
+            EntityStarRatingRow(
+              pid: album,
+              title: 'Kind of Blue',
+              label: 'album',
+            ),
+          ],
+        ),
+      ),
+      repo,
+    );
+    Future<void> tap(String id) async {
+      await tester.tap(find.bySemanticsIdentifier(id));
+      await tester.pumpAndSettle();
+    }
+
+    repo.playStateError = const WaxDeckApiException(
+      code: 'transport',
+      message: 'away',
+    );
+    await tap(SemanticsIds.starButton(''));
+    await tap(SemanticsIds.rating('', 4));
+    await tap(SemanticsIds.rating('entity-', 5));
+    final said = AppLocalizationsEn().playerRatingFailed;
+    expect(reportedOnBell(container), [
+      '$said (3 times)\nKind of Blue: Rating\nSo What: Rating\nSo What: Star',
+    ]);
+
+    repo.playStateError = null;
+    await tap(SemanticsIds.rating('', 4));
+    expect(reportedOnBell(container), [
+      '$said (2 times)\nKind of Blue: Rating\nSo What: Star',
+    ]);
   });
 
   testWidgets('a refused decline leads to the requests', (tester) async {
@@ -529,9 +580,41 @@ void main() {
     await answer(tester, gate);
 
     final row = bellRows(container).single;
-    expect(row.words!(AppLocalizationsEn()), _refusal.message);
+    expect(row.text, _refusal.message);
     expect(row.location, WaxRoute.reviewEntry('rv-1'));
     expect(row.kind, NotificationKind.reviewQueue);
+  });
+
+  // A sheet opens on its tab's own navigator, so the sidebar beside it
+  // still works, and the tab it is on can be left with it up.
+  testWidgets('a sheet whose tab was left for another', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final gate = Completer<void>();
+    final container = await pumpWholeApp(
+      tester,
+      container: appContainer(
+        repo: FakeRepository(sessionState: _admin)
+          ..createInviteGate = gate
+          ..createInviteError = _refusal,
+      ),
+      disableAnimations: true,
+    );
+    container.read(routerProvider).go(WaxRoute.peopleInvites);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.personAdd));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.inviteCreate));
+    await frames(tester);
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.navDestination('music')),
+    );
+    await frames(tester);
+    await answer(tester, gate);
+
+    expect(find.byType(PeopleSheet), findsNothing);
+    expect(bellRows(container).single.text, _said);
   });
 
   testWidgets('a failed lookup run again on a review entry', (tester) async {
@@ -555,7 +638,7 @@ void main() {
     await answer(tester, gate);
 
     final row = bellRows(container).single;
-    expect(row.words!(AppLocalizationsEn()), _said);
+    expect(row.text, _said);
     expect(row.location, WaxRoute.reviewEntry('rv-1'));
     expect(row.kind, NotificationKind.reviewQueue);
   });
@@ -583,7 +666,7 @@ void main() {
       await answer(tester, gate);
 
       final row = bellRows(container).single;
-      expect(row.words!(AppLocalizationsEn()), _said);
+      expect(row.text, _said);
       expect(row.location, WaxRoute.review);
       expect(row.kind, NotificationKind.reviewQueue);
     });

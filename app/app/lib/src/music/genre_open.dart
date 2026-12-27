@@ -26,12 +26,13 @@ Future<void> openGenreByLabel(
   BuildContext context,
   WidgetRef ref,
   String genre, {
-  ShellChannel? channel,
+  ShellChannel channel = ShellChannel.genres,
 }) async {
   final router = GoRouter.of(context);
   final from = pageOnTop(router);
   final asked = AskedFrom.of(context);
   final l10n = context.l10n;
+  final subject = 'genre:$genre';
   try {
     final page = await ref
         .read(repositoryProvider)
@@ -67,6 +68,7 @@ Future<void> openGenreByLabel(
     // or opened something over the page, is offered the bucket there
     // instead.
     if (await stillShowing(router, from)) {
+      asked.settled(channel, subject);
       open();
     } else {
       asked.messenger.report(
@@ -74,14 +76,17 @@ Future<void> openGenreByLabel(
         about: NotificationKind.library,
         open: open,
         channel: channel,
+        subject: subject,
       );
     }
   } on WaxDeckApiException catch (e) {
-    asked.say(
+    asked.failed(
       explainError(l10n, e),
       about: NotificationKind.library,
       location: WaxRoute.musicIndex(MusicDimension.genres),
       channel: channel,
+      subject: subject,
+      name: genre,
     );
   }
 }

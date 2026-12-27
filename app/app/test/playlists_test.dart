@@ -8,6 +8,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:waxdeck/src/playlists/playlist_play.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
+import 'package:waxdeck/src/diagnostics/defect_log.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/playlists/add_to_playlist_sheet.dart';
 import 'package:waxdeck/src/playlists/playlist_create.dart';
@@ -31,6 +34,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'entity_header_bar.dart';
 import 'fakes.dart';
+import 'left_page.dart';
 import 'player_host.dart';
 import 'secondary_click.dart';
 import 'wax_finders.dart';
@@ -65,25 +69,35 @@ ProviderContainer _container(
   FakeRepository repo, {
   FilePickerPort? picker,
   FakeArtworkStore? artwork,
+  bool signedIn = false,
 }) => appContainer(
   repo: repo,
   artwork: artwork,
-  extra: [filePickerProvider.overrideWithValue(picker)],
+  extra: [
+    filePickerProvider.overrideWithValue(picker),
+    if (signedIn) signedInAccountProvider.overrideWith((ref) => 'us-1'),
+  ],
 );
 
 /// Mounts [screen] over [repo] and settles. Every screen here is pushed in
 /// the app, and some pop themselves on save or delete, so it mounts with
 /// `pushed: true`.
-Future<void> _pump(
+Future<ProviderContainer> _pump(
   WidgetTester tester,
   FakeRepository repo,
   Widget screen, {
   FilePickerPort? picker,
   FakeArtworkStore? artwork,
+  bool signedIn = false,
 }) => pumpApp(
   tester,
   screen,
-  container: _container(repo, picker: picker, artwork: artwork),
+  container: _container(
+    repo,
+    picker: picker,
+    artwork: artwork,
+    signedIn: signedIn,
+  ),
   pushed: true,
 );
 
@@ -273,7 +287,148 @@ Playlist _theirs({String pid = 'pl-THEIRS'}) => Playlist(
 ProviderContainer _containerOf(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(WaxScaffold).first));
 
+/// A card's play and shuffle of the playlist [pid].
+class _PlayCard extends ConsumerWidget {
+  const _PlayCard(this.pid);
+
+  final String pid;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Column(
+    children: [
+      for (final shuffle in const [false, true])
+        WaxButton(
+          label: shuffle ? 'shuffle' : 'play',
+          onPressed: () =>
+              unawaited(playPlaylistPid(ref, pid, shuffle: shuffle)),
+        ),
+    ],
+  );
+}
+
 void main() {
+  for (final road in const ['its Play', 'a row']) {
+    testWidgets('a play refused from a card is settled by $road on the page '
+        'its row leads to', (tester) async {
+      tester.view.physicalSize = const Size(1300, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final repo = FakeRepository(items: const [_track]);
+      final list = await repo.createPlaylist(
+        name: 'Morning',
+        kind: 'static',
+        itemPids: [_track.pid],
+      );
+      final container = _container(repo, signedIn: true);
+      await mountApp(tester, _PlayCard(list.pid), container: container);
+      repo.getPlaylistError = const WaxDeckApiException(
+        code: 'transport',
+        message: 'away',
+      );
+      await tester.tap(find.text('play'));
+      await tester.pumpAndSettle();
+      expect(bellRows(container), hasLength(1));
+
+      repo.getPlaylistError = null;
+      await leaveScreen(tester, container);
+      await mountApp(
+        tester,
+        PlaylistScreen(pid: list.pid),
+        container: container,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        road == 'a row'
+            ? find.text(_track.title)
+            : find.bySemanticsIdentifier(SemanticsIds.entityPlay),
+      );
+      await frames(tester);
+      expect(container.read(queueControllerProvider).pids, [_track.pid]);
+      expect(bellRows(container), isEmpty);
+      container.read(queueControllerProvider.notifier).clear();
+      await tester.pumpAndSettle();
+    });
+  }
+
+  testWidgets('a playlist whose tracks are all gone says so from its card, '
+      'which is no play', (tester) async {
+    final repo = FakeRepository();
+    final list = await repo.createPlaylist(name: 'Morning', kind: 'static');
+    final container = _container(repo, signedIn: true);
+    await mountApp(tester, _PlayCard(list.pid), container: container);
+    for (final press in const ['play', 'shuffle']) {
+      await tester.tap(find.text(press));
+      await tester.pumpAndSettle();
+      expect(bellWords(container), ['There is nothing to play in Morning.']);
+    }
+  });
+
+  testWidgets('a deleted playlist takes what was said of it with it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1300, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = FakeRepository(items: const [_track]);
+    final list = await repo.createPlaylist(
+      name: 'Morning',
+      kind: 'static',
+      itemPids: [_track.pid],
+    );
+    final other = await repo.createPlaylist(name: 'Evening', kind: 'static');
+    final container = await openPushed(tester, const PlaylistsScreen(), repo);
+    for (final pid in [list.pid, other.pid]) {
+      keepProblems(container, ShellChannel.playlists, [
+        for (final verb in const [
+          'edit',
+          'visibility',
+          'delete',
+          'm3u',
+          'nsp',
+          'portable',
+          'cover',
+          'cover-reset',
+          'reorder',
+          'rule',
+          'remove:tr-1',
+          'add:tr-1',
+        ])
+          '$verb:$pid',
+      ]);
+      keepProblems(container, ShellChannel.playlistSync, [
+        '${SemanticsIds.playlistSyncSave}:$pid',
+        '${SemanticsIds.playlistSyncNow}:$pid',
+        '${SemanticsIds.playlistSyncPreview}:$pid',
+        '${SemanticsIds.playlistSyncUnbind}:$pid',
+        'past-cap:$pid',
+      ]);
+      keepProblems(container, ShellChannel.playback, [pid]);
+      keepProblems(container, ShellChannel.pins, [pid]);
+      keepProblems(container, ShellChannel.shares, [pid]);
+    }
+    final held = bellWords(container);
+
+    await rightClick(
+      tester,
+      find.bySemanticsIdentifier(SemanticsIds.playlist(list.pid)),
+    );
+    await tester.pumpAndSettle();
+    final delete = find.bySemanticsIdentifier(SemanticsIds.playlistDelete);
+    await tester.ensureVisible(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.playlistDeleteConfirm),
+    );
+    await tester.pumpAndSettle();
+    expect(repo.playlistsByPid.keys, [other.pid]);
+    expect(bellWords(container), [
+      for (final words in held)
+        if (words.endsWith(other.pid)) words,
+    ]);
+  });
+
   testWidgets('a refresh redraws the playlists it already has', (tester) async {
     // Through the shared face, which decides from the value rather than
     // from the state's runtime type: a reload carries what it had, and a
@@ -675,7 +830,7 @@ void main() {
           code: 'invalid-request',
           message: 'a playlist name is at most 200 characters',
         );
-      await _pump(
+      final container = await _pump(
         tester,
         repo,
         Builder(
@@ -686,6 +841,7 @@ void main() {
             ),
           ),
         ),
+        signedIn: true,
       );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
@@ -717,6 +873,25 @@ void main() {
         shellMessageText(raisedMessage(tester)),
         'a playlist name is at most 200 characters',
       );
+
+      // Asked for again and made, it leaves nothing said of the first try.
+      expect(bellWords(container), [
+        'a playlist name is at most 200 characters',
+      ]);
+      repo
+        ..createPlaylistGate = null
+        ..createPlaylistError = null;
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.bySemanticsIdentifier(SemanticsIds.playlistNameField),
+        'Road Trip',
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistCreateConfirm),
+      );
+      await tester.pumpAndSettle();
+      expect(bellWords(container), isEmpty);
     });
   }
 
@@ -2924,7 +3099,7 @@ void main() {
             Stream<List<int>>.error(const FileSystemException('no such file')),
       ),
     );
-    await _pump(
+    final container = await _pump(
       tester,
       repo,
       const PlaylistScreen(pid: 'pl-COVERED'),
@@ -2938,8 +3113,10 @@ void main() {
 
     expect(
       shellMessageText(raisedMessage(tester)),
-      contains('Could not read that image'),
+      'Could not read that image. Choose it again, or another one.',
     );
+    final defect = container.read(defectLogProvider).single;
+    expect(defect.summary, contains('no such file'));
     expect(repo.entityArtworkCalls, isEmpty);
   });
 

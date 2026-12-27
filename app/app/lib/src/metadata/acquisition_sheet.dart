@@ -48,13 +48,20 @@ class AcquisitionEditRequest {
 /// edit has its own replacement rule (every column is written as sent,
 /// so a box left empty clears) and its own clear verb, neither of which
 /// the scalar form expresses.
+///
+/// [pinned] says the origin is kept from rescans. With none recorded it was
+/// removed, and removing it again strips the files that kept its tags.
 Future<AcquisitionEditRequest?> showAcquisitionSheet(
   BuildContext context, {
   required ItemAcquisition? acquisition,
+  required bool pinned,
 }) => showWaxSheet<AcquisitionEditRequest>(
   context: context,
   isScrollControlled: true,
-  builder: (_) => _AcquisitionSheet(acquisition: acquisition),
+  builder: (_) => _AcquisitionSheet(
+    acquisition: acquisition,
+    removable: acquisition != null || pinned,
+  ),
 );
 
 /// The source types this client offers. The field is an open set on the
@@ -64,9 +71,10 @@ Future<AcquisitionEditRequest?> showAcquisitionSheet(
 const _knownSourceTypes = <String>['manual', 'rss', 'youtube'];
 
 class _AcquisitionSheet extends StatefulWidget {
-  const _AcquisitionSheet({required this.acquisition});
+  const _AcquisitionSheet({required this.acquisition, required this.removable});
 
   final ItemAcquisition? acquisition;
+  final bool removable;
 
   @override
   State<_AcquisitionSheet> createState() => _AcquisitionSheetState();
@@ -216,7 +224,7 @@ class _AcquisitionSheetState extends State<_AcquisitionSheet> {
                         // only by dismissing it first.
                         Row(
                           children: <Widget>[
-                            if (widget.acquisition != null)
+                            if (widget.removable)
                               WaxButton(
                                 label: l10n.metadataOriginClear,
                                 kind: WaxButtonKind.destructive,

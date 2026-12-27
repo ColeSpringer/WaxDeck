@@ -395,14 +395,16 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
   }
 
   void _openSettings(BuildContext context) {
-    final settings =
-        ref.read(podcastDetailProvider(widget.pid)).value?.settings ??
-        const SubscriptionSettings();
+    final detail = ref.read(podcastDetailProvider(widget.pid)).value;
+    final settings = detail?.settings ?? const SubscriptionSettings();
     showWaxSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (_) =>
-          SubscriptionSettingsSheet(pid: widget.pid, initial: settings),
+      builder: (_) => SubscriptionSettingsSheet(
+        pid: widget.pid,
+        title: detail?.show.title,
+        initial: settings,
+      ),
     );
   }
 
@@ -412,34 +414,68 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
     // replaces the whole queue and starts the first entry, which on a
     // batch of six is the opposite of what was asked, and destroys
     // whatever was playing.
-    final playable = <EpisodeSummary>[
-      for (final episode in chosen)
-        if (EpisodeActions.playable(episode)) episode,
-    ];
-    final refused = chosen.length - playable.length;
+    final playable = <EpisodeSummary>[];
+    // An episode whose feed named no audio cannot play, so queueing it
+    // would drop an entry that dies on arrival.
+    final refused = <EpisodeSummary>[];
+    for (final episode in chosen) {
+      (EpisodeActions.playable(episode) ? playable : refused).add(episode);
+    }
     if (playable.isNotEmpty) {
       ref.read(nowPlayingProvider.notifier).enqueue(playable);
     }
     final l10n = context.l10n;
+    final asked = AskedFrom.of(context);
     setState(_selected.clear);
-    ref
-        .read(shellMessengerProvider)
-        .answer(
-          l10n.sentences(<String>[
-            if (playable.isNotEmpty) l10n.podcastQueuedCount(playable.length),
-            // An episode whose feed named no audio cannot play, so
-            // queueing it would drop an entry that dies on arrival.
-            if (refused > 0) l10n.podcastNoAudioCount(refused),
-          ]),
-          channel: ShellChannel.episodes,
-        );
+    _sayBulk(
+      asked,
+      l10n.sentences(<String>[
+        if (playable.isNotEmpty) l10n.podcastQueuedCount(playable.length),
+        if (refused.isNotEmpty) l10n.podcastNoAudioCount(refused.length),
+      ]),
+      done: <String>[
+        for (final episode in playable) EpisodeActions.queueOf(episode.pid),
+      ],
+      left: <String, String>{
+        for (final episode in refused)
+          EpisodeActions.queueOf(episode.pid): episode.title,
+      },
+    );
+  }
+
+  /// Says how a verb over several episodes went, taking back what was said
+  /// of the ones it is [done] for: good news where none is [left], and
+  /// otherwise a problem about those, each by its title in the row.
+  void _sayBulk(
+    AskedFrom asked,
+    String words, {
+    required List<String> done,
+    required Map<String, String> left,
+  }) {
+    for (final subject in done) {
+      asked.settled(ShellChannel.episodes, subject);
+    }
+    if (left.isEmpty) {
+      asked.messenger.answer(words, channel: ShellChannel.episodes);
+      return;
+    }
+    asked.failed(
+      words,
+      about: NotificationKind.podcasts,
+      location: WaxRoute.show(widget.pid),
+      channel: ShellChannel.episodes,
+      subject: left.keys.first,
+      alsoSubjects: left.keys.skip(1).toList(),
+      names: left,
+    );
   }
 
   Future<void> _fetchSelected(List<EpisodeSummary> chosen) async {
     final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final notifier = ref.read(episodesProvider(widget.pid).notifier);
-    var queued = 0;
+    final queued = <String>[];
+    final refused = <String, String>{};
     String? failure;
     for (final episode in chosen) {
       if (episodeFetchOf(episode)
@@ -448,27 +484,23 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
       }
       try {
         await notifier.fetchEpisode(episode.pid);
-        queued++;
+        queued.add(EpisodeActions.fetchOf(episode.pid));
       } on WaxDeckApiException catch (e) {
         // One refusal does not abandon the rest: a batch is a list of
         // independent requests, and stopping on the first would leave
         // the selection half done with nothing said about which half.
         failure ??= explainError(l10n, e);
+        refused[EpisodeActions.fetchOf(episode.pid)] = episode.title;
       }
     }
     if (mounted) setState(_selected.clear);
-    if (failure == null) {
-      asked.messenger.answer(
-        l10n.podcastQueuedForDownloadCount(queued),
-        channel: ShellChannel.episodes,
-      );
-      return;
-    }
-    asked.say(
-      l10n.podcastQueuedWithFailure(queued, failure),
-      about: NotificationKind.podcasts,
-      location: WaxRoute.show(widget.pid),
-      channel: ShellChannel.episodes,
+    _sayBulk(
+      asked,
+      failure == null
+          ? l10n.podcastQueuedForDownloadCount(queued.length)
+          : l10n.podcastQueuedWithFailure(queued.length, failure),
+      done: queued,
+      left: refused,
     );
   }
 
@@ -479,14 +511,16 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
     final container = ProviderScope.containerOf(context, listen: false);
     final repository = container.read(repositoryProvider);
     final playing = container.read(currentSessionRegistryProvider);
-    var marked = 0;
+    final marked = <String>[];
     var skipped = 0;
+    final unmarked = <String, String>{};
     String? failure;
     for (final episode in chosen) {
       // A feed that declared no duration leaves no position that means
       // finished, so there is nothing to write for it.
       if (episode.durationMs <= 0) {
         skipped++;
+        unmarked[EpisodeActions.playedOf(episode.pid)] = episode.title;
         continue;
       }
       try {
@@ -494,12 +528,13 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
           episode.pid,
           () => repository.putPlayState(episode.pid, episode.durationMs),
         );
-        marked++;
+        marked.add(EpisodeActions.playedOf(episode.pid));
       } on WaxDeckApiException catch (e) {
         failure ??= explainError(l10n, e);
+        unmarked[EpisodeActions.playedOf(episode.pid)] = episode.title;
       }
     }
-    if (marked > 0) {
+    if (marked.isNotEmpty) {
       // The family rather than one key: a selection spans windows, and
       // the hub's tile draws the backlog this just changed.
       container
@@ -509,22 +544,16 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
         ..invalidate(latestEpisodesProvider);
     }
     if (mounted) setState(_selected.clear);
-    if (failure == null && skipped == 0) {
-      asked.messenger.answer(
-        l10n.podcastMarkedPlayedCount(marked),
-        channel: ShellChannel.episodes,
-      );
-      return;
-    }
-    asked.say(
+    _sayBulk(
+      asked,
       l10n.sentences(<String>[
-        if (marked > 0) l10n.podcastMarkedPlayedCount(marked),
+        if (marked.isNotEmpty || unmarked.isEmpty)
+          l10n.podcastMarkedPlayedCount(marked.length),
         if (skipped > 0) l10n.podcastNoDurationCount(skipped),
         ?failure,
       ]),
-      about: NotificationKind.podcasts,
-      location: WaxRoute.show(widget.pid),
-      channel: ShellChannel.episodes,
+      done: marked,
+      left: unmarked,
     );
   }
 }
@@ -580,18 +609,30 @@ class _ShowHeader extends ConsumerWidget {
 
     // Run as the follow control's pending request: it draws busy for as
     // long as the request is out, and a second press is dropped.
-    Future<void> guarded(Future<void> Function() action) async {
+    // [settle] takes back what the change makes moot.
+    Future<void> guarded(
+      Future<void> Function() action,
+      void Function(AskedFrom asked) settle,
+    ) async {
       final asked = AskedFrom.of(context);
+      final subject = followSubject(pid);
       try {
-        await ref
-            .read(pendingActionsProvider.notifier)
-            .run(PendingAction.follow(pid), action);
+        await ref.read(pendingActionsProvider.notifier).run(
+          PendingAction.follow(pid),
+          () async {
+            await action();
+            asked.settled(ShellChannel.podcasts, subject);
+            settle(asked);
+          },
+        );
       } on WaxDeckApiException catch (e) {
-        asked.say(
+        asked.failed(
           explainError(l10n, e),
           about: NotificationKind.podcasts,
           location: WaxRoute.show(pid),
           channel: ShellChannel.podcasts,
+          subject: subject,
+          name: show.title,
         );
       }
     }
@@ -650,14 +691,22 @@ class _ShowHeader extends ConsumerWidget {
                     : const WaxActionState.ready(),
                 // A private show's address is its followers' alone, so it
                 // is followed by the address the listener was given.
-                onPressed: show.feedUrl == null
-                    ? () => ref
-                          .read(shellMessengerProvider)
-                          .answer(
-                            l10n.podcastFollowPrivate,
-                            channel: ShellChannel.podcasts,
-                          )
-                    : () => unawaited(guarded(notifier.subscribe)),
+                onPressed: switch (show.feedUrl) {
+                  null => () => AskedFrom.of(context).failed(
+                    l10n.podcastFollowPrivate,
+                    about: NotificationKind.podcasts,
+                    location: WaxRoute.show(pid),
+                    channel: ShellChannel.podcasts,
+                    subject: followSubject(pid),
+                    name: show.title,
+                  ),
+                  final url => () => unawaited(
+                    guarded(
+                      notifier.subscribe,
+                      (asked) => settleFollowed(asked, url, pid),
+                    ),
+                  ),
+                },
               ),
             if (show.funding != null)
               WaxAction(
@@ -724,15 +773,20 @@ class _ShowHeader extends ConsumerWidget {
   Future<void> _unsubscribe(
     BuildContext context,
     WidgetRef ref,
-    Future<void> Function(Future<void> Function()) guarded,
+    Future<void> Function(
+      Future<void> Function() action,
+      void Function(AskedFrom asked) settle,
+    )
+    guarded,
   ) async {
     final episodes =
         ref.read(episodesProvider(pid)).value?.items ??
         const <EpisodeSummary>[];
     final hasDownloads = episodes.any((e) => e.downloaded);
     final notifier = ref.read(podcastDetailProvider(pid).notifier);
+    void settle(AskedFrom asked) => settleUnfollowed(asked, pid, episodes);
     if (!hasDownloads) {
-      await guarded(notifier.unsubscribe);
+      await guarded(notifier.unsubscribe, settle);
       return;
     }
     final l10n = context.l10n;
@@ -758,7 +812,10 @@ class _ShowHeader extends ConsumerWidget {
       ),
     );
     if (removeFiles == null) return;
-    await guarded(() => notifier.unsubscribe(removeDownloads: removeFiles));
+    await guarded(
+      () => notifier.unsubscribe(removeDownloads: removeFiles),
+      settle,
+    );
   }
 }
 

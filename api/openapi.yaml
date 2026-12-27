@@ -5139,7 +5139,7 @@ paths:
         permanently (`mode` `permanent`, administrators only), as
         deleteLibraryItems deletes whole items. A copy goes alone; the
         primary or a part gives its place to a copy when the item has
-        one, which `warnings` names, and an item that loses its last file
+        one, which `notes` names, and an item that loses its last file
         is archived. `dryRun` answers the plan without deleting. Needs the
         `delete` permission or the admin role; the item must be visible
         to the caller and every file one of its files in a library the
@@ -6253,8 +6253,8 @@ paths:
       description: >
         Takes the origin row off, so the item reads the source it has
         without one: its show's type for an episode, and `local` for
-        everything else. Idempotent - an item with no row answers 204
-        the same way.
+        everything else. Idempotent - an item with no row answers the
+        same way.
 
 
         `lock` defaults **true** here, and it is what makes the clear
@@ -6264,13 +6264,10 @@ paths:
         stays gone with no lock holding it.
 
 
-        A write-back that fails on some files is **not** reported: the
-        catalog row is gone either way, and a 204 carries no body to
-        name them in. It is logged server-side, and the tags that
-        stayed are what a later full rescan would re-derive from - so
-        `PUT` back with `writeBack` if the clear has to be durable and
-        this one did not take. The `PUT` reports its own write-back
-        failures in `MetadataEditResult`.
+        The catalog row is gone even where a file could not be written:
+        `writeBackFailures` names those, whose tags a later full rescan
+        would re-derive the row from once nothing locks it. The same
+        call made again strips them.
       tags: [metadata]
       parameters:
         - name: writeBack
@@ -6294,8 +6291,12 @@ paths:
             type: boolean
             default: false
       responses:
-        "204":
+        "200":
           description: Cleared, or there was nothing to clear.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetadataEditResult"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -6793,8 +6794,8 @@ paths:
         thumbnail (an `acquisition` cover) is written into the item's
         file too, as a review approval's cover is, so a later re-read
         of the file keeps it; where the file cannot be written the
-        cover stands in the catalog alone and `skipped` carries
-        `cover: not written to the file: ` and why.
+        cover stands in the catalog alone and `writeBackFailures`
+        names the file and why.
 
 
         With a `proposal` in the body, nothing is fetched: the call
@@ -6849,7 +6850,8 @@ paths:
         change without writing anything. The answer is a proposal:
         pass it back on `enrichItem` to commit exactly these values.
         Skipped wants carry the same reasons the blind fetch reports
-        (locked, already present, no provider, no provider hit). The
+        (locked, already present, no provider, no provider hit), and
+        `warnings` name those a failure left without an answer. The
         catalog's key-free built-ins are absent here - they cannot be
         previewed - so a want this preview reports empty may still be
         filled by them when the apply runs.
@@ -6899,15 +6901,17 @@ paths:
         `episode-downloaded`, `feed-disabled`, `subscription-failed`,
         `gpodder-device-removed`, `review-ready`, `import-completed`,
         `playlist-synced`, `invite-used`, `job-finished`, `job-failed`,
-        `tool-task-failed`, and `health-fix-finished`. The last four
+        `tool-task-failed`, `download-incomplete`, and
+        `health-fix-finished`. The last five
         reach the account that started the work: a catalog job (a scan,
         an analysis, an enrichment or organize run, emptying the
         trash) finished or failed, a book merge or split or a CUE split
         failed or stopped for good (parked), a URL download or a file
         restore failed, or
         a playlist sync asked for with Sync now failed (one whose
-        playlist or binding was removed meanwhile files nothing), or a
-        health fix finished.
+        playlist or binding was removed meanwhile files nothing), a URL
+        download finished without some of its videos, which the row's
+        body names, or a health fix finished.
         Work the server started on its own schedule notifies nobody,
         backups apart. `backup-failed` also says that a backup could not
         take everything it was asked for, naming what it saved and what
@@ -12177,18 +12181,19 @@ paths:
         item's copies or parts: the item keeps its metadata and its
         cover, `approve`, `unofficial`, `useSuggested` and the album
         default leave it alone, and the uploader gains no right to
-        edit it. `warnings` names such files, and the
-        entry's tracks mark them `joined`. A file that brings back an
-        item whose file was gone (deleted, to the trash or for good, or
-        missing from disk) lands on that item, which keeps its pid,
-        plays and stars. Where the caller may edit the item (an
+        edit it. `notes` names such files, `warnings` those whose
+        metadata an `approve` left alone or whose mark an `unofficial`
+        left off, and the entry's tracks mark them `joined`. A file that
+        brings back an item whose file was gone (deleted, to the trash
+        or for good, or missing from disk) lands on that item, which
+        keeps its pid, plays and stars. Where the caller may edit the item (an
         administrator, or the uploader whose upload brought it in), it
         is the entry's own: `approve`, `unofficial` and `useSuggested`
         write it as an item the import made, over the locks it came back
         with, and a revert puts them back, while a plain `as-is`, and the
         import of a submission that declined identification, leave it as
         it came back, so an earlier decision that wrote it still reverts.
-        Otherwise it joins the item as above, and `warnings` says the file
+        Otherwise it joins the item as above, and `notes` says the file
         brought it back. Where nobody decides (an automatic apply, or a
         submission that declined identification), the entry's uploader
         stands as the caller. A file whose audio the
@@ -21271,15 +21276,23 @@ components:
           type: array
           default: []
           description: >
-            What the deletion did beside removing files, in sentences: a
-            copy that took a deleted file's place, and a file it could
-            not remove, which is not counted in `entries`: one that
-            stayed, one a `permanent` deletion removed from the disk
+            Each file the deletion could not remove, a sentence each,
+            which is not counted in `entries`: one that stayed, one a `permanent` deletion removed from the disk
             though the catalog still lists it, or one that went to the
             trash though the catalog could not record it, which the
             catalog finishes when it next opens. A whole-item delete
-            names each under its item's name. Absent when there is
-            nothing to say.
+            names each under its item's name. Absent when every file
+            went.
+          items:
+            type: string
+        notes:
+          type: array
+          default: []
+          description: >
+            Each copy that took a deleted file's place, a sentence each,
+            which keeps the item in the library. A whole-item delete
+            names each under its item's name. Nothing in it wants
+            attention.
           items:
             type: string
         trashed:
@@ -23354,7 +23367,15 @@ components:
           type: array
           description: >
             Wants nothing is proposed for, each naming why - the same
-            reasons the blind fetch reports.
+            reasons the blind fetch reports. None is a failure.
+          items:
+            type: string
+        warnings:
+          type: array
+          default: []
+          description: >
+            What went wrong while asking, each naming its want: a
+            provider that did not answer, a book that could not be read.
           items:
             type: string
 
@@ -23374,11 +23395,29 @@ components:
           type: array
           description: >
             Artifacts not stored, each naming why (locked, already
-            present, no provider hit, provider unconfigured), and a
-            cover stored in the catalog but not written into the file
-            it was meant to reach.
+            present, no provider hit, provider unconfigured). None is a
+            failure.
           items:
             type: string
+        warnings:
+          type: array
+          default: []
+          description: >
+            What went wrong, each naming its want, or its wants where it
+            cannot be told whose it was ("cover, lyrics: a source did not
+            answer"): a provider that did not answer, a value that could
+            not be stored, a catalog busy with another pass. The same
+            call made again may fill it.
+          items:
+            type: string
+        writeBackFailures:
+          type: array
+          default: []
+          description: >
+            The files a stored cover was meant to reach and did not. The
+            catalog holds it.
+          items:
+            $ref: "#/components/schemas/WriteBackFailure"
 
     NotificationScope:
       type: string
@@ -23442,7 +23481,9 @@ components:
         the listing under the same `id`, and marks it unread, except
         an `import-completed` for the account that submitted the upload
         or acquisition, which arrives read and folds without changing
-        the row's read state (an unread row stays unread).
+        the row's read state (an unread row stays unread). An
+        `import-completed` whose import could not do everything adds an
+        unread row of its own, and the entry's `warnings` say what.
         `review-ready`'s `count` is recomputed from the account's review
         queue as it changes, and `join-requested`'s from the requests
         that wait; a fall leaves the read state and `updatedAt` as they
@@ -23481,7 +23522,8 @@ components:
             the review entry (`rv-`) for `import-completed`, the catalog
             job (`jb-`) for `job-finished` and `job-failed`, the tool task
             (`tk-`) for `tool-task-failed` (a book merge or split, a CUE
-            split, a URL download, a playlist sync or a file restore),
+            split, a URL download, a playlist sync or a file restore) and
+            for `download-incomplete`,
             the job or the tool task that ran the fix for `health-fix-finished`, and the
             new account (`us-`) for `invite-used`. Absent for
             other events that are about the server rather than an item,
@@ -28211,6 +28253,27 @@ components:
                 entries while the account still exists; absent once it
                 is deleted. Readable by whoever may read the entry: its
                 submitter and administrators.
+            warnings:
+              type: array
+              default: []
+              description: >
+                What the decision that stands could not do, a sentence
+                each (a file whose tags were not written, a cover that
+                stayed as it was): what `ReviewDecideResult` answered as
+                `warnings` when it was made, and an auto-apply's, which
+                answered nobody. A sentence the entry's submitter may not
+                read is left out, whoever reads the entry. Empty while the
+                entry is pending and once the decision is reverted.
+              items:
+                type: string
+            applyFailed:
+              type: string
+              description: >
+                Why what this entry was to do without review could not be
+                done, in the server's words: apply its match, or import a
+                submission that declined identification. Present only on
+                the `pending` entry that left waiting; a new search and a
+                decision clear it.
             identifyDeclined:
               type: boolean
               default: false
@@ -28440,8 +28503,20 @@ components:
           type: array
           default: []
           description: >
-            Non-fatal problems (per-file write-back failures, roles
-            without a tag form). The decision itself stood.
+            What the decision could not do (a file whose tags were not
+            written, one the library held already, so nothing was added),
+            a sentence each. The decision itself stood.
+          items:
+            type: string
+        notes:
+          type: array
+          default: []
+          description: >
+            What became of a file that landed as intended but not as an
+            item of its own, a sentence each: added to a book as a part,
+            kept as another file of an item the library holds, or
+            bringing back an item whose file was gone. Nothing in it
+            wants attention.
           items:
             type: string
 
@@ -28518,6 +28593,14 @@ components:
           description: >
             What the single-entry decide reports under `warnings`, when
             `ok` is true: the decision stood, with these problems.
+          items:
+            type: string
+        notes:
+          type: array
+          default: []
+          description: >
+            What the single-entry decide reports under `notes`, when `ok`
+            is true.
           items:
             type: string
 

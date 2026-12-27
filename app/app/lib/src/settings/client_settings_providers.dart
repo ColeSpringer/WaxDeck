@@ -81,6 +81,14 @@ mixin StoredSetting<T> on Notifier<T> {
   /// moves must not land afterwards under the new one.
   int _generation = 0;
 
+  /// The read still out, by its [_generation].
+  int? _reading;
+
+  /// Whether the stored value is still being read. A change made now meets
+  /// it in [merge].
+  @protected
+  bool get reading => _reading == _generation;
+
   /// Called from [build].
   @protected
   T hydrate() {
@@ -112,7 +120,8 @@ mixin StoredSetting<T> on Notifier<T> {
       _failed(key, 'reading', error);
       return defaultValue;
     }
-    unawaited(_load(store, key, ++_generation));
+    _reading = ++_generation;
+    unawaited(_load(store, key, _generation));
     return defaultValue;
   }
 
@@ -138,6 +147,8 @@ mixin StoredSetting<T> on Notifier<T> {
       await _persist(store, key, encode(merged));
     } catch (error) {
       _failed(key, 'reading', error);
+    } finally {
+      if (_reading == generation) _reading = null;
     }
   }
 
@@ -155,12 +166,42 @@ mixin StoredSetting<T> on Notifier<T> {
   /// when that would happen.
   @protected
   void put(T value) {
+    keep(value);
+    persist(value);
+  }
+
+  /// Sets the preference for this session alone.
+  @protected
+  void keep(T value) {
     _touched = true;
     _remember(value);
+  }
+
+  /// Writes [value] for the next launch, leaving the state as it is.
+  @protected
+  void persist(T value) {
     final key = settingKey;
     if (key == null) return;
     final store = ref.read(clientSettingsStoreProvider);
     unawaited(_persist(store, key, encode(value)));
+  }
+
+  /// What the store holds now, which another tab of the browser may have
+  /// changed since [hydrate]. Null where that cannot be told without
+  /// waiting, and with no key.
+  @protected
+  ({T value})? get storedNow {
+    final key = settingKey;
+    if (key == null) return null;
+    try {
+      final held = ref.read(clientSettingsStoreProvider).peek(key);
+      if (held == null) return null;
+      final raw = held.value;
+      return (value: (raw == null ? null : decode(raw)) ?? defaultValue);
+    } catch (error) {
+      _failed(key, 'reading', error);
+      return null;
+    }
   }
 
   /// Drops the preference from the store and from memory, so it reads as

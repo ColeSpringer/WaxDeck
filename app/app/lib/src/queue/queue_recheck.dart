@@ -199,12 +199,19 @@ class QueueRecheck {
     if (slot is! ItemSlot) return;
     container
         .read(shellMessengerProvider)
-        .reportLocalized(
+        .problemLocalized(
           (l10n) => l10n.queuePlayingGone,
           about: NotificationKind.playback,
+          channel: ShellChannel.queue,
+          subject: playingGoneSubject(slot.now.entry?.pid),
+          name: slot.now.item?.title,
+          nameOnBar: true,
         );
   }
 }
+
+/// What a message about the playing item having left the library is about.
+String playingGoneSubject(String? pid) => 'gone:$pid';
 
 /// Whether [held] draws as [now] does: everything of a row that a surface
 /// shows or follows. Not what only a fuller read carries, which the

@@ -14,6 +14,7 @@ import '../l10n/l10n.dart';
 import '../library/item_delete.dart';
 import '../library/item_kind.dart';
 import '../library/item_menu.dart';
+import '../notifications/notifications_controller.dart';
 import '../sharing/share_dialog.dart';
 import '../player/entity_star_rating_row.dart';
 import '../player/now_playing_controller.dart';
@@ -283,13 +284,22 @@ class _Header extends ConsumerWidget {
           )
           .readThrough(atMost: kindChangeMaxItems);
     } on WaxDeckApiException catch (e) {
-      messenger.answer(explainError(l10n, e));
+      messenger.problem(
+        explainError(l10n, e),
+        about: NotificationKind.library,
+        location: WaxRoute.musicBucket(MusicDimension.albums, pid),
+        channel: ShellChannel.itemKind,
+        subject: pid,
+        name: facts.title,
+      );
       return;
     }
+    messenger.withdraw(ShellChannel.itemKind, pid);
     if (!context.mounted) return;
     await confirmSetKind(
       context,
       pids: [for (final t in albumOrder(all)) t.pid],
+      titles: {for (final t in all) t.pid: t.title},
       to: 'audiobook',
       // Every track of it goes to the book, its pages with them.
       pages: [
@@ -316,22 +326,39 @@ class _Header extends ConsumerWidget {
           )
           .readThrough(atMost: itemDeleteMaxItems);
     } on WaxDeckApiException catch (e) {
-      messenger.answer(explainError(l10n, e));
+      messenger.problem(
+        explainError(l10n, e),
+        about: NotificationKind.library,
+        location: WaxRoute.musicBucket(MusicDimension.albums, pid),
+        channel: ShellChannel.itemDelete,
+        subject: pid,
+        name: facts.title,
+      );
       return;
     }
     if (all.length > itemDeleteMaxItems) {
-      messenger.answer(l10n.libraryDeleteAlbumTooLarge(itemDeleteMaxItems));
+      messenger.problem(
+        l10n.libraryDeleteAlbumTooLarge(itemDeleteMaxItems),
+        about: NotificationKind.library,
+        location: WaxRoute.musicBucket(MusicDimension.albums, pid),
+        channel: ShellChannel.itemDelete,
+        subject: pid,
+        name: facts.title,
+      );
       return;
     }
+    messenger.withdraw(ShellChannel.itemDelete, pid);
     if (!context.mounted) return;
     await confirmDeleteItems(
       context,
       pids: [for (final t in albumOrder(all)) t.pid],
+      titles: {for (final t in all) t.pid: t.title},
       // The release is gone for good with its tracks, its pages with it.
       pages: [
         WaxRoute.musicBucket(MusicDimension.albums, pid),
         WaxRoute.metadata(pid),
       ],
+      release: pid,
       onDeleted: () {
         if (context.mounted) {
           context.leave(fallback: WaxRoute.musicIndex(MusicDimension.albums));
@@ -388,7 +415,11 @@ class _Header extends ConsumerWidget {
         ),
       ],
       trailing: <Widget>[
-        EntityStarRatingRow(pid: pid, label: context.l10n.libraryKindAlbum),
+        EntityStarRatingRow(
+          pid: pid,
+          title: facts.title,
+          label: context.l10n.libraryKindAlbum,
+        ),
       ],
       overflow: WaxMenuButton<String>(
         semanticsId: SemanticsIds.entityOverflow,
@@ -452,7 +483,9 @@ class _Header extends ConsumerWidget {
                 showInstantMixSheet(context, (pid: pid, title: facts.title)),
               );
             case 'share':
-              unawaited(showShareLinkDialog(context, pid: pid));
+              unawaited(
+                showShareLinkDialog(context, pid: pid, title: facts.title),
+              );
             case 'edit':
               unawaited(context.push(WaxRoute.metadata(pid)));
             case 'kind':

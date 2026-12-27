@@ -21,40 +21,55 @@ import 'folds_section.dart';
 import 'health_controller.dart';
 import 'health_labels.dart';
 
-/// The rule whose fix moves files: the whole library's is an organize
-/// pass, and a fix of named items moves them as organize jobs.
-const _pathRule = 'path-mismatch';
+/// What a fix of [rule] is said about: the items it names, or the rule.
+String _fixSubject(String rule, [List<String>? itemPids]) =>
+    ['fix', rule, ...?itemPids].join(':');
 
 /// Starts one rule's fix, over [itemPids] or every failing item, and says
-/// where it runs or why it was refused.
+/// where it runs or why it was refused. [name] is the rule's, [of] that of
+/// the one item it is for.
 Future<void> _startFix(
   BuildContext context,
   WidgetRef ref,
   String rule,
   String name, {
   List<String>? itemPids,
+  String? of,
 }) async {
   final l10n = context.l10n;
   final asked = AskedFrom.of(context);
   // Read past the await, where the screen may be gone.
   final container = ProviderScope.containerOf(context, listen: false);
   final router = GoRouter.of(context);
+  final subject = _fixSubject(rule, itemPids);
+  final line = of == null
+      ? l10n.healthFixRule(name)
+      : l10n.bellNameOf(of, l10n.healthIssueFix);
   try {
     await ref
         .read(healthFixesProvider.notifier)
         .start(rule, itemPids: itemPids);
+    // Every item's, those refused alone among them.
+    if (itemPids == null) {
+      asked.settledAllOf(rule, on: const [ShellChannel.health]);
+    }
     asked.messenger.answer(
       l10n.healthFixStarted(name),
       actionLabel: l10n.commonOpenTasks,
       actionSemanticsId: SemanticsIds.openTasks,
       onAction: () => router.go(WaxRoute.tasks),
+      channel: ShellChannel.health,
+      subject: subject,
     );
   } on WaxDeckApiException catch (e) {
     if (e.code != 'conflict') {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.health,
         location: asked.location,
+        channel: ShellChannel.health,
+        subject: subject,
+        name: line,
       );
       return;
     }
@@ -68,13 +83,20 @@ Future<void> _startFix(
             .any((r) => r.rule == rule && r.fixing) ??
         false;
     if (fixing) {
-      asked.messenger.answer(l10n.healthFixRunning(name));
+      asked.messenger.answer(
+        l10n.healthFixRunning(name),
+        channel: ShellChannel.health,
+        subject: subject,
+      );
       return;
     }
-    asked.say(
+    asked.failed(
       l10n.healthFixBusy,
       about: NotificationKind.health,
       location: asked.location,
+      channel: ShellChannel.health,
+      subject: subject,
+      name: line,
     );
   }
 }
@@ -96,12 +118,19 @@ class HealthScreen extends ConsumerWidget {
     final asked = AskedFrom.of(context);
     try {
       await ref.read(healthSweepRequestProvider.notifier).send();
-      asked.messenger.answer(l10n.healthSweepQueued);
+      asked.messenger.answer(
+        l10n.healthSweepQueued,
+        channel: ShellChannel.health,
+        subject: 'sweep',
+      );
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.health,
         location: asked.location,
+        channel: ShellChannel.health,
+        subject: 'sweep',
+        name: l10n.healthSweepNow,
       );
     }
   }
@@ -116,6 +145,7 @@ class HealthScreen extends ConsumerWidget {
     // across.
     final asked = AskedFrom.of(context);
     final duplicates = ref.read(duplicatesProvider.notifier);
+    final subject = 'merge:${group.survivor.pid}';
     final losers = group.losers.map((l) => '"${l.name}"').join(', ');
     final confirmed = await showTypedConfirm(
       context,
@@ -137,9 +167,17 @@ class HealthScreen extends ConsumerWidget {
             l10n.adminFoldsMerged(outcome.folds.length, group.survivor.name),
         ].join('\n'),
         about: NotificationKind.health,
+        channel: ShellChannel.health,
+        subject: subject,
       );
     } on WaxDeckApiException catch (e) {
-      asked.say(_refused(l10n, e), about: NotificationKind.health);
+      asked.failed(
+        _refused(l10n, e),
+        about: NotificationKind.health,
+        channel: ShellChannel.health,
+        subject: subject,
+        name: l10n.bellNameOf(group.survivor.name, l10n.healthMergeAction),
+      );
     }
   }
 
@@ -158,6 +196,7 @@ class HealthScreen extends ConsumerWidget {
     // Read before the confirm, as a merge's are.
     final asked = AskedFrom.of(context);
     final upgrades = ref.read(upgradesProvider.notifier);
+    final subject = 'resolve:${_UpgradesSection.best(group).filePid}';
     final confirmed = await showPlainConfirm(
       context,
       title: l10n.healthResolveTitle,
@@ -172,9 +211,20 @@ class HealthScreen extends ConsumerWidget {
       asked.say(
         l10n.healthTrashedFiles(trashed),
         about: NotificationKind.health,
+        channel: ShellChannel.health,
+        subject: subject,
       );
     } on WaxDeckApiException catch (e) {
-      asked.say(_refused(l10n, e), about: NotificationKind.health);
+      asked.failed(
+        _refused(l10n, e),
+        about: NotificationKind.health,
+        channel: ShellChannel.health,
+        subject: subject,
+        name: l10n.bellNameOf(
+          _recording(l10n, _UpgradesSection.best(group)),
+          l10n.healthResolveAction,
+        ),
+      );
     }
   }
 
@@ -452,7 +502,7 @@ class _RuleTable extends ConsumerWidget {
         if (fix == null || rule.failing == 0) return const SizedBox.shrink();
         // Every misplaced file at once is an organize pass, previewed
         // before anything moves and undoable after.
-        if (rule.fixable && rule.rule == _pathRule) {
+        if (rule.fixable && rule.rule == healthPathRule) {
           return WaxIconButton(
             glyph: WaxIcons.sort,
             label: l10n.healthFixPreviewMoves,
@@ -761,16 +811,21 @@ class HealthIssuesScreen extends ConsumerWidget {
   ) async {
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
+    final subject = _fixSubject(rule, [issue.pid]);
+    final name = l10n.bellNameOf(issue.title, l10n.healthIssueFix);
     final OrganizePlan plan;
     try {
       plan = await ref
           .read(repositoryProvider)
           .previewOrganize(itemPids: [issue.pid]);
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.health,
         location: asked.location,
+        channel: ShellChannel.health,
+        subject: subject,
+        name: name,
       );
       return;
     }
@@ -787,16 +842,24 @@ class HealthIssuesScreen extends ConsumerWidget {
         null => null,
       };
       if (held == null) {
-        asked.messenger.answer(l10n.healthIssueFixInPlace);
+        asked.messenger.answer(
+          l10n.healthIssueFixInPlace,
+          channel: ShellChannel.health,
+          subject: subject,
+        );
       } else {
-        asked.say(
+        asked.failed(
           held,
           about: NotificationKind.health,
           location: asked.location,
+          channel: ShellChannel.health,
+          subject: subject,
+          name: name,
         );
       }
       return;
     }
+    asked.settled(ShellChannel.health, subject);
     // A question, asked only where it was: gone, nothing has moved yet.
     if (!context.mounted) return;
     final colors = WaxColors.of(context);
@@ -855,6 +918,7 @@ class HealthIssuesScreen extends ConsumerWidget {
       rule,
       healthRuleName(l10n, rule) ?? rule,
       itemPids: [issue.pid],
+      of: issue.title,
     );
   }
 
@@ -866,7 +930,7 @@ class HealthIssuesScreen extends ConsumerWidget {
     // An administrator moves a misplaced file from its own row, while the
     // install can fix the rule at all.
     final movable =
-        rule == _pathRule &&
+        rule == healthPathRule &&
         ref.watch(isAdminProvider) &&
         (ref
                 .watch(healthProvider)
@@ -882,10 +946,21 @@ class HealthIssuesScreen extends ConsumerWidget {
     // flag's rising edge; scrolling again retries.
     final l10n = context.l10n;
     ref.listen(healthIssuesProvider(rule), (prev, next) {
-      final failedNow = next.value?.loadError ?? false;
-      final failedBefore = prev?.value?.loadError ?? false;
-      if (failedNow && !failedBefore) {
-        ref.read(shellMessengerProvider).answer(l10n.healthLoadMoreFailed);
+      final (before, now) = (prev?.value, next.value);
+      if (before == null || now == null) return;
+      final messenger = ref.read(shellMessengerProvider);
+      final subject = 'health:$rule';
+      if (now.loadError && !before.loadError) {
+        messenger.problem(
+          l10n.healthLoadMoreFailed,
+          about: NotificationKind.health,
+          channel: ShellChannel.listing,
+          subject: subject,
+          location: WaxRoute.healthRule(rule),
+          name: title,
+        );
+      } else if (before.loadingMore && !now.loadingMore) {
+        messenger.withdraw(ShellChannel.listing, subject);
       }
     });
     // Paged off the scroll rather than from the builder: a `loadMore`

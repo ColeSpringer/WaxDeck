@@ -53,13 +53,16 @@ class _AdminSharesScreenState extends ConsumerState<AdminSharesScreen>
       from.messenger.answer(
         l10n.adminShareRevoked,
         channel: ShellChannel.shares,
+        subject: share.pid,
       );
     } on WaxDeckApiException catch (e) {
-      from.say(
+      from.failed(
         explainError(l10n, e),
         about: NotificationKind.administration,
         location: from.location,
         channel: ShellChannel.shares,
+        subject: share.pid,
+        name: share.targetTitle,
       );
     }
   }

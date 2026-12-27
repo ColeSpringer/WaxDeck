@@ -1307,8 +1307,11 @@ void main() {
             'them under "File tags out of sync with the catalog"',
       ]);
       expect(raised.last.actionSemanticsId, SemanticsIds.entityStripsOpen);
-      // The merge moved the page, not the curator: they went along with it.
-      expect(reportedOnBell(_containerOf(tester)), isEmpty);
+      // The merge moved the page, not the curator: what is owed is all the
+      // bell has of it.
+      expect(reportedOnBell(_containerOf(tester)), [
+        '${shellMessageText(raised.last)}\nLong Exposure',
+      ]);
     });
 
     testWidgets('an album saved once its workbench was left is no news', (
@@ -2668,11 +2671,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(reportedOnBell(_containerOf(tester)), [
-        explainRefusal(en, refusal),
+        '${explainRefusal(en, refusal)}\nLong Exposure: Save',
       ]);
     });
 
-    testWidgets('an album save refused beside its list uses the bar', (
+    testWidgets('an album save refused beside its list is said by Save too', (
       tester,
     ) async {
       final repo = await openAlbum(tester, size: const Size(1200, 2000));
@@ -2681,13 +2684,13 @@ void main() {
       await saveLabel(tester, 'Harbour');
       await tester.pumpAndSettle();
 
-      expect(raised.map(shellMessageText), [explainRefusal(en, refusal)]);
-      expect(find.text(explainRefusal(en, refusal)), findsNothing);
+      expectSaidIn(tester, albumSheet(), explainRefusal(en, refusal));
+      expect(raised, isEmpty, reason: 'its field is in front of the person');
     });
 
     for (final wide in <bool>[false, true]) {
       testWidgets('files an album save could not write are said '
-          '${wide ? 'on the bar' : 'in the sheet'}', (tester) async {
+          '${wide ? 'on the bar' : 'in the sheet, and kept'}', (tester) async {
         final repo = await openAlbum(
           tester,
           size: wide ? const Size(1200, 2000) : const Size(500, 900),
@@ -2700,12 +2703,10 @@ void main() {
         await saveLabel(tester, 'Harbour');
         await tester.pumpAndSettle();
 
-        if (wide) {
-          expect(raised.map(shellMessageText), [en.metadataWriteBackWarning]);
-        } else {
+        if (!wide) {
           expectSaidIn(tester, albumSheet(), en.metadataWriteBackWarning);
-          expect(raised, isEmpty);
         }
+        expect(raised.map(shellMessageText), [en.metadataWriteBackWarning]);
       });
     }
 
@@ -2739,18 +2740,21 @@ void main() {
         albumSheet(),
         'Rewrote 2 tracks\n${en.metadataWriteBackWarning}',
       );
-      expect(raised, isEmpty);
+      // Still owed once the sheet has closed.
+      expect(raised.map(shellMessageText), [en.metadataWriteBackWarning]);
     });
 
     /// [words] on the shell's bar with [action], once the sheet over it is
-    /// closed: it waited there, and the bell has no row of what was read.
+    /// closed: it waited there. The bell has a row of it where it is [kept].
     Future<void> expectWaitingOnBar(
       WidgetTester tester, {
       required String inside,
       required String words,
       required String action,
+      bool kept = false,
     }) async {
-      expect(reportedOnBell(_containerOf(tester)), isEmpty);
+      final rows = kept ? ['$words\nLong Exposure'] : isEmpty;
+      expect(reportedOnBell(_containerOf(tester)), rows);
       // Longer than a covered bar with nothing to offer is kept.
       await tester.pump(const Duration(seconds: 6));
       await _dismissSheet(tester, inside);
@@ -2764,7 +2768,7 @@ void main() {
         find.descendant(of: bar, matching: find.text(action)),
         findsOneWidget,
       );
-      expect(reportedOnBell(_containerOf(tester)), isEmpty);
+      expect(reportedOnBell(_containerOf(tester)), rows);
     }
 
     for (final writeBack in [false, true]) {
@@ -2799,6 +2803,7 @@ void main() {
             inside: SemanticsIds.albumEditor,
             words: owed,
             action: writeBack ? en.commonOpen : en.musicEntityStripsOwedWrite,
+            kept: true,
           );
           // The save landed: this is what is left to do, not a failure.
           expect(line.failed, isFalse);
@@ -2911,7 +2916,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(reportedOnBell(_containerOf(tester)), [
-        '${en.metadataBulkEdited(1)}\n${en.metadataWriteBackWarning}',
+        '${en.metadataWriteBackWarning}\nSalt Harbour: Artist\na.flac: denied',
+        en.metadataBulkEdited(1),
       ]);
     });
 
@@ -2939,7 +2945,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(raised.map(shellMessageText), [
-        '${en.metadataBulkEdited(2)}\n${en.metadataWriteBackWarning}',
+        en.metadataBulkEdited(2),
+        en.metadataWriteBackWarning,
       ]);
     });
 
@@ -2961,10 +2968,8 @@ void main() {
       await tester.tap(_byId(SemanticsIds.workbenchBulkSave));
       await tester.pumpAndSettle();
 
-      expect(
-        raised.map(shellMessageText).single,
-        contains(en.metadataWriteBackWarning),
-      );
+      expect(raised, hasLength(2));
+      expect(shellMessageText(raised.last), en.metadataWriteBackWarning);
     });
   });
 }

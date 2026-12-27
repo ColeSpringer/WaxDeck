@@ -35,6 +35,14 @@
   "@notifCatalogResetTitle": {
     "description": "Switch label for the `catalog-reset` notification."
   },
+  "notifDownloadIncompleteHelp": "A URL download finished without some of its videos",
+  "@notifDownloadIncompleteHelp": {
+    "description": "What the download-incomplete event is about: some videos of a playlist or channel download were skipped. The row's own body names them."
+  },
+  "notifDownloadIncompleteTitle": "Download finished without some videos",
+  "@notifDownloadIncompleteTitle": {
+    "description": "Title of the download-incomplete event, in the notification settings and on its row."
+  },
   "notifEpisodeArrivedHelp": "A subscribed show published a new episode",
   "@notifEpisodeArrivedHelp": {
     "description": "What the new-episode notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."

@@ -332,6 +332,7 @@ class _PlaybackBody extends ConsumerWidget {
                       : (value) => saveSetting(
                           context,
                           prefsController.setMusicTransition(value),
+                          setting: 'music-transition',
                         ),
                 ),
               ),
@@ -359,6 +360,7 @@ class _PlaybackBody extends ConsumerWidget {
                         : (seconds) => saveSetting(
                             context,
                             prefsController.setCrossfadeSeconds(seconds),
+                            setting: 'crossfade',
                           ),
                   ),
                 ),
@@ -387,6 +389,7 @@ class _PlaybackBody extends ConsumerWidget {
                       : (value) => saveSetting(
                           context,
                           prefsController.setSpokenTransition(value),
+                          setting: 'spoken-transition',
                         ),
                 ),
               ),
@@ -593,6 +596,7 @@ class _PlaybackBody extends ConsumerWidget {
                       : (on) => saveSetting(
                           context,
                           prefsController.setReplayGain(on),
+                          setting: 'replay-gain',
                         ),
                 ),
               ),
@@ -616,6 +620,7 @@ class _PlaybackBody extends ConsumerWidget {
                       : (on) => saveSetting(
                           context,
                           prefsController.setAutoplay(on),
+                          setting: 'autoplay',
                         ),
                 ),
               ),
@@ -765,6 +770,7 @@ class _LibraryBody extends ConsumerWidget {
                       : (on) => saveSetting(
                           context,
                           prefsController.setBrowseShowUnknown(on),
+                          setting: 'browse-unknown',
                         ),
                 ),
               ),
@@ -800,6 +806,7 @@ class _LibraryBody extends ConsumerWidget {
                               dimension.wireName,
                               value,
                             ),
+                            setting: 'browse-sort-${dimension.segment}',
                           ),
                   ),
                 ),
@@ -824,6 +831,7 @@ class _LibraryBody extends ConsumerWidget {
                       : (on) => saveSetting(
                           context,
                           prefsController.setIdentifyOptOut(!on),
+                          setting: 'identify-uploads',
                         ),
                 ),
               ),
@@ -842,6 +850,7 @@ class _LibraryBody extends ConsumerWidget {
                       : (on) => saveSetting(
                           context,
                           prefsController.setAcceptBestMatch(on),
+                          setting: 'accept-best-match',
                         ),
                 ),
               ),
@@ -1128,6 +1137,7 @@ class _IntegrationsBody extends ConsumerWidget {
                           ref
                               .read(prefsControllerProvider.notifier)
                               .setRadioScrobbleOptOut(!on),
+                          setting: 'radio-scrobbling',
                         ),
                 ),
               ),
@@ -1255,6 +1265,7 @@ class _AppearanceBody extends ConsumerWidget {
                           tag == _systemLocaleTag
                               ? prefsController.clearLocale()
                               : prefsController.setLocale(tag),
+                          setting: 'language',
                         ),
                 ),
               ),

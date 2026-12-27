@@ -13,7 +13,9 @@ import '../settings/settings_registry.dart';
 import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
+import 'tags_owed.dart';
 
 /// What an album's or release group's edit says when member files still
 /// name a MusicBrainz ID it cleared, taken before the write is sent so
@@ -31,8 +33,10 @@ class StripsOwed {
     BuildContext context, {
     required this.entityType,
     required this.pid,
+    required this.title,
     required this.writeBack,
     required this.lock,
+    required this.edits,
   }) : _container = ProviderScope.containerOf(context, listen: false),
        _router = GoRouter.of(context),
        _l10n = context.l10n,
@@ -40,12 +44,25 @@ class StripsOwed {
 
   static const _rule = 'write-unsynced';
 
+  /// What the files owe and what a write that failed is about: the ID they
+  /// still name, apart from the record's other tags.
+  String get _subject => tagsOwedOf(_now, 'strips');
+
   final String entityType;
   final String pid;
+
+  /// What the record is called, once known.
+  final String? title;
+
+  /// The record as the save left it: a merge makes it the survivor.
+  late var _now = pid;
 
   /// What the first save sent for write-back and lock.
   final bool writeBack;
   final bool lock;
+
+  /// The fields it sent.
+  final Map<String, String> edits;
   final ProviderContainer _container;
   final GoRouter _router;
   final AppLocalizations _l10n;
@@ -53,27 +70,35 @@ class StripsOwed {
   /// Where the save was asked from, and past it the follow-up.
   AskedFrom _asked;
 
-  /// Says what [result] leaves owed and returns true, or returns false
-  /// when no file does. [followed] is whether a merge took the visitor
-  /// along to the survivor's page, which has not left them behind.
-  /// [inline] takes the words while the surface is there, for one that
+  /// Keeps what [result] leaves owed and returns true, or returns false
+  /// when no file does. The save's other fields are owed or written with it.
+  /// [inline] takes the words too while the surface is there, for one that
   /// hides the shell's bar.
-  bool say(
-    MetadataEditResult result, {
-    bool? followed,
-    void Function(String words)? inline,
-  }) {
-    if (followed != null) _asked.settle(left: !followed);
+  bool say(MetadataEditResult result, {void Function(String words)? inline}) {
+    _now = result.mergedInto ?? pid;
     final count = result.stripsOwed;
-    if (count == null) return false;
+    final failures = result.writeBackFailures;
+    if (count == null) {
+      // The files have the ID they were sent.
+      if (writeBack && edits.containsKey('mbid') && failures.isEmpty) {
+        _asked.settled(ShellChannel.tagsOwed, _subject);
+      }
+      return false;
+    }
+    final others = tagsOwedOfAll(
+      _now,
+      edits.keys.where((field) => field != 'mbid'),
+    );
+    if (writeBack && failures.isEmpty) {
+      _asked.settledAll(ShellChannel.tagsOwed, others);
+    }
     if (!writeBack &&
         result.mergedInto == null &&
         result.movedAlbums.isEmpty &&
         !_container.read(serverReadOnlyProvider)) {
-      final words = _l10n.musicEntityStripsOwedCount(count);
       _raise(
-        words,
-        shown: _shown(words, inline),
+        _l10n.musicEntityStripsOwedCount(count),
+        inline: inline,
         about: NotificationKind.library,
         // The row has no Write to files, and the editor holds no change to
         // save again: the rule that lists the files does more, for who may
@@ -86,71 +111,89 @@ class StripsOwed {
         actionSemanticsId: SemanticsIds.entityStripsWrite,
       );
     } else {
-      _pointAtHealth(count, inline: inline);
+      _pointAtHealth(
+        count,
+        inline: inline,
+        failures: failures,
+        others: failures.isEmpty ? const <String>[] : others,
+      );
     }
     return true;
   }
 
   /// Health is an administrator's page, so anyone else gets the words alone.
-  void _pointAtHealth(int count, {void Function(String words)? inline}) {
+  /// [failures] are why, and [others] what else the files lack for them.
+  void _pointAtHealth(
+    int count, {
+    void Function(String words)? inline,
+    required List<WriteBackFailure> failures,
+    List<String> others = const <String>[],
+  }) {
+    final details = [
+      for (final failure in failures) writeBackLine(_l10n, failure),
+    ];
     final text = _l10n.musicEntityStripsOwedHealth(
       count,
       _l10n.healthWriteUnsynced,
     );
-    final shown = _shown(text, inline);
     if (!_container.read(isAdminProvider)) {
-      _raise(text, shown: shown, about: NotificationKind.library);
+      _raise(
+        text,
+        inline: inline,
+        about: NotificationKind.library,
+        details: details,
+        others: others,
+      );
       return;
     }
     _raise(
       text,
-      shown: shown,
+      inline: inline,
       about: NotificationKind.health,
+      details: details,
+      others: others,
       location: WaxRoute.healthRule(_rule),
       actionLabel: _l10n.commonOpen,
       onAction: () => _router.go(WaxRoute.healthRule(_rule)),
+      actionReads: true,
       actionSemanticsId: SemanticsIds.entityStripsOpen,
     );
   }
 
-  /// Hands [words] to [inline] while the surface is there; whether it did.
-  bool _shown(String words, void Function(String words)? inline) {
-    if (inline == null || !_asked.stillThere) return false;
-    inline(words);
-    return true;
-  }
-
-  /// Raises [words] and what they offer, to stay until it is taken. Words
-  /// [shown] in a sheet are no news to the bell: their offer alone is
-  /// raised, as an answer, and waits on the bar for the sheet to close.
+  /// Keeps [words], and what they offer on the bar until it is taken,
+  /// having said them [inline] where the surface is still there.
   void _raise(
     String words, {
-    required bool shown,
+    required void Function(String words)? inline,
     required NotificationKind about,
+    List<String> details = const <String>[],
+    List<String> others = const <String>[],
     String? location,
     String? actionLabel,
     VoidCallback? onAction,
+    bool actionReads = false,
     String? actionSemanticsId,
   }) {
-    if (!shown) {
-      _asked.say(
-        words,
-        about: about,
-        location: location,
-        actionLabel: actionLabel,
-        onAction: onAction,
-        actionSemanticsId: actionSemanticsId,
-        persist: true,
-      );
-    } else if (onAction != null) {
-      _asked.messenger.answer(
-        words,
-        actionLabel: actionLabel,
-        onAction: onAction,
-        actionSemanticsId: actionSemanticsId,
-        persist: true,
-      );
-    }
+    if (inline != null && _asked.stillThere) inline(words);
+    _asked.failed(
+      words,
+      about: about,
+      channel: ShellChannel.tagsOwed,
+      subject: _subject,
+      alsoSubjects: others,
+      names: {
+        // The sentence says it is the ID.
+        _subject: ?title,
+        ...tagsOwedNames(_l10n, others, (_) => title),
+      },
+      details: details,
+      location: location,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      actionReads: actionReads,
+      actionSemanticsId: actionSemanticsId,
+      persist: true,
+    );
   }
 
   /// The clear again, with write-back and force, and the lock the form
@@ -171,18 +214,35 @@ class StripsOwed {
             force: true,
           );
       writes.landed();
+      _asked.settled(ShellChannel.metadata, _subject);
       final count = result.stripsOwed;
       if (count == null) {
-        _asked.messenger.answer(_l10n.musicAlbumEditorSaved);
+        // Nor is an ID an earlier save set and could not write owed now.
+        _asked.settled(ShellChannel.tagsOwed, tagsOwedOf(pid, 'mbid'));
+        _asked.messenger.answer(
+          _l10n.musicAlbumEditorSaved,
+          channel: ShellChannel.tagsOwed,
+          subject: _subject,
+        );
       } else {
-        _pointAtHealth(count);
+        _pointAtHealth(count, failures: result.writeBackFailures);
       }
     } on WaxDeckApiException catch (e) {
-      // A fixed repeat of the clear, nothing typed: the table's words.
-      _asked.say(
+      // A fixed repeat of the clear, nothing typed: the table's words. On
+      // another channel than what is owed, which it leaves said.
+      _asked.failed(
         explainError(_l10n, e),
         about: NotificationKind.library,
         location: WaxRoute.metadata(pid),
+        channel: ShellChannel.metadata,
+        subject: _subject,
+        name: switch (title) {
+          final title? => _l10n.bellNameOf(
+            title,
+            _l10n.musicEntityStripsOwedWrite,
+          ),
+          null => null,
+        },
       );
     }
   }

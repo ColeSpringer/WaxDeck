@@ -799,8 +799,11 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     return const MetadataEditResult(applied: true);
   }
 
+  /// The files [clearItemAcquisition] reports it could not write.
+  List<WriteBackFailure> clearItemAcquisitionFailures = const [];
+
   @override
-  Future<void> clearItemAcquisition(
+  Future<MetadataEditResult> clearItemAcquisition(
     String pid, {
     bool writeBack = false,
     bool lock = true,
@@ -810,6 +813,11 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     if (error != null) throw error;
     clearItemAcquisitionCalls.add((pid: pid, writeBack: writeBack));
     itemAcquisition.remove(pid);
+    if (lock) (lockedFieldsByPid[pid] ??= {}).add('acquisition');
+    return MetadataEditResult(
+      applied: true,
+      writeBackFailures: clearItemAcquisitionFailures,
+    );
   }
 
   @override

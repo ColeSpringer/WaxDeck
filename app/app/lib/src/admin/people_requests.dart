@@ -13,6 +13,7 @@ import '../shell/in_flight.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
+import '../shell/shell_messages.dart';
 import 'account_shape.dart';
 import 'people_providers.dart';
 import 'people_sheet.dart';
@@ -213,7 +214,11 @@ class _ApproveSheetState extends State<_ApproveSheet>
         asked
           // As the account is called: the server finds another name for
           // somebody from single sign-on whose own went.
-          ..messenger.answer(l10n.adminRequestApproved(account.username))
+          ..messenger.answer(
+            l10n.adminRequestApproved(account.username),
+            channel: ShellChannel.people,
+            subject: request.id,
+          )
           ..closeFinished();
       } on WaxDeckApiException catch (error) {
         _refused(asked, container, l10n, request, error, (refusal) {
@@ -261,10 +266,13 @@ void _refused(
     requestDecided(container, request);
     asked
       ..closeFinished()
-      ..say(
+      ..failed(
         refusal,
         about: NotificationKind.administration,
         location: WaxRoute.peopleRequests,
+        channel: ShellChannel.people,
+        subject: request.id,
+        name: request.username,
       );
     return;
   }
@@ -273,6 +281,9 @@ void _refused(
     inline: inline,
     about: NotificationKind.administration,
     location: WaxRoute.peopleRequests,
+    channel: ShellChannel.people,
+    subject: request.id,
+    name: request.username,
   );
 }
 
@@ -316,7 +327,11 @@ class _DeclineDialogState extends State<_DeclineDialog>
             );
         requestDecided(container, request);
         asked
-          ..messenger.answer(l10n.adminRequestDeclinedNow(request.username))
+          ..messenger.answer(
+            l10n.adminRequestDeclinedNow(request.username),
+            channel: ShellChannel.people,
+            subject: request.id,
+          )
           ..closeFinished();
       } on WaxDeckApiException catch (error) {
         _refused(asked, container, l10n, request, error, (refusal) {

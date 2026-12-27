@@ -7,6 +7,8 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
+import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import '../sync/refresh_in_place.dart';
 
@@ -68,6 +70,42 @@ final subscriptionsProvider =
     AsyncNotifierProvider<SubscriptionsController, List<Subscription>>(
       SubscriptionsController.new,
     );
+
+/// What a message about following a show, or letting it go, is about.
+String followSubject(String showPid) => 'follow:$showPid';
+
+/// What one about a play of a show that came to nothing is about: any
+/// episode of it that plays settles it.
+String showPlaySubject(String showPid) => 'play:$showPid';
+
+/// Takes back what was said of the feed at [url] not followed, by its
+/// address or by an OPML import, and of its show, [pid], on its own page.
+void settleFollowed(AskedFrom asked, String url, String? pid) {
+  asked
+    ..settled(ShellChannel.podcasts, url)
+    ..settled(ShellChannel.opml, url);
+  if (pid != null) asked.settled(ShellChannel.podcasts, followSubject(pid));
+}
+
+/// Takes back what was said of show [pid] and its [episodes], none of which
+/// matters to somebody who follows it no more.
+void settleUnfollowed(
+  AskedFrom asked,
+  String pid,
+  Iterable<EpisodeSummary> episodes,
+) {
+  asked.settledAllOf(
+    pid,
+    on: const [
+      ShellChannel.podcasts,
+      ShellChannel.markOlder,
+      ShellChannel.spokenEffects,
+    ],
+  );
+  for (final episode in episodes) {
+    asked.settledAllOf(episode.pid, on: const [ShellChannel.episodes]);
+  }
+}
 
 /// What a directory match says under its name: who makes it, what it is
 /// about, and how much of it there is, which is how a listener picks

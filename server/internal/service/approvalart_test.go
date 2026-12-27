@@ -238,11 +238,11 @@ func (f approvalFixture) approve(t *testing.T) (string, []string) {
 func (f approvalFixture) approveAs(t *testing.T, cand reviewCandidateDoc) (string, []string) {
 	t.Helper()
 	e := pendingMatch(t, f.ctx, f.svc, cand, f.it)
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
+	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	return e.ID, warnings
+	return e.ID, said.Warnings
 }
 
 func (f approvalFixture) front(t *testing.T) *model.ArtProvenance {
@@ -1257,18 +1257,18 @@ func TestApprovalNamesAReleaseAnotherAlbumHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := pendingMatch(t, f.ctx, f.svc, candidateOver(approvedRelease, approvedGroup, "New Cut", "Newer Cut"), f.items[1], f.items[2])
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
+	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var held []string
-	for _, w := range warnings {
+	for _, w := range said.Warnings {
 		if strings.Contains(w, "another album") {
 			held = append(held, w)
 		}
 	}
 	if len(held) != 1 || !strings.HasPrefix(held[0], "The Release: ") {
-		t.Errorf("warnings = %v, want the release another album holds named once, by the album", warnings)
+		t.Errorf("warnings = %v, want the release another album holds named once, by the album", said.Warnings)
 	}
 	for i := 1; i < 3; i++ {
 		if got := f.item(t, i).AlbumMBID; got != "" {
@@ -1315,16 +1315,16 @@ func TestApprovalNamesTheReadOnlyFileItsCoverMissed(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := pendingMatch(t, f.ctx, f.svc, candidateOver(approvedRelease, approvedGroup, "Open Cut", "Shut Cut"), f.items...)
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
+	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	open, shut := filepath.Base(f.paths[0]), filepath.Base(f.paths[1])
-	if !hasWarning(warnings, shut+": cover not written") {
-		t.Errorf("warnings = %v, want %s named as not taking the cover", warnings, shut)
+	if !hasWarning(said.Warnings, shut+": cover not written") {
+		t.Errorf("warnings = %v, want %s named as not taking the cover", said.Warnings, shut)
 	}
-	if hasWarning(warnings, open+": cover") {
-		t.Errorf("warnings = %v, want nothing about %s's cover", warnings, open)
+	if hasWarning(said.Warnings, open+": cover") {
+		t.Errorf("warnings = %v, want nothing about %s's cover", said.Warnings, open)
 	}
 	if !bytes.Equal(filePicture(t, f.paths[0]), release) {
 		t.Errorf("%s's picture is not the release's", open)
@@ -2001,18 +2001,18 @@ func TestAnApprovalNamesAnArtistIDAnotherArtistHolds(t *testing.T) {
 	cand := candidateOver(approvedRelease, approvedGroup, "New Cut")
 	cand.Credits = []reviewCreditDoc{{Name: "The Release Artist", MBID: releaseArtistID}}
 	e := pendingMatch(t, f.ctx, f.svc, cand, f.items[1])
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
+	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var held []string
-	for _, w := range warnings {
+	for _, w := range said.Warnings {
 		if strings.Contains(w, "another artist") {
 			held = append(held, w)
 		}
 	}
 	if len(held) != 1 || !strings.HasPrefix(held[0], "The Release Artist: ") {
-		t.Errorf("warnings = %v, want the id another artist holds named once, by the artist", warnings)
+		t.Errorf("warnings = %v, want the id another artist holds named once, by the artist", said.Warnings)
 	}
 	artist := creditedArtist(t, f.ctx, f.svc, f.items[1].PID, "The Release Artist")
 	if got, _ := artistID(t, f.ctx, f.svc, artist); got != "" {

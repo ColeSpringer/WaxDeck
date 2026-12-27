@@ -394,6 +394,7 @@ class _ActionBar extends ConsumerWidget {
             showShareLinkDialog(
               context,
               pid: episode.pid,
+              title: episode.title,
               positionMs: _shareablePosition(ref),
             ),
           ),

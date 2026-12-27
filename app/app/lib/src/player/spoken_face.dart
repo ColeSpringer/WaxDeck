@@ -520,17 +520,29 @@ class _VoiceBoostChipState extends ConsumerState<VoiceBoostChip> {
       explainVoiceBoostOnce(ref, l10n.playerVoiceBoostExplained);
     }
     final asked = AskedFrom.of(context);
+    // The show's or the book's, which is what keeps the setting.
+    final subject = switch (widget.session.item) {
+      EpisodeSummary(:final showPid) => showPid,
+      ItemSummary(:final pid) => pid,
+    };
     setState(() => _busy = true);
     try {
       // The chip puts itself back when there was nothing to store the
       // choice on, so the refusal is visible; saying why is this
       // surface's half of it.
-      if (!await widget.session.setVoiceBoost(to)) {
-        asked.say(
+      if (await widget.session.setVoiceBoost(to)) {
+        asked.settled(_effects, subject);
+      } else {
+        asked.failed(
           l10n.playerVoiceBoostFailed,
           about: NotificationKind.playback,
           location: asked.location,
           channel: _effects,
+          subject: subject,
+          name: switch (widget.session.item) {
+            EpisodeSummary(:final artist, :final album) => artist ?? album,
+            ItemSummary(:final title) => title,
+          },
         );
       }
     } finally {

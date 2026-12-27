@@ -10,6 +10,7 @@ import '../artwork/artwork_providers.dart';
 import '../artwork/artwork_store.dart';
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
 import '../presenters/media_tiles.dart';
@@ -17,6 +18,7 @@ import '../providers.dart';
 import '../queue/queue_drag.dart';
 import '../queue/queue_state.dart';
 import '../search/search_chrome.dart';
+import '../shell/asked_from.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/paged_scroll.dart';
 import '../shell/routes.dart';
@@ -245,8 +247,20 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
     // Read before the await: what the shuffle answers is said with the
     // listing left too.
     final messenger = ref.read(shellMessengerProvider);
-    void answer(String message) =>
-        messenger.answer(message, channel: ShellChannel.listing);
+    final subject = 'shuffle:${dimension?.wireName}:${widget.segment}';
+    final location = AskedFrom.of(context).location;
+    final title = _title(
+      ref.read(musicItemsProvider(_listing)).value?.items ??
+          const <ItemSummary>[],
+    );
+    void failed(String message) => messenger.problem(
+      message,
+      about: NotificationKind.library,
+      location: location,
+      channel: ShellChannel.listing,
+      subject: subject,
+      name: title,
+    );
     final ItemPage page;
     try {
       // A bucket shuffles through the random list scoped to itself, so
@@ -269,7 +283,7 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
       // A shuffle that fetched nothing has to say so: the button is
       // fire-and-forget, so an unreported failure is a control that does
       // nothing at all.
-      answer(explainError(l10n, error));
+      failed(explainError(l10n, error));
       return;
     }
     // The play itself is the listing's: it needs this screen's `ref`.
@@ -281,7 +295,11 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
           shuffle: true,
           source: _source(page.items, cursor: page.nextCursor, seed: page.seed),
         );
-    if (!queued) answer(l10n.musicShuffleNothingPlayable);
+    if (queued) {
+      messenger.withdraw(ShellChannel.listing, subject);
+    } else {
+      failed(l10n.musicShuffleNothingPlayable);
+    }
   }
 
   @override

@@ -64,6 +64,7 @@ Future<String?> addDirectoryStation(
     messenger.answer(
       l10n.radioAddedStation(entry.name),
       channel: ShellChannel.radio,
+      subject: entry.streamUrl,
     );
     return null;
   } on WaxDeckApiException catch (e) {
@@ -121,6 +122,7 @@ Future<void> toggleStationScrobble(
 ) async {
   final asked = AskedFrom.of(context);
   final l10n = context.l10n;
+  final subject = 'scrobble:${station.pid}';
   try {
     final muted = await ref
         .read(prefsControllerProvider.notifier)
@@ -130,6 +132,7 @@ Future<void> toggleStationScrobble(
           ? l10n.radioScrobbleStationMuted(station.name)
           : l10n.radioScrobbleStationResumed(station.name),
       channel: ShellChannel.radio,
+      subject: subject,
     );
     // `on Object`, not the API exception alone: the preference write
     // rethrows whatever it caught, and a serializer failure on the
@@ -137,11 +140,13 @@ Future<void> toggleStationScrobble(
     // fire and forget, so anything this misses is a menu that closes
     // and does nothing.
   } on Object catch (e) {
-    asked.say(
+    asked.failed(
       explainError(l10n, e),
       about: NotificationKind.radio,
       location: WaxRoute.radio,
       channel: ShellChannel.radio,
+      subject: subject,
+      name: l10n.bellNameOf(station.name, l10n.settingsScrobblingTitle),
     );
   }
 }
@@ -254,6 +259,7 @@ class _StationDialogState extends ConsumerState<_StationDialog>
     final editing = widget.editing;
     final homepage = _homepage.text.trim();
     final logo = _logo.text.trim();
+    final subject = editing?.pid ?? url;
     await runAs(_StationWork.save, () async {
       setState(() => _error = null);
       try {
@@ -282,10 +288,11 @@ class _StationDialogState extends ConsumerState<_StationDialog>
         // captured navigator then takes whatever is on top instead - the
         // screen underneath.
         from.closeFinished();
+        from.settled(ShellChannel.radio, subject);
       } on WaxDeckApiException catch (e) {
         // The server's words, which name the station a duplicate URL
         // clashes with.
-        _refused(from, explainRefusal(l10n, e));
+        _refused(from, subject, name, explainRefusal(l10n, e));
       }
     });
   }
@@ -299,19 +306,22 @@ class _StationDialogState extends ConsumerState<_StationDialog>
         from.closeFinished();
         return;
       }
-      _refused(from, refusal);
+      _refused(from, entry.streamUrl, entry.name, refusal);
     });
   }
 
   /// Inline while this dialog is still there: it stays open on a refusal,
   /// and a snackbar would render behind it. In the shell once it was
   /// dismissed while the save was out.
-  void _refused(AskedFrom from, String refusal) => from.refused(
-    refusal,
-    inline: (refusal) => setState(() => _error = refusal),
-    about: NotificationKind.radio,
-    channel: ShellChannel.radio,
-  );
+  void _refused(AskedFrom from, String subject, String name, String refusal) =>
+      from.refused(
+        refusal,
+        inline: (refusal) => setState(() => _error = refusal),
+        about: NotificationKind.radio,
+        channel: ShellChannel.radio,
+        subject: subject,
+        name: name,
+      );
 
   @override
   Widget build(BuildContext context) {

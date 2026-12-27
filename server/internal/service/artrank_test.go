@@ -395,11 +395,11 @@ func TestACoverWantFillOverAThumbnailReachesTheFile(t *testing.T) {
 	t.Parallel()
 	ctx, svc, _, _, it := openThumbnailFixture(t, model.SourceYouTube)
 	cover := thumbnailPNG(t, 60)
-	applied, skipped := svc.Enrichment.commitCover(ctx, it, EnrichCoverProposalDTO{
+	applied, skipped, warning, unwritten := svc.Enrichment.commitCover(ctx, it, EnrichCoverProposalDTO{
 		Provider: "deezer", Format: "png", SourceURL: "https://cdn.deezer.test/cover.png", Data: cover,
-	}, map[string]bool{}, nil)
-	if applied != "cover: Deezer" || skipped != "" {
-		t.Fatalf("commit = %q / %q, want the cover applied and nothing skipped", applied, skipped)
+	}, map[string]bool{})
+	if applied != "cover: Deezer" || skipped != "" || warning != "" || len(unwritten) != 0 {
+		t.Fatalf("commit = %q / %q / %q / %+v, want the cover applied and nothing else", applied, skipped, warning, unwritten)
 	}
 	if !bytes.Equal(filePicture(t, string(it.Path)), cover) {
 		t.Error("the file still carries the thumbnail")
@@ -433,14 +433,14 @@ func TestACoverWantFillOverAThumbnailSaysWhenTheFileIsNotWritten(t *testing.T) {
 	}
 	svc.Roots.refreshLibraryState(ctx)
 	thumb := filePicture(t, string(it.Path))
-	applied, skipped := svc.Enrichment.commitCover(ctx, it, EnrichCoverProposalDTO{
+	applied, skipped, warning, unwritten := svc.Enrichment.commitCover(ctx, it, EnrichCoverProposalDTO{
 		Provider: "deezer", Format: "png", Data: thumbnailPNG(t, 60),
-	}, map[string]bool{}, nil)
+	}, map[string]bool{})
 	if applied != "cover: Deezer" {
 		t.Errorf("applied = %q, want the cover applied in the catalog", applied)
 	}
-	if !strings.HasPrefix(skipped, "cover: not written to the file: ") {
-		t.Errorf("skipped = %q, want the unwritten file named", skipped)
+	if skipped != "" || warning != "" || len(unwritten) != 1 || unwritten[0].Path != string(it.Path) || unwritten[0].Reason == "" {
+		t.Errorf("skipped %q, warning %q, unwritten %+v, want the file alone and why", skipped, warning, unwritten)
 	}
 	if !bytes.Equal(filePicture(t, string(it.Path)), thumb) {
 		t.Error("a read-only library's file was written")
@@ -456,7 +456,6 @@ func TestACoverWantsUnwrittenFileIsNamedOnlyToWhoMayReadOfIt(t *testing.T) {
 		reader *UserCtx
 		named  bool
 	}{
-		{"anyone", nil, true},
 		{"an administrator", &UserCtx{ID: "us-admin", Admin: true, AllLibraries: true}, true},
 		{"a reader not granted the library", &UserCtx{ID: "us-other", Libraries: map[string]bool{}}, false},
 	} {
@@ -468,14 +467,17 @@ func TestACoverWantsUnwrittenFileIsNamedOnlyToWhoMayReadOfIt(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
-			applied, skipped := svc.Enrichment.commitCover(ctx, it, EnrichCoverProposalDTO{
+			applied, skipped, warning, unwritten := svc.Enrichment.commitCover(ctx, it, EnrichCoverProposalDTO{
 				Provider: "deezer", Format: "png", Data: thumbnailPNG(t, 60),
-			}, map[string]bool{}, tc.reader)
+			}, map[string]bool{})
 			if applied != "cover: Deezer" {
 				t.Errorf("applied = %q, want the cover applied in the catalog", applied)
 			}
-			if named := strings.HasPrefix(skipped, "cover: not written to the file: "); named != tc.named {
-				t.Errorf("skipped = %q, want the unwritten file named: %v", skipped, tc.named)
+			if skipped != "" || warning != "" || len(unwritten) != 1 {
+				t.Errorf("skipped %q, warning %q, unwritten %+v, want one file unwritten", skipped, warning, unwritten)
+			}
+			if read := svc.Editor.WriteBackFailuresFor(ctx, tc.reader, unwritten); (len(read) == 1) != tc.named {
+				t.Errorf("read = %+v, want the unwritten file named: %v", read, tc.named)
 			}
 		})
 	}

@@ -45,16 +45,18 @@ String shareUrlOn(String base, String url) {
   return '$base$url';
 }
 
-/// Opens the share-link dialog for one target. [positionMs] offers a
+/// Opens the share-link dialog for one target, called [title]. [positionMs] offers a
 /// start-at-current-position checkbox; pass it only for podcast
 /// episodes launched from the player.
 Future<void> showShareLinkDialog(
   BuildContext context, {
   required String pid,
+  required String title,
   int? positionMs,
 }) => showDialog<void>(
   context: context,
-  builder: (_) => ShareLinkDialog(pid: pid, positionMs: positionMs),
+  builder: (_) =>
+      ShareLinkDialog(pid: pid, title: title, positionMs: positionMs),
 );
 
 /// Mints a public share link: expiry choice, allow-download switch, and
@@ -69,9 +71,17 @@ Future<void> showShareLinkDialog(
 /// what a share is for: a link nobody copied is a capability handed to
 /// nobody, still valid, still counting against the list.
 class ShareLinkDialog extends ConsumerStatefulWidget {
-  const ShareLinkDialog({super.key, required this.pid, this.positionMs});
+  const ShareLinkDialog({
+    super.key,
+    required this.pid,
+    required this.title,
+    this.positionMs,
+  });
 
   final String pid;
+
+  /// What the target is called.
+  final String title;
 
   /// Current playback position, offered as the share's start point.
   final int? positionMs;
@@ -125,6 +135,7 @@ class _ShareLinkDialogState extends ConsumerState<ShareLinkDialog> {
       asked.messenger.answer(
         l10n.sharingLinkCopied,
         channel: ShellChannel.shares,
+        subject: widget.pid,
       );
     } on WaxDeckApiException catch (e) {
       // The one conflict a link meets is an episode nobody could hear
@@ -138,6 +149,8 @@ class _ShareLinkDialogState extends ConsumerState<ShareLinkDialog> {
         about: NotificationKind.settings,
         location: asked.location,
         channel: ShellChannel.shares,
+        subject: widget.pid,
+        name: widget.title,
       );
     } finally {
       if (mounted) setState(() => _busy = false);

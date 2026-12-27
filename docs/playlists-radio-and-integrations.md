@@ -428,13 +428,28 @@ by a per-account cap. Emptying the inbox is on the screen and asks
 first: it is durable, shared by every device on the account, and there
 is nothing to undo it with.
 
-Beside the inbox the screen lists what this device had to say that nobody
-had just asked for: a finished download, a track it could not play, a
-setting that did not save, an upload that failed, a result that came
-after you left the page you asked for it on. These are this machine's own
-news, nothing the server keeps, and last for as long as the app is open.
-What answers a tap you just made (saved, added to the queue, a refusal)
-is said once and not listed.
+Beside the inbox the screen lists what this device had to say. Everything
+that went wrong is there, on the page you were on as well: a setting that
+did not save, a track it could not play, a review decision that could not
+do everything, an upload that failed. Such a row keeps the whole text,
+with a button that copies it, until you delete it, for thirty days at
+most and the newest fifty. The same problem again counts the row up, with
+a line for each thing it is about, and one put right (the setting saved
+on the second try) takes its line away, the last one the row. So does
+deleting the thing itself. It counts as read once you open it, close its
+message by hand, or see it whole in the bell's list. Problems are this
+device's own and your account's: they outlive a reload, another account
+here does not see them, and signing out removes them.
+
+The other news of this device lasts for as long as the app is open: a
+finished download, a result that came after you left the page you asked
+for it on. What answers a tap you just made (saved, added to the queue)
+is said once and not listed, and a refusal of what you just typed stands
+beside the field instead.
+
+A message is up for four seconds, longer for a long one, and for as long
+as you point at it. One about a problem has a close button, and a long
+one a **Details** button that opens the screen.
 
 A target is one destination: native Pushover, ntfy,
 or Gotify delivery, a Discord or generic webhook, an
@@ -446,7 +461,8 @@ episode, an episode you asked for downloaded, a podcast feed disabled,
 a podcast app's subscription change refused or its device removed, the
 review queue ready, an upload or acquisition filed without review, a
 synced playlist pulling in changes or being suspended, a failed task
-such as a URL download or a book merge, and for an administrator
+such as a URL download or a book merge, a URL download that finished
+without some of its videos, and for an administrator
 somebody joining by their invite and the end of a library job or a
 health fix they started) from the server's event catalog, has
 a per-target test button that waits for the delivery and says whether

@@ -21,6 +21,10 @@ typedef PrefsFlush = ({
   Map<String, Object?>? waiting,
 });
 
+/// A queued preference patch that was dropped (see
+/// [SyncEngine.prefsRefused]), empty where it no longer read.
+typedef PrefsRefusal = ({String owner, Map<String, Object?> patch});
+
 /// Where a mirrored bookmark stands with the server.
 enum BookmarkSync { synced, pending, refused }
 
@@ -278,13 +282,12 @@ class SyncEngine {
   /// waits (a change merged in while it was out).
   Stream<PrefsFlush> get prefsFlushed => _prefsFlushed.stream;
 
-  /// Fires with the account whose queued preference patch the server
-  /// refused, which is dropped: the changes made offline that it carried
-  /// are not coming.
-  Stream<String> get prefsRefused => _prefsRefused.stream;
+  /// Fires when the server refused a queued preference patch, which is
+  /// dropped: the changes made offline that it carried are not coming.
+  Stream<PrefsRefusal> get prefsRefused => _prefsRefused.stream;
 
   final _prefsFlushed = StreamController<PrefsFlush>.broadcast();
-  final _prefsRefused = StreamController<String>.broadcast();
+  final _prefsRefused = StreamController<PrefsRefusal>.broadcast();
 
   /// Fires with a book whose mirrored bookmarks changed.
   Stream<String> get bookmarksChanged => _bookmarksChanged.stream;
@@ -1883,7 +1886,9 @@ class SyncEngine {
     }
     final waiting = await _settlePrefs(m, sent);
     if (stored == null) {
-      if (!_prefsRefused.isClosed) _prefsRefused.add(m.pid);
+      if (!_prefsRefused.isClosed) {
+        _prefsRefused.add((owner: m.pid, patch: sent ?? const {}));
+      }
     } else if (!_prefsFlushed.isClosed) {
       _prefsFlushed.add((owner: m.pid, stored: stored, waiting: waiting));
     }

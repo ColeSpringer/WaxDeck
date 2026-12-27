@@ -7,6 +7,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../admin/admin_console.dart';
+import '../health/health_controller.dart';
 import '../l10n/l10n.dart';
 import '../notifications/notifications_controller.dart';
 import '../providers.dart';
@@ -225,6 +226,7 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
           .previewOrganize(profile: profile.isEmpty ? null : profile);
       if (asked) _spendPreviewAskAfterFrame();
       final plan = await request;
+      from.settled(ShellChannel.organize, 'preview:$profile');
       if (mounted) {
         setState(() {
           // The choice moves with the plan, so Apply runs what is shown:
@@ -238,10 +240,13 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
     } on WaxDeckApiException catch (e) {
       // The profile came off the server's own list rather than out of a
       // field, so the table's sentence is the right one.
-      from.say(
+      from.failed(
         explainError(l10n, e),
         about: NotificationKind.administration,
         location: WaxRoute.organize,
+        channel: ShellChannel.organize,
+        subject: 'preview:$profile',
+        name: l10n.bellNameOf(l10n.organizeTitle, l10n.organizePreview),
       );
     } finally {
       if (mounted) setState(() => _busy = _previewing = false);
@@ -251,6 +256,7 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
   Future<void> _apply(String profile) async {
     if (_busy) return;
     final l10n = context.l10n;
+    final subject = 'apply:$profile';
     setState(() => _busy = _applying = true);
     final asked = AskedFrom.of(context);
     final writes = ref.read(catalogWritesProvider);
@@ -267,20 +273,37 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
           _plan = null;
         });
       }
-      if (!mounted || asked.left) {
-        // The report is drawn here; with the screen left, what it moved
-        // is said where the administrator is.
-        asked.messenger.report(
-          l10n.organizeApplied(report.moved),
-          about: NotificationKind.administration,
-          location: WaxRoute.organize,
-        );
+      if (report.failed > 0) {
+        _sayFailed(asked, l10n, report, l10n.organizeApplied, subject);
+      } else {
+        asked.settled(ShellChannel.organize, subject);
+        // By each library's own profile, with no file left where it was, it
+        // did every move asked for alone on Health too.
+        if (profile.isEmpty &&
+            report.held == 0 &&
+            report.readOnlyLibraries == 0) {
+          asked.settledAllOf(healthPathRule, on: const [ShellChannel.health]);
+        }
+        if (!mounted || asked.left) {
+          // The report is drawn here; with the screen left, what it moved
+          // is said where the administrator is.
+          asked.messenger.report(
+            l10n.organizeApplied(report.moved),
+            about: NotificationKind.administration,
+            location: WaxRoute.organize,
+            channel: ShellChannel.organize,
+            subject: subject,
+          );
+        }
       }
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.administration,
         location: WaxRoute.organize,
+        channel: ShellChannel.organize,
+        subject: subject,
+        name: l10n.bellNameOf(l10n.organizeTitle, l10n.organizeApply),
       );
     } finally {
       if (mounted) {
@@ -290,20 +313,50 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
     }
   }
 
+  /// Says a run that left files where they were, each with why: the page
+  /// draws them too, and forgets them once it is left.
+  static void _sayFailed(
+    AskedFrom asked,
+    AppLocalizations l10n,
+    OrganizeReport report,
+    String Function(int moved) moved,
+    String subject,
+  ) => asked.failed(
+    '${moved(report.moved)}\n${l10n.organizeNotMoved(report.failed)}',
+    about: NotificationKind.administration,
+    channel: ShellChannel.organize,
+    subject: subject,
+    // The run's, so they go with it.
+    names: {
+      subject: [
+        for (final failure in report.failures)
+          l10n.bellNameOf(failure.path, failure.reason),
+      ].join('\n'),
+    },
+    location: WaxRoute.organize,
+  );
+
   Future<void> _undo(String jobPid) async {
     if (_busy) return;
     final l10n = context.l10n;
+    final subject = 'undo:$jobPid';
     setState(() => _busy = true);
     final asked = AskedFrom.of(context);
     final writes = ref.read(catalogWritesProvider);
     try {
       final report = await ref.read(repositoryProvider).undoOrganize(jobPid);
       writes.landed();
-      asked.say(
-        l10n.organizeUndone(report.moved),
-        about: NotificationKind.administration,
-        location: WaxRoute.organize,
-      );
+      if (report.failed > 0) {
+        _sayFailed(asked, l10n, report, l10n.organizeUndone, subject);
+      } else {
+        asked.say(
+          l10n.organizeUndone(report.moved),
+          about: NotificationKind.administration,
+          location: WaxRoute.organize,
+          channel: ShellChannel.organize,
+          subject: subject,
+        );
+      }
       if (mounted) {
         setState(() {
           _report = report;
@@ -312,10 +365,13 @@ class _OrganizeScreenState extends ConsumerState<OrganizeScreen> {
         });
       }
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.administration,
         location: WaxRoute.organize,
+        channel: ShellChannel.organize,
+        subject: subject,
+        name: l10n.bellNameOf(l10n.organizeTitle, l10n.organizeUndo),
       );
     } finally {
       if (mounted) {
@@ -769,11 +825,20 @@ class _HistorySection extends ConsumerWidget {
   /// Asks for the next, older page; one that does not come says why.
   Future<void> _loadOlder(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
+    const subject = 'organize-history';
     try {
       await ref.read(organizeHistoryProvider.notifier).loadMore();
+      asked.settled(ShellChannel.listing, subject);
     } on WaxDeckApiException catch (e) {
-      messenger.answer(explainError(l10n, e));
+      asked.failed(
+        explainError(l10n, e),
+        about: NotificationKind.administration,
+        channel: ShellChannel.listing,
+        subject: subject,
+        name: l10n.organizeHistoryMore,
+        location: asked.location,
+      );
     }
   }
 

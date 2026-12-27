@@ -294,14 +294,14 @@ test('a picked folder uploads its audio and leaves the rest', async ({ app }) =>
   // memoir.aax was left behind by name, while the text file is shed
   // without commentary. The announcement's sentence lives on its
   // snackbar's group label - the action button folds the row into one
-  // node - so its button is what a locator can hold; the DRM toast has
-  // no button and its text stands as a node of its own. T.fetch for
+  // node - so its button is what a locator can hold; the DRM report is
+  // a problem, whose close button does the same to it. T.fetch for
   // the first: it appears only after every member uploads and the
   // batch finalizes, the same work the poll below budgets T.fetch for.
   await expect(
     app.uploads.control(SemanticsIds.uploadIdentifyingReview),
   ).toBeVisible({ timeout: T.fetch });
-  await expect(app.uploads.text('Skipped 1 Audible file')).toBeVisible({
+  await expect(app.uploads.problem('Skipped 1 Audible file')).toBeVisible({
     timeout: T.assert,
   });
 

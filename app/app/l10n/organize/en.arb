@@ -205,6 +205,15 @@
   "@organizeNoManagedTitle": {
     "description": "Empty state of the organize screen when no library is managed."
   },
+  "organizeNotMoved": "{count, plural, =1{1 file could not move} other{{count} files could not move}}",
+  "@organizeNotMoved": {
+    "description": "Second line of a finished organize or undo run's notification, under how many files it moved. The files are listed under it.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "organizeNothingTitle": "Everything is already in place",
   "@organizeNothingTitle": {
     "description": "Empty state of a dry run that would move nothing."

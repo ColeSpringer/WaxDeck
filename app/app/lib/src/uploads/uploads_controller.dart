@@ -204,6 +204,10 @@ final _retryReadersProvider =
       (_) => {},
     );
 
+/// The folder each of those was picked in, keyed by upload id: with its
+/// name, what a failure to send it is about.
+final _retryFoldersProvider = Provider<Map<String, String>>((_) => {});
+
 /// Accumulated pages of the caller's upload sessions and the caller's
 /// quota snapshot.
 class UploadsState {
@@ -366,9 +370,14 @@ class UploadsController extends AsyncNotifier<UploadsState>
     return buildInPlace(source: (account, repository));
   }
 
-  /// Fetches the next page and appends it. No-op while a fetch is
-  /// running or once the last page was reached.
-  Future<void> loadMore() => loadMoreInPlace();
+  /// Fetches the next page and appends it, and answers false where that
+  /// failed. No-op while a fetch is running or once the last page was
+  /// reached.
+  Future<bool> loadMore() async {
+    var loaded = true;
+    await loadMoreInPlace(failed: () => loaded = false);
+    return loaded;
+  }
 
   /// Retires what the reads the list now shows have caught up with, and
   /// lets go of every read up to the newest of them.
@@ -480,6 +489,7 @@ class UploadsController extends AsyncNotifier<UploadsState>
     );
     _upsert(session);
     ref.read(_retryPathsProvider)[session.id] = path;
+    ref.read(_retryFoldersProvider)[session.id] = batchPath ?? '';
     return _asSend(
       session.id,
       (send) => _transferFromPath(
@@ -525,6 +535,7 @@ class UploadsController extends AsyncNotifier<UploadsState>
     );
     _upsert(session);
     ref.read(_retryReadersProvider)[session.id] = openRead;
+    ref.read(_retryFoldersProvider)[session.id] = batchPath ?? '';
     return _asSend(
       session.id,
       (send) => _transferFromReader(
@@ -585,21 +596,27 @@ class UploadsController extends AsyncNotifier<UploadsState>
     return batchPath;
   }
 
-  /// Resumes a stopped transfer from what the server already received.
-  /// Does nothing while one runs for the session (a second loop would
-  /// race the first for the same offsets) or once it finished. A session
+  /// The folder [uploadId]'s file was picked in here, while it can be sent
+  /// again.
+  String folderOf(String uploadId) =>
+      ref.read(_retryFoldersProvider)[uploadId] ?? '';
+
+  /// Resumes a stopped transfer from what the server already received, and
+  /// answers whether it was sent. Does nothing while one runs for the
+  /// session (a second loop would race the first for the same offsets) or
+  /// once it finished. A session
   /// that settled meanwhile (sealed from another device, discarded,
   /// expired) has nothing left to send: its entry and source go, and its
   /// row reads what the server says.
-  Future<void> retry(String uploadId) async {
+  Future<bool> retry(String uploadId) async {
     final live = ref.read(liveTransfersProvider)[uploadId];
-    if (live != null && live.status != TransferStatus.stopped) return;
+    if (live != null && live.status != TransferStatus.stopped) return false;
     final path = ref.read(_retryPathsProvider)[uploadId];
     final openRead = ref.read(_retryReadersProvider)[uploadId];
-    if (path == null && openRead == null) return;
+    if (path == null && openRead == null) return false;
     // Running before the first await, so a second tap meanwhile is
     // refused too.
-    await _asSend(uploadId, (send) async {
+    return _asSend(uploadId, (send) async {
       _emit(uploadId, TransferStarted(live?.sent ?? 0));
       final UploadSession session;
       final int size;
@@ -687,7 +704,7 @@ class UploadsController extends AsyncNotifier<UploadsState>
     from: from,
     send: send,
     read: (offset, want) => readLocalFileRange(path, offset, want),
-    onSealed: () => ref.read(_retryPathsProvider).remove(uploadId),
+    onSealed: () => _forgetSource(uploadId),
   );
 
   Future<bool> _transferFromReader(
@@ -704,7 +721,7 @@ class UploadsController extends AsyncNotifier<UploadsState>
     from: from,
     send: send,
     read: (offset, want) => _collectRange(openRead, offset, offset + want),
-    onSealed: () => ref.read(_retryReadersProvider).remove(uploadId),
+    onSealed: () => _forgetSource(uploadId),
   );
 
   /// The shared transfer loop: reads [chunkBytes] windows from the
@@ -879,6 +896,7 @@ class UploadsController extends AsyncNotifier<UploadsState>
     if (!ref.mounted) return;
     ref.read(_retryPathsProvider).remove(uploadId);
     ref.read(_retryReadersProvider).remove(uploadId);
+    ref.read(_retryFoldersProvider).remove(uploadId);
   }
 
   void _emit(String uploadId, TransferEvent event) {

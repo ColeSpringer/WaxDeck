@@ -85,8 +85,8 @@ func TestDuplicateUploadJoinsWithoutRights(t *testing.T) {
 	}
 
 	res := decideAs(t, h, bob, *up.ReviewEntryId, map[string]any{"action": "as-is"})
-	if res.Warnings == nil || !slices.ContainsFunc(*res.Warnings, func(w string) bool { return strings.Contains(w, "already in the library") }) {
-		t.Fatalf("decide warnings = %v, want the joined file named", res.Warnings)
+	if res.Notes == nil || !slices.ContainsFunc(*res.Notes, func(w string) bool { return strings.Contains(w, "already in the library") }) || res.Warnings != nil {
+		t.Fatalf("decide notes = %v, warnings = %v; want the joined file named in the notes alone", res.Notes, res.Warnings)
 	}
 	item := decode[Item](t, get(t, h.ts, "/api/v1/items/"+alpha, h.token))
 	if item.Title != "Alpha Song" || item.Album == nil || *item.Album != "Fixture Album" || item.Copies == nil || *item.Copies != 1 {

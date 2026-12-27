@@ -15,9 +15,11 @@ import '../shell/in_flight.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
+import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import '../uploads/audio_drop_area.dart';
 import '../uploads/file_picker_port.dart';
+import 'tags_owed.dart';
 
 /// The image formats the artwork endpoints accept: the six the catalog
 /// decodes, plus the two exotic containers it recognizes by their magic
@@ -62,6 +64,7 @@ class ArtworkManager extends ConsumerStatefulWidget {
     super.key,
     required this.pid,
     required this.hasArtwork,
+    this.title,
     this.entityType,
     this.writeBack = false,
     this.form = ArtworkForm.slots,
@@ -73,6 +76,10 @@ class ArtworkManager extends ConsumerStatefulWidget {
        );
 
   final String pid;
+
+  /// What the pictures are of, which a failure here is named by; null while
+  /// the caller does not know it.
+  final String? title;
 
   /// Whose glyph an empty slot draws.
   final WaxDomain domain;
@@ -156,6 +163,44 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     return true;
   }
 
+  /// What [verb] on [slot] is about: doing it again settles its failure.
+  String _subject(String verb, ArtSlot slot) =>
+      '$verb-${slot.role}:${widget.pid}';
+
+  /// The line of a failure on [slot]: the record's own for a picture or a
+  /// cover alone.
+  String? _name(AppLocalizations l10n, ArtSlot slot) => switch (widget.title) {
+    final title? when widget.form == ArtworkForm.slots => l10n.bellNameOf(
+      title,
+      slot.labelOf(l10n),
+    ),
+    final title => title,
+  };
+
+  /// Says that something here failed, in the grid too where that stands in
+  /// a sheet: no field is in front of the person for it to stand beside, so
+  /// it is kept either way.
+  void _failed(
+    AskedFrom asked,
+    ArtSlot? at,
+    String text, {
+    required String subject,
+    required String? name,
+    required (NotificationKind, String) leadsTo,
+    String? lead,
+  }) {
+    _saidHere(asked, at, lead == null ? text : '$lead\n$text');
+    final (about, location) = leadsTo;
+    asked.failed(
+      text,
+      about: about,
+      location: location,
+      channel: ShellChannel.artwork,
+      subject: subject,
+      name: name,
+    );
+  }
+
   /// Where a failure here is about, and leads. A show's cover is managed
   /// from the show, which has no editor.
   (NotificationKind, String) get _leadsTo => widget.entityType == 'podcast'
@@ -223,31 +268,36 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
           ? null
           : (at: slot, line: (text: lead, failed: false)),
     );
-    bool here(String text, {bool failed = true}) => _saidHere(
+    final pid = widget.pid;
+    final leadsTo = _leadsTo;
+    final subject = _subject('set', slot);
+    final inFile = tagsOwedOf(pid, 'cover');
+    final title = widget.title;
+    final name = _name(l10n, slot);
+    void failed(String text) => _failed(
       asked,
       slot,
-      lead == null ? text : '$lead\n$text',
-      failed: failed,
+      text,
+      subject: subject,
+      name: name,
+      leadsTo: leadsTo,
+      lead: lead,
     );
     if (file.size > kArtworkMaxBytes) {
-      final text = l10n.artworkTooLarge(file.name);
-      if (!here(text)) messenger.answer(text);
+      failed(l10n.artworkTooLarge(file.name));
       return;
     }
     final openRead = file.openRead;
     if (openRead == null) {
-      final text = l10n.artworkUnreadable(file.name);
-      if (!here(text)) messenger.answer(text);
+      failed(l10n.artworkUnreadable(file.name));
       return;
     }
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
     final redraw = _redrawer();
-    final (about, location) = _leadsTo;
     final form = widget.form;
-    void say(String text) {
-      if (!here(text)) asked.say(text, about: about, location: location);
-    }
+    final entity = widget.entityType;
+    final writeBack = widget.writeBack && slot == ArtSlot.front;
 
     await runAs((role: slot.role, action: _ArtAction.set), () async {
       final Uint8List bytes;
@@ -261,40 +311,61 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
       } on Exception {
         // A file the account may not read, or one gone since it was
         // picked: the platform throws that, not the API.
-        say(l10n.artworkUnreadable(file.name));
+        failed(l10n.artworkUnreadable(file.name));
         return;
       }
       try {
-        final entity = widget.entityType;
-        final writeBack = widget.writeBack && slot == ArtSlot.front;
         final result = entity == null
             ? await repository.setItemArtwork(
-                widget.pid,
+                pid,
                 bytes: bytes,
                 role: slot.role,
                 writeBack: writeBack,
               )
             : await repository.setEntityArtwork(
                 entity,
-                widget.pid,
+                pid,
                 bytes: bytes,
                 role: slot.role,
                 writeBack: writeBack,
               );
         writes.landed();
         redraw();
-        if (result.writeBackFailures.isEmpty) {
-          final text = switch (form) {
-            ArtworkForm.slots => l10n.artworkReplaced(slot.labelOf(l10n)),
-            ArtworkForm.picture => l10n.artworkPictureReplaced,
-            ArtworkForm.cover => l10n.artworkCoverReplaced,
-          };
-          if (!here(text, failed: false)) messenger.answer(text);
-        } else {
-          say(l10n.artworkReplacedTagsFailed(slot.labelOf(l10n)));
+        asked.settled(ShellChannel.artwork, subject);
+        final unwritten = result.writeBackFailures;
+        final text = switch (form) {
+          _ when unwritten.isNotEmpty => l10n.artworkReplacedTagsFailed(
+            slot.labelOf(l10n),
+          ),
+          ArtworkForm.slots => l10n.artworkReplaced(slot.labelOf(l10n)),
+          ArtworkForm.picture => l10n.artworkPictureReplaced,
+          ArtworkForm.cover => l10n.artworkCoverReplaced,
+        };
+        final here = _saidHere(
+          asked,
+          slot,
+          lead == null ? text : '$lead\n$text',
+          failed: unwritten.isNotEmpty,
+        );
+        if (unwritten.isNotEmpty) {
+          // Still owed once the sheet has closed.
+          final (about, location) = leadsTo;
+          sayTagsOwed(
+            asked,
+            l10n,
+            subject: inFile,
+            names: {inFile: ?title},
+            text: text,
+            failures: unwritten,
+            about: about,
+            location: location,
+          );
+          return;
         }
+        if (writeBack) asked.settled(ShellChannel.tagsOwed, inFile);
+        if (!here) messenger.answer(text);
       } on WaxDeckApiException catch (e) {
-        say(explainError(l10n, e));
+        failed(explainError(l10n, e));
       }
     });
   }
@@ -326,7 +397,9 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     );
     if (!confirmed || !mounted) return;
     final asked = AskedFrom.of(context);
-    final (about, location) = _leadsTo;
+    final leadsTo = _leadsTo;
+    final subject = _subject('clear', slot);
+    final name = _name(l10n, slot);
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
     final redraw = _redrawer();
@@ -347,6 +420,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
         }
         writes.landed();
         redraw();
+        asked.settled(ShellChannel.artwork, subject);
         final text = switch (form) {
           ArtworkForm.slots => l10n.artworkCleared(slot.labelOf(l10n)),
           ArtworkForm.picture => l10n.artworkPictureRemoved,
@@ -356,10 +430,14 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
           asked.messenger.answer(text);
         }
       } on WaxDeckApiException catch (e) {
-        final text = explainError(l10n, e);
-        if (!_saidHere(asked, slot, text)) {
-          asked.say(text, about: about, location: location);
-        }
+        _failed(
+          asked,
+          slot,
+          explainError(l10n, e),
+          subject: subject,
+          name: name,
+          leadsTo: leadsTo,
+        );
       }
     });
   }
@@ -372,15 +450,20 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     final picture = _round;
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
-    final (about, location) = _leadsTo;
+    final leadsTo = _leadsTo;
+    final subject = _subject('find', ArtSlot.front);
+    final name = _name(l10n, ArtSlot.front);
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
     final redraw = _redrawer();
-    void failed(String text) {
-      if (!_saidHere(asked, ArtSlot.front, text)) {
-        asked.say(text, about: about, location: location);
-      }
-    }
+    void failed(String text) => _failed(
+      asked,
+      ArtSlot.front,
+      text,
+      subject: subject,
+      name: name,
+      leadsTo: leadsTo,
+    );
 
     setState(() => _note = null);
     final action = replace ? _ArtAction.automatic : _ArtAction.look;
@@ -401,6 +484,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
           );
           return;
         }
+        asked.settled(ShellChannel.artwork, subject);
         // Any word but these two reads as none.
         final text = switch (result.outcome) {
           'found' =>
@@ -467,7 +551,9 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     final entity = widget.entityType;
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
-    final (about, location) = _leadsTo;
+    final leadsTo = _leadsTo;
+    final subject = _subject('pin', slot);
+    final name = _name(l10n, slot);
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
     final container = ProviderScope.containerOf(context, listen: false);
@@ -500,6 +586,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
         if (entity != null) {
           container.invalidate(entityArtLockProvider((type: entity, pid: pid)));
         }
+        asked.settled(ShellChannel.artwork, subject);
         // The switch under a picture or a cover shows its state.
         if (alone) return;
         final text = switch ((front, locked)) {
@@ -512,10 +599,14 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
           asked.messenger.answer(text);
         }
       } on WaxDeckApiException catch (e) {
-        final text = explainError(l10n, e);
-        if (!_saidHere(asked, at, text)) {
-          asked.say(text, about: about, location: location);
-        }
+        _failed(
+          asked,
+          at,
+          explainError(l10n, e),
+          subject: subject,
+          name: name,
+          leadsTo: leadsTo,
+        );
       }
     });
   }

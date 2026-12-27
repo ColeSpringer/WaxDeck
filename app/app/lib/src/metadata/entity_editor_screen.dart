@@ -8,7 +8,6 @@ import '../artwork/art_source_label.dart';
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
 import '../music/music_controllers.dart';
-import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
 import '../shell/asked_from.dart';
@@ -17,12 +16,16 @@ import '../shell/async_sliver_face.dart';
 import '../shell/forbidden_page.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
+import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'artwork_manager.dart';
+import 'edit_refused.dart';
 import 'field_source_chip.dart';
 import 'item_provenance.dart';
 import 'rename_section.dart';
 import 'strips_owed.dart';
+import 'tags_owed.dart';
 
 /// The two catalog entities editable at their own location beside the
 /// release: an artist and a release group. One screen, because their
@@ -167,6 +170,9 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
   var _force = false;
   var _busy = false;
 
+  /// Why the last save was refused, said beside Save.
+  SheetLine? _note;
+
   ({String type, String pid}) get _curationKey =>
       (type: widget.entity.wire, pid: widget.pid);
 
@@ -234,18 +240,27 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
 
   Future<void> _save(Map<String, String> changed) async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _note = null;
+    });
     final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final follow = EditFollow.of(context, pid: widget.pid);
     final writes = ref.read(catalogWritesProvider);
+    final title = ref.read(entityCardProvider(widget.pid)).value?.title;
     final owed = StripsOwed.of(
       context,
       entityType: widget.entity.wire,
       pid: widget.pid,
+      title: title,
       writeBack: _writeBack,
       lock: _lock,
+      edits: changed,
     );
+    final writeBack = _writeBack;
+    final pid = widget.pid;
+    final subject = 'save:$pid';
     try {
       final result = await ref
           .read(repositoryProvider)
@@ -274,10 +289,24 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
       }
       // The editor's stored fields are among the reads this sweeps.
       writes.landed();
-      // What is owed on a cleared ID points at the files already; else
-      // nothing on this screen says which kept their old tags.
-      final unwritten =
-          result.writeBackFailures.isNotEmpty && result.stripsOwed == null;
+      asked.settled(ShellChannel.metadata, subject);
+      if (result.mergedInto != null) settleMerged(asked, pid);
+      // Keeps what the files of [now] still owe, and says whether they do.
+      // What is owed on a cleared ID points at the files already.
+      bool owes(String now) {
+        if (owed.say(result)) return true;
+        final failures = result.writeBackFailures;
+        if (failures.isEmpty && !writeBack) return false;
+        return sayWriteBack(
+          asked,
+          l10n,
+          parts: tagsOwedOfAll(now, changed.keys),
+          failures: failures,
+          titleOf: (_) => title,
+          location: WaxRoute.metadata(now),
+        );
+      }
+
       // An mbid clear is the one edit that can re-key the entity onto a
       // heuristic twin, which deletes this pid. Follow the survivor
       // rather than leaving the screen on a row that is gone, whether or
@@ -288,33 +317,32 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
               .merged(
                 survivor,
                 said: (l10n) => l10n.musicAlbumEditorSaved,
-                also: <String Function(AppLocalizations)>[
-                  if (unwritten) (l10n) => l10n.metadataWriteBackWarning,
-                ],
                 folded: result.folded,
               )
-              .then((on) => owed.say(result, followed: on)),
+              .then((_) => owes(survivor)),
         );
       } else {
         unawaited(follow.folded(result.folded));
-        if (owed.say(result)) return;
-        if (unwritten) {
-          asked.say(
-            l10n.metadataWriteBackWarning,
-            about: NotificationKind.library,
-            location: WaxRoute.metadata(widget.pid),
-          );
-        } else {
+        if (!owes(pid)) {
           asked.messenger.answer(l10n.musicAlbumEditorSaved);
         }
       }
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      sayEditRefused(
+        asked,
         e.code == 'field-locked'
             ? '${e.message}. ${l10n.metadataFieldLockedHint}'
             : explainRefusal(l10n, e),
-        about: NotificationKind.library,
-        location: WaxRoute.metadata(widget.pid),
+        e,
+        location: WaxRoute.metadata(pid),
+        subject: subject,
+        name: title == null ? null : l10n.bellNameOf(title, l10n.commonSave),
+        // An ID cleared together with other fields.
+        clashes: true,
+        inline: asked.left
+            ? null
+            : (refusal) =>
+                  setState(() => _note = (text: refusal, failed: true)),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -338,6 +366,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
         ? _nameOf(ref.watch(entityCardProvider(widget.pid)))
         : ref.watch(_renameSeedProvider(widget.pid));
     return EntityRenameSection(
+      title: ref.watch(entityCardProvider(widget.pid)).value?.title,
       entityType: widget.entity.wire,
       pid: widget.pid,
       fields: widget.entity.renameFields,
@@ -506,6 +535,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
           if (artist) ...<Widget>[
             ArtworkManager(
               pid: widget.pid,
+              title: ref.watch(entityCardProvider(widget.pid)).value?.title,
               hasArtwork:
                   ref
                       .watch(itemArtRolesProvider(widget.pid))
@@ -585,6 +615,10 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
                 ),
               ),
               const SizedBox(height: WaxSpace.s16),
+              if (_note case final note?) ...<Widget>[
+                SheetNote(note.text, failed: note.failed),
+                const SizedBox(height: WaxSpace.s8),
+              ],
               WaxButton(
                 label: changed.isEmpty
                     ? l10n.commonSave

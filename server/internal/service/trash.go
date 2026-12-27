@@ -249,14 +249,15 @@ type DeletePlanFileDTO struct {
 }
 
 // DeleteItemsResultDTO is the plan (dry run) or the applied outcome, with
-// what the deletion did beside removing files and, once applied, its
-// totals.
+// each file that did not go (Warnings), each copy that took a deleted
+// file's place (Notes) and, once applied, its totals.
 type DeleteItemsResultDTO struct {
 	Applied        bool
 	Mode           string
 	Entries        []DeletePlanDTO
 	Folders        []DeleteFolderDTO
 	Warnings       []string
+	Notes          []string
 	Trashed        int
 	Deleted        int
 	Failed         int
@@ -377,8 +378,8 @@ func (l *Tools) DeleteItems(ctx context.Context, uc *UserCtx, apiPIDs []string, 
 			if !kept[d.apiPIDs[pid]] {
 				continue
 			}
-			for _, w := range l.promotedWarnings(ctx, uc, pid, rep.Promoted) {
-				out.Warnings = append(out.Warnings, d.names[pid]+": "+w)
+			for _, n := range l.promotedNotes(ctx, uc, pid, rep.Promoted) {
+				out.Notes = append(out.Notes, d.names[pid]+": "+n)
 			}
 		}
 	}
@@ -402,7 +403,7 @@ func itemsTaken(entries []DeletePlanDTO) int {
 // DeleteItemFiles deletes some of one visible item's files, to the trash
 // by default, under DeleteItems' rights. A copy goes alone; the primary
 // or a part gives its place to a copy when the item has one, which a
-// warning names. Every file must be one the caller sees in ItemFiles, in
+// note names. Every file must be one the caller sees in ItemFiles, in
 // a writable library, and the file of a cue rip only goes with every
 // track it plays, which this surface cannot name.
 func (l *Tools) DeleteItemFiles(ctx context.Context, uc *UserCtx, apiItemPID string, filePIDs []string, mode string, dryRun bool) (DeleteItemsResultDTO, error) {
@@ -471,7 +472,7 @@ func (l *Tools) DeleteItemFiles(ctx context.Context, uc *UserCtx, apiItemPID str
 		return DeleteItemsResultDTO{}, refused
 	}
 	d.settle(&out, plan, rep, stayed, false)
-	out.Warnings = append(out.Warnings, l.promotedWarnings(ctx, uc, it.PID, rep.Promoted)...)
+	out.Notes = l.promotedNotes(ctx, uc, it.PID, rep.Promoted)
 	l.Audit.Record(ctx, uc, "items.delete-files", AuditTarget{Kind: "item", PID: apiItemPID},
 		d.auditDetail(map[string]any{"mode": mode, "count": len(pids) - len(stayed), "filePids": filePIDs}, plan, rep, stayed))
 	return out, nil
@@ -957,10 +958,10 @@ func (d *deletion) auditDetail(detail map[string]any, plan *trash.Plan, rep *tra
 	return detail
 }
 
-// promotedWarnings names each copy a deletion moved into a removed
+// promotedNotes names each copy a deletion moved into a removed
 // file's place, by the place it now holds; one the caller cannot see is
 // left unsaid.
-func (l *Tools) promotedWarnings(ctx context.Context, uc *UserCtx, item model.PID, promoted []model.PromotedFile) []string {
+func (l *Tools) promotedNotes(ctx context.Context, uc *UserCtx, item model.PID, promoted []model.PromotedFile) []string {
 	if len(promoted) == 0 {
 		return nil
 	}

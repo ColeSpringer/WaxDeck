@@ -21,9 +21,11 @@ import 'screen_reader.dart';
 class WaxMessageBar extends StatefulWidget {
   const WaxMessageBar({
     required this.message,
+    this.maxLines,
     this.actionLabel,
     this.onAction,
     this.actionSemanticsId,
+    this.onCut,
     this.onClose,
     this.onDismiss,
     this.animation,
@@ -34,12 +36,22 @@ class WaxMessageBar extends StatefulWidget {
        );
 
   final String message;
+
+  /// How many lines [message] is drawn over before it is cut short; null
+  /// draws it all. A screen reader hears it whole either way.
+  final int? maxLines;
+
   final String? actionLabel;
   final VoidCallback? onAction;
   final String? actionSemanticsId;
 
+  /// Makes the action one that leads to the rest of [message], drawn only
+  /// where [maxLines] cut it, and is called as the bar is laid out so.
+  final VoidCallback? onCut;
+
   /// Draws a close control at the bar's end, for a bar that waits for its
-  /// action rather than leaving on its own.
+  /// action rather than leaving on its own, or whose closing says it was
+  /// read.
   final VoidCallback? onClose;
 
   /// A swipe down, or a screen reader's dismiss. Null, the bar stays put.
@@ -109,7 +121,6 @@ class _WaxMessageBarState extends State<WaxMessageBar> {
   @override
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
-    final onAction = widget.onAction;
     final onClose = widget.onClose;
     final onDismiss = widget.onDismiss;
 
@@ -127,21 +138,16 @@ class _WaxMessageBarState extends State<WaxMessageBar> {
               padding: const EdgeInsets.symmetric(vertical: 14),
               child: DefaultTextStyle(
                 style: WaxType.body.copyWith(color: colors.textPrimary),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(child: Text(widget.message)),
-                    if (onAction != null)
-                      _apart(
-                        WaxButton(
-                          label: widget.actionLabel!,
-                          kind: WaxButtonKind.text,
-                          semanticsId: widget.actionSemanticsId,
-                          onPressed: onAction,
-                        ),
-                        named: widget.actionSemanticsId != null,
-                      ),
-                  ],
-                ),
+                child: switch (widget.onCut) {
+                  final onCut? => LayoutBuilder(
+                    builder: (context, constraints) {
+                      final cut = _cutAt(context, constraints.maxWidth);
+                      if (cut) onCut();
+                      return _content(acts: cut);
+                    },
+                  ),
+                  null => _content(acts: true),
+                },
               ),
             ),
           ),
@@ -217,6 +223,49 @@ class _WaxMessageBarState extends State<WaxMessageBar> {
   }
 
   static const double _gutter = 16;
+
+  Widget _content({required bool acts}) {
+    final onAction = acts ? widget.onAction : null;
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            widget.message,
+            maxLines: widget.maxLines,
+            overflow: widget.maxLines == null ? null : TextOverflow.ellipsis,
+          ),
+        ),
+        if (onAction != null)
+          _apart(
+            WaxButton(
+              label: widget.actionLabel!,
+              kind: WaxButtonKind.text,
+              semanticsId: widget.actionSemanticsId,
+              onPressed: onAction,
+            ),
+            named: widget.actionSemanticsId != null,
+          ),
+      ],
+    );
+  }
+
+  /// Whether the message, with [width] to itself, runs past its lines.
+  bool _cutAt(BuildContext context, double width) {
+    var style = DefaultTextStyle.of(context).style;
+    if (MediaQuery.boldTextOf(context)) {
+      style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
+    }
+    final painter = TextPainter(
+      text: TextSpan(text: widget.message, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxLines: widget.maxLines,
+    )..layout(maxWidth: width);
+    final cut = painter.didExceedMaxLines;
+    painter.dispose();
+    return cut;
+  }
 
   /// [control] as a node of its own inside the bar's: merged into it, its
   /// name and its tap would be the whole bar's. One with an identifier is

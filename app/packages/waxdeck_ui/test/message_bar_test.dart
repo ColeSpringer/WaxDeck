@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/rendering.dart' show RenderPhysicalShape;
+import 'package:flutter/rendering.dart'
+    show RenderParagraph, RenderPhysicalShape;
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
@@ -263,6 +264,43 @@ void main() {
 
     expect(presses, beside);
     expect(acted, 1);
+  });
+
+  group('held to six lines', () {
+    final long = List.filled(60, 'the cover could not be fetched').join(', ');
+
+    Widget bar(String message, {VoidCallback? onCut}) => WaxMessageBar(
+      message: message,
+      maxLines: 6,
+      actionLabel: 'Details',
+      onAction: () {},
+      onCut: onCut,
+      onClose: () {},
+    );
+
+    testWidgets('a message cut short leads to the rest of it, and a screen '
+        'reader hears it whole', (tester) async {
+      var cut = 0;
+      await _pump(tester, bar(long, onCut: () => cut++));
+
+      final drawn = tester.renderObject<RenderParagraph>(find.text(long));
+      expect((drawn.maxLines, drawn.didExceedMaxLines), (6, true));
+      expect(find.text('Details'), findsOneWidget);
+      expect(cut, greaterThan(0));
+      expect(tester.getSemantics(find.text(long)).label, long);
+    });
+
+    testWidgets('one that fits has nothing to lead to', (tester) async {
+      var cut = 0;
+      await _pump(tester, bar('Not saved', onCut: () => cut++));
+      expect(find.text('Details'), findsNothing);
+      expect(cut, 0);
+    });
+
+    testWidgets('an action of its own is drawn either way', (tester) async {
+      await _pump(tester, bar('Not saved'));
+      expect(find.text('Details'), findsOneWidget);
+    });
   });
 
   testWidgets('swiped down, is dismissed', (tester) async {

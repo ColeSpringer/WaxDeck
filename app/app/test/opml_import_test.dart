@@ -1,9 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
+import 'package:waxdeck/src/podcasts/add_podcast.dart';
 import 'package:waxdeck/src/podcasts/podcasts_screen.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
@@ -11,6 +16,7 @@ import 'package:waxdeck/src/uploads/file_picker_port.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'left_page.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 
@@ -62,19 +68,24 @@ Future<String?> _import(
   WidgetTester tester,
   List<OpmlImportOutcome> outcomes, {
   WaxDeckApiException? reloadError,
+  void Function(ProviderContainer container)? before,
 }) async {
   tester.view.physicalSize = const Size(900, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final repo = FakeRepository()..opmlOutcomes = outcomes;
-  await pumpApp(
+  final container = await pumpApp(
     tester,
     const PodcastsScreen(),
     container: appContainer(
       repo: repo,
-      extra: [filePickerProvider.overrideWithValue(_OpmlPicker())],
+      extra: [
+        filePickerProvider.overrideWithValue(_OpmlPicker()),
+        signedInAccountProvider.overrideWith((ref) => 'us-1'),
+      ],
     ),
   );
+  before?.call(container);
   repo.listError = reloadError;
   await tester.tap(find.bySemanticsIdentifier(SemanticsIds.podcastOverflow));
   await tester.pumpAndSettle();
@@ -97,6 +108,24 @@ const _landed = OpmlImportOutcome(
 );
 
 void main() {
+  testWidgets('a feed an import took settles what was said of following it', (
+    tester,
+  ) async {
+    late ProviderContainer container;
+    await _import(
+      tester,
+      const [_landed],
+      before: (opened) {
+        container = opened;
+        keepProblems(container, ShellChannel.podcasts, [
+          _landed.feedUrl,
+          'follow:${_landed.pid}',
+        ]);
+      },
+    );
+    expect(bellRows(container), isEmpty);
+  });
+
   testWidgets('an import that took every feed says so', (tester) async {
     expect(await _import(tester, const [_landed]), 'Subscriptions imported');
   });
@@ -171,18 +200,61 @@ void main() {
       ),
     ]);
     expect(said, '2 feeds could not be added, for different reasons.');
-    await pressRaisedAction(tester);
-    await tester.pumpAndSettle();
-    final details = find.byKey(const Key('opml-not-added'));
-    expect(details, findsOneWidget);
-    final text = tester.widget<WaxProse>(details).data!;
-    expect(text, contains('https://members.example/feed.xml'));
-    expect(
-      text,
-      contains('The host refused the request. It may need a login.'),
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PodcastsScreen)),
+      listen: false,
     );
-    expect(text, contains('https://gone.example/feed.xml'));
-    expect(text, contains('The host has nothing at that address.'));
+    final lines = [
+      'https://members.example/feed.xml: The host refused the request. It '
+          'may need a login.',
+      'https://gone.example/feed.xml: The host has nothing at that address.',
+    ];
+    expect(reportedOnBell(container), [
+      [said, ...lines].join('\n'),
+    ]);
+
+    // Followed another way since, a feed takes itself out of the row, its
+    // line with it, which goes with the last.
+    for (final (url, left) in const [
+      ('https://members.example/feed.xml', 1),
+      ('https://gone.example/feed.xml', 0),
+    ]) {
+      final screen = tester.element(find.byType(PodcastsScreen));
+      final refusal = subscribeToDirectoryEntry(
+        screen,
+        screen as WidgetRef,
+        PodcastDirectoryEntry(name: 'Found', feedUrl: url),
+      );
+      await tester.pumpAndSettle();
+      expect(await refusal, isNull);
+      expect(
+        [
+          for (final row in container.read(localNotificationsProvider))
+            if (row.problem) row.detailOf(AppLocalizationsEn()),
+        ],
+        [if (left == 1) '$said\n${lines.last}'],
+      );
+    }
+  });
+
+  testWidgets('a feed that has a title is named with its address', (
+    tester,
+  ) async {
+    final said = await _import(tester, const [
+      OpmlImportOutcome(
+        feedUrl: 'https://gone.example/feed.xml',
+        title: 'Gone Show',
+        error: 'No feed was found at that address.',
+        reason: 'host-missing',
+      ),
+    ]);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PodcastsScreen)),
+      listen: false,
+    );
+    expect(reportedOnBell(container), [
+      '$said\nGone Show: https://gone.example/feed.xml',
+    ]);
   });
 
   testWidgets('an import that ends once the hub was left is on the bell, its '
@@ -222,13 +294,15 @@ void main() {
     read.complete();
     await tester.pumpAndSettle();
 
-    expect(reportedOnBell(container), [
+    final row = container.read(localNotificationsProvider).single;
+    expect(
+      row.text,
       '1 feed could not be added. The host has nothing at that address.',
-    ]);
-    final row = container.read(notificationsViewProvider).rows.single;
-    await tester.tap(find.bySemanticsIdentifier(row.semanticsId));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('opml-not-added')), findsOneWidget);
+    );
+    expect(
+      row.detailOf(AppLocalizationsEn()),
+      '${row.text}\nhttps://gone.example/feed.xml',
+    );
   });
 
   testWidgets('a reason is worded by this client, and a failure with none '

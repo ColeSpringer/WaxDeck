@@ -2267,7 +2267,7 @@
   },
   "adminLibraryNamePathRequired": "A name and an absolute path are required",
   "@adminLibraryNamePathRequired": {
-    "description": "Refusal shown when the add-library form is submitted with either field empty."
+    "description": "Refusal under the first empty field when the add-library form is submitted with one."
   },
   "adminLibraryPathHint": "/srv/media/music",
   "@adminLibraryPathHint": {
@@ -3257,7 +3257,7 @@
   },
   "adminServerJoinLimitInvalid": "Enter a whole number, or 0 for no limit",
   "@adminServerJoinLimitInvalid": {
-    "description": "Said under the field for how many requests to join may wait at once when it holds no number."
+    "description": "Refusal under a server limit (requests waiting to join, transcodes at once, the default bitrate) whose field holds no whole number."
   },
   "adminServerJoinLimitLabel": "Requests waiting at most",
   "@adminServerJoinLimitLabel": {
@@ -3343,9 +3343,9 @@
   "@adminServerTaskDaysHelp": {
     "description": "Help line under the task retention field."
   },
-  "adminServerTaskDaysInvalid": "Clear finished tasks after: enter a whole number of days (0 keeps every finished task)",
+  "adminServerTaskDaysInvalid": "A whole number of days, or 0 to keep every finished task",
   "@adminServerTaskDaysInvalid": {
-    "description": "Refusal shown when the task retention field holds something that is not a whole number of days. It leads with the field's own name because one save writes two fields."
+    "description": "Refusal under the task retention field when it holds something that is not a whole number of days."
   },
   "adminServerTaskDaysLabel": "Clear finished tasks after (days)",
   "@adminServerTaskDaysLabel": {
@@ -3395,9 +3395,9 @@
   "@adminServerTrashDaysHelp": {
     "description": "Help line under the trash retention field."
   },
-  "adminServerTrashDaysInvalid": "Purge trashed files after: enter a whole number of days (0 keeps them until you empty the trash)",
+  "adminServerTrashDaysInvalid": "A whole number of days, or 0 to keep files until you empty the trash",
   "@adminServerTrashDaysInvalid": {
-    "description": "Refusal shown when the trash retention field holds something that is not a whole number of days. It leads with the field's own name because one save writes two fields."
+    "description": "Refusal under the trash retention field when it holds something that is not a whole number of days."
   },
   "adminServerTrashDaysLabel": "Purge trashed files after (days)",
   "@adminServerTrashDaysLabel": {

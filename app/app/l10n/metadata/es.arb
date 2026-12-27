@@ -29,6 +29,7 @@
   "metadataDiscardConfirm": "Descartar",
   "metadataDiscardTitle": "¿Descartar los cambios sin guardar?",
   "metadataEnrichApplied": "Aplicado: {fields}",
+  "metadataEnrichFailed": "Ha fallado: {problems}",
   "metadataEnrichSkipped": "Omitido: {fields}",
   "metadataEpisodeTypeBonus": "Extra",
   "metadataEpisodeTypeFull": "Episodio completo",

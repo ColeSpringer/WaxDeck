@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import '../diagnostics/defect_log.dart';
 import '../home/pin_action.dart';
 import '../l10n/l10n.dart';
 import '../metadata/artwork_manager.dart';
@@ -241,9 +242,14 @@ Future<void> runPlaylistAction(
 }) async {
   switch (action) {
     case PlaylistAction.play:
-      await playPlaylistPid(ref, playlist.pid);
+      await playPlaylistPid(ref, playlist.pid, name: playlist.name);
     case PlaylistAction.shuffle:
-      await playPlaylistPid(ref, playlist.pid, shuffle: true);
+      await playPlaylistPid(
+        ref,
+        playlist.pid,
+        name: playlist.name,
+        shuffle: true,
+      );
     case PlaylistAction.pin:
       await togglePin(context, ref, playlist.pid, label: playlist.name);
     case PlaylistAction.editDetails:
@@ -251,13 +257,17 @@ Future<void> runPlaylistAction(
     case PlaylistAction.visibility:
       await _setVisibility(context, playlist);
     case PlaylistAction.shareLink:
-      await showShareLinkDialog(context, pid: playlist.pid);
+      await showShareLinkDialog(
+        context,
+        pid: playlist.pid,
+        title: playlist.name,
+      );
     case PlaylistAction.setCover:
       await _setCover(context, ref, playlist);
     case PlaylistAction.resetCover:
       await _resetCover(context, ref, playlist);
     case PlaylistAction.syncSettings:
-      await showPlaylistSyncSheet(context, playlist.pid);
+      await showPlaylistSyncSheet(context, playlist.pid, name: playlist.name);
     case PlaylistAction.exportM3u:
       await _exportM3u(context, ref, playlist);
     case PlaylistAction.exportNsp:
@@ -285,7 +295,8 @@ Future<void> _editDetails(BuildContext context, Playlist playlist) async {
   if (name == null && description == null) return;
   await _guard(
     asked,
-    playlist.pid,
+    playlist,
+    'edit',
     l10n,
     () => _edit(container, playlist.pid, name: name, description: description),
     // A name somebody just typed: the server's refusal names what was
@@ -298,7 +309,8 @@ Future<void> _setVisibility(BuildContext context, Playlist playlist) {
   final container = ProviderScope.containerOf(context, listen: false);
   return _guard(
     AskedFrom.of(context),
-    playlist.pid,
+    playlist,
+    'visibility',
     context.l10n,
     () => _edit(
       container,
@@ -363,8 +375,9 @@ Future<void> _delete(
   );
   if (!(confirmed ?? false)) return;
   var deleted = false;
-  await _guard(asked, playlist.pid, l10n, () async {
+  await _guard(asked, playlist, 'delete', l10n, () async {
     await container.read(repositoryProvider).deletePlaylist(playlist.pid);
+    asked.settledAllOf(playlist.pid);
     container.invalidate(playlistsProvider);
     deleted = true;
   });
@@ -425,21 +438,22 @@ Future<void> _exportM3u(
   WidgetRef ref,
   Playlist playlist,
 ) async {
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   final String content;
   try {
     content = await ref
         .read(repositoryProvider)
         .exportPlaylistM3u(playlist.pid);
+    asked.settled(_channel, 'm3u:${playlist.pid}');
   } on WaxDeckApiException catch (e) {
-    messenger.answer(explainError(l10n, e), channel: _channel);
+    _failed(asked, l10n, playlist, 'm3u', explainError(l10n, e));
     return;
   }
   if (!context.mounted) return;
   await _showDocument(
     context,
-    messenger: messenger,
+    messenger: asked.messenger,
     title: l10n.playlistExportM3u,
     document: content,
     copied: l10n.playlistCopiedM3u,
@@ -454,11 +468,11 @@ Future<void> _exportNsp(
   WidgetRef ref,
   Playlist playlist,
 ) async {
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   final repository = ref.read(repositoryProvider);
   final pid = playlist.pid;
-  void say(String message) => messenger.answer(message, channel: _channel);
+  void failed(String why) => _failed(asked, l10n, playlist, 'nsp', why);
   Map<String, Object?>? document;
   // A rule edited after its report was read refuses the export as a
   // `conflict`; the new rule is reported and asked about once more.
@@ -467,7 +481,7 @@ Future<void> _exportNsp(
     try {
       report = await repository.reportPlaylistNspExport(pid);
     } on WaxDeckApiException catch (e) {
-      say(explainError(l10n, e));
+      failed(explainError(l10n, e));
       return;
     }
     var partial = false;
@@ -489,16 +503,17 @@ Future<void> _exportNsp(
       if (e.code == 'conflict' && attempt == 0) continue;
       // The server's sentence: this endpoint's 501 is about the rule,
       // and the table's general wording would blame the server.
-      say(
+      failed(
         e.code == 'conflict' ? explainError(l10n, e) : explainRefusal(l10n, e),
       );
       return;
     }
   }
+  asked.settled(_channel, 'nsp:$pid');
   if (!context.mounted) return;
   await _showDocument(
     context,
-    messenger: messenger,
+    messenger: asked.messenger,
     title: l10n.playlistExportNsp,
     // Indented, because this one is read before it is pasted: the
     // dialog above said what the document loses, and a single line
@@ -671,19 +686,20 @@ Future<void> _exportPortable(
   WidgetRef ref,
   Playlist playlist,
 ) async {
-  final messenger = ref.read(shellMessengerProvider);
+  final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   final PortablePlaylist portable;
   try {
     portable = await ref
         .read(repositoryProvider)
         .exportPlaylistPortable(playlist.pid);
+    asked.settled(_channel, 'portable:${playlist.pid}');
   } on WaxDeckApiException catch (e) {
-    messenger.answer(explainError(l10n, e), channel: _channel);
+    _failed(asked, l10n, playlist, 'portable', explainError(l10n, e));
     return;
   }
   await Clipboard.setData(ClipboardData(text: portableJson(portable)));
-  messenger.answer(l10n.playlistCopiedPortable, channel: _channel);
+  asked.messenger.answer(l10n.playlistCopiedPortable, channel: _channel);
 }
 
 /// What the picker offers; the server decides what it accepts.
@@ -701,12 +717,8 @@ Future<void> _setCover(
   final pid = playlist.pid;
   final asked = AskedFrom.of(context);
   final l10n = context.l10n;
-  void failed(String text) => asked.say(
-    text,
-    about: NotificationKind.playlists,
-    location: WaxRoute.playlist(pid),
-    channel: _channel,
-  );
+  final defects = ref.read(defectLogProvider.notifier);
+  void failed(String why) => _failed(asked, l10n, playlist, 'cover', why);
   // Picking and reading are inside the guard: a permission error or a
   // file that vanished throws from the platform, not from the API.
   try {
@@ -724,10 +736,12 @@ Future<void> _setCover(
     await ref
         .read(playlistDetailProvider(pid).notifier)
         .setCover(bytes.takeBytes());
+    asked.settled(_channel, 'cover:$pid');
   } on WaxDeckApiException catch (e) {
     failed(explainError(l10n, e));
-  } on Exception catch (e) {
-    failed(l10n.playlistCoverUnreadable('$e'));
+  } on Exception catch (e, stack) {
+    defects.record(source: 'playlist-cover', error: e, stack: stack);
+    failed(l10n.playlistCoverUnreadable);
   }
 }
 
@@ -743,35 +757,66 @@ Future<void> _resetCover(
   final l10n = context.l10n;
   try {
     await ref.read(playlistDetailProvider(pid).notifier).resetCover();
-    asked.messenger.answer(l10n.playlistCoverReset, channel: _channel);
-  } on WaxDeckApiException catch (e) {
-    asked.say(
-      explainError(l10n, e),
-      about: NotificationKind.playlists,
-      location: WaxRoute.playlist(pid),
+    asked.messenger.answer(
+      l10n.playlistCoverReset,
       channel: _channel,
+      subject: 'cover-reset:$pid',
     );
+  } on WaxDeckApiException catch (e) {
+    _failed(asked, l10n, playlist, 'cover-reset', explainError(l10n, e));
   }
 }
+
+/// Says why [verb] of [playlist] failed, which the same verb going through
+/// takes back.
+void _failed(
+  AskedFrom asked,
+  AppLocalizations l10n,
+  Playlist playlist,
+  String verb,
+  String why,
+) => asked.failed(
+  why,
+  about: NotificationKind.playlists,
+  location: WaxRoute.playlist(playlist.pid),
+  channel: _channel,
+  subject: '$verb:${playlist.pid}',
+  name: l10n.bellNameOf(playlist.name, switch (verb) {
+    'edit' => l10n.playlistEditDetails,
+    'visibility' =>
+      playlist.isShared
+          ? l10n.playlistMakePrivate
+          : l10n.playlistShareWithEveryone,
+    'delete' => l10n.playlistDelete,
+    'm3u' => l10n.playlistExportM3u,
+    'nsp' => l10n.playlistExportNsp,
+    'portable' => l10n.playlistExportPortable,
+    'cover' => l10n.playlistSetCover,
+    _ => l10n.playlistResetCover,
+  }),
+);
 
 /// Runs an edit and says why it failed. [refusal] for a write
 /// carrying something just typed, where the server's own sentence
 /// names the value it would not take.
 Future<void> _guard(
   AskedFrom asked,
-  String pid,
+  Playlist playlist,
+  String verb,
   AppLocalizations l10n,
   Future<void> Function() edit, {
   bool refusal = false,
 }) async {
   try {
     await edit();
+    asked.settled(_channel, '$verb:${playlist.pid}');
   } on WaxDeckApiException catch (e) {
-    asked.say(
+    _failed(
+      asked,
+      l10n,
+      playlist,
+      verb,
       refusal ? explainRefusal(l10n, e) : explainError(l10n, e),
-      about: NotificationKind.playlists,
-      location: WaxRoute.playlist(pid),
-      channel: _channel,
     );
   }
 }

@@ -217,7 +217,7 @@ void main() {
       expect(storage.values.containsKey('k'), isFalse);
     });
 
-    test('answers without waiting, the session\'s changes first', () async {
+    test('answers without waiting', () async {
       final storage = FakeBrowserStorage()..values['k'] = 'v';
       final store = BrowserClientSettingsStore(storage);
       expect(store.peek('k').value, 'v');
@@ -231,6 +231,31 @@ void main() {
       final store = BrowserClientSettingsStore(storage);
       storage.throwOnRead = true;
       expect(store.peek('k').value, isNull);
+    });
+
+    test('answers what another tab wrote since, but for a change the browser '
+        'refused', () async {
+      final storage = FakeBrowserStorage();
+      final store = BrowserClientSettingsStore(storage);
+      await store.write('k', 'mine');
+      storage.values['k'] = 'theirs';
+      expect(store.peek('k').value, 'theirs');
+      storage.throwOnWrite = true;
+      await store.write('k', 'refused');
+      expect(store.peek('k').value, 'refused');
+      storage.throwOnWrite = false;
+      await store.write('k', 'taken');
+      storage.values['k'] = 'theirs';
+      expect(store.peek('k').value, 'theirs');
+    });
+
+    test('a browser that stops answering leaves the session its own '
+        'changes', () async {
+      final storage = FakeBrowserStorage();
+      final store = BrowserClientSettingsStore(storage);
+      await store.write('k', 'v');
+      storage.throwOnRead = true;
+      expect(store.peek('k').value, 'v');
     });
 
     test('the probe leaves nothing behind', () {

@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/playlists/playlists_screen.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -63,7 +66,10 @@ Future<void> _paste(WidgetTester tester, FakeRepository repo) async {
   await pumpApp(
     tester,
     const PlaylistsScreen(),
-    container: appContainer(repo: repo),
+    container: appContainer(
+      repo: repo,
+      extra: [signedInAccountProvider.overrideWith((ref) => 'us-1')],
+    ),
     pushed: true,
   );
   await _open(tester);
@@ -127,6 +133,14 @@ void main() {
       shellMessageText(raisedMessage(tester)),
       'Imported "From M3U": 2 matched, 1 not in the library',
     );
+    // Good news in part is kept, with what it left out.
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(Navigator).first),
+      listen: false,
+    );
+    final row = container.read(localNotificationsProvider).single;
+    expect(row.problem, isTrue);
+    expect(row.details, ['/music/missing.flac']);
   });
 
   testWidgets('an edit to the paste drops the check', (tester) async {

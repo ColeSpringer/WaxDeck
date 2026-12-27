@@ -406,6 +406,22 @@ func TestAScopedFixCountsFilledOnlyWhereTheRuleNowPasses(t *testing.T) {
 	}
 }
 
+// A fix whose source is down says so, not that it found no match.
+func TestAScopedFixNamesTheSourceThatDidNotAnswer(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, track := openLyricsFixture(t, downLyricist{})
+	if err := svc.Health.RunHealthSweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	start, err := svc.Health.StartHealthFix(ctx, uc, ruleMissingLyrics, []string{apiPID(PrefixTrack, track)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := fixSummary(t, ctx, svc, uc, start.TaskID); sum.Skipped["downlyrics did not answer"] != 1 {
+		t.Fatalf("summary %+v, want the source named", sum)
+	}
+}
+
 // A path fix counts items, not the files it moves: a book is one item
 // over several parts, and an item held back because another took its
 // place is held under that code.

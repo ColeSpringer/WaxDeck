@@ -46,13 +46,16 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
       _skipRun = 0;
       ref
           .read(shellMessengerProvider)
-          .reportLocalized(
+          .problemLocalized(
             (l10n) => l10n.playerSkipsGaveUp(skipped),
             about: NotificationKind.playback,
-            // The same channel the skips used: this is the last thing
+            // The skips' own channel and subject: this is the last thing
             // that run has to say, and it belongs in place of the
             // count still standing rather than behind it.
             channel: _skipChannel,
+            subject: _skippedPids.first,
+            alsoSubjects: _skippedPids.skip(1).toList(),
+            names: _skippedTitles,
           );
       state = NowPlaying(entry: entry, item: item, error: error);
       _connect.onPlaybackFailed();
@@ -70,6 +73,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
     state = NowPlaying(entry: entry, item: item, error: error);
     _connect.onPlaybackFailed();
     _offerRetry(
+      entry,
       item,
       midPlay: midPlay,
       offline: _resumeOnReconnect && link == false,
@@ -82,7 +86,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
   bool _skipPast(QueueEntry? entry, ItemSummary? item, {required bool play}) {
     if (_skipRun >= _maxConsecutiveSkips) return false;
     _skipRun++;
-    _announceSkip(item);
+    _announceSkip(entry, item);
     if (!play) _pendingPaused = true;
     // Not awaited: a failed start calls this from a catch inside the
     // start it is replacing, and the next start has to begin after that
@@ -105,15 +109,17 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
   /// [midPlay] is an item that had been playing, which did not fail to
   /// start and is not said to.
   void _offerRetry(
+    QueueEntry? entry,
     ItemSummary? item, {
     required bool offline,
     bool midPlay = false,
   }) {
     final title = item?.title;
     _saidOffline = offline;
+    _offeredStart = _startOf(entry);
     ref
         .read(shellMessengerProvider)
-        .reportLocalized(
+        .problemLocalized(
           (l10n) => offline
               ? l10n.playerOfflineStart
               : switch ((title, midPlay)) {
@@ -127,7 +133,8 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
           onAction: resume,
           actionSemanticsId: SemanticsIds.playerStartRetry,
           channel: ShellChannel.startRetry,
-          subject: _startOffer,
+          subject: _offeredStart,
+          name: offline ? title : null,
         );
   }
 
@@ -149,7 +156,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
       if (since > _outageGrace) _resumeOnReconnect = false;
     }
     if (down && _awaitsServer && !_saidOffline) {
-      _offerRetry(state.item, offline: true);
+      _offerRetry(state.entry, state.item, offline: true);
     }
   }
 
@@ -164,7 +171,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
       // The retry the shell still offers is being made.
       ref
           .read(shellMessengerProvider)
-          .withdraw(ShellChannel.startRetry, _startOffer);
+          .withdraw(ShellChannel.startRetry, _offeredStart);
       resume();
     }
   }
@@ -175,18 +182,34 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
   /// when a single file in an album is bad. From the second on it is a
   /// count: three toasts naming three files nobody chose is noise, and
   /// the shell replaces the standing message rather than queueing it.
-  void _announceSkip(ItemSummary? item) {
+  ///
+  /// One row on the bell too, which grows with the run and names each. A
+  /// file that plays after all takes itself out of it.
+  void _announceSkip(QueueEntry? entry, ItemSummary? item) {
     final run = _skipRun;
     final title = item?.title;
-    ref
-        .read(shellMessengerProvider)
-        .reportLocalized(
-          (l10n) => run > 1 || title == null
-              ? l10n.playerSkippedUnplayableMany(run)
-              : l10n.playerSkippedUnplayable(title),
-          about: NotificationKind.playback,
-          channel: _skipChannel,
-        );
+    final messenger = ref.read(shellMessengerProvider);
+    if (run == 1) {
+      _skippedPids.clear();
+      _skippedTitles.clear();
+    }
+    // Said again below with one more.
+    for (final pid in _skippedPids) {
+      messenger.withdraw(_skipChannel, pid);
+    }
+    final pid = entry?.pid ?? '';
+    _skippedPids.add(pid);
+    if (title != null) _skippedTitles[pid] = title;
+    messenger.problemLocalized(
+      (l10n) => run > 1 || title == null
+          ? l10n.playerSkippedUnplayableMany(run)
+          : l10n.playerSkippedUnplayable(title),
+      about: NotificationKind.playback,
+      channel: _skipChannel,
+      subject: _skippedPids.first,
+      alsoSubjects: _skippedPids.skip(1).toList(),
+      names: run > 1 ? _skippedTitles : const <String, String>{},
+    );
   }
 
   /// Points [NowPlayingController.liveSession] at [session] and tells
@@ -289,10 +312,30 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
   void _onMoveFailed(Object error) {
     ref
         .read(shellMessengerProvider)
-        .answerLocalized(
+        .problemLocalized(
           (l10n) => l10n.playerMoveFailed(explainError(l10n, error)),
+          about: NotificationKind.playback,
+          channel: ShellChannel.playback,
+          subject: _moveOf(state.entry),
+          name: state.item?.title,
         );
   }
+
+  /// [entry] plays, whoever started it: what was said of its start, or of
+  /// its stopping, of its file or of its having gone, is over.
+  @override
+  void _startSettled(QueueEntry entry) {
+    ref.read(shellMessengerProvider)
+      ..withdraw(ShellChannel.startRetry, _startOf(entry))
+      ..withdraw(_skipChannel, entry.pid)
+      ..withdraw(ShellChannel.queue, playingGoneSubject(entry.pid));
+  }
+
+  /// A move in [entry] landed, which settles one that had not.
+  @override
+  void _moveSettled(QueueEntry entry) => ref
+      .read(shellMessengerProvider)
+      .withdraw(ShellChannel.playback, _moveOf(entry));
 
   /// The engine crossed out of the playing item and into the one it had
   /// prepared: the queue moves to that entry and a session for it takes
@@ -418,6 +461,9 @@ bool _outOfReach(Object error) => switch (error) {
 /// nothing here for a test to press.
 const _skipChannel = ShellChannel.skippedUnplayable;
 
-/// What the offer to retry a failed start is about, for taking it back:
-/// there is one at a time.
-const _startOffer = 'start';
+/// What a start that failed is about: its item, so another item's start
+/// settles nothing.
+String _startOf(QueueEntry? entry) => entry?.pid ?? 'start';
+
+/// What a move the player could not make is about.
+String _moveOf(QueueEntry? entry) => 'move:${entry?.pid}';

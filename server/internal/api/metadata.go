@@ -733,7 +733,7 @@ func (s *Server) ClearItemAcquisition(ctx context.Context, req ClearItemAcquisit
 	if !s.svc.Ingest.CanCurateItem(ctx, uc, string(req.Pid)) {
 		return nil, refuse(http.StatusForbidden, "forbidden", "administrators, or the user whose upload brought the item in")
 	}
-	err := s.svc.Editor.ClearItemAcquisition(ctx, uc, req.Pid, service.MetadataEditParams{
+	out, err := s.svc.Editor.ClearItemAcquisition(ctx, uc, req.Pid, service.MetadataEditParams{
 		WriteBack: derefBool(req.Params.WriteBack),
 		Lock:      boolOr(req.Params.Lock, true),
 		Force:     derefBool(req.Params.Force),
@@ -741,7 +741,7 @@ func (s *Server) ClearItemAcquisition(ctx context.Context, req ClearItemAcquisit
 	if err != nil {
 		return nil, err
 	}
-	return ClearItemAcquisition204Response{}, nil
+	return ClearItemAcquisition200JSONResponse(s.editResultJSON(ctx, uc, out)), nil
 }
 
 // --- locks ------------------------------------------------------------------------

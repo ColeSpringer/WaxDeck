@@ -23,6 +23,7 @@ import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
+import 'package:waxdeck/src/shell/sheet_note.dart';
 import 'package:waxdeck/src/uploads/audio_drop_area.dart';
 import 'package:waxdeck/src/uploads/file_picker_port.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -975,6 +976,53 @@ void main() {
     );
   });
 
+  testWidgets('an origin removed from the catalog alone keeps the file on '
+      'the bell until the tags are written', (tester) async {
+    final repo = _repo(admin: true)
+      ..itemAcquisition['tr-1'] = ItemAcquisition(sourceType: 'rss')
+      ..clearItemAcquisitionFailures = const [
+        WriteBackFailure(
+          filePid: 'f-1',
+          path: 'a.flac',
+          reason: 'permission denied',
+        ),
+      ];
+    final container = _container(repo);
+    await container.read(authControllerProvider.future);
+    await _pump(tester, container);
+    final raised = _raised(container);
+    Future<void> clear(String origin) async {
+      await tester.tap(find.text(origin));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.originWriteBack),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.originClear));
+      await tester.pumpAndSettle();
+    }
+
+    await clear('Origin: a podcast feed');
+    expect(raised.map(shellMessageText), [
+      'Origin removed',
+      'Saved, but some files kept their old tags.',
+    ]);
+    expect(reportedOnBell(container), [
+      'Saved, but some files kept their old tags.\n'
+          'Old Title: Where this came from\n'
+          'a.flac: permission denied',
+    ]);
+
+    // The catalog holds no origin any more, and the file still does.
+    repo.clearItemAcquisitionFailures = const [];
+    await clear('Origin: a local file');
+    expect(repo.clearItemAcquisitionCalls.map((c) => c.writeBack), [
+      true,
+      true,
+    ]);
+    expect(reportedOnBell(container), isEmpty);
+  });
+
   testWidgets('an embedded lyric is not called art', (tester) async {
     // The art mark for `tag` says "Art from the file"; a lyric that
     // arrived the same way needs its own sentence, not that one.
@@ -1664,9 +1712,15 @@ void main() {
     // The server's own sentence names the field that refused; the app
     // adds the switch that overrides it.
     expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      'field locked. Check "Force" to overwrite locked fields.',
+      find.descendant(
+        of: find.byType(SheetNote),
+        matching: find.text(
+          'field locked. Check "Force" to overwrite locked fields.',
+        ),
+      ),
+      findsOneWidget,
     );
+    expect(container.read(shellMessagesProvider), isNull);
   });
 
   testWidgets('a save refused once the editor has gone says so where the '
@@ -1724,7 +1778,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(raised.map(shellMessageText), [said]);
-      expect(reportedOnBell(container), reported ? [said] : isEmpty);
+      expect(
+        reportedOnBell(container),
+        reported ? ['$said\nOld Title\nf-1: read-only file'] : isEmpty,
+      );
     });
   }
 
@@ -1774,6 +1831,100 @@ void main() {
       expect(reportedOnBell(container), reported ? [said] : isEmpty);
     });
   }
+
+  testWidgets('what a fetch failed at is on the bell until the next one '
+      'does it, and a file it did not reach apart', (tester) async {
+    final repo = _repo(admin: true)
+      ..enrichPreview = const EnrichPreview(
+        skipped: ['cover: already present'],
+        warnings: ['genres: Deezer did not answer'],
+      )
+      ..enrichItemResult = const EnrichItemResult(
+        applied: ['cover: Deezer'],
+        skipped: ['fields: nothing new to fill'],
+        warnings: ['genres: could not be stored'],
+        writeBackFailures: [
+          WriteBackFailure(filePid: 'f-1', reason: 'read-only file'),
+        ],
+      );
+    final container = _container(repo);
+    await container.read(authControllerProvider.future);
+    await _pump(tester, container);
+    Future<void> fetch() async {
+      final enrich = find.bySemanticsIdentifier(SemanticsIds.metadataEnrich);
+      await tester.ensureVisible(enrich);
+      await tester.pumpAndSettle();
+      await tester.tap(enrich);
+      await tester.pumpAndSettle();
+      expect(find.text('Failed: genres: Deezer did not answer'), findsOne);
+      expect(find.text('Skipped: cover: already present'), findsOne);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.enrichPreviewApply),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await fetch();
+    const owed =
+        "Front cover replaced, but the file's tags could not be updated\n"
+        'Old Title\nf-1: read-only file';
+    expect(
+      reportedOnBell(container),
+      unorderedEquals([
+        'Applied: cover: Deezer. Failed: genres: could not be stored. '
+            'Skipped: fields: nothing new to fill\n'
+            'Old Title: Fetch metadata',
+        owed,
+      ]),
+    );
+
+    // Done now, and the file is still owed its cover.
+    repo.enrichItemResult = const EnrichItemResult(applied: ['genres: Deezer']);
+    await fetch();
+    expect(reportedOnBell(container), [owed]);
+  });
+
+  testWidgets('what a preview failed at stays on the bell once the rest of '
+      'it is applied, but for what the apply answered', (tester) async {
+    final repo = _repo(admin: true)
+      ..enrichPreview = const EnrichPreview(
+        fields: [
+          EnrichFieldProposal(name: 'bpm', proposed: '120', provider: 'facts'),
+        ],
+        warnings: [
+          'cover: Deezer did not answer',
+          'genres: Deezer did not answer',
+          'fields: Deezer did not answer',
+        ],
+      )
+      // The catalog's own sources had the cover, and asked again for genres.
+      ..enrichItemResult = const EnrichItemResult(
+        applied: ['fields: facts', 'cover: Cover Art Archive'],
+        skipped: ['genres: no provider hit'],
+      );
+    final container = _container(repo);
+    await container.read(authControllerProvider.future);
+    await _pump(tester, container);
+    final enrich = find.bySemanticsIdentifier(SemanticsIds.metadataEnrich);
+    Future<void> fetch(String button) async {
+      await tester.ensureVisible(enrich);
+      await tester.pumpAndSettle();
+      await tester.tap(enrich);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(button));
+      await tester.pumpAndSettle();
+    }
+
+    await fetch(SemanticsIds.enrichPreviewCancel);
+    expect(reportedOnBell(container), isEmpty);
+    await fetch(SemanticsIds.enrichPreviewApply);
+    expect(reportedOnBell(container), [
+      'Applied: fields: facts, cover: Cover Art Archive. '
+          'Failed: fields: Deezer did not answer. '
+          'Skipped: genres: no provider hit\n'
+          'Old Title: Fetch metadata',
+    ]);
+  });
 
   testWidgets('an origin corrected once the editor has gone says so where '
       'the visitor is, and the item is read again', (tester) async {
@@ -2985,9 +3136,15 @@ void main() {
     await _saveNow(tester);
 
     expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      'field locked. Check "Force" to overwrite locked fields.',
+      find.descendant(
+        of: find.byType(SheetNote),
+        matching: find.text(
+          'field locked. Check "Force" to overwrite locked fields.',
+        ),
+      ),
+      findsOneWidget,
     );
+    expect(container.read(shellMessagesProvider), isNull);
     // Not written, still staged: the count and the chip both stand.
     expect(repo.tagsByPid['tr-1'], isNot(contains('MOOD')));
     expect(find.text('Save 2 changes'), findsOneWidget);
@@ -3116,9 +3273,13 @@ void main() {
     await tester.enterText(_field('title'), 'Neon Meridian');
     await _saveNow(tester);
     expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      lockedTitleRefusal,
+      find.descendant(
+        of: find.byType(SheetNote),
+        matching: find.text(lockedTitleRefusal),
+      ),
+      findsOneWidget,
     );
+    expect(container.read(shellMessagesProvider), isNull);
     expect(repo.itemFieldsByPid['tr-1']?['title'], isNot('Neon Meridian'));
   }
 
@@ -4094,9 +4255,8 @@ void main() {
   // The banner beside Save is on the form, so a save that lands without it
   // on screen has to say the files kept their old tags.
   for (final left in <bool>[false, true]) {
-    testWidgets('files a save could not write are '
-        '${left ? 'on the bell once the editor was left' : 'the banner\'s '
-                  'while the editor is up'}', (tester) async {
+    testWidgets('files a save could not write are on the bell'
+        '${left ? ', the editor left' : ' and in the banner'}', (tester) async {
       final repo = _repo(admin: true)
         ..itemWriteBackFailures = const [
           WriteBackFailure(filePid: 'fl-1', path: 'a.flac', reason: 'denied'),
@@ -4123,8 +4283,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final warning = AppLocalizationsEn().metadataWriteBackWarning;
-      expect(raised.map(shellMessageText), left ? [warning] : isEmpty);
-      expect(reportedOnBell(container), left ? [warning] : isEmpty);
+      expect(raised.map(shellMessageText), [warning]);
+      expect(reportedOnBell(container), [
+        '$warning\nNew Title: Title\na.flac: denied',
+      ]);
       expect(find.text(warning), left ? findsNothing : findsOneWidget);
     });
   }

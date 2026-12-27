@@ -239,6 +239,29 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
   Future<void> _clearFinished({bool all = false}) =>
       runAs(_sweep, () => _sweepFinished(all: all));
 
+  /// Settles what was said of each of [finished] that a sweep took, which is
+  /// all of them unless [listed] is to be read for the ones it left.
+  static Future<void> _settleCleared(
+    AskedFrom asked,
+    List<String> finished,
+    ProviderContainer? listed,
+  ) async {
+    var left = const <String>{};
+    if (listed != null) {
+      try {
+        final now = await listed.read(toolTasksProvider.future);
+        if (now.hasMore) return;
+        left = {for (final task in now.tasks) task.id};
+      } on Object {
+        // The screen says the list could not be read.
+        return;
+      }
+    }
+    for (final id in finished) {
+      if (!left.contains(id)) settleTask(asked, id);
+    }
+  }
+
   Future<void> _sweepFinished({required bool all}) async {
     // Read before the dialog: this runs unawaited, so `ref` may be dead
     // by the time the answer comes back.
@@ -275,6 +298,12 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
       );
       if (confirmed != true) return;
     }
+    final whose = all ? 'all' : 'mine';
+    final subject = 'clear:$whose';
+    final tasks = container.read(toolTasksProvider).value?.tasks;
+    final listedJobs = repository == null
+        ? null
+        : container.read(adminJobsProvider).value;
     try {
       final cleared = await notifier.clearFinished(all: all);
       var jobs = 0;
@@ -297,22 +326,46 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
         if (cleared.kept > 0) l10n.toolsTasksKept(cleared.kept),
         ?jobsError,
       ].join('\n');
+      if (cleared.kept == 0) {
+        final finished = [
+          for (final task in tasks ?? const <ToolTask>[])
+            if (task.finished) task.id,
+        ];
+        // An administrator's list holds everyone's, and only the read that
+        // follows tells which of them went with their own.
+        final mixed = repository != null && !all;
+        unawaited(_settleCleared(asked, finished, mixed ? container : null));
+      }
+      if (jobsError == null) {
+        for (final job in listedJobs ?? const <Job>[]) {
+          if (job.ended) settleTask(asked, job.pid);
+        }
+      }
       if (cleared.kept == 0 && jobsError == null) {
-        asked.messenger.answer(said, channel: ShellChannel.tasks);
+        // Everyone's holds the caller's own.
+        if (all) asked.settled(ShellChannel.tasks, 'clear:mine');
+        asked.messenger.answer(
+          said,
+          channel: ShellChannel.tasks,
+          subject: subject,
+        );
       } else {
-        asked.say(
+        asked.failed(
           said,
           about: NotificationKind.tasks,
           location: asked.location,
           channel: ShellChannel.tasks,
+          subject: subject,
         );
       }
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.tasks,
         location: asked.location,
         channel: ShellChannel.tasks,
+        subject: subject,
+        name: all ? l10n.toolsClearFinishedAll : l10n.toolsClearFinishedMine,
       );
     }
   }
@@ -671,6 +724,22 @@ class _TaskRow extends ConsumerWidget {
     return parts.join(', ');
   }
 
+  /// The row's title: what the task does, and to what.
+  String _title(AppLocalizations l10n) {
+    final label = _typeLabel(l10n, task.type, task.summary);
+    final item = task.itemTitle;
+    return item == null || item.isEmpty
+        ? label
+        : l10n.toolsTaskTitled(label, item);
+  }
+
+  /// What the row's controls and a refusal call it: [_title], and the url of
+  /// an untitled download.
+  String _named(AppLocalizations l10n) => switch (_untitledUrl) {
+    final url? => l10n.toolsTaskTitled(_title(l10n), url),
+    _ => _title(l10n),
+  };
+
   /// The link of a download its source has not named, for the subject
   /// line; null for any other task.
   String? get _untitledUrl {
@@ -798,14 +867,22 @@ class _TaskRow extends ConsumerWidget {
     WidgetRef ref,
     String pid,
   ) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     try {
       final item = await ref.read(repositoryProvider).getItem(pid);
+      asked.settled(ShellChannel.tasks, 'open:$pid');
       if (!context.mounted) return;
       openHomeItem(context, ref, item, PlayProgress.none);
     } on WaxDeckApiException catch (e) {
-      messenger.answer(explainError(l10n, e), channel: ShellChannel.tasks);
+      asked.failed(
+        explainError(l10n, e),
+        about: NotificationKind.tasks,
+        location: asked.location,
+        channel: ShellChannel.tasks,
+        subject: 'open:$pid',
+        name: _named(l10n),
+      );
     }
   }
 
@@ -815,7 +892,7 @@ class _TaskRow extends ConsumerWidget {
     WidgetRef ref,
     List<String> pids,
   ) async {
-    final messenger = ref.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final List<ItemDetail> items;
     try {
@@ -823,9 +900,17 @@ class _TaskRow extends ConsumerWidget {
         for (final pid in pids) ref.read(repositoryProvider).getItem(pid),
       ]);
     } on WaxDeckApiException catch (e) {
-      messenger.answer(explainError(l10n, e), channel: ShellChannel.tasks);
+      asked.failed(
+        explainError(l10n, e),
+        about: NotificationKind.tasks,
+        location: asked.location,
+        channel: ShellChannel.tasks,
+        subject: 'open:${task.id}',
+        name: _named(l10n),
+      );
       return;
     }
+    asked.settled(ShellChannel.tasks, 'open:${task.id}');
     if (!context.mounted) return;
     await showWaxSheet<void>(
       context: context,
@@ -895,12 +980,15 @@ class _TaskRow extends ConsumerWidget {
     final l10n = context.l10n;
     try {
       await ref.read(toolTasksProvider.notifier).dismiss(task.id);
+      settleTask(asked, task.id);
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.tasks,
         location: asked.location,
         channel: ShellChannel.tasks,
+        subject: 'dismiss:${task.id}',
+        name: l10n.toolsDismissTask(_named(l10n)),
       );
     }
   }
@@ -933,12 +1021,15 @@ class _TaskRow extends ConsumerWidget {
     }
     try {
       await notifier.cancel(task.id);
+      asked.settled(ShellChannel.tasks, 'cancel:${task.id}');
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.tasks,
         location: asked.location,
         channel: ShellChannel.tasks,
+        subject: 'cancel:${task.id}',
+        name: l10n.toolsCancelTask(_named(l10n)),
       );
     }
   }
@@ -953,18 +1044,8 @@ class _TaskRow extends ConsumerWidget {
         (task.state == 'running' && !_waiting) || task.state == 'queued';
     final waitReason = _waiting ? task.waitReason : null;
     final retryAt = task.retryAt;
-    final itemTitle = task.itemTitle;
-    final typeLabel = itemTitle == null || itemTitle.isEmpty
-        ? _typeLabel(l10n, task.type, task.summary)
-        : l10n.toolsTaskTitled(
-            _typeLabel(l10n, task.type, task.summary),
-            itemTitle,
-          );
-    // The row's name for its controls: an untitled download's is its url.
-    final named = switch (_untitledUrl) {
-      final url? => l10n.toolsTaskTitled(typeLabel, url),
-      _ => typeLabel,
-    };
+    final typeLabel = _title(l10n);
+    final named = _named(l10n);
     final open = _openAction(context, ref);
     final error = task.error;
     // A failure's code says it in this app's words; the server's own

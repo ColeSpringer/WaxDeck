@@ -221,7 +221,7 @@ abstract interface class LibraryApi {
   /// Deletes files of one item, to the catalog trash by default or permanently
   /// (`mode` `permanent`, administrators only), as deleteLibraryItems deletes
   /// whole items. A copy goes alone; the primary or a part gives its place to a
-  /// copy when the item has one, which `warnings` names, and an item that loses
+  /// copy when the item has one, which `notes` names, and an item that loses
   /// its last file is archived. `dryRun` answers the plan without deleting.
   /// Needs the `delete` permission or the admin role; the item must be visible
   /// to the caller and every file one of its files in a library the caller can

@@ -258,7 +258,7 @@ class _Header extends ConsumerWidget {
       ],
       trailing: <Widget>[
         _SettingsButton(book: book),
-        ItemStarRatingRow(pid: book.pid),
+        ItemStarRatingRow(pid: book.pid, title: book.title),
       ],
       overflow: _BookOverflow(book: book, onToolQueued: onToolQueued),
     );
@@ -406,6 +406,7 @@ class _SettingsButton extends ConsumerWidget {
       isScrollControlled: true,
       builder: (_) => BookSettingsSheet(
         pid: book.pid,
+        title: book.title,
         initial: book.settings ?? const BookSettings(),
       ),
     ),
@@ -667,13 +668,16 @@ class _BookOverflow extends ConsumerWidget {
             ref,
             book.durationMs,
             l10n.bookMarkedFinished,
+            subject: _finishSubject,
             finishes: true,
           ),
         );
       case _BookAction.startOver:
         unawaited(_startOver(context, ref));
       case _BookAction.share:
-        unawaited(showShareLinkDialog(context, pid: book.pid));
+        unawaited(
+          showShareLinkDialog(context, pid: book.pid, title: book.title),
+        );
       case _BookAction.editMetadata:
         context.push(WaxRoute.metadata(book.pid));
       case _BookAction.merge:
@@ -683,12 +687,20 @@ class _BookOverflow extends ConsumerWidget {
       case _BookAction.mergeSeries:
         unawaited(showSeriesMergeSheet(context, book: book));
       case _BookAction.treatAsMusic:
-        unawaited(confirmSetKind(context, pids: [book.pid], to: 'music'));
+        unawaited(
+          confirmSetKind(
+            context,
+            pids: [book.pid],
+            titles: {book.pid: book.title},
+            to: 'music',
+          ),
+        );
       case _BookAction.delete:
         unawaited(
           confirmDeleteItem(
             context,
             pid: book.pid,
+            title: book.title,
             onDeleted: () {
               if (context.mounted) context.leave(fallback: WaxRoute.books);
             },
@@ -713,12 +725,15 @@ class _BookOverflow extends ConsumerWidget {
       ),
     );
     if (keep == null || !context.mounted) return;
+    final tool = merge ? 'merge' : 'split';
     await _runTool(
       context,
       ref,
       () => merge
           ? repository.mergeBook(book.pid, keepOriginals: keep)
           : repository.splitBook(book.pid, keepOriginals: keep),
+      subject: '$tool:${book.pid}',
+      what: merge ? context.l10n.bookMerge : context.l10n.bookSplit,
     );
   }
 
@@ -730,16 +745,31 @@ class _BookOverflow extends ConsumerWidget {
     final container = ProviderScope.containerOf(context, listen: false);
     final stood = _standing(container);
     if (stood == null) {
-      return _writePosition(context, ref, 0, l10n.bookBackToBeginning);
+      return _writePosition(
+        context,
+        ref,
+        0,
+        l10n.bookBackToBeginning,
+        subject: _startOverSubject,
+      );
     }
     final asked = AskedFrom.of(context);
-    if (!await _moveTo(container, asked, l10n, Duration.zero)) return;
+    if (!await _moveTo(
+      container,
+      asked,
+      l10n,
+      Duration.zero,
+      subject: _startOverSubject,
+    )) {
+      return;
+    }
     asked.messenger.answer(
       l10n.bookBackToBeginning,
       actionLabel: l10n.bookUndo,
       onAction: () => unawaited(_undoStartOver(container, asked, l10n, stood)),
       channel: ShellChannel.bookPosition,
       persist: true,
+      subject: _startOverSubject,
     );
   }
 
@@ -751,26 +781,44 @@ class _BookOverflow extends ConsumerWidget {
   ) async {
     final from = asked.again();
     if (_standing(container) != null) {
-      await _moveTo(container, from, l10n, stood);
+      await _moveTo(container, from, l10n, stood, subject: _undoSubject);
       return;
     }
     try {
       await container
           .read(repositoryProvider)
           .putPlayState(book.pid, stood.inMilliseconds);
+      from.settled(ShellChannel.bookPosition, _undoSubject);
       _refresh(container);
     } on WaxDeckApiException catch (e) {
-      _refused(from, l10n, e);
+      _refused(from, l10n, e, _undoSubject);
     }
   }
 
-  void _refused(AskedFrom from, AppLocalizations l10n, WaxDeckApiException e) =>
-      from.say(
-        explainError(l10n, e),
-        about: NotificationKind.library,
-        location: WaxRoute.book(book.pid),
-        channel: ShellChannel.bookPosition,
-      );
+  String get _startOverSubject => 'start-over:${book.pid}';
+  String get _finishSubject => 'finish:${book.pid}';
+  String get _undoSubject => 'undo:${book.pid}';
+
+  void _refused(
+    AskedFrom from,
+    AppLocalizations l10n,
+    WaxDeckApiException e,
+    String subject,
+  ) => from.failed(
+    explainError(l10n, e),
+    about: NotificationKind.library,
+    location: WaxRoute.book(book.pid),
+    channel: ShellChannel.bookPosition,
+    subject: subject,
+    name: l10n.bellNameOf(
+      book.title,
+      subject == _startOverSubject
+          ? l10n.bookStartOver
+          : subject == _finishSubject
+          ? l10n.bookMarkFinished
+          : l10n.bookUndo,
+    ),
+  );
 
   /// The session here playing this book, or holding it paused.
   PlaybackSession? _playing(ProviderContainer container) {
@@ -797,8 +845,9 @@ class _BookOverflow extends ConsumerWidget {
     ProviderContainer container,
     AskedFrom from,
     AppLocalizations l10n,
-    Duration position,
-  ) async {
+    Duration position, {
+    required String subject,
+  }) async {
     if (_playing(container) case final here?) {
       if (!await here.seek(position)) return false;
       await here.placeWritten;
@@ -806,10 +855,11 @@ class _BookOverflow extends ConsumerWidget {
       try {
         await container.read(remoteSessionProvider.notifier).seek(position);
       } on WaxDeckApiException catch (e) {
-        _refused(from, l10n, e);
+        _refused(from, l10n, e, subject);
         return false;
       }
     }
+    from.settled(ShellChannel.bookPosition, subject);
     _refresh(container);
     return true;
   }
@@ -826,6 +876,7 @@ class _BookOverflow extends ConsumerWidget {
     WidgetRef ref,
     int positionMs,
     String message, {
+    required String subject,
     bool finishes = false,
   }) async {
     final l10n = context.l10n;
@@ -853,14 +904,10 @@ class _BookOverflow extends ConsumerWidget {
             unawaited(_undo(container, repository, asked, l10n, before)),
         channel: ShellChannel.bookPosition,
         persist: true,
+        subject: subject,
       );
     } on WaxDeckApiException catch (e) {
-      asked.say(
-        explainError(l10n, e),
-        about: NotificationKind.library,
-        location: WaxRoute.book(book.pid),
-        channel: ShellChannel.bookPosition,
-      );
+      _refused(asked, l10n, e, subject);
     }
   }
 
@@ -926,6 +973,7 @@ class _BookOverflow extends ConsumerWidget {
     }
     // The book playing writes its places again once the mark is off.
     void putBack() {
+      from.settled(ShellChannel.bookPosition, _undoSubject);
       container.read(currentSessionRegistryProvider).takeBackMark(book.pid);
       _refresh(container);
     }
@@ -957,12 +1005,7 @@ class _BookOverflow extends ConsumerWidget {
     }
     if (moved) putBack();
     if (refused case final refused?) {
-      from.say(
-        explainError(l10n, refused),
-        about: NotificationKind.library,
-        location: WaxRoute.book(book.pid),
-        channel: ShellChannel.bookPosition,
-      );
+      _refused(from, l10n, refused, _undoSubject);
     }
   }
 
@@ -979,8 +1022,10 @@ class _BookOverflow extends ConsumerWidget {
   Future<void> _runTool(
     BuildContext context,
     WidgetRef ref,
-    Future<ToolTask> Function() start,
-  ) async {
+    Future<ToolTask> Function() start, {
+    required String subject,
+    required String what,
+  }) async {
     final router = GoRouter.of(context);
     final l10n = context.l10n;
     // The container, captured first: this runs unawaited from a menu, so
@@ -998,6 +1043,7 @@ class _BookOverflow extends ConsumerWidget {
         actionSemanticsId: SemanticsIds.openTasks,
         channel: ShellChannel.bookTools,
         persist: true,
+        subject: subject,
       );
     } on WaxDeckApiException catch (e) {
       // A refusal of what the book is carries its reason, which the table
@@ -1007,14 +1053,17 @@ class _BookOverflow extends ConsumerWidget {
       final running =
           e.code == 'conflict' &&
           const {'task-running', 'task-parked'}.contains(e.params?['reason']);
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.library,
         location: WaxRoute.book(book.pid),
         actionLabel: running ? l10n.bookToolTasks : null,
         onAction: running ? () => router.go(WaxRoute.tasks) : null,
+        actionReads: running,
         actionSemanticsId: running ? SemanticsIds.openTasks : null,
         channel: ShellChannel.bookTools,
+        subject: subject,
+        name: l10n.bellNameOf(book.title, what),
       );
     }
   }
@@ -1133,11 +1182,13 @@ final bookResumeProvider = FutureProvider.autoDispose
 class BookSettingsSheet extends ConsumerStatefulWidget {
   const BookSettingsSheet({
     required this.pid,
+    required this.title,
     required this.initial,
     super.key,
   });
 
   final String pid;
+  final String title;
   final BookSettings initial;
 
   @override
@@ -1231,6 +1282,9 @@ class _BookSettingsSheetState extends ConsumerState<BookSettingsSheet> {
         pid,
         stored.copyWith(speed: speed, voiceBoost: boost, trimSilence: trim),
       );
+      asked.settled(ShellChannel.bookSettings, pid);
+      // The player's own switch for it.
+      if (boost != null) asked.settled(ShellChannel.spokenEffects, pid);
       container.invalidate(bookDetailProvider(pid));
       // Only while this sheet is still there: a save outlives a sheet
       // somebody swiped away, and popping then takes the book screen
@@ -1243,6 +1297,8 @@ class _BookSettingsSheetState extends ConsumerState<BookSettingsSheet> {
         location: WaxRoute.book(pid),
         inline: (refusal) => setState(() => _refusal = refusal),
         channel: ShellChannel.bookSettings,
+        subject: pid,
+        name: widget.title,
       );
     } finally {
       if (mounted) setState(() => _busy = false);

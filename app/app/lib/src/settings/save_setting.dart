@@ -5,8 +5,11 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../l10n/l10n.dart';
 import '../notifications/notifications_controller.dart';
 import '../shell/asked_from.dart';
+import '../shell/shell_messages.dart' show ShellChannel;
+import 'settings_registry.dart' show settingNameOf;
 
-/// Runs a preference write, and says so where it fails.
+/// Runs a preference write, and says so where it fails, under [setting],
+/// its anchor's id: one that lands takes back what an earlier one said.
 ///
 /// The controls on these screens are drawn from the stored document and
 /// hold nothing of their own, so they do not move until the server has
@@ -27,17 +30,24 @@ import '../shell/asked_from.dart';
 /// cost is that a defect here reads as a sentence instead of reaching
 /// the defect log, which is the trade `pinned_controller` already makes
 /// where it catches `on Object` for the same reason.
-void saveSetting(BuildContext context, Future<void> write) {
+void saveSetting(
+  BuildContext context,
+  Future<void> write, {
+  required String setting,
+}) {
   final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   unawaited(
-    write.catchError((Object error) {
-      // A write that times out answers long after the switch was tapped.
-      asked.say(
+    write.then(
+      (_) => asked.settled(ShellChannel.settings, setting),
+      onError: (Object error) => asked.failed(
         explainError(l10n, error),
         about: NotificationKind.settings,
+        channel: ShellChannel.settings,
+        subject: setting,
+        name: settingNameOf(l10n, setting),
         location: asked.location,
-      );
-    }),
+      ),
+    ),
   );
 }

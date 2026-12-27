@@ -12,11 +12,13 @@ import '../connect/connect_providers.dart';
 import '../connectivity/connectivity_port.dart';
 import '../l10n/explain_error.dart';
 import '../notifications/notifications_controller.dart';
+import '../podcasts/podcasts_controller.dart' show showPlaySubject;
 import '../providers.dart';
 import '../settings/client_prefs.dart';
 import '../settings/transitions.dart';
 import '../queue/queue_controller.dart';
 import '../queue/queue_persistence.dart' show mediaTypeOfPid;
+import '../queue/queue_recheck.dart' show playingGoneSubject;
 import '../queue/queue_state.dart';
 import '../radio/radio_controller.dart';
 import '../shell/lifecycle_banners.dart';
@@ -261,6 +263,10 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   /// piling on top of it.
   int _skipRun = 0;
 
+  /// The files the run's message is about, and the titles it names.
+  final _skippedPids = <String>{};
+  final _skippedTitles = <String, String>{};
+
   /// The entry standing on a file that will not play, for want of
   /// anything to skip to, and whether its start meant to play: it moves on
   /// as soon as the queue has another entry (a mix the continuation
@@ -383,6 +389,9 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   /// continue by itself. Read only while [_resumeOnReconnect] holds.
   bool _saidOffline = false;
 
+  /// What that offer is about.
+  String _offeredStart = '';
+
   /// Ends the wait for the server's return, any way but by the start being
   /// made ([_NowPlayingFailure._onServerBack]). An offer that promised to
   /// play on by itself goes with it, off the bar and the bell; one that
@@ -394,7 +403,7 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
     if (promised) {
       ref
           .read(shellMessengerProvider)
-          .withdraw(ShellChannel.startRetry, _startOffer);
+          .withdraw(ShellChannel.startRetry, _offeredStart);
     }
   }
 
@@ -451,6 +460,8 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   Future<void> _dropPreload();
   void _forgetPreload();
   void _letGoOf(_Armed? armed);
+  void _startSettled(QueueEntry entry);
+  void _moveSettled(QueueEntry entry);
   Future<void> _syncPreload();
   Future<void> _leaveRendering();
   PlaybackSession _build(ItemSummary item);
@@ -466,6 +477,11 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
 const int _maxConsecutiveSkips = 3;
 
 const _outageGrace = Duration(seconds: 30);
+
+/// What the server's limit did to a queue rendered as one stream: stopped
+/// it, or had its tracks play one at a time.
+const _gaplessPaused = 'paused';
+const _gaplessBusy = 'busy';
 
 /// Owns playback. One [PlaybackSession] at a time, following the queue's
 /// current entry: whatever puts an entry there (a tap, a skip, a
@@ -530,12 +546,19 @@ class NowPlayingController extends _NowPlayingCore
         if (!ref.mounted || code != 'transcode-limited') return;
         ref
             .read(shellMessengerProvider)
-            .reportLocalized(
+            .problemLocalized(
               (l10n) =>
                   midStream ? l10n.playerGaplessPaused : l10n.playerGaplessBusy,
               about: NotificationKind.playback,
               channel: ShellChannel.gapless,
+              subject: midStream ? _gaplessPaused : _gaplessBusy,
             );
+      },
+      onRendered: () {
+        if (!ref.mounted) return;
+        ref.read(shellMessengerProvider)
+          ..withdraw(ShellChannel.gapless, _gaplessPaused)
+          ..withdraw(ShellChannel.gapless, _gaplessBusy);
       },
     );
     final engine = _engine;

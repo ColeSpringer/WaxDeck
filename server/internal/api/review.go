@@ -132,6 +132,12 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 	if d.AcceptBestWithheld != "" {
 		out.AcceptBestWithheld = new(ReviewEntryDetailAcceptBestWithheld(d.AcceptBestWithheld))
 	}
+	if len(d.Warnings) > 0 {
+		out.Warnings = &d.Warnings
+	}
+	if d.ApplyFailed != "" {
+		out.ApplyFailed = new(d.ApplyFailed)
+	}
 	out.IdentifyOverride = identifyRequestJSON(d.Override)
 	out.Suggested = identifyRequestJSON(d.Suggested)
 	out.SuggestedName = reviewNameJSON(d.SuggestedName)
@@ -277,16 +283,25 @@ func (s *Server) DecideReviewEntry(ctx context.Context, req DecideReviewEntryReq
 	if req.Body.MediaType != nil {
 		mediaType = string(*req.Body.MediaType)
 	}
-	entry, warnings, err := s.svc.Ingest.DecideReviewEntry(ctx, uc, string(req.EntryId),
+	entry, said, err := s.svc.Ingest.DecideReviewEntry(ctx, uc, string(req.EntryId),
 		string(req.Body.Action), deref(req.Body.CandidateMbid), mediaType, req.Body.UseSuggested)
 	if err != nil {
 		return nil, err
 	}
 	result := ReviewDecideResult{Entry: reviewEntryJSON(entry)}
-	if len(warnings) > 0 {
-		result.Warnings = new(warnings)
-	}
+	result.Warnings, result.Notes = decisionWordsJSON(said)
 	return DecideReviewEntry200JSONResponse(result), nil
+}
+
+// decisionWordsJSON is a decision's warnings and notes, each nil for none.
+func decisionWordsJSON(said service.DecisionWords) (warnings, notes *[]string) {
+	if len(said.Warnings) > 0 {
+		warnings = &said.Warnings
+	}
+	if len(said.Notes) > 0 {
+		notes = &said.Notes
+	}
+	return warnings, notes
 }
 
 func (s *Server) RevertReviewEntry(ctx context.Context, req RevertReviewEntryRequestObject) (RevertReviewEntryResponseObject, error) {
@@ -338,9 +353,7 @@ func (s *Server) DecideReviewBulk(ctx context.Context, req DecideReviewBulkReque
 				ro.Params = new(o.Params)
 			}
 		}
-		if len(o.Warnings) > 0 {
-			ro.Warnings = new(o.Warnings)
-		}
+		ro.Warnings, ro.Notes = decisionWordsJSON(o.DecisionWords)
 		result.Results = append(result.Results, ro)
 	}
 	return DecideReviewBulk200JSONResponse(result), nil

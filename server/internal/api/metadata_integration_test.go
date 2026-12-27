@@ -1957,11 +1957,55 @@ func TestMetadataAcquisitionEdit(t *testing.T) {
 	}
 
 	// The clear takes the row off, and is idempotent.
-	wantStatus(t, h.deleteReq(t, "/api/v1/items/"+pid+"/acquisition?force=true"), 204, "clear the origin")
+	wantStatus(t, h.deleteReq(t, "/api/v1/items/"+pid+"/acquisition?force=true"), 200, "clear the origin")
 	if got := h.itemMeta(t, pid).Acquisition; got != nil {
 		t.Fatalf("origin after the clear = %+v, want absent", got)
 	}
-	wantStatus(t, h.deleteReq(t, "/api/v1/items/"+pid+"/acquisition?force=true"), 204, "clear again")
+	wantStatus(t, h.deleteReq(t, "/api/v1/items/"+pid+"/acquisition?force=true"), 200, "clear again")
+}
+
+// Removing an origin names the files that kept its tags, as correcting
+// one does, and the same call made again strips them.
+func TestRemovingAnOriginNamesTheFilesThatKeptIt(t *testing.T) {
+	t.Parallel()
+	skipWithoutUnwritablePaths(t)
+	h := newHarness(t)
+	dir := filepath.Join(h.library, "locked")
+	file := copyFixture(t, h.library, "alpha", dir)
+	if err := os.Remove(filepath.Join(h.library, "alpha.flac")); err != nil {
+		t.Fatal(err)
+	}
+	h.rescanAndWait(t)
+	pid := h.itemTitled(t, h.token, "Alpha Song").Pid
+	wantStatus(t, h.putJSON(t, "/api/v1/items/"+pid+"/acquisition", map[string]any{
+		"sourceType": "rss", "sourceId": "ep-1", "writeBack": true,
+	}), 200, "state the origin")
+	clearing := "/api/v1/items/" + pid + "/acquisition?force=true&writeBack=true"
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	res := decodeStatus[MetadataEditResult](t, h.deleteReq(t, clearing), 200, "clear with the file locked")
+	if res.WriteBackFailures == nil || len(*res.WriteBackFailures) != 1 || deref((*res.WriteBackFailures)[0].Path) == "" {
+		t.Errorf("failures = %+v, want the file that kept its tags", res.WriteBackFailures)
+	}
+	if got := h.itemMeta(t, pid).Acquisition; got != nil {
+		t.Errorf("origin = %+v, want it gone from the catalog", got)
+	}
+	// The pin is how a client tells a removed origin from none.
+	if md := h.itemMeta(t, pid); !containsString(md.LockedFields, "acquisition") {
+		t.Errorf("lockedFields = %v, want acquisition", md.LockedFields)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res = decodeStatus[MetadataEditResult](t, h.deleteReq(t, clearing), 200, "clear again")
+	if res.WriteBackFailures != nil {
+		t.Errorf("failures = %+v, want none", *res.WriteBackFailures)
+	}
+	if got := acquisitionTagsOf(t, file); got["SOURCE_ID"] != "" {
+		t.Errorf("file tags = %v, want the origin stripped", got)
+	}
 }
 
 // A non-curator gets the same refusal here as on every other item-scoped

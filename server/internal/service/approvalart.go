@@ -258,10 +258,10 @@ func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDo
 // write misses keeps the snapshot doc it had before. An id another
 // entity already holds, and a file the id missed, are named in the
 // warnings.
-func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite, order []model.PID, snap *reviewSnapshot, reader *UserCtx) []string {
-	var warnings []string
-	said := map[string]bool{}
-	warn := func(w string) {
+func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite, order []model.PID, snap *reviewSnapshot, readers decisionReaders) []decisionWarning {
+	var warnings []decisionWarning
+	said := map[decisionWarning]bool{}
+	warn := func(w decisionWarning) {
 		if !said[w] {
 			said[w] = true
 			warnings = append(warnings, w)
@@ -278,20 +278,23 @@ func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite,
 		}
 		if wbe, ok := errors.AsType[*waxbin.WriteBackError](err); ok {
 			for _, f := range wbe.Failures {
-				if l.mayReadFailure(ctx, reader, f) {
-					warn(l.writeBackWarning(f))
-				}
+				warn(readers.word(func(reader *UserCtx) string {
+					if !l.mayReadFailure(ctx, reader, f) {
+						return ""
+					}
+					return l.writeBackWarning(reader, f)
+				}))
 			}
 			continue
 		}
 		snap.unplanEntity(w)
 		switch {
 		case waxerr.Is(err, waxerr.CodeConflict) && w.et == model.MergeAlbum:
-			warn(w.name + ": another album in the library already holds this release, so it is not recorded on this one")
+			warn(everyones(w.name + ": another album in the library already holds this release, so it is not recorded on this one"))
 		case waxerr.Is(err, waxerr.CodeConflict) && w.et == model.MergeArtist:
-			warn(w.name + ": another artist in the library already holds this artist's MusicBrainz id, so it is not recorded on this one")
+			warn(everyones(w.name + ": another artist in the library already holds this artist's MusicBrainz id, so it is not recorded on this one"))
 		case waxerr.Is(err, waxerr.CodeConflict):
-			warn(w.name + ": another release group in the library already holds this release's group, so it is not recorded on this album's")
+			warn(everyones(w.name + ": another release group in the library already holds this release's group, so it is not recorded on this album's"))
 		default:
 			l.log.Warn("recording an approved release", "entity", w.et, "pid", w.pid, "err", err)
 		}
@@ -705,12 +708,12 @@ func (l *Ingest) ownFrontPicture(ctx context.Context, ref model.EntityRef, path 
 // files and locked: the reviewer chose it, and the lock keeps the
 // catalog's enrichment pass off it. A cover the write misses leaves the
 // item's snapshot doc as it was before.
-func (l *Ingest) writeApprovalArt(ctx context.Context, writes []approvalCoverWrite, order []model.PID, snap *reviewSnapshot, reader *UserCtx) []string {
+func (l *Ingest) writeApprovalArt(ctx context.Context, writes []approvalCoverWrite, order []model.PID, snap *reviewSnapshot, readers decisionReaders) []decisionWarning {
 	if len(writes) == 0 {
 		return nil
 	}
 	writeBack := l.unitWritable(ctx, order)
-	var warnings []string
+	var warnings []decisionWarning
 	for _, cw := range writes {
 		pid, c := cw.w.pid, cw.cover
 		err := l.lib.SetItemArt(ctx, pid, model.ArtRoleFront, c.data, waxbin.ArtEditOptions{
@@ -728,14 +731,17 @@ func (l *Ingest) writeApprovalArt(ctx context.Context, writes []approvalCoverWri
 			if cw.kept != "" {
 				_ = os.Remove(cw.kept)
 			}
-			warnings = append(warnings, cw.name+": the release's cover could not be stored")
+			warnings = append(warnings, everyones(cw.name+": the release's cover could not be stored"))
 			continue
 		}
 		if wbe != nil {
 			for _, f := range wbe.Failures {
-				if l.mayReadFailure(ctx, reader, f) {
-					warnings = append(warnings, cw.name+": cover not written: "+l.failureWords(f.Reason))
-				}
+				warnings = append(warnings, readers.word(func(reader *UserCtx) string {
+					if !l.mayReadFailure(ctx, reader, f) {
+						return ""
+					}
+					return cw.name + ": cover not written: " + l.failureWordsTo(reader, f.Reason)
+				}))
 			}
 		}
 		if prov, err := l.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid}, model.ArtRoleFront); err == nil {

@@ -339,7 +339,9 @@ Future<void> showItemMenuSheet(
                   semanticsId: SemanticsIds.itemMenuDetach,
                   onTap: () {
                     close();
-                    unawaited(confirmDetachItem(rootContext, pid: pid));
+                    unawaited(
+                      confirmDetachItem(rootContext, pid: pid, title: title),
+                    );
                   },
                 ),
               if (music && albumPid != null)
@@ -350,7 +352,13 @@ Future<void> showItemMenuSheet(
                   semanticsId: SemanticsIds.itemMenuShare,
                   onTap: () {
                     close();
-                    unawaited(showShareLinkDialog(rootContext, pid: albumPid));
+                    unawaited(
+                      showShareLinkDialog(
+                        rootContext,
+                        pid: albumPid,
+                        title: album ?? title,
+                      ),
+                    );
                   },
                 ),
               // A track's share rides its album, above; an episode or a
@@ -363,7 +371,9 @@ Future<void> showItemMenuSheet(
                   semanticsId: SemanticsIds.itemMenuShareItem,
                   onTap: () {
                     close();
-                    unawaited(showShareLinkDialog(rootContext, pid: pid));
+                    unawaited(
+                      showShareLinkDialog(rootContext, pid: pid, title: title),
+                    );
                   },
                 ),
               // Last, as destructive verbs go. An episode's download is
@@ -376,7 +386,9 @@ Future<void> showItemMenuSheet(
                   semanticsId: SemanticsIds.itemMenuDelete,
                   onTap: () {
                     close();
-                    unawaited(confirmDeleteItem(rootContext, pid: pid));
+                    unawaited(
+                      confirmDeleteItem(rootContext, pid: pid, title: title),
+                    );
                   },
                 ),
             ],
@@ -452,7 +464,9 @@ Future<void> showAlbumMenuSheet(
                 semanticsId: SemanticsIds.itemMenuShare,
                 onTap: () {
                   close();
-                  unawaited(showShareLinkDialog(rootContext, pid: pid));
+                  unawaited(
+                    showShareLinkDialog(rootContext, pid: pid, title: title),
+                  );
                 },
               ),
             ],

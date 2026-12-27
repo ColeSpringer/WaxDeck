@@ -2012,6 +2012,14 @@ DeleteItemsResult decodeDeleteItemsResult(
           (v, at) => wireList(v, at, wireString),
         ) ??
         const [],
+    notes:
+        readOptional(
+          json,
+          'notes',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
     trashed: readOptional(json, 'trashed', type, wireInt) ?? 0,
     deleted: readOptional(json, 'deleted', type, wireInt) ?? 0,
     failed: readOptional(json, 'failed', type, wireInt) ?? 0,
@@ -2037,6 +2045,7 @@ Map<String, Object?> encodeDeleteItemsResult(DeleteItemsResult value) => {
   'mode': value.mode,
   'entries': [for (final e in value.entries) encodeDeletePlanEntry(e)],
   'warnings': value.warnings,
+  'notes': value.notes,
   'trashed': value.trashed,
   'deleted': value.deleted,
   'failed': value.failed,
@@ -2585,12 +2594,36 @@ EnrichItemResult decodeEnrichItemResult(
       type,
       (v, at) => wireList(v, at, wireString),
     ),
+    warnings:
+        readOptional(
+          json,
+          'warnings',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
+    writeBackFailures:
+        readOptional(
+          json,
+          'writeBackFailures',
+          type,
+          (v, at) => wireList(
+            v,
+            at,
+            (e, at) => decodeWriteBackFailure(wireObject(e, at), ctx),
+          ),
+        ) ??
+        const [],
   );
 }
 
 Map<String, Object?> encodeEnrichItemResult(EnrichItemResult value) => {
   'applied': value.applied,
   'skipped': value.skipped,
+  'warnings': value.warnings,
+  'writeBackFailures': [
+    for (final e in value.writeBackFailures) encodeWriteBackFailure(e),
+  ],
 };
 
 EnrichPreview decodeEnrichPreview(Map<String, Object?> json, WireContext ctx) {
@@ -2618,6 +2651,14 @@ EnrichPreview decodeEnrichPreview(Map<String, Object?> json, WireContext ctx) {
       type,
       (v, at) => wireList(v, at, wireString),
     ),
+    warnings:
+        readOptional(
+          json,
+          'warnings',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
   );
 }
 
@@ -2625,6 +2666,7 @@ Map<String, Object?> encodeEnrichPreview(EnrichPreview value) => {
   'fields': [for (final e in value.fields) encodeEnrichFieldProposal(e)],
   if (value.cover case final v?) 'cover': encodeEnrichCoverProposal(v),
   'skipped': value.skipped,
+  'warnings': value.warnings,
 };
 
 EnrichProposal decodeEnrichProposal(
@@ -8917,6 +8959,14 @@ ReviewBulkOutcome decodeReviewBulkOutcome(
           (v, at) => wireList(v, at, wireString),
         ) ??
         const [],
+    notes:
+        readOptional(
+          json,
+          'notes',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
   );
 }
 
@@ -8927,6 +8977,7 @@ Map<String, Object?> encodeReviewBulkOutcome(ReviewBulkOutcome value) => {
   'error': ?value.error,
   'params': ?value.params,
   'warnings': value.warnings,
+  'notes': value.notes,
 };
 
 ReviewBulkResult decodeReviewBulkResult(
@@ -9063,12 +9114,21 @@ ReviewDecideResult decodeReviewDecideResult(
           (v, at) => wireList(v, at, wireString),
         ) ??
         const [],
+    notes:
+        readOptional(
+          json,
+          'notes',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
   );
 }
 
 Map<String, Object?> encodeReviewDecideResult(ReviewDecideResult value) => {
   'entry': encodeReviewEntry(value.entry),
   'warnings': value.warnings,
+  'notes': value.notes,
 };
 
 ReviewDecision decodeReviewDecision(
@@ -9230,6 +9290,15 @@ ReviewEntryDetail decodeReviewEntryDetail(
       ),
     ),
     uploadedByName: readOptional(json, 'uploadedByName', type, wireString),
+    warnings:
+        readOptional(
+          json,
+          'warnings',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
+    applyFailed: readOptional(json, 'applyFailed', type, wireString),
     identifyDeclined:
         readOptional(json, 'identifyDeclined', type, wireBool) ?? false,
     acceptBestWithheld: readOptional(
@@ -9286,6 +9355,8 @@ Map<String, Object?> encodeReviewEntryDetail(ReviewEntryDetail value) => {
   'tracks': [for (final e in value.tracks) encodeReviewTrack(e)],
   'candidates': [for (final e in value.candidates) encodeReviewCandidate(e)],
   'uploadedByName': ?value.uploadedByName,
+  'warnings': value.warnings,
+  'applyFailed': ?value.applyFailed,
   'identifyDeclined': value.identifyDeclined,
   'acceptBestWithheld': ?value.acceptBestWithheld,
   'mediumFixed': value.mediumFixed,

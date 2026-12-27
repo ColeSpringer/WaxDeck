@@ -605,15 +605,15 @@ func TestAnApprovalOfAFetchedCandidateAsksTheArchiveNothing(t *testing.T) {
 		t.Fatalf("the worker asked %v", asked)
 	}
 	f.covers.forget()
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
+	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, asked := f.covers.spentAsking(); len(asked) != 0 {
 		t.Errorf("the approval asked the archive %v", asked)
 	}
-	if hasWarning(warnings, "cover") {
-		t.Errorf("warnings = %v, want none about the cover", warnings)
+	if hasWarning(said.Warnings, "cover") {
+		t.Errorf("warnings = %v, want none about the cover", said.Warnings)
 	}
 	if prov := f.front(t); prov == nil || prov.Provider != enrich.ProviderCoverArt ||
 		prov.SourceURL != fakeArchive+"/release/"+approvedRelease+"/front-500" {
@@ -719,12 +719,12 @@ func TestAnApprovalDuringABacklogGetsItsCoverInTime(t *testing.T) {
 	stub.waitArrival(t, releasePath(backlogRelease(99)))
 	stub.waitArrival(t, releasePath(backlogRelease(98)))
 
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
+	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hasWarning(warnings, "cover") {
-		t.Errorf("warnings = %v, want the cover fetched inside the bound; the archive saw %v", warnings, stub.requests())
+	if hasWarning(said.Warnings, "cover") {
+		t.Errorf("warnings = %v, want the cover fetched inside the bound; the archive saw %v", said.Warnings, stub.requests())
 	}
 	if prov := f.front(t); prov == nil || prov.SourceURL != f.svc.Ingest.releaseCovers.GroupFrontCoverURL(approvedGroup) {
 		t.Errorf("front = %+v, want the group's from the archive", prov)

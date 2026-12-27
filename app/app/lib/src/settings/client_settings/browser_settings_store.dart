@@ -24,13 +24,10 @@ abstract interface class BrowserStorage {
 /// the shell that reads it at startup. Same house rule the credential
 /// store follows for the same reason.
 ///
-/// Whatever this session changed is answered from memory first -
-/// a removal as much as a write. That is what makes a change storage
-/// refused still hold: it is in the shadow whether or not the browser
-/// took it. It also means a second tab's writes are not picked up
-/// mid-session, which is deliberate - these are per-device preferences
-/// read at startup, not a cross-tab channel, and the native store does
-/// not offer one either.
+/// A change storage refused, a removal as much as a write, is answered
+/// from memory for the session. Anything else is what the browser holds
+/// now, which another tab may have changed since: what adds to a value
+/// adds to that one.
 class BrowserClientSettingsStore implements ClientSettingsStore {
   /// Probes [storage] and falls back to memory if it will not hold a
   /// value. The probe is a full round trip: some contexts accept a write
@@ -42,13 +39,13 @@ class BrowserClientSettingsStore implements ClientSettingsStore {
 
   final BrowserStorage? _storage;
 
-  /// Every key this session touched, whether or not [_storage] took the
-  /// change - a removal included, which is why the values are nullable
-  /// and why membership rather than a non-null value is what makes the
-  /// shadow authoritative. A `remove` the browser refuses would
-  /// otherwise read back out of storage as the value that was just
-  /// deleted.
+  /// What this session last made of each key it touched, null for one it
+  /// removed: the answer where storage has none to give.
   final Map<String, String?> _shadow = {};
+
+  /// The keys whose last change storage did not take, so that what it holds
+  /// is not what this session is told.
+  final Set<String> _refused = {};
 
   /// True when the store is answering out of memory alone.
   bool get degraded => _storage == null;
@@ -70,33 +67,34 @@ class BrowserClientSettingsStore implements ClientSettingsStore {
   /// Always an answer: the browser's storage is at hand.
   @override
   ({String? value}) peek(String key) {
-    if (_shadow.containsKey(key)) return (value: _shadow[key]);
+    final storage = _storage;
+    if (storage == null || _refused.contains(key)) {
+      return (value: _shadow[key]);
+    }
     try {
-      return (value: _storage?.getItem(key));
+      return (value: storage.getItem(key));
     } catch (_) {
-      return (value: null);
+      return (value: _shadow[key]);
     }
   }
 
-  @override
-  Future<void> write(String key, String value) async {
+  void _change(String key, String? value, void Function() made) {
     _shadow[key] = value;
     try {
-      _storage?.setItem(key, value);
+      made();
+      _refused.remove(key);
     } catch (_) {
-      // Out of quota, or a context that refuses to hold anything: the
-      // shadow above already answered for the session.
+      // Out of quota, or a context that refuses to hold anything. A removal
+      // refused comes back at the next launch, a stale preference.
+      _refused.add(key);
     }
   }
 
   @override
-  Future<void> remove(String key) async {
-    _shadow[key] = null;
-    try {
-      _storage?.removeItem(key);
-    } catch (_) {
-      // A key that cannot be deleted comes back at the next launch,
-      // which is a stale preference and not a reason to throw.
-    }
-  }
+  Future<void> write(String key, String value) async =>
+      _change(key, value, () => _storage?.setItem(key, value));
+
+  @override
+  Future<void> remove(String key) async =>
+      _change(key, null, () => _storage?.removeItem(key));
 }

@@ -514,7 +514,9 @@ void main() {
       repo.createBookmarkGate!.complete();
       await tester.pumpAndSettle();
 
-      expect(reportedOnBell(container), [explainRefusal(en, refusal)]);
+      expect(reportedOnBell(container), [
+        '${explainRefusal(en, refusal)}\nThere And Back Again',
+      ]);
     });
   });
 

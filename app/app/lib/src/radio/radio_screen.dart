@@ -497,13 +497,7 @@ class _StationTile extends ConsumerWidget {
     final refusal = await ref
         .read(radioFavoritesProvider.notifier)
         .toggle(station.pid);
-    if (refusal == null) return;
-    asked.say(
-      radioPinRefusalMessage(l10n, refusal),
-      about: NotificationKind.radio,
-      location: WaxRoute.radio,
-      channel: ShellChannel.radio,
-    );
+    sayRadioPin(asked, l10n, station.pid, refusal, name: station.name);
   }
 
   Future<void> _menu(BuildContext context, WidgetRef ref, String choice) async {
@@ -525,15 +519,21 @@ class _StationTile extends ConsumerWidget {
     final favorites = ref.read(radioFavoritesProvider.notifier);
     final playbackController = ref.read(radioPlaybackProvider.notifier);
     final wasPlaying = playing;
+    final subject = 'remove:${station.pid}';
     try {
       await ref.read(radioStationsProvider.notifier).remove(station.pid);
+      asked
+        ..settled(ShellChannel.radio, subject)
+        ..settledAllOf(station.pid);
       if (wasPlaying) await playbackController.stop();
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.radio,
         location: WaxRoute.radio,
         channel: ShellChannel.radio,
+        subject: subject,
+        name: l10n.bellNameOf(station.name, l10n.radioRemoveStation),
       );
       return;
     }
@@ -542,13 +542,7 @@ class _StationTile extends ConsumerWidget {
     // than fired off, since an unawaited toggle escapes the block above.
     if (!favorites.contains(station.pid)) return;
     final refusal = await favorites.toggle(station.pid);
-    if (refusal == null) return;
-    asked.say(
-      radioPinRefusalMessage(l10n, refusal),
-      about: NotificationKind.radio,
-      location: WaxRoute.radio,
-      channel: ShellChannel.radio,
-    );
+    sayRadioPin(asked, l10n, station.pid, refusal, name: station.name);
   }
 }
 
@@ -580,11 +574,14 @@ Future<void> _tune(
   try {
     await ref.read(radioPlaybackProvider.notifier).stop();
   } on Exception catch (e) {
-    messenger.answer(
+    messenger.problem(
       e is WaxDeckApiException
           ? explainError(l10n, e)
           : l10n.radioCouldNotStop(station.name),
+      about: NotificationKind.radio,
       channel: ShellChannel.radio,
+      subject: stationStopSubject(station.pid),
+      name: e is WaxDeckApiException ? station.name : null,
     );
   }
 }
@@ -601,12 +598,14 @@ Future<void> tuneStation(
   try {
     await ref.read(radioPlaybackProvider.notifier).play(station);
   } on Exception catch (e) {
-    asked.say(
+    asked.failed(
       e is WaxDeckApiException
           ? explainError(l10n, e)
           : l10n.radioCouldNotTune(station.name),
       about: NotificationKind.radio,
       channel: ShellChannel.radio,
+      subject: stationTuneSubject(station.pid),
+      name: e is WaxDeckApiException ? station.name : null,
     );
   }
 }

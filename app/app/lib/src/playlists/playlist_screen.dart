@@ -384,6 +384,7 @@ class _AddRowState extends ConsumerState<_AddRow> {
     setState(() => _busy = true);
     final asked = AskedFrom.of(context);
     final l10n = context.l10n;
+    final subject = playlistAddSubject(hit.pid, widget.pid);
     try {
       await ref.read(playlistDetailProvider(widget.pid).notifier).append(
         <String>[hit.pid],
@@ -400,13 +401,16 @@ class _AddRowState extends ConsumerState<_AddRow> {
       asked.messenger.answer(
         l10n.playlistAdded(hit.title),
         channel: ShellChannel.playlists,
+        subject: subject,
       );
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.playlists,
         location: WaxRoute.playlist(widget.pid),
         channel: ShellChannel.playlists,
+        subject: subject,
+        name: l10n.bellNameOf(hit.title, l10n.playlistAddToTitle),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -568,10 +572,20 @@ class _ReorderableEntries extends ConsumerWidget {
     pids.insert(to, moved);
     final asked = AskedFrom.of(context);
     final l10n = context.l10n;
+    final subject = 'reorder:$pid';
     try {
       await ref.read(playlistDetailProvider(pid).notifier).reorder(pids);
+      asked.settled(ShellChannel.playlists, subject);
     } on WaxDeckApiException catch (e) {
-      _refused(ref, asked, l10n, e, mounted: context.mounted);
+      _refused(
+        ref,
+        asked,
+        l10n,
+        e,
+        subject,
+        name: view.playlist.name,
+        mounted: context.mounted,
+      );
     }
   }
 
@@ -584,12 +598,22 @@ class _ReorderableEntries extends ConsumerWidget {
     if (position == null) return;
     final asked = AskedFrom.of(context);
     final l10n = context.l10n;
+    final subject = 'remove:${entry.item.pid}:$pid';
     try {
       await ref
           .read(playlistDetailProvider(pid).notifier)
           .removeAt(position, itemPid: entry.item.pid);
+      asked.settled(ShellChannel.playlists, subject);
     } on WaxDeckApiException catch (e) {
-      _refused(ref, asked, l10n, e, mounted: context.mounted);
+      _refused(
+        ref,
+        asked,
+        l10n,
+        e,
+        subject,
+        name: l10n.bellNameOf(view.playlist.name, entry.item.title),
+        mounted: context.mounted,
+      );
     }
   }
 
@@ -601,7 +625,9 @@ class _ReorderableEntries extends ConsumerWidget {
     WidgetRef ref,
     AskedFrom asked,
     AppLocalizations l10n,
-    WaxDeckApiException e, {
+    WaxDeckApiException e,
+    String subject, {
+    required String name,
     required bool mounted,
   }) {
     if (mounted) ref.invalidate(playlistDetailProvider(pid));
@@ -612,13 +638,17 @@ class _ReorderableEntries extends ConsumerWidget {
         about: NotificationKind.playlists,
         location: WaxRoute.playlist(pid),
         channel: ShellChannel.playlists,
+        subject: subject,
+        name: name,
       );
     } else {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.playlists,
         location: WaxRoute.playlist(pid),
         channel: ShellChannel.playlists,
+        subject: subject,
+        name: name,
       );
     }
   }

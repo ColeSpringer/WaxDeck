@@ -172,9 +172,23 @@ mixin _NowPlayingQueue
     } finally {
       _pendingUseSaved = false;
     }
+    if (autoplay) _playSettled(source);
     // The queue notifies its listeners as it is assigned, so the start
     // this landed on is already the one in flight.
     return settled;
+  }
+
+  /// [source] plays, whichever surface asked: what was said of a play of it
+  /// that came to nothing is over, and of the show an episode is of.
+  void _playSettled(QueueSource source) {
+    final messenger = ref.read(shellMessengerProvider);
+    if (source.pid case final pid?) {
+      messenger.withdraw(ShellChannel.playback, pid);
+    }
+    final entry = ref.read(queueControllerProvider).currentEntry;
+    if (_known[entry?.pid] case EpisodeSummary(:final showPid)) {
+      messenger.withdraw(ShellChannel.podcasts, showPlaySubject(showPid));
+    }
   }
 
   void _onQueueChanged(QueueState? previous, QueueState next) {

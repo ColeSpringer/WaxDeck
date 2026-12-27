@@ -114,21 +114,22 @@ abstract interface class ReviewApi {
   /// audio, or a further part of a book it has - enter as that item's copies or
   /// parts: the item keeps its metadata and its cover, `approve`, `unofficial`,
   /// `useSuggested` and the album default leave it alone, and the uploader
-  /// gains no right to edit it. `warnings` names such files, and the entry's
-  /// tracks mark them `joined`. A file that brings back an item whose file was
-  /// gone (deleted, to the trash or for good, or missing from disk) lands on
-  /// that item, which keeps its pid, plays and stars. Where the caller may edit
-  /// the item (an administrator, or the uploader whose upload brought it in),
-  /// it is the entry's own: `approve`, `unofficial` and `useSuggested` write it
-  /// as an item the import made, over the locks it came back with, and a revert
-  /// puts them back, while a plain `as-is`, and the import of a submission that
-  /// declined identification, leave it as it came back, so an earlier decision
-  /// that wrote it still reverts. Otherwise it joins the item as above, and
-  /// `warnings` says the file brought it back. Where nobody decides (an
-  /// automatic apply, or a submission that declined identification), the
-  /// entry's uploader stands as the caller. A file whose audio the library
-  /// holds at the very place its tags would put it adds nothing; its staged
-  /// copy is removed and `warnings` says so.
+  /// gains no right to edit it. `notes` names such files, `warnings` those
+  /// whose metadata an `approve` left alone or whose mark an `unofficial` left
+  /// off, and the entry's tracks mark them `joined`. A file that brings back an
+  /// item whose file was gone (deleted, to the trash or for good, or missing
+  /// from disk) lands on that item, which keeps its pid, plays and stars. Where
+  /// the caller may edit the item (an administrator, or the uploader whose
+  /// upload brought it in), it is the entry's own: `approve`, `unofficial` and
+  /// `useSuggested` write it as an item the import made, over the locks it came
+  /// back with, and a revert puts them back, while a plain `as-is`, and the
+  /// import of a submission that declined identification, leave it as it came
+  /// back, so an earlier decision that wrote it still reverts. Otherwise it
+  /// joins the item as above, and `notes` says the file brought it back. Where
+  /// nobody decides (an automatic apply, or a submission that declined
+  /// identification), the entry's uploader stands as the caller. A file whose
+  /// audio the library holds at the very place its tags would put it adds
+  /// nothing; its staged copy is removed and `warnings` says so.
   ///
   /// Staged files enter the library together or not at all where the library
   /// can say in advance: the unit's files are planned as one before any moves,

@@ -116,6 +116,11 @@ func revivedWords(name string) string {
 	return name + ": brought back an item whose file was gone, which this decision leaves as it was"
 }
 
+// heldWords names a file the library already held where it would go.
+func heldWords(name string) string {
+	return name + ": already in the library; nothing was added"
+}
+
 // heldWhereItGoes names the item whose file already stands where an
 // import plan refused to put a staged file, when that file is the staged
 // file's own audio, in the library the plan targets, on disk: importing

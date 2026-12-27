@@ -148,6 +148,8 @@ class _ConnectServerScreenState extends ConsumerState<ConnectServerScreen> {
         explainError(l10n, error),
         inline: (refusal) => setState(() => _error = refusal),
         about: null,
+        channel: ShellChannel.signIn,
+        subject: 'forget-server',
       );
     } finally {
       if (mounted) setState(() => _forgetting = false);

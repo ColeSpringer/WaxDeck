@@ -10,6 +10,7 @@ import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 
@@ -252,15 +253,22 @@ class _RunPassState extends ConsumerState<_RunPass> {
             forcePhases: _mode == 'phases' ? _offered : const [],
             phases: _mode == 'phases' ? _offered : const [],
           );
-      asked.messenger.answer(l10n.adminEnrichmentRunStarted);
+      asked.messenger.answer(
+        l10n.adminEnrichmentRunStarted,
+        channel: ShellChannel.enrichment,
+        subject: 'run',
+      );
     } on WaxDeckApiException catch (error) {
       // A refusal for want of a setting names it, which no copy here can.
-      asked.say(
+      asked.failed(
         error.code == 'conflict'
             ? l10n.adminEnrichmentRunBusy
             : explainRefusal(l10n, error),
         about: NotificationKind.administration,
         location: WaxRoute.adminEnrichment,
+        channel: ShellChannel.enrichment,
+        subject: 'run',
+        name: l10n.adminEnrichmentRunAction,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -442,22 +450,32 @@ class _SourcesState extends ConsumerState<_Sources> {
         saved.running
             ? l10n.adminEnrichmentSourcesSavedAfterPass
             : l10n.adminEnrichmentSourcesSaved,
+        channel: ShellChannel.enrichment,
+        subject: 'sources',
       );
     } on WaxDeckApiException catch (e) {
       if (e.code == 'invalid-request') {
         // The roster moved under the edit; the status has been read again.
         if (mounted) setState(() => _draft = null);
-        asked.say(
+        asked.failed(
           l10n.adminEnrichmentSourcesStale,
           about: NotificationKind.administration,
           location: WaxRoute.adminEnrichment,
+          channel: ShellChannel.enrichment,
+          subject: 'sources',
         );
       } else {
         // Nothing was saved, so the edit stays for another try.
-        asked.say(
+        asked.failed(
           explainError(l10n, e),
           about: NotificationKind.administration,
           location: WaxRoute.adminEnrichment,
+          channel: ShellChannel.enrichment,
+          subject: 'sources',
+          name: l10n.bellNameOf(
+            l10n.adminEnrichmentTitle,
+            l10n.adminEnrichmentSourcesSave,
+          ),
         );
       }
     } finally {
@@ -762,12 +780,17 @@ class _ResponseCacheState extends ConsumerState<_ResponseCache> {
         ),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.enrichment,
+        subject: 'cache',
       );
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainRefusal(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.enrichment,
+        subject: 'cache',
+        name: l10n.adminEnrichmentCacheGroup,
       );
     }
   }

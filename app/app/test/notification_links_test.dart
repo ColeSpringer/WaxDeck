@@ -44,6 +44,7 @@ void main() {
     'job-finished': WaxRoute.tasks,
     'job-failed': WaxRoute.tasks,
     'tool-task-failed': WaxRoute.tasks,
+    'download-incomplete': WaxRoute.tasks,
     'health-fix-finished': WaxRoute.health,
   };
 

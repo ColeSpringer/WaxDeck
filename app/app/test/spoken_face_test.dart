@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/explain_error.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/spoken_face.dart';
 import 'package:waxdeck/src/podcasts/show_screen.dart';
@@ -755,6 +757,49 @@ void main() {
       // The final checkpoint reads on the loaded part's timeline, not
       // shifted onto the part that refused to resolve.
       expect(repo.putPlayStateCalls.last.positionMs, lessThan(1800000));
+    });
+
+    testWidgets('a jump that could not be had is on the bell until one '
+        'lands', (tester) async {
+      final repo = FakeRepository()
+        ..books[_bookPid] = testBook(
+          _bookPid,
+          durationMs: 3600000,
+          partCount: 2,
+          chapters: const [
+            ChapterMark(index: 0, title: 'An Unexpected Party', startMs: 0),
+            ChapterMark(index: 1, title: 'Roast Mutton', startMs: 1860000),
+          ],
+        );
+      final engine = FakeEngine(mediaDuration: const Duration(minutes: 30));
+      final container = playbackContainer(
+        repo: repo,
+        engine: engine,
+        extra: [signedInAccountProvider.overrideWith((ref) => 'us-1')],
+      );
+      final harness = await pumpPlayer(
+        tester,
+        repo: repo,
+        engine: engine,
+        item: _book(),
+        container: container,
+      );
+      final chapter = find.bySemanticsIdentifier(SemanticsIds.playerChapter(1));
+      repo.playInfoError = const WaxDeckApiException(
+        code: 'transport',
+        message: 'network unreachable',
+      );
+      await tester.tap(chapter);
+      await tester.pumpAndSettle();
+      expect(reportedOnBell(container), [startsWith("Couldn't jump there.")]);
+      expect(container.read(unseenNotificationsProvider), 1);
+
+      repo.playInfoError = null;
+      await tester.tap(chapter);
+      await tester.pumpAndSettle();
+      expect(engine.loadedUrl, contains('part=1'));
+      expect(reportedOnBell(container), isEmpty);
+      await harness.endPlayback(tester);
     });
 
     testWidgets('carries the bookmark button, and the sheet is its own', (

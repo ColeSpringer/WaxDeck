@@ -204,29 +204,20 @@ func (l *Editor) SetItemAcquisition(ctx context.Context, uc *UserCtx, apiPID str
 // stick: the row came from evidence still sitting in the file, so the
 // next full scan re-derives it. Write-back strips those tags, which is
 // the durable half.
-func (l *Editor) ClearItemAcquisition(ctx context.Context, uc *UserCtx, apiPID string, p MetadataEditParams) error {
+func (l *Editor) ClearItemAcquisition(ctx context.Context, uc *UserCtx, apiPID string, p MetadataEditParams) (EditOutcomeDTO, error) {
 	it, err := l.Grants.getVisibleItem(ctx, uc, apiPID)
 	if err != nil {
-		return err
+		return EditOutcomeDTO{}, err
 	}
 	if p.WriteBack {
 		if err := l.Settings.checkPathWritable(ctx, string(it.Path)); err != nil {
-			return err
+			return EditOutcomeDTO{}, err
 		}
 	}
 	err = l.lib.ClearAcquisition(ctx, it.PID, waxbin.AcquisitionEditOptions{
 		Lock: model.LockOf(p.Lock), Force: p.Force, WriteBack: p.WriteBack,
 	})
-	// A write-back failure leaves the catalog edit standing, and this
-	// verb answers 204 with no body to report it in, so it is logged
-	// rather than raised: the origin is gone either way, and the file's
-	// tags are what a later rescan would re-derive from.
-	if out, err := editOutcomeFromWriteBack(err); err != nil {
-		return err
-	} else if len(out.Failures) > 0 {
-		l.log.Warn("clearing acquisition tags failed", "item", it.PID, "failures", len(out.Failures))
-	}
-	return nil
+	return editOutcomeFromWriteBack(err)
 }
 
 // redactedSourceURL is the only form of a stored origin URL that may

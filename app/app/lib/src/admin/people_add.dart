@@ -14,6 +14,7 @@ import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'account_shape.dart';
 import 'people_invites.dart';
 import 'people_providers.dart';
@@ -111,6 +112,8 @@ class _AddPersonSheetState extends State<_AddPersonSheet>
     if (!_fields.currentState!.check()) return;
     if (uses == null) return _usesFocus.requestFocus();
     final note = _note.text.trim();
+    // By its note, which is all that tells two links apart.
+    final subject = 'invite:$note';
     // Everything past the await is read before it: the sheet can be gone by
     // then, and the link is shown this once.
     final container = ProviderScope.containerOf(context, listen: false);
@@ -131,7 +134,9 @@ class _AddPersonSheetState extends State<_AddPersonSheet>
               expiresInDays: _life.days,
             );
         peopleMoved(container);
-        asked.closeFinished();
+        asked
+          ..settled(ShellChannel.people, subject)
+          ..closeFinished();
         unawaited(showInviteLink(asked, container, created));
       } on WaxDeckApiException catch (error) {
         asked.refused(
@@ -139,6 +144,11 @@ class _AddPersonSheetState extends State<_AddPersonSheet>
           inline: (refusal) => setState(() => _refusal = refusal),
           about: NotificationKind.administration,
           location: WaxRoute.peopleInvites,
+          channel: ShellChannel.people,
+          subject: subject,
+          name: note.isEmpty
+              ? l10n.adminInviteCreateLink
+              : l10n.bellNameOf(note, l10n.adminInviteCreateLink),
         );
       }
     });
@@ -176,7 +186,9 @@ class _AddPersonSheetState extends State<_AddPersonSheet>
               uploadQuotaBytes: _shape.quotaAsked,
             );
         peopleMoved(container);
-        asked.closeFinished();
+        asked
+          ..settled(ShellChannel.people, 'account:$username')
+          ..closeFinished();
         unawaited(
           asked.showDialogOnScreen<void>(
             builder: (_) =>
@@ -192,6 +204,9 @@ class _AddPersonSheetState extends State<_AddPersonSheet>
           }),
           about: NotificationKind.administration,
           location: WaxRoute.people,
+          channel: ShellChannel.people,
+          subject: 'account:$username',
+          name: l10n.bellNameOf(username, l10n.adminPeopleAdd),
         );
       }
     });

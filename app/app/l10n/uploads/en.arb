@@ -378,6 +378,10 @@
   "@uploadsLoadMore": {
     "description": "Fetches the next page of uploads."
   },
+  "uploadsLoadMoreFailed": "Could not load more uploads",
+  "@uploadsLoadMoreFailed": {
+    "description": "Said when the next page of the uploads list failed. The rows already loaded stay."
+  },
   "uploadsMediaBook": "Audiobook",
   "@uploadsMediaBook": {
     "description": "Medium choice on the upload dialogs."
@@ -461,16 +465,6 @@
       "count": {
         "type": "int",
         "example": "3"
-      }
-    }
-  },
-  "uploadsRunMore": "{count, plural, =1{and 1 more} other{and {count} more}}",
-  "@uploadsRunMore": {
-    "description": "The last line under uploadsRunFailed where more files failed than it names.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "4"
       }
     }
   },

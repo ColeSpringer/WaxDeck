@@ -102,6 +102,10 @@ final _activityTip = find.byWidgetPredicate(
       widget.semanticsId == SemanticsIds.transcodingActivityInfo,
 );
 
+/// What the field [id] says was wrong with it.
+String? _refusedUnder(WidgetTester tester, String id) =>
+    tester.widget<WaxTextField>(waxControl<WaxTextField>(id)).errorText;
+
 void main() {
   testWidgets('a second toggle while the first is saving keeps both', (
     tester,
@@ -322,6 +326,39 @@ void main() {
     );
   });
 
+  testWidgets('a transcoding limit that is no number is refused under its '
+      'field, and nothing is saved', (tester) async {
+    final repo = FakeRepository();
+    final container = appContainer(repo: repo);
+    await _pump(tester, container);
+    final before = repo.transcodingLimits;
+    final box = find.bySemanticsIdentifier(
+      SemanticsIds.transcodingMaxConcurrent,
+    );
+    final save = find.bySemanticsIdentifier(SemanticsIds.transcodingSave);
+    const refusal = 'Enter a whole number, or 0 for no limit';
+
+    await tester.enterText(box, '4x');
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.transcodingDefaultKbps),
+      '256',
+    );
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text(refusal), findsOneWidget);
+    expect(repo.transcodingLimits, same(before));
+    expect(container.read(shellMessagesProvider), isNull);
+
+    await tester.enterText(box, '4');
+    await tester.pumpAndSettle();
+    expect(find.text(refusal), findsNothing);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(repo.transcodingLimits.maxConcurrent, 4);
+    expect(repo.transcodingLimits.defaultMaxBitrateKbps, 256);
+  });
+
   // The limits are set blind without it: three ceilings and nothing
   // saying what they are actually bounding.
   testWidgets('the limits say what the engine is running right now', (
@@ -454,11 +491,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Named, not just refused: one save writes two windows.
+    // Under its own field: one save writes two windows.
     expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      allOf(contains('whole number of days'), contains('Purge trashed files')),
+      _refusedUnder(tester, SemanticsIds.trashRetentionDays),
+      contains('whole number of days'),
     );
+    expect(_refusedUnder(tester, SemanticsIds.taskRetentionDays), isNull);
+    expect(container.read(shellMessagesProvider), isNull);
 
     await tester.enterText(
       find.bySemanticsIdentifier(SemanticsIds.trashRetentionDays),
@@ -496,9 +535,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      allOf(contains('whole number of days'), contains('Clear finished tasks')),
+      _refusedUnder(tester, SemanticsIds.taskRetentionDays),
+      contains('whole number of days'),
     );
+    expect(_refusedUnder(tester, SemanticsIds.trashRetentionDays), isNull);
     // And nothing was stored: a refused save writes neither window.
     expect(repo.adminSettings.taskRetentionDays, 30);
   });

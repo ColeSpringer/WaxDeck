@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -533,15 +534,15 @@ func TestEnrichItemAsksAtTheDeclaredRungsOnly(t *testing.T) {
 	t.Parallel()
 	p := &rungProvider{}
 	ctx, svc, _, track := openLyricsFixture(t, p)
-	_, skipped, err := svc.Enrichment.EnrichItemNow(ctx, track, []string{enrichWantFields})
+	out, err := svc.Enrichment.EnrichItemNow(ctx, track, []string{enrichWantFields})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n := p.asked.Load(); n != 0 {
 		t.Errorf("asked %d times about a track, a rung it declares empty", n)
 	}
-	if !slices.Contains(skipped, "fields: no provider") {
-		t.Errorf("skipped = %v, want no provider for a track's fields", skipped)
+	if !slices.Contains(out.Skipped, "fields: no provider") {
+		t.Errorf("skipped = %v, want no provider for a track's fields", out.Skipped)
 	}
 }
 
@@ -555,6 +556,15 @@ func (p *quietLyricist) Enrich(context.Context, enrich.Request) (*enrich.Candida
 	return nil, nil
 }
 
+// downLyricist is a lyrics source whose service is down.
+type downLyricist struct{}
+
+func (downLyricist) Name() string                    { return "downlyrics" }
+func (downLyricist) Capabilities() enrich.Capability { return enrich.CapLyrics }
+func (downLyricist) Enrich(context.Context, enrich.Request) (*enrich.Candidate, error) {
+	return nil, errors.New("status 503")
+}
+
 // An item's fetch runs the catalog's pass only for a want a registered,
 // switched-on built-in serves: that pass asks every other source again.
 func TestAnItemFetchRunsTheCatalogPassOnlyForALiveBuiltin(t *testing.T) {
@@ -565,7 +575,7 @@ func TestAnItemFetchRunsTheCatalogPassOnlyForALiveBuiltin(t *testing.T) {
 	fetch := func() int32 {
 		t.Helper()
 		p.asked.Store(0)
-		if _, _, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, nil); err != nil {
+		if _, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, nil); err != nil {
 			t.Fatal(err)
 		}
 		return p.asked.Load()
@@ -610,22 +620,22 @@ func TestAnUnofficialItemRunsNoCatalogPass(t *testing.T) {
 		proposal *EnrichProposalDTO
 	}{{"the fetch", nil}, {"a proposal's apply", &EnrichProposalDTO{}}} {
 		p.asked.Store(0)
-		_, skipped, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, tc.proposal)
+		out, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, tc.proposal)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if n := p.asked.Load(); n != 0 {
 			t.Errorf("%s asked %d times, want no catalog pass", tc.name, n)
 		}
-		if !slices.Equal(skipped, []string{"lyrics: item is marked unofficial"}) {
-			t.Errorf("%s skipped %v, want lyrics skipped as unofficial", tc.name, skipped)
+		if !slices.Equal(out.Skipped, []string{"lyrics: item is marked unofficial"}) {
+			t.Errorf("%s skipped %v, want lyrics skipped as unofficial", tc.name, out.Skipped)
 		}
 	}
 	if err := svc.Ingest.setReleaseStatus(ctx, pid, false, false); err != nil {
 		t.Fatal(err)
 	}
 	p.asked.Store(0)
-	if _, _, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, &EnrichProposalDTO{}); err != nil {
+	if _, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, &EnrichProposalDTO{}); err != nil {
 		t.Fatal(err)
 	}
 	if n := p.asked.Load(); n != 1 {
@@ -700,12 +710,88 @@ func TestAnItemPassCreditsWhoFilledIt(t *testing.T) {
 	apiPID, _ := fixtureTrackPID(t, ctx, svc, uc, "Amber Waves")
 	// Standing in for the registration a contact brings.
 	svc.Enrichment.sources.builtins = []enrich.Provider{&lyricist{name: enrich.ProviderLRCLIB}}
-	applied, _, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, nil)
+	out, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(applied, "lyrics: passlyrics") {
-		t.Errorf("applied = %v, want the lyrics credited to passlyrics", applied)
+	if !slices.Contains(out.Applied, "lyrics: passlyrics") {
+		t.Errorf("applied = %v, want the lyrics credited to passlyrics", out.Applied)
+	}
+}
+
+// What kept the catalog's pass from filling a want is a warning: a source
+// it could not reach, named where the item's own ask found it down, or
+// another pass holding the catalog.
+func TestAnItemPassWarnsOfWhatItCouldNotAsk(t *testing.T) {
+	t.Parallel()
+	held := gatedLyricist("held")
+	defer held.open()
+	for _, tc := range []struct {
+		name     string
+		source   enrich.Provider
+		proposal *EnrichProposalDTO
+		busy     bool
+		want     string
+	}{
+		{"a fetch with its source down", downLyricist{}, nil, false, "lyrics: downlyrics did not answer"},
+		{"an apply with a source down", downLyricist{}, &EnrichProposalDTO{}, false, "lyrics: a source did not answer"},
+		{"an apply during another pass", held, &EnrichProposalDTO{}, true, "lyrics: enrichment is busy; try again"},
+	} {
+		ctx, svc, uc, _ := openLyricsFixture(t, tc.source)
+		apiPID, _ := fixtureTrackPID(t, ctx, svc, uc, "Amber Waves")
+		// Standing in for the registration a contact brings.
+		svc.Enrichment.sources.builtins = []enrich.Provider{&lyricist{name: enrich.ProviderLRCLIB}}
+		if tc.busy {
+			pid, err := svc.lib.StartEnrich(ctx, waxbin.EnrichOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer waitForJob(t, ctx, svc, pid)
+			defer held.open()
+			<-held.asked
+		}
+		out, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantLyrics}, tc.proposal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(out.Warnings, []string{tc.want}) || len(out.Skipped) != 0 {
+			t.Errorf("%s: warnings %q, skipped %q, want %q alone", tc.name, out.Warnings, out.Skipped, tc.want)
+		}
+	}
+}
+
+// downArt is a cover source whose service is down.
+type downArt struct{ asked atomic.Int32 }
+
+func (*downArt) Name() string                    { return "downart" }
+func (*downArt) Capabilities() enrich.Capability { return enrich.CapCover }
+func (p *downArt) Enrich(context.Context, enrich.Request) (*enrich.Candidate, error) {
+	p.asked.Add(1)
+	return nil, errors.New("status 503")
+}
+
+// The pass does not say which want's source was down, so the wants that
+// came back empty are warned of together, as one failure.
+func TestAnItemPassWarnsOnceOfASourceThatIsDown(t *testing.T) {
+	t.Parallel()
+	art, words := &downArt{}, &quietLyricist{}
+	ctx, svc, uc, _ := openLyricsFixture(t, art, words)
+	apiPID, _ := fixtureTrackPID(t, ctx, svc, uc, "Amber Waves")
+	// Standing in for the registrations a contact brings.
+	svc.Enrichment.sources.builtins = []enrich.Provider{
+		&lyricist{name: enrich.ProviderCoverArt}, &lyricist{name: enrich.ProviderLRCLIB},
+	}
+	// As an apply sends it, which asks the catalog's own sources alone, and
+	// as a fetch of nothing previewed does, which asks the others first.
+	for name, proposal := range map[string]*EnrichProposalDTO{"applied": {}, "fetched": nil} {
+		out, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID,
+			[]string{enrichWantCover, enrichWantLyrics}, proposal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(out.Warnings, []string{"cover, lyrics: a source did not answer"}) || len(out.Skipped) != 0 {
+			t.Errorf("%s: warnings %q, skipped %q, want one warning for the two", name, out.Warnings, out.Skipped)
+		}
 	}
 }
 

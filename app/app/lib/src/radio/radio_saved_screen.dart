@@ -14,6 +14,7 @@ import '../shell/paged_scroll.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
+import 'radio_controller.dart';
 import 'radio_saved_controller.dart';
 import 'radio_saved_menu.dart';
 
@@ -40,14 +41,18 @@ class _RadioSavedScreenState extends ConsumerState<RadioSavedScreen>
     final l10n = context.l10n;
     // Read now: a refusal is said once the list has gone too.
     final asked = AskedFrom.of(context);
+    final subject = savedSongSubject(song.nowPlaying);
     try {
       await ref.read(radioSavedProvider.notifier).remove(song.pid);
+      asked.settled(ShellChannel.radio, subject);
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.radio,
         location: WaxRoute.radioSaved,
         channel: ShellChannel.radio,
+        subject: subject,
+        name: l10n.radioSavedForget(song.title ?? song.nowPlaying),
       );
     }
   }

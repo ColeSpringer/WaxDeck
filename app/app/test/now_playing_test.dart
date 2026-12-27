@@ -8,6 +8,7 @@ import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/connectivity/connectivity_port.dart';
 import 'package:waxdeck/src/l10n/explain_error.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/now_playing_slot.dart';
 import 'package:waxdeck/src/player/session_registry.dart';
@@ -2228,7 +2229,9 @@ void main() {
         h.container.queue.playNow([_a, _b], source: _album);
         await pumpEventQueue();
         await pumpEventQueue();
-        expect(reportedOnBell(h.container), [_l10n.playerOfflineStart]);
+        expect(reportedOnBell(h.container), [
+          '${_l10n.playerOfflineStart}\n${testItem(_a).title}',
+        ]);
 
         final message = h.container.read(shellMessagesProvider);
         expect(message?.resolve(_l10n), _l10n.playerOfflineStart);
@@ -2310,7 +2313,9 @@ void main() {
           await pumpEventQueue();
           final failed = _l10n.playerCouldNotStart(testItem(_a).title);
           expect(reportedOnBell(h.container), [
-            down ? _l10n.playerOfflineStart : failed,
+            down
+                ? '${_l10n.playerOfflineStart}\n${testItem(_a).title}'
+                : failed,
           ]);
 
           h.repo.playInfoError = null;
@@ -2325,6 +2330,36 @@ void main() {
         }
       });
     }
+
+    test('what would not start is kept through another item, until it '
+        'plays', () async {
+      final h = _harness(
+        extra: [signedInAccountProvider.overrideWithValue('us-1')],
+      );
+      h.repo.playInfoError = offline;
+      h.container.playback;
+      h.container.queue.playNow([_a], source: _album);
+      await pumpEventQueue();
+      await pumpEventQueue();
+      final failed = _l10n.playerCouldNotStart(testItem(_a).title);
+      expect(reportedOnBell(h.container), [failed]);
+      expect(h.container.read(unseenNotificationsProvider), 1);
+
+      h.repo.playInfoError = null;
+      h.container.queue.playNow([_b], source: _album);
+      await pumpEventQueue();
+      await pumpEventQueue();
+      expect(h.container.read(nowPlayingProvider).session, isNotNull);
+      expect(reportedOnBell(h.container), [failed]);
+
+      h.container.queue.playNow([_a], source: _album);
+      await pumpEventQueue();
+      await pumpEventQueue();
+      expect(reportedOnBell(h.container), isEmpty);
+
+      h.container.queue.clear();
+      await pumpEventQueue();
+    });
 
     test('a track that drops while it plays offline plays on once the '
         'connection is back', () async {
@@ -3323,11 +3358,27 @@ void main() {
         expect(gaveUp?.channel, isNotNull);
         expect(gaveUp?.channel, raised.first.channel);
         expect(gaveUp?.actionSemanticsId, isNull);
-        // One row on the bell for the run, with the last of it.
-        expect(reportedOnBell(h.container), [gaveUp?.resolve(_l10n)]);
+        // One row on the bell for the run, with the last of it and the
+        // files it went past.
+        final row = h.container.read(localNotificationsProvider).single;
+        expect(row.text, gaveUp?.resolve(_l10n));
+        final titles = [
+          for (final pid in broken.sublist(1, 4)) testItem(pid).title,
+        ];
+        expect(row.detailOf(_l10n), [row.text, ...titles].join('\n'));
+        expect(row.count, 1);
         // And it stopped where it stopped rather than at the end: the
         // last entry is still ahead of it.
         expect(h.container.queueState.currentPid, isNot(broken.last));
+
+        // One of them plays after all, its file mended.
+        h.engine.failEveryLoad = false;
+        h.container.queue.playNow([broken[2]], source: _album);
+        await pumpEventQueue();
+        expect(
+          h.container.read(localNotificationsProvider).single.detailOf(_l10n),
+          [row.text, titles.first, titles.last].join('\n'),
+        );
 
         h.container.queue.clear();
         await pumpEventQueue();

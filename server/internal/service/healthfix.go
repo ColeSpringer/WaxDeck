@@ -552,7 +552,7 @@ func (l *Health) fixHealthItem(ctx context.Context, rule string, pid model.PID, 
 		return
 	}
 	want := healthFixWants[rule]
-	_, skipped, err := l.Enrichment.enrichItemFully(ctx, nil, it, []string{want})
+	out, err := l.Enrichment.enrichItemFully(ctx, it, []string{want})
 	if err != nil {
 		sum.Failed++
 		return
@@ -564,7 +564,7 @@ func (l *Health) fixHealthItem(ctx context.Context, rule string, pid model.PID, 
 	case err != nil:
 		sum.Failed++
 	case l.stillFails(ctx, rule, now, recheckInputs{}):
-		sum.Skipped[skipReason(skipped, want)]++
+		sum.Skipped[skipReason(append(out.Warnings, out.Skipped...), want)]++
 	default:
 		sum.Filled++
 	}

@@ -195,8 +195,8 @@ func TestACopyJoinsItsItem(t *testing.T) {
 	primary, again := files[0], files[1]
 	res := decodeStatus[DeleteItemsResult](t, h.postJSON(t, "/api/v1/items/"+pid+"/files/delete",
 		map[string]any{"filePids": []string{primary.FilePid}}), 200, "delete the primary")
-	if res.Warnings == nil || len(*res.Warnings) != 1 || !strings.Contains((*res.Warnings)[0], "alpha.flac is now the item's main file") {
-		t.Fatalf("delete warnings = %v, want the copy's promotion", res.Warnings)
+	if res.Warnings != nil || res.Notes == nil || len(*res.Notes) != 1 || !strings.Contains((*res.Notes)[0], "alpha.flac is now the item's main file") {
+		t.Fatalf("delete warnings %v, notes %v, want the copy's promotion noted", res.Warnings, res.Notes)
 	}
 	files = h.itemFiles(t, h.token, pid)
 	if len(files) != 1 || files[0].FilePid != again.FilePid || files[0].Role != "primary" {
@@ -348,9 +348,9 @@ func TestDeletingAnItemNamesTheCopyThatKeepsIt(t *testing.T) {
 	}
 	res := decodeStatus[DeleteItemsResult](t, h.postJSON(t, "/api/v1/library/items/delete",
 		map[string]any{"pids": []string{pid}, "mode": "trash"}), 200, "delete the item")
-	if res.Warnings == nil || len(*res.Warnings) != 1 ||
-		!strings.Contains((*res.Warnings)[0], "Alpha Song: alpha.flac is now the item's main file") {
-		t.Fatalf("warnings = %v, want the archived copy named as the item's main file", res.Warnings)
+	if res.Warnings != nil || res.Notes == nil || len(*res.Notes) != 1 ||
+		!strings.Contains((*res.Notes)[0], "Alpha Song: alpha.flac is now the item's main file") {
+		t.Fatalf("warnings %v, notes %v, want the archived copy noted as the item's main file", res.Warnings, res.Notes)
 	}
 }
 

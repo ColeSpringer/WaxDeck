@@ -696,6 +696,32 @@ note.
   title where that opens with the channel's name written out, and otherwise
   drops the suffix, so that song is filed under "Iamdoechii".
 
+## WaxSeal
+
+- **A video that seems to open on an ad is refused as unconfirmed.**
+  `confirmPastCap` seeks to 100 s and waits for the buffer to follow. On
+  ordinary music videos the player can stay unstarted instead (state -1)
+  with 6 to 42 s buffered, until the confirm stalls or runs out of budget
+  and `/player-context` answers 502 `player-context-failed`. Seen on
+  2026-12-27 with 1.7.2, player `e03ac44d`: one session refused every
+  such video asked of it, 26 loads in a row, on idle cores too. The next
+  session refused its first load and served the retry and those after.
+  `waxseal doctor --full --video dQw4w9WgXcQ` failed the same way in a
+  browser of its own. An ad before the video is the likely cause, not
+  proven: the watch pages of the two refused videos looked at (that one
+  and `prAMmZFlI3c`) carry a start ad placement, those of two served at
+  once in the refusing session (`aqz-KE-bpKQ`, `eRsGyueVLvQ`) carry none,
+  and nothing in the page scripts looks for an ad. The startup self-test
+  plays `aqz-KE-bpKQ`, so it passes and `/ping` goes on answering `ok`.
+  A video's `gvs` token from `/get_pot` needs the same playback, so the
+  WEB client WaxTap falls back to stalls with it. Real use: downloading
+  a playlist of songs, or one song, with the compose stack as shipped.
+  Wanted: the confirm waiting out or passing over an ad and measuring the
+  video's own buffer, and a health answer that shows a session refusing
+  one video after another. Shipped workaround: none in code. A server run
+  without WaxSeal (`WAXDECK_SEAL=0` and an empty `WAXDECK_SEAL_URL`) does
+  not ask it.
+
 ## WaxFlow
 
 - **A joined MP3 loses what lies behind a first file that was cut short.**

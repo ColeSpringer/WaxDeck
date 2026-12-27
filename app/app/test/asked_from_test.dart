@@ -82,6 +82,7 @@ void main() {
       'taken',
       inline: inline.add,
       channel: ShellChannel.radio,
+      subject: 'jazz',
       about: NotificationKind.radio,
     );
 
@@ -103,7 +104,13 @@ void main() {
     await tester.pumpAndSettle();
     final inline = <String>[];
 
-    from.refused('taken', inline: inline.add, about: NotificationKind.radio);
+    from.refused(
+      'taken',
+      inline: inline.add,
+      about: NotificationKind.radio,
+      channel: ShellChannel.radio,
+      subject: 'jazz',
+    );
 
     expect(inline, ['taken']);
     expect(raised, isEmpty);
@@ -120,12 +127,20 @@ void main() {
     Navigator.of(surface).pop();
     await tester.pump();
     expect(find.byKey(_surface), findsOneWidget, reason: 'on its way out');
-    from.refused('taken', inline: inline.add, about: NotificationKind.radio);
+    from.refused(
+      'taken',
+      inline: inline.add,
+      about: NotificationKind.radio,
+      channel: ShellChannel.radio,
+      subject: 'jazz',
+    );
     await tester.pumpAndSettle();
     from.refused(
       'still taken',
       inline: inline.add,
       about: NotificationKind.radio,
+      channel: ShellChannel.radio,
+      subject: 'jazz',
     );
 
     expect(from.stillThere, isFalse);
@@ -149,7 +164,13 @@ void main() {
     final inline = <String>[];
 
     expect(from.route, isNull);
-    from.refused('taken', inline: inline.add, about: NotificationKind.radio);
+    from.refused(
+      'taken',
+      inline: inline.add,
+      about: NotificationKind.radio,
+      channel: ShellChannel.radio,
+      subject: 'jazz',
+    );
     expect(inline, ['taken']);
 
     await leaveScreen(tester, container);
@@ -157,6 +178,8 @@ void main() {
       'still taken',
       inline: inline.add,
       about: NotificationKind.radio,
+      channel: ShellChannel.radio,
+      subject: 'jazz',
     );
     expect(inline, ['taken']);
     expect(raised, ['still taken']);
@@ -169,7 +192,12 @@ void main() {
     await _host(tester, raised);
     final from = AskedFrom.of(await _openSurface(tester));
 
-    from.refused('taken', about: NotificationKind.radio);
+    from.refused(
+      'taken',
+      about: NotificationKind.radio,
+      channel: ShellChannel.radio,
+      subject: 'jazz',
+    );
 
     expect(raised, ['taken']);
   });
@@ -415,13 +443,107 @@ void main() {
       final surface = await _openSurface(tester);
       final asked = AskedFrom.of(surface);
       final inline = <String>[];
-      asked.refused('taken', inline: inline.add, about: NotificationKind.radio);
+      asked.refused(
+        'taken',
+        inline: inline.add,
+        about: NotificationKind.radio,
+        channel: ShellChannel.radio,
+        subject: 'jazz',
+      );
       expect(inline, ['taken']);
       expect(bell(container), isEmpty);
       Navigator.of(surface).pop();
       await tester.pumpAndSettle();
-      asked.refused('taken', inline: inline.add, about: NotificationKind.radio);
+      asked.refused(
+        'taken',
+        inline: inline.add,
+        about: NotificationKind.radio,
+        channel: ShellChannel.radio,
+        subject: 'jazz',
+      );
       expect(bell(container), ['taken']);
+    });
+
+    testWidgets('a refusal of a page is kept while another is in front of it, '
+        'and drawn there under a dialog and once it is back', (tester) async {
+      final (container, router) = await routed(tester);
+      final page = tester.element(find.byKey(_page));
+      final inline = <String>[];
+      void refuse(AskedFrom asked, String text) => asked.refused(
+        text,
+        inline: inline.add,
+        about: NotificationKind.radio,
+        channel: ShellChannel.radio,
+        subject: text,
+        name: 'Jazz',
+      );
+      final asked = AskedFrom.of(page);
+      final surface = await _openSurface(tester);
+      refuse(asked, 'under a dialog');
+      expect(inline, ['under a dialog'], reason: 'there once it is closed');
+      Navigator.of(surface).pop();
+      await tester.pumpAndSettle();
+
+      unawaited(router.push<void>(WaxRoute.nowPlaying));
+      await tester.pumpAndSettle();
+      expect(asked.stillThere, isTrue, reason: 'mounted under the other');
+      refuse(asked, 'taken');
+      expect(inline, ['under a dialog']);
+      expect(bell(container), ['taken\nJazz']);
+
+      router.pop();
+      await tester.pumpAndSettle();
+      refuse(asked, 'taken again');
+      expect(inline, ['under a dialog', 'taken again']);
+      expect(bell(container), ['taken\nJazz']);
+    });
+
+    void fail(AskedFrom asked) => asked.failed(
+      'Not saved',
+      about: NotificationKind.administration,
+      channel: ShellChannel.people,
+      subject: 'us-1',
+    );
+
+    testWidgets('a failure on the page that asked is a row on the bell, until '
+        'it is settled', (tester) async {
+      final (container, _) = await routed(tester);
+      final asked = AskedFrom.of(tester.element(find.byKey(_page)));
+      fail(asked);
+      expect(
+        shellMessageText(container.read(shellMessagesProvider)),
+        'Not saved',
+      );
+      expect(bell(container), ['Not saved']);
+      expect(container.read(unseenNotificationsProvider), 1);
+
+      asked.settled(ShellChannel.people, 'us-2');
+      expect(bell(container), ['Not saved'], reason: 'another account');
+      asked.settled(ShellChannel.people, 'us-1');
+      expect(bell(container), isEmpty);
+    });
+
+    testWidgets('a refusal with no place of its own on the page is a row on '
+        'the bell', (tester) async {
+      final (container, _) = await routed(tester);
+      AskedFrom.of(tester.element(find.byKey(_page))).refused(
+        'taken',
+        about: NotificationKind.radio,
+        channel: ShellChannel.radio,
+        subject: 'jazz',
+      );
+      expect(bell(container), ['taken']);
+    });
+
+    testWidgets('outside a session a failure is an answer', (tester) async {
+      final (container, _) = await routed(tester);
+      container.read(_who.notifier).signIn(null);
+      fail(AskedFrom.of(tester.element(find.byKey(_page))));
+      expect(
+        shellMessageText(container.read(shellMessagesProvider)),
+        'Not saved',
+      );
+      expect(bell(container), isEmpty);
     });
 
     testWidgets('outside a session always an answer', (tester) async {

@@ -65,8 +65,9 @@ class _BackupsPage extends ConsumerWidget {
     if (openRead == null) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final components = container.read(backupComponentsProvider).value;
+    final subject = 'import:${file.name}';
     if (components != null && file.size > components.maxUploadBytes) {
-      asked.say(
+      asked.failed(
         l10n.adminBackupImportTooBigRefused(
           file.name,
           l10n.formatBytes(components.maxUploadBytes),
@@ -74,6 +75,8 @@ class _BackupsPage extends ConsumerWidget {
         ),
         about: NotificationKind.administration,
         location: WaxRoute.backups,
+        channel: ShellChannel.backups,
+        subject: subject,
       );
       return;
     }
@@ -95,12 +98,17 @@ class _BackupsPage extends ConsumerWidget {
                 : l10n.adminBackupImported(file.name),
             about: NotificationKind.administration,
             location: WaxRoute.backups,
+            channel: ShellChannel.backups,
+            subject: subject,
           );
         } on WaxDeckApiException catch (e) {
-          asked.say(
+          asked.failed(
             explainError(l10n, e),
             about: NotificationKind.administration,
             location: WaxRoute.backups,
+            channel: ShellChannel.backups,
+            subject: subject,
+            name: file.name,
           );
         }
       },
@@ -115,11 +123,15 @@ class _BackupsPage extends ConsumerWidget {
     try {
       await container.read(repositoryProvider).cancelStagedRestore();
       container.invalidate(stagedRestoreProvider);
+      asked.settled(ShellChannel.backups, 'cancel-restore');
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.backups,
+        subject: 'cancel-restore',
+        name: l10n.adminRestoreStagedTitle,
       );
     }
   }
@@ -306,14 +318,18 @@ class _BackupRow extends ConsumerWidget {
           .read(repositoryProvider)
           .stageRestore(backup.id);
       container.invalidate(stagedRestoreProvider);
+      from.settled(ShellChannel.backups, 'restore:${backup.id}');
       await from.showDialogOnScreen<void>(
         builder: (_) => _RestorePlanDialog(plan: plan),
       );
     } on WaxDeckApiException catch (e) {
-      from.say(
+      from.failed(
         explainError(l10n, e),
         about: NotificationKind.administration,
         location: WaxRoute.backups,
+        channel: ShellChannel.backups,
+        subject: 'restore:${backup.id}',
+        name: l10n.bellNameOf(backup.fileName, l10n.adminBackupStageRestore),
       );
     }
   }
@@ -327,6 +343,7 @@ class _BackupRow extends ConsumerWidget {
       builder: (_) => RestoreFilesDialog(backup: backup),
     );
     if (targets == null) return;
+    final subject = 'restore-files:${backup.id}';
     try {
       await container
           .read(repositoryProvider)
@@ -338,11 +355,12 @@ class _BackupRow extends ConsumerWidget {
         onAction: () => asked.goTo(WaxRoute.tasks),
         actionSemanticsId: SemanticsIds.openTasks,
         channel: ShellChannel.tasks,
+        subject: subject,
       );
     } on WaxDeckApiException catch (e) {
       final running =
           e.code == 'conflict' && e.params?['reason'] == 'task-running';
-      asked.say(
+      asked.failed(
         switch (e.code) {
           _ when running => l10n.adminRestoreFilesRunningError,
           // The server says which of the choices made it refused.
@@ -351,6 +369,9 @@ class _BackupRow extends ConsumerWidget {
         },
         about: NotificationKind.administration,
         location: WaxRoute.backups,
+        channel: ShellChannel.tasks,
+        subject: subject,
+        name: l10n.bellNameOf(backup.fileName, l10n.adminRestoreFilesAction),
       );
     }
   }
@@ -385,6 +406,7 @@ class _BackupRow extends ConsumerWidget {
     }
     await _confirmDelete(
       context,
+      of: backup.fileName,
       title: l10n.adminBackupDeleteTitle,
       body: [
         l10n.adminBackupDeleteBody(backup.fileName),
@@ -409,6 +431,7 @@ class _BackupRow extends ConsumerWidget {
         .length;
     await _confirmDelete(
       context,
+      of: '${backup.fileName}, $title',
       title: l10n.adminBackupDeleteArchiveTitle(title),
       body: [
         l10n.adminBackupDeleteArchiveBody(
@@ -422,9 +445,11 @@ class _BackupRow extends ConsumerWidget {
     );
   }
 
-  /// Asks, then deletes the backup, or [library]'s archive alone.
+  /// Asks, then deletes the backup, or [library]'s archive alone: [of] is
+  /// what either is known by.
   Future<void> _confirmDelete(
     BuildContext context, {
+    required String of,
     required String title,
     required List<String> body,
     String? library,
@@ -465,16 +490,25 @@ class _BackupRow extends ConsumerWidget {
       ),
     );
     if (confirmed != true) return;
+    final subject = ['delete', backup.id, ?library].join(':');
     try {
       await container
           .read(repositoryProvider)
           .deleteBackup(backup.id, library: library);
       container.invalidate(backupsProvider);
+      asked.settled(ShellChannel.backups, subject);
+      if (library == null) {
+        // Its archives went with it, and what could not be restored.
+        asked.settledAllOf(backup.id);
+      }
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.backups,
+        subject: subject,
+        name: l10n.bellNameOf(of, l10n.adminBackupDeleteAction),
       );
     }
   }
@@ -489,11 +523,15 @@ class _BackupRow extends ConsumerWidget {
         try {
           await container.read(repositoryProvider).cancelBackup(backup.id);
           container.invalidate(backupsProvider);
+          asked.settled(ShellChannel.backups, 'cancel:${backup.id}');
         } on WaxDeckApiException catch (e) {
-          asked.say(
+          asked.failed(
             explainError(l10n, e),
             about: NotificationKind.administration,
             location: asked.location,
+            channel: ShellChannel.backups,
+            subject: 'cancel:${backup.id}',
+            name: l10n.adminBackupCancelSpoken(backup.fileName),
           );
         }
       },
@@ -1099,12 +1137,22 @@ class _RetentionFieldsState extends ConsumerState<_RetentionFields> {
           kept.show(stored);
         }
       }
-      asked.messenger.answer(l10n.adminBackupRetentionSaved);
+      asked.messenger.answer(
+        l10n.adminBackupRetentionSaved,
+        channel: ShellChannel.backups,
+        subject: 'retention',
+      );
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainRefusal(l10n, e),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.backups,
+        subject: 'retention',
+        name: l10n.bellNameOf(
+          l10n.adminBackupsTitle,
+          l10n.adminBackupsRetention,
+        ),
       );
     } finally {
       if (mounted) setState(() => _busy = false);

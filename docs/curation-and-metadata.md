@@ -32,7 +32,12 @@ library set to **leave alone** in the console (matching mode `off`) is
 never touched at all.
 
 Confident matches apply themselves and appear in the queue as
-auto-applied, with a revert button. Everything else waits for review,
+auto-applied, with a revert button. One that could not be applied waits
+with the rest, and its entry says why. What a decision could not do (a
+file whose tags were not written, a cover that could not be fetched)
+stays on its entry under **What this decision could not do**, for a match
+that applied itself too, which also leaves an unread notification.
+Everything else waits for review,
 where an entry lists the names it can be filed under as rows: the
 ranked candidates, then the name suggested for a download where it
 differs from the one the track carries, then the tags as delivered. A
@@ -566,7 +571,8 @@ your own review queue, is left out. One you trashed or discarded
 downloads again. A video that was removed, is private or age-restricted,
 or cannot be delivered for another such reason is skipped, and the rest
 of the list goes on. The download's row in Tasks says how many were in
-your library already and which were not available. An audiobook's
+your library already and which were not available, and a notification
+names the skipped ones once it has finished. An audiobook's
 playlist is one book and stops at the first part it cannot get. With
 **Make a playlist from it**, a playlist's download also makes a playlist
 here, as a one-time copy or, with **Keep it in sync**, one that follows

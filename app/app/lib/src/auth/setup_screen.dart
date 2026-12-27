@@ -79,6 +79,8 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
           _error = refusal;
         }),
         about: null,
+        channel: ShellChannel.signIn,
+        subject: 'setup',
       );
     }
   }

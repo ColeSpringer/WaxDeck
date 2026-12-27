@@ -203,7 +203,11 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
       // underneath it. The password still changed, so the confirmation is
       // shown either way.
       from.closeFinished();
-      from.messenger.answer(changed);
+      from.messenger.answer(
+        changed,
+        channel: ShellChannel.settings,
+        subject: 'password',
+      );
     } on WaxDeckApiException catch (e) {
       // The table's `forbidden` would say the account may not do this at
       // all. `invalid-request` is the password policy, which the server
@@ -226,6 +230,9 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
         }),
         about: NotificationKind.settings,
         location: from.location,
+        channel: ShellChannel.settings,
+        subject: 'password',
+        name: l10n.settingsPasswordTitle,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -329,14 +336,20 @@ class _DeviceSessions extends ConsumerWidget {
       final wasCurrent = await ref
           .read(sessionsControllerProvider.notifier)
           .revoke(session.id);
+      asked
+        ..settled(ShellChannel.devices, 'revoke:${session.id}')
+        ..settled(ShellChannel.devices, session.id);
       if (wasCurrent) {
         await ref.read(authControllerProvider.notifier).signOutLocally();
       }
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.settings,
         location: asked.location,
+        channel: ShellChannel.devices,
+        subject: 'revoke:${session.id}',
+        name: l10n.bellNameOf(session.label, l10n.settingsDeviceSignOutAction),
       );
     }
   }
@@ -459,7 +472,9 @@ class _DeviceRenameDialogState extends ConsumerState<_DeviceRenameDialog> {
       await ref
           .read(sessionsControllerProvider.notifier)
           .rename(widget.session.id, name);
-      from.closeFinished();
+      from
+        ..settled(ShellChannel.devices, widget.session.id)
+        ..closeFinished();
     } on WaxDeckApiException catch (e) {
       // A refusal keeps the server's sentence (what a device name may be
       // is its rule) under the field that broke it, or in the shell once
@@ -470,6 +485,8 @@ class _DeviceRenameDialogState extends ConsumerState<_DeviceRenameDialog> {
         about: NotificationKind.settings,
         location: from.location,
         channel: ShellChannel.devices,
+        subject: widget.session.id,
+        name: l10n.bellNameOf(widget.session.label, l10n.settingsDeviceRename),
       );
     } finally {
       if (mounted) setState(() => _busy = false);

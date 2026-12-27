@@ -129,23 +129,25 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 /// A pending entry with a release to approve it against.
-ReviewEntryDetail _matchable(String id) => ReviewEntryDetail(
-  id: id,
-  kind: 'match',
-  status: 'pending',
-  mediaType: MediaType.music,
-  origin: 'scan',
-  trackCount: 1,
-  createdAt: DateTime.utc(2026, 7, 1),
-  candidates: const [
-    ReviewCandidate(
-      mbid: 'mb-1',
-      title: 'Neon Meridian',
-      artist: 'The Cardinal Waves',
-      similarityPct: 94,
-    ),
-  ],
-);
+ReviewEntryDetail _matchable(String id, {String title = 'Neon Meridian'}) =>
+    ReviewEntryDetail(
+      id: id,
+      title: title,
+      kind: 'match',
+      status: 'pending',
+      mediaType: MediaType.music,
+      origin: 'scan',
+      trackCount: 1,
+      createdAt: DateTime.utc(2026, 7, 1),
+      candidates: const [
+        ReviewCandidate(
+          mbid: 'mb-1',
+          title: 'Neon Meridian',
+          artist: 'The Cardinal Waves',
+          similarityPct: 94,
+        ),
+      ],
+    );
 
 /// Answers each read of the queue with the rows as they stood when it
 /// was asked, held until [readGate] completes: a read the server answered
@@ -1496,8 +1498,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.decideReviewCalls, isEmpty);
     expect(raised, [
-      'An audiobook cannot be matched to a release. Open it to import it as '
-          'delivered.',
+      'Neon Meridian: An audiobook cannot be matched to a release. Open it to '
+          'import it as delivered.',
     ]);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
@@ -1539,7 +1541,8 @@ void main() {
 
       expect(repo.decideReviewCalls, isEmpty);
       expect(raised, [
-        'Identifying: approve once the candidate lookup has finished',
+        'Neon Meridian: Identifying: approve once the candidate lookup has '
+            'finished',
       ]);
     });
 
@@ -1549,7 +1552,7 @@ void main() {
       await press(tester, LogicalKeyboardKey.keyA);
 
       expect(repo.decideReviewCalls, isEmpty);
-      expect(raised, ['No candidate to approve']);
+      expect(raised, ['Neon Meridian: No candidate to approve']);
     });
 
     testWidgets("in the reader's language", (tester) async {
@@ -1564,8 +1567,9 @@ void main() {
 
       expect(repo.decideReviewCalls, isEmpty);
       expect(raised, [
-        'Identificando: aprueba cuando termine la búsqueda de candidatos',
-        'No hay ningún candidato que aprobar',
+        'Neon Meridian: Identificando: aprueba cuando termine la búsqueda de '
+            'candidatos',
+        'Second Album: No hay ningún candidato que aprobar',
       ]);
     });
 
@@ -2620,7 +2624,8 @@ void main() {
     final message = container.read(shellMessagesProvider)!;
     expect(
       shellMessageText(message),
-      "Another job is holding the library's files. Try again shortly.",
+      "Neon Meridian: Another job is holding the library's files. Try again "
+      'shortly.',
     );
     expect(message.actionLabel, 'Retry');
 
@@ -2666,9 +2671,9 @@ void main() {
     final message = container.read(shellMessagesProvider)!;
     expect(
       shellMessageText(message),
-      'Decided 1 entry, 1 failed\n'
+      '1 entry could not be decided\n'
       "Another job is holding the library's files. Try again shortly.\n"
-      'one.flac: already in the library; nothing was added',
+      '1 thing could not be done',
     );
     expect(message.actionLabel, 'Retry');
     message.onAction!();
@@ -2701,7 +2706,7 @@ void main() {
     final message = container.read(shellMessagesProvider)!;
     expect(
       shellMessageText(message),
-      'a.flac: destination already exists in the library',
+      'Neon Meridian: a.flac: destination already exists in the library',
     );
     expect(message.actionLabel, isNull, reason: 'trying again changes nothing');
   });
@@ -2726,7 +2731,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       shellMessageText(container.read(shellMessagesProvider)!),
-      'Esta entrada ya estaba decidida.',
+      'Neon Meridian: Esta entrada ya estaba decidida.',
     );
 
     repo.reviewError = const WaxDeckApiException(
@@ -2738,7 +2743,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       shellMessageText(container.read(shellMessagesProvider)!),
-      'a.flac: destination already exists in the library',
+      'Neon Meridian: a.flac: destination already exists in the library',
     );
   });
 
@@ -2764,7 +2769,7 @@ void main() {
 
     expect(
       shellMessageText(container.read(shellMessagesProvider)!),
-      '0 entradas decididas, 1 con error\nEsta entrada ya estaba decidida.',
+      'No se ha podido decidir 1 entrada\nEsta entrada ya estaba decidida.',
     );
   });
 
@@ -2795,7 +2800,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       shellMessageText(container.read(shellMessagesProvider)!),
-      'Esta entrada se está decidiendo. Inténtalo de nuevo en un momento.',
+      'Neon Meridian: Esta entrada se está decidiendo. Inténtalo de nuevo en '
+      'un momento.',
     );
 
     repo.reviewError = null;
@@ -2805,7 +2811,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       shellMessageText(container.read(shellMessagesProvider)!),
-      '0 entradas decididas, 1 con error\n'
+      'No se ha podido decidir 1 entrada\n'
       'Esta entrada se está decidiendo. Inténtalo de nuevo en un momento.',
     );
   });
@@ -2836,7 +2842,7 @@ void main() {
     final message = container.read(shellMessagesProvider)!;
     expect(
       shellMessageText(message),
-      'Decided 1 entry, 1 failed\n'
+      '1 entry could not be decided\n'
       'b.flac: destination already exists in the library',
     );
     expect(message.actionLabel, isNull);
@@ -2876,7 +2882,6 @@ void main() {
     );
     expect(
       shellMessageText(container.read(shellMessagesProvider)),
-      'Decided 1 entry\n'
       '2 entries hold duplicates, so open each to decide',
     );
   });
@@ -2976,7 +2981,6 @@ void main() {
       expect(repo.decideBulkCalls.single.entryIds, ['rv-2', 'rv-3']);
       expect(
         shellMessageText(container.read(shellMessagesProvider)),
-        'Decided 2 entries\n'
         '1 entry is set to a medium a bulk decision does not cover, so '
         'open it to decide',
       );
@@ -2993,7 +2997,6 @@ void main() {
       expect(repo.decideBulkCalls.single.entryIds, ['rv-2']);
       expect(
         shellMessageText(container.read(shellMessagesProvider)),
-        'Decided 1 entry\n'
         '2 entries are set to a medium a bulk decision does not cover, so '
         'open each to decide',
       );
@@ -3023,7 +3026,6 @@ void main() {
       expect(repo.decideBulkCalls.single.entryIds, ['rv-2']);
       expect(
         shellMessageText(container.read(shellMessagesProvider)),
-        'Decided 1 entry\n'
         '1 entry holds duplicates, so open it to decide\n'
         '2 entries are set to a medium a bulk decision does not cover, so '
         'open each to decide',
@@ -3142,7 +3144,6 @@ void main() {
       expect(repo.decideBulkCalls.single.entryIds, ['rv-1']);
       expect(
         shellMessageText(container.read(shellMessagesProvider)),
-        'Decided 1 entry\n'
         '1 entry is still being identified, so approve it once that ends\n'
         '2 entries have no candidate to approve, so open each to decide',
       );
@@ -3192,7 +3193,6 @@ void main() {
 
       expect(
         shellMessageText(container.read(shellMessagesProvider)),
-        '1 entrada decidida\n'
         '1 entrada se sigue identificando, así que apruébala cuando termine\n'
         '2 entradas no tienen ningún candidato que aprobar, así que abre '
         'cada una para decidir',
@@ -4803,7 +4803,7 @@ void main() {
       final message = raisedMessage(tester)!;
       expect(
         shellMessageText(message),
-        'a.flac: destination already exists in the library',
+        'Neon Meridian: a.flac: destination already exists in the library',
       );
       expect(message.actionLabel, isNull);
     });
@@ -4974,20 +4974,21 @@ void main() {
           listen: false,
         );
 
-    const takenSentence = 'a.flac: destination already exists in the library';
+    const takenSentence =
+        'Neon Meridian: a.flac: destination already exists in the library';
     const taken = WaxDeckApiException(
       code: 'conflict',
-      message: takenSentence,
+      message: 'a.flac: destination already exists in the library',
       statusCode: 409,
     );
 
     for (final (how, width, move, reported)
         in <(String, double, String, List<String>)>[
           (
-            'is an answer with the pane moved on beside the queue',
+            'is on the bell with the pane moved on beside the queue',
             1600,
             WaxRoute.reviewEntry('rv-2'),
-            <String>[],
+            <String>[takenSentence],
           ),
           (
             'is on the bell once the queue was left',
@@ -5036,7 +5037,8 @@ void main() {
       statusCode: 409,
     );
     const busySentence =
-        "Another job is holding the library's files. Try again shortly.";
+        "Neon Meridian: Another job is holding the library's files. Try again "
+        'shortly.';
 
     /// Skips [entryId] on a page of its own, on a phone, and goes back to
     /// the list before the server answers.
@@ -5152,6 +5154,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(location(router), WaxRoute.reviewEntry('rv-1'));
       expect(find.byType(ReviewEntryScreen), findsOneWidget);
+      // Open leads where its row does, and reads it as pressing that does.
       expect(containerOf(tester).read(unseenNotificationsProvider), 0);
     });
 
@@ -5206,20 +5209,20 @@ void main() {
       repo.release.complete();
       await tester.pumpAndSettle();
 
+      // Behind what took, which is said first.
+      await outlast(tester);
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
       expect(location(router), WaxRoute.review);
     });
 
-    for (final (how, move, reported) in <(String, String, bool)>[
-      (
-        'is an answer with the pane moved on beside the queue',
-        WaxRoute.reviewEntry('rv-2'),
-        false,
-      ),
-      ('is on the bell once the queue was left', WaxRoute.radio, true),
+    for (final (how, move) in <(String, String)>[
+      ('the pane moved on beside the queue', WaxRoute.reviewEntry('rv-2')),
+      ('the queue left', WaxRoute.radio),
     ]) {
-      testWidgets('a search again that is refused $how', (tester) async {
+      testWidgets('a search again that is refused is on the bell, $how', (
+        tester,
+      ) async {
         final repo = signedIn();
         _seedThree(repo);
         repo.reviewEntryDetails['rv-1'] = ReviewEntryDetail(
@@ -5248,7 +5251,9 @@ void main() {
 
         const said = 'Too many attempts. Wait a moment and try again.';
         expect(find.text(said), findsOneWidget);
-        expect(reportedOnBell(containerOf(tester)), [if (reported) said]);
+        expect(reportedOnBell(containerOf(tester)), [
+          '$said\nUntitled: Search again',
+        ]);
       });
     }
 
@@ -5365,7 +5370,10 @@ void main() {
         'bar', (tester) async {
       final repo = signedIn();
       _seedThree(repo);
-      repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
+      repo.reviewEntryDetails['rv-2'] = _matchable(
+        'rv-2',
+        title: 'Second Album',
+      );
       final router = await openInApp(tester, repo, 'rv-1');
 
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
@@ -5388,7 +5396,10 @@ void main() {
         'to a screen reader exploring by touch', (tester) async {
       final repo = signedIn();
       _seedThree(repo);
-      repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
+      repo.reviewEntryDetails['rv-2'] = _matchable(
+        'rv-2',
+        title: 'Second Album',
+      );
       await openInApp(tester, repo, 'rv-1');
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
       await tester.pumpAndSettle();
@@ -5453,7 +5464,10 @@ void main() {
         'the list, wherever the seam is', (tester) async {
       final repo = signedIn();
       _seedThree(repo);
-      repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
+      repo.reviewEntryDetails['rv-2'] = _matchable(
+        'rv-2',
+        title: 'Second Album',
+      );
       await openInApp(tester, repo, 'rv-1');
       Rect pane() =>
           tester.getRect(find.bySemanticsIdentifier(SemanticsIds.reviewPane));
@@ -5721,13 +5735,17 @@ void main() {
         'decision', (tester) async {
       // The whole app, for the shell's bar: a run of confirmations may
       // replace one another there, and a warning must not go with them.
-      const warning = 'a.flac: the tags could not be written';
+      const tags = 'a.flac: the tags could not be written';
+      const warning = 'Neon Meridian: $tags';
       final repo = _Warns(
         sessionState: const SessionState(authenticated: true, user: _admin),
       );
       _seedThree(repo);
-      repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
-      repo.warnings['rv-1'] = [warning];
+      repo.reviewEntryDetails['rv-2'] = _matchable(
+        'rv-2',
+        title: 'Second Album',
+      );
+      repo.warnings['rv-1'] = [tags];
       final router = await openInApp(tester, repo, 'rv-1');
 
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
@@ -5754,13 +5772,17 @@ void main() {
 
     testWidgets("draw the next decision's confirmation at once over the "
         "last one's warning, which comes back after it", (tester) async {
-      const warning = 'a.flac: the tags could not be written';
+      const tags = 'a.flac: the tags could not be written';
+      const warning = 'Neon Meridian: $tags';
       final repo = _Warns(
         sessionState: const SessionState(authenticated: true, user: _admin),
       );
       _seedThree(repo);
-      repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
-      repo.warnings['rv-1'] = [warning];
+      repo.reviewEntryDetails['rv-2'] = _matchable(
+        'rv-2',
+        title: 'Second Album',
+      );
+      repo.warnings['rv-1'] = [tags];
       final router = await openInApp(tester, repo, 'rv-1');
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
       await tester.pumpAndSettle();
@@ -5784,16 +5806,21 @@ void main() {
           'which comes back after it (${viaKey ? 'a' : 'Approve'})', (
         tester,
       ) async {
-        const warning =
+        const added =
             'lantern-one.mp3: already in the library; nothing was '
             'added';
-        const refusal = 'a.flac: destination already exists in the library';
+        const warning = 'Neon Meridian: $added';
+        const taken = 'a.flac: destination already exists in the library';
+        const refusal = 'Second Album: $taken';
         final repo = _Warns(
           sessionState: const SessionState(authenticated: true, user: _admin),
         );
         _seedThree(repo);
-        repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
-        repo.warnings['rv-1'] = [warning];
+        repo.reviewEntryDetails['rv-2'] = _matchable(
+          'rv-2',
+          title: 'Second Album',
+        );
+        repo.warnings['rv-1'] = [added];
         final router = await openInApp(tester, repo, 'rv-1');
         await tester.tap(
           find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
@@ -5806,7 +5833,7 @@ void main() {
 
         repo.reviewError = const WaxDeckApiException(
           code: 'conflict',
-          message: refusal,
+          message: taken,
           statusCode: 409,
         );
         if (viaKey) {
@@ -5823,6 +5850,7 @@ void main() {
 
         // A warning is what a person must read: it comes back whole.
         await outlast(tester);
+        await outlast(tester);
         expect(find.text(refusal), findsNothing);
         expect(find.text(warning), findsOneWidget);
       });
@@ -5832,10 +5860,14 @@ void main() {
       testWidgets("draw a refusal at once over an earlier decision's "
           'confirmation, which goes for good with its Undo '
           '(${viaKey ? 'a' : 'Approve'})', (tester) async {
-        const refusal = 'a.flac: destination already exists in the library';
+        const taken = 'a.flac: destination already exists in the library';
+        const refusal = 'Second Album: $taken';
         final repo = signedIn();
         _seedThree(repo);
-        repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
+        repo.reviewEntryDetails['rv-2'] = _matchable(
+          'rv-2',
+          title: 'Second Album',
+        );
         final router = await openInApp(tester, repo, 'rv-1');
         await tester.tap(
           find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
@@ -5847,7 +5879,7 @@ void main() {
 
         repo.reviewError = const WaxDeckApiException(
           code: 'conflict',
-          message: refusal,
+          message: taken,
           statusCode: 409,
         );
         if (viaKey) {
@@ -5865,6 +5897,7 @@ void main() {
 
         // A confirmation names no entry: its Undo drawn again would read
         // as the latest press's.
+        await outlast(tester);
         await outlast(tester);
         expect(find.text(refusal), findsNothing);
         expect(find.text('Decided 1 entry'), findsNothing);
@@ -5948,7 +5981,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(location(router), WaxRoute.reviewEntry('rv-1'));
-      const refusal = 'a.flac: destination already exists in the library';
+      const refusal =
+          'Neon Meridian: a.flac: destination already exists in the library';
       expect(find.text(refusal), findsOneWidget);
       expect(
         messageBar(tester, refusal).bottom,
@@ -5961,7 +5995,10 @@ void main() {
       final repo = _Revertible()
         ..sessionState = const SessionState(authenticated: true, user: _admin);
       _seedThree(repo);
-      repo.reviewEntryDetails['rv-2'] = _matchable('rv-2');
+      repo.reviewEntryDetails['rv-2'] = _matchable(
+        'rv-2',
+        title: 'Second Album',
+      );
       final router = await openInApp(tester, repo, 'rv-1');
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
       await tester.pumpAndSettle();
@@ -6033,11 +6070,12 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls, hasLength(1));
-      expect(find.text('No candidate to approve'), findsOneWidget);
+      expect(find.textContaining('No candidate to approve'), findsOneWidget);
       expect(find.text('Decided 1 entry'), findsNothing);
 
       await outlast(tester);
-      expect(find.text('No candidate to approve'), findsNothing);
+      await outlast(tester);
+      expect(find.textContaining('No candidate to approve'), findsNothing);
       expect(find.text('Decided 1 entry'), findsNothing);
       await outlast(tester);
       expect(find.text('Decided 1 entry'), findsNothing);
@@ -6075,12 +6113,13 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls, hasLength(1));
-      expect(find.text('No candidate to approve'), findsOneWidget);
+      expect(find.textContaining('No candidate to approve'), findsOneWidget);
       expect(audiobook, findsNothing);
       expect(find.text('Decided 1 entry'), findsNothing);
 
       await outlast(tester);
-      expect(find.text('No candidate to approve'), findsNothing);
+      await outlast(tester);
+      expect(find.textContaining('No candidate to approve'), findsNothing);
       expect(find.text('Decided 1 entry'), findsNothing);
       expect(audiobook, findsNothing);
       await outlast(tester);
@@ -6117,7 +6156,7 @@ void main() {
       for (var i = 0; i < 2; i++) {
         await outlast(tester);
         expect(find.text('Decided 1 entry'), findsNothing);
-        expect(find.text('No candidate to approve'), findsNothing);
+        expect(find.textContaining('No candidate to approve'), findsNothing);
         expect(find.text('Decision undone'), findsNothing);
       }
     }
@@ -6135,14 +6174,14 @@ void main() {
       await press(tester, LogicalKeyboardKey.keyJ);
       await press(tester, LogicalKeyboardKey.keyA);
       expect(repo.decideReviewCalls, hasLength(1));
-      expect(find.text('No candidate to approve'), findsOneWidget);
+      expect(find.textContaining('No candidate to approve'), findsOneWidget);
       expect(find.text('Decided 1 entry'), findsNothing);
 
       await press(tester, LogicalKeyboardKey.keyS);
       expect(repo.decideReviewCalls, hasLength(2));
       expect(find.text('Decided 1 entry'), findsOneWidget);
       expect(find.text('Undo'), findsOneWidget);
-      expect(find.text('No candidate to approve'), findsNothing);
+      expect(find.textContaining('No candidate to approve'), findsNothing);
 
       await nothingComesBack(tester);
     });
@@ -6159,13 +6198,13 @@ void main() {
 
       await press(tester, LogicalKeyboardKey.keyA);
       expect(repo.decideReviewCalls, hasLength(1));
-      expect(find.text('No candidate to approve'), findsOneWidget);
+      expect(find.textContaining('No candidate to approve'), findsOneWidget);
       expect(find.text('Decision undone'), findsNothing);
 
       await press(tester, LogicalKeyboardKey.keyS);
       expect(repo.decideReviewCalls, hasLength(2));
       expect(find.text('Decided 1 entry'), findsOneWidget);
-      expect(find.text('No candidate to approve'), findsNothing);
+      expect(find.textContaining('No candidate to approve'), findsNothing);
 
       await nothingComesBack(tester);
     });
@@ -6250,7 +6289,8 @@ void main() {
       expect(repo.revertedReviewEntryIds, isEmpty);
       expect(location(router), WaxRoute.reviewEntry('rv-2'));
       expect(raised, [
-        "Another job is holding the library's files. Try again shortly.",
+        "Neon Meridian: Undo: Another job is holding the library's files. "
+            'Try again shortly.',
       ]);
     });
 

@@ -125,6 +125,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _error = error;
     }),
     about: null,
+    channel: ShellChannel.signIn,
+    subject: 'sign-in',
   );
 
   Future<void> _oidcSubmit(OidcProvider provider) async {

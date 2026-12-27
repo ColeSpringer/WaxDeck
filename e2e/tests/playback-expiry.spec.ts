@@ -214,7 +214,7 @@ test('a stream the server refuses stands the queue on its track and never skips'
   await expect(app.queue.deckBar()).toHaveAccessibleName(/Bravo Song/);
   // And nothing walked the queue: no skip said, nothing after Bravo
   // minted or fetched.
-  await expect(app.player.text(/Skipped/)).toHaveCount(0);
+  await expect(app.player.problem(/Skipped/)).toHaveCount(0);
   expect(traffic.mints().filter((m) => m.seq > next && m.pid !== bravo)).toEqual([]);
   expect(traffic.fetches().filter((f) => f.seq > next && f.pid !== bravo)).toEqual([]);
 

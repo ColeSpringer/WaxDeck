@@ -209,6 +209,8 @@ class _JoinRequestViewState extends ConsumerState<JoinRequestView> {
         _error = refusal;
       }),
       about: null,
+      channel: ShellChannel.signIn,
+      subject: 'sign-in',
     );
     try {
       // On the web the browser is leaving; natively the session shows.

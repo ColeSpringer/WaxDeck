@@ -7,11 +7,14 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../l10n/off_tree.dart';
+import '../music/music_controllers.dart' show MusicDimension;
 import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/shell_messages.dart';
 import '../sync/sync_providers.dart';
 import 'client_prefs.dart';
+import 'settings_registry.dart' show settingNameOf;
 import 'transitions.dart' show kDefaultCrossfadeSeconds;
 
 /// The caller's synced preferences. Empty while signed out; refetched when
@@ -76,10 +79,10 @@ class PrefsController extends AsyncNotifier<Prefs> {
 
   @override
   Future<Prefs> build() async {
-    // Before the first await: a rebuild cancels the last build's
-    // listeners as it starts, and a refusal landing in the gap would go
-    // unsaid.
+    // Before the first await, so what a rebuild misses of the outbox is
+    // little: it reads back what the server stored.
     final engine = ref.watch(syncEngineProvider);
+    _followRefusals(engine);
     if (engine != null) _followOutbox(engine);
     final session = await ref.watch(authControllerProvider.future);
     if (!session.authenticated) {
@@ -132,16 +135,50 @@ class PrefsController extends AsyncNotifier<Prefs> {
     }
   }
 
-  /// Shows what the server stored once a waiting patch is sent, and says
-  /// so when the server refused one: the settings changed offline are
-  /// about to change back. Another account's patch is not this
-  /// document's news.
-  void _followOutbox(SyncEngine engine) {
-    void readBack() {
-      if (_writing != null) _readBackOwed = true;
-      ref.invalidateSelf();
-    }
+  /// The engine whose refusals are listened to, and the listener.
+  SyncEngine? _refusing;
+  StreamSubscription<PrefsRefusal>? _refusals;
 
+  /// Says so when the server refused a waiting patch: the settings changed
+  /// offline are about to change back. Another account's patch is not this
+  /// document's news.
+  ///
+  /// One listener for as long as there is [engine], over every rebuild: a
+  /// refusal has the document read back, and the next can come right behind
+  /// it, before that build has begun. The engine ends it as it closes.
+  void _followRefusals(SyncEngine? engine) {
+    if (engine == _refusing) return;
+    unawaited(_refusals?.cancel());
+    _refusing = engine;
+    // Through the container: this build's own ref goes with it, and the
+    // language is one of these preferences, so a read through a ref of this
+    // provider is a cycle to Riverpod.
+    final container = ref.container;
+    _refusals = engine?.prefsRefused.listen((refusal) {
+      if (refusal.owner != _storedFor) return;
+      final settings = _settingsIn(refusal.patch);
+      final l10n = container.read(offTreeL10nProvider);
+      container
+          .read(shellMessengerProvider)
+          .problemLocalized(
+            (l10n) => l10n.settingsOfflineNotSaved,
+            about: NotificationKind.settings,
+            channel: ShellChannel.settings,
+            subject: settings.firstOrNull ?? 'offline',
+            alsoSubjects: settings.skip(1).toList(),
+            names: {
+              for (final setting in settings)
+                setting: ?settingNameOf(l10n, setting),
+            },
+          );
+      if (_writing != null) _readBackOwed = true;
+      container.invalidate(prefsControllerProvider);
+    });
+  }
+
+  /// Shows what the server stored once a waiting patch is sent. Another
+  /// account's patch is not this document's news.
+  void _followOutbox(SyncEngine engine) {
     final flushed = engine.prefsFlushed.listen((flush) {
       if (flush.owner != _storedFor) return;
       _confirmed = flush.stored;
@@ -156,20 +193,40 @@ class PrefsController extends AsyncNotifier<Prefs> {
         waiting == null ? flush.stored : _overlaid(flush.stored, waiting),
       );
     });
-    final refused = engine.prefsRefused.listen((owner) {
-      if (owner != _storedFor) return;
-      ref
-          .read(shellMessengerProvider)
-          .reportLocalized(
-            (l10n) => l10n.settingsOfflineNotSaved,
-            about: NotificationKind.settings,
-          );
-      readBack();
-    });
-    ref.onDispose(() {
-      unawaited(flushed.cancel());
-      unawaited(refused.cancel());
-    });
+    ref.onDispose(() => unawaited(flushed.cancel()));
+  }
+
+  /// The settings [patch] changes, by the names their rows save them under
+  /// (see `saveSetting`); a field no row sets, by its own.
+  static List<String> _settingsIn(Map<String, Object?> patch) => [
+    for (final MapEntry(:key, :value) in patch.entries)
+      ...switch (key) {
+        'sharedStatsOptOut' => const ['shared-stats'],
+        'locale' => const ['language'],
+        'musicTransition' => const ['music-transition'],
+        'crossfadeSeconds' => const ['crossfade'],
+        'spokenTransition' => const ['spoken-transition'],
+        'replayGain' => const ['replay-gain'],
+        'radioScrobbleOptOut' => const ['radio-scrobbling'],
+        'identifyOptOut' => const ['identify-uploads'],
+        'acceptBestMatch' => const ['accept-best-match'],
+        'browseShowUnknown' => const ['browse-unknown'],
+        'browseSorts' => [
+          for (final dimension in MusicDimension.values)
+            if (value case final Map<Object?, Object?> sorts
+                when sorts.containsKey(dimension.wireName))
+              'browse-sort-${dimension.segment}',
+        ],
+        _ => [key],
+      },
+  ];
+
+  /// Settles what an offline save of [field] left on the bell, for a field
+  /// that is written from no settings row.
+  Future<void> _settling(String field, Future<void> write) async {
+    final messenger = ref.read(shellMessengerProvider);
+    await write;
+    messenger.withdraw(ShellChannel.settings, field);
   }
 
   /// Drops every document held for the previous session.
@@ -484,16 +541,19 @@ class PrefsController extends AsyncNotifier<Prefs> {
     final key = pid.toUpperCase();
     final held = state.value?.radioScrobbleMutedStations ?? const <String>[];
     final mute = !held.any((p) => p.toUpperCase() == key);
-    await _write((current) {
-      final stored = current.radioScrobbleMutedStations ?? const <String>[];
-      final without = <String>[
-        for (final p in stored)
-          if (p.toUpperCase() != key) p,
-      ];
-      return current.copyWith(
-        radioScrobbleMutedStations: mute ? [...without, pid] : without,
-      );
-    });
+    await _settling(
+      'radioScrobbleMutedStations',
+      _write((current) {
+        final stored = current.radioScrobbleMutedStations ?? const <String>[];
+        final without = <String>[
+          for (final p in stored)
+            if (p.toUpperCase() != key) p,
+        ];
+        return current.copyWith(
+          radioScrobbleMutedStations: mute ? [...without, pid] : without,
+        );
+      }),
+    );
     return mute;
   }
 
@@ -520,14 +580,16 @@ class PrefsController extends AsyncNotifier<Prefs> {
   /// null that way, so unpinning the last station carries through. The
   /// server then drops the field, and nothing reads a default set of pins
   /// out of an absent list.
-  Future<void> setRadioFavorites(List<String> pids) =>
-      _write((current) => current.copyWith(radioFavorites: pids));
+  Future<void> setRadioFavorites(List<String> pids) => _settling(
+    'radioFavorites',
+    _write((current) => current.copyWith(radioFavorites: pids)),
+  );
 
   /// Stores what is pinned to home, in shelf order. Same replace
   /// semantics and the same empty-list-is-a-value rule as
   /// [setRadioFavorites].
   Future<void> setPinned(List<String> pids) =>
-      _write((current) => current.copyWith(pinned: pids));
+      _settling('pinned', _write((current) => current.copyWith(pinned: pids)));
 
   /// Stores whether a browse index draws the bucket for the items a
   /// dimension is absent from.

@@ -15,6 +15,7 @@ import '../shell/pending_actions.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/server_health.dart';
 import '../settings/listening_sections.dart';
+import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 import 'backups_reread.dart';
@@ -546,14 +547,21 @@ class _QuickActions extends ConsumerWidget {
         try {
           await container.read(repositoryProvider).createBackup();
           container.invalidate(backupsProvider);
-          asked.messenger.answer(l10n.adminBackupStarted);
+          asked.messenger.answer(
+            l10n.adminBackupStarted,
+            channel: ShellChannel.backups,
+            subject: 'create',
+          );
         } on WaxDeckApiException catch (error) {
           // One is running that the list may not have.
           if (error.code == 'conflict') container.invalidate(backupsProvider);
-          asked.say(
+          asked.failed(
             explainRefusal(l10n, error),
             about: NotificationKind.administration,
             location: asked.location,
+            channel: ShellChannel.backups,
+            subject: 'create',
+            name: l10n.adminBackupNow,
           );
         }
       },
@@ -588,6 +596,8 @@ Future<void> startLibraryScan(WidgetRef ref, {bool fromPage = true}) async {
           actionLabel: router == null ? null : l10n.commonOpenTasks,
           actionSemanticsId: SemanticsIds.openTasks,
           onAction: router == null ? null : () => router.go(WaxRoute.tasks),
+          channel: ShellChannel.catalogScan,
+          subject: 'scan',
         );
       } on WaxDeckApiException catch (error) {
         // A job already running is the common answer, said in the app's
@@ -595,13 +605,16 @@ Future<void> startLibraryScan(WidgetRef ref, {bool fromPage = true}) async {
         // again, which lets the first-run wizard move on instead of
         // re-offering it.
         container.invalidate(adminJobsProvider);
-        asked.say(
+        asked.failed(
           error.code == 'conflict'
               ? l10n.adminScanBusy
               : explainRefusal(l10n, error),
           about: NotificationKind.administration,
           // Started from no page of its own, the row leads to the console.
           location: fromPage ? asked.location : null,
+          channel: ShellChannel.catalogScan,
+          subject: 'scan',
+          name: l10n.adminScanLibrary,
         );
       }
     },

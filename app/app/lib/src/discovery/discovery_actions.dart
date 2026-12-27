@@ -88,6 +88,7 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
     final playback = ref.read(nowPlayingProvider.notifier);
     // Dismissed while the mix was building, or on its way out: a cancel.
     bool canceled() => !mounted || !(route?.isActive ?? false);
+    final subject = widget.seed.pid;
     // What the mix must not repeat, as it stands when the mix is asked
     // for: the current entry and what is still coming. Played history is
     // left mixable - on a small library the whole queue was the whole
@@ -124,14 +125,25 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
         // Two different empty answers: candidates that are all already
         // queued, and a seed with no candidates at all. The count is
         // what tells them apart.
-        asked.messenger.answer(
-          mix.excluded > 0
-              ? l10n.discoveryMixAllQueued
-              : l10n.discoveryMixEmpty,
-          channel: ShellChannel.instantMix,
-        );
+        if (mix.excluded > 0) {
+          asked.messenger.answer(
+            l10n.discoveryMixAllQueued,
+            channel: ShellChannel.instantMix,
+            subject: subject,
+          );
+        } else {
+          asked.failed(
+            l10n.discoveryMixEmpty,
+            about: NotificationKind.library,
+            location: asked.location,
+            channel: ShellChannel.instantMix,
+            subject: subject,
+            name: widget.seed.title,
+          );
+        }
         return;
       }
+      asked.settled(ShellChannel.instantMix, subject);
       // Read again rather than reusing the snapshot above, which was
       // taken before the mix was built.
       if (queuing) {
@@ -176,6 +188,7 @@ class _InstantMixSheetState extends ConsumerState<InstantMixSheet> {
           about: NotificationKind.library,
           open: open,
           channel: ShellChannel.instantMix,
+          subject: subject,
         );
       }
       playback.play(
@@ -286,6 +299,7 @@ Future<void> openSimilarTracks(
     void open() =>
         unawaited(router.pushInShell<void>(WaxRoute.tracks, extra: list));
     if (await stillShowing(router, from)) {
+      asked.settled(ShellChannel.similarTracks, seed.pid);
       open();
     } else {
       asked.messenger.report(
@@ -293,13 +307,16 @@ Future<void> openSimilarTracks(
         about: NotificationKind.library,
         open: open,
         channel: ShellChannel.similarTracks,
+        subject: seed.pid,
       );
     }
   } on WaxDeckApiException catch (e) {
-    asked.say(
+    asked.failed(
       explainError(l10n, e),
       about: NotificationKind.library,
       channel: ShellChannel.similarTracks,
+      subject: seed.pid,
+      name: seed.title,
     );
   }
 }

@@ -612,6 +612,43 @@ type EnrichPreviewDTO struct {
 	Fields  []EnrichFieldProposalDTO
 	Cover   *EnrichCoverProposalDTO
 	Skipped []string
+	// Warnings are what went wrong while asking.
+	Warnings []string
+}
+
+// EnrichOutcomeDTO is what a one-item enrichment did: what it stored, what
+// it left alone and why, what went wrong, and the files a stored cover was
+// meant to reach and did not.
+type EnrichOutcomeDTO struct {
+	Applied  []string
+	Skipped  []string
+	Warnings []string
+	Failures []WriteBackFailureDTO
+}
+
+// retire drops what want was skipped for and warned of, once a later ask
+// has the last word on it.
+func (o *EnrichOutcomeDTO) retire(want string) {
+	o.Skipped = dropEntriesWithPrefix(o.Skipped, want+":")
+	o.Warnings = dropEntriesWithPrefix(o.Warnings, want+":")
+}
+
+// unmet words why want is left unmet: by the sources that failed to
+// answer, or for reason where each did.
+func unmet(want, reason string, failed []string) (skippedEntry, warning string) {
+	if len(failed) == 0 {
+		return want + ": " + reason, ""
+	}
+	return "", unanswered(want, failed)
+}
+
+// unanswered warns of the sources that failed to answer for want, "" for
+// none.
+func unanswered(want string, failed []string) string {
+	if len(failed) == 0 {
+		return ""
+	}
+	return want + ": " + strings.Join(failed, ", ") + " did not answer"
 }
 
 // EnrichProposalDTO is a previewed enrichment handed back to commit.
@@ -639,40 +676,39 @@ func (l *Enrichment) EnrichPreviewFor(ctx context.Context, uc *UserCtx, apiItemP
 // through visibility, then run the synchronous fetch - or, with a
 // proposal, commit exactly what the preview answered instead of
 // fetching fresh values the user never saw.
-func (l *Enrichment) EnrichItemFor(ctx context.Context, uc *UserCtx, apiItemPID string, wants []string, proposal *EnrichProposalDTO) (applied, skipped []string, err error) {
+func (l *Enrichment) EnrichItemFor(ctx context.Context, uc *UserCtx, apiItemPID string, wants []string, proposal *EnrichProposalDTO) (EnrichOutcomeDTO, error) {
 	if !l.Ingest.CanCurateItem(ctx, uc, apiItemPID) {
-		return nil, nil, &Error{Kind: KindForbidden, Msg: "administrators, or the user whose upload brought the item in"}
+		return EnrichOutcomeDTO{}, &Error{Kind: KindForbidden, Msg: "administrators, or the user whose upload brought the item in"}
 	}
 	it, err := l.Grants.getVisibleItem(ctx, uc, apiItemPID)
 	if err != nil {
-		return nil, nil, err
+		return EnrichOutcomeDTO{}, err
 	}
 	if proposal == nil {
-		return l.enrichItemFully(ctx, uc, it, wants)
+		return l.enrichItemFully(ctx, it, wants)
 	}
-	applied, skipped, err = l.enrichCommitProposal(ctx, uc, it.PID, wants, *proposal)
+	out, err := l.enrichCommitProposal(ctx, it.PID, wants, *proposal)
 	if err != nil {
-		return applied, skipped, err
+		return out, err
 	}
 	// The built-ins run on the proposal path too, for a want the proposal
 	// left unmet, or every install whose only sources are the built-ins
 	// would regress.
-	l.enrichItemCatalogPass(ctx, it, wants, &applied, &skipped)
-	return applied, skipped, nil
+	l.enrichItemCatalogPass(ctx, it, wants, &out)
+	return out, nil
 }
 
 // enrichItemFully fetches the wanted artifacts for one item from the
 // injected providers, then runs the catalog's key-free built-ins for it,
 // which the injected-provider port cannot reach: the interactive button's
-// path, and a scoped health fix's. reader is who reads the result, nil
-// for anyone.
-func (l *Enrichment) enrichItemFully(ctx context.Context, reader *UserCtx, it *model.ItemView, wants []string) (applied, skipped []string, err error) {
-	applied, skipped, err = l.enrichItemNow(ctx, reader, it.PID, wants, true)
+// path, and a scoped health fix's.
+func (l *Enrichment) enrichItemFully(ctx context.Context, it *model.ItemView, wants []string) (EnrichOutcomeDTO, error) {
+	out, err := l.enrichItemNow(ctx, it.PID, wants, true)
 	if err != nil {
-		return applied, skipped, err
+		return out, err
 	}
-	l.enrichItemCatalogPass(ctx, it, wants, &applied, &skipped)
-	return applied, skipped, nil
+	l.enrichItemCatalogPass(ctx, it, wants, &out)
+	return out, nil
 }
 
 // enrichItemCatalogPass runs the catalog's own pass over the item for the unmet
@@ -683,7 +719,7 @@ func (l *Enrichment) enrichItemFully(ctx context.Context, reader *UserCtx, it *m
 // and every sibling show. Who filled an artifact is read back from provenance.
 // An item marked unofficial runs none: the pass matches by name, so it would
 // give an unofficial edit the official release's cover.
-func (l *Enrichment) enrichItemCatalogPass(ctx context.Context, it *model.ItemView, wants []string, applied, skipped *[]string) {
+func (l *Enrichment) enrichItemCatalogPass(ctx context.Context, it *model.ItemView, wants []string, out *EnrichOutcomeDTO) {
 	var builtinWants []string
 	for _, w := range wants {
 		if l.builtinServes(w) && !l.artifactPresent(ctx, it, w) {
@@ -693,21 +729,29 @@ func (l *Enrichment) enrichItemCatalogPass(ctx context.Context, it *model.ItemVi
 	if len(builtinWants) == 0 {
 		return
 	}
+	warn := func(why string) {
+		for _, w := range builtinWants {
+			out.retire(w)
+			out.Warnings = append(out.Warnings, w+": "+why)
+		}
+	}
 	unofficial, err := l.markedUnofficial(ctx, it.PID)
 	if err != nil {
 		l.log.Warn("enrich: reading an item's release status", "item", it.PID, "err", err)
+		warn("could not be fetched")
 		return
 	}
 	if unofficial {
 		for _, w := range builtinWants {
-			*skipped = append(dropEntriesWithPrefix(*skipped, w+":"), w+": item is marked unofficial")
+			out.retire(w)
+			out.Skipped = append(out.Skipped, w+": item is marked unofficial")
 		}
 		return
 	}
 	phases := itemPassPhases(builtinWants, l.lib.EnrichmentPhases())
 	if phases != nil && len(phases) == 0 {
 		for _, w := range builtinWants {
-			*skipped = append(*skipped, w+": no provider hit")
+			out.Skipped = append(out.Skipped, w+": no provider hit")
 		}
 		return
 	}
@@ -715,29 +759,47 @@ func (l *Enrichment) enrichItemCatalogPass(ctx context.Context, it *model.ItemVi
 	// entities and never overwrites, so a provider only fills real gaps. It
 	// runs synchronously under the engine's shared enrich lease.
 	inline := l.Jobs.inlineCall("enrich")
-	_, err = l.lib.Enrich(ctx, waxbin.EnrichOptions{ItemPID: it.PID, Phases: phases})
+	pass, err := l.lib.Enrich(ctx, waxbin.EnrichOptions{ItemPID: it.PID, Phases: phases})
 	inline()
 	if err != nil {
 		if jobs.IsLeaseHeld(err) {
 			// A concurrent enrich (a whole-catalog pass, or another fetch)
-			// holds the lease: the unmet wants read as deferred, not a false
+			// holds the lease: the unmet wants are warned of, not a false
 			// success, so the user knows to retry them.
-			for _, w := range builtinWants {
-				*skipped = append(*skipped, w+": enrichment is busy; try again")
-			}
+			warn("enrichment is busy; try again")
 			return
 		}
 		l.log.Warn("enrich: item catalog pass", "item", it.PID, "err", err)
+		warn("could not be fetched")
 		return
 	}
+	// What came back empty, and whether something of it is not warned of
+	// yet: a source that failed its first ask is named already.
+	var unmet, unsaid []string
 	for _, w := range builtinWants {
-		*skipped = dropEntriesWithPrefix(*skipped, w+":")
 		if !l.artifactPresent(ctx, it, w) {
-			*skipped = append(*skipped, w+": no provider hit")
+			unmet = append(unmet, w)
+			if !slices.ContainsFunc(out.Warnings, func(s string) bool { return strings.HasPrefix(s, w+":") }) {
+				out.retire(w)
+				unsaid = append(unsaid, w)
+			}
 			continue
 		}
+		out.retire(w)
 		name, _ := builtinFor(w)
-		*applied = append(*applied, w+": "+l.ProviderName(cmp.Or(l.artifactProvider(ctx, it, w), name)))
+		out.Applied = append(out.Applied, w+": "+l.ProviderName(cmp.Or(l.artifactProvider(ctx, it, w), name)))
+	}
+	// The pass counts the lookups it left owed without saying whose, so one
+	// sentence covers whatever came back empty.
+	if len(unsaid) > 0 && pass.Result.Deferred > 0 {
+		for _, w := range unmet {
+			out.retire(w)
+		}
+		out.Warnings = append(out.Warnings, unanswered(strings.Join(unmet, ", "), []string{"a source"}))
+		return
+	}
+	for _, w := range unsaid {
+		out.Skipped = append(out.Skipped, w+": no provider hit")
 	}
 }
 
@@ -809,41 +871,42 @@ func dropEntriesWithPrefix(entries []string, prefix string) []string {
 // EnrichItemNow runs the server-registered providers for the wanted
 // artifacts against one item and applies what they return: fill when
 // empty, lock respecting, never touching an unofficial-marked item.
-// Applied entries read "cover: Provider Name"; skipped entries read
-// "cover: reason". A propose pass followed by a commit of everything
+// Applied entries read "cover: Provider Name"; skipped entries and
+// warnings read "cover: reason". A propose pass followed by a commit of everything
 // it proposed - the same halves the preview and apply endpoints use,
 // so the blind path cannot drift from the previewed one. The item
 // state loads once and both halves share it: a health fix calls this
 // per item across whole rules, where re-reading would double every
 // facade round trip.
-func (l *Enrichment) EnrichItemNow(ctx context.Context, pid model.PID, wants []string) (applied, skipped []string, err error) {
-	return l.enrichItemNow(ctx, nil, pid, wants, false)
+func (l *Enrichment) EnrichItemNow(ctx context.Context, pid model.PID, wants []string) (EnrichOutcomeDTO, error) {
+	return l.enrichItemNow(ctx, pid, wants, false)
 }
 
-// enrichItemNow is EnrichItemNow, told who reads the result and whether
-// the catalog's pass follows.
-func (l *Enrichment) enrichItemNow(ctx context.Context, reader *UserCtx, pid model.PID, wants []string, catalogAfter bool) (applied, skipped []string, err error) {
+// enrichItemNow is EnrichItemNow, told whether the catalog's pass follows.
+func (l *Enrichment) enrichItemNow(ctx context.Context, pid model.PID, wants []string, catalogAfter bool) (EnrichOutcomeDTO, error) {
 	if err := validateEnrichWants(wants); err != nil {
-		return nil, nil, err
+		return EnrichOutcomeDTO{}, err
 	}
 	st, err := l.loadEnrichItemState(ctx, pid)
 	if err != nil {
-		return nil, nil, err
+		return EnrichOutcomeDTO{}, err
 	}
-	st.catalogAfter, st.reader = catalogAfter, reader
+	st.catalogAfter = catalogAfter
 	preview := l.enrichPropose(ctx, st, wants)
 	if st.unofficial {
 		// The propose half already skipped every want; the commit would
 		// only say it again.
-		return []string{}, preview.Skipped, nil
+		return EnrichOutcomeDTO{Skipped: preview.Skipped}, nil
 	}
-	applied, commitSkipped, err := l.enrichCommit(ctx, st, wants, EnrichProposalDTO{
+	out, err := l.enrichCommit(ctx, st, wants, EnrichProposalDTO{
 		Fields: preview.Fields, Cover: preview.Cover,
 	})
 	if err != nil {
-		return nil, nil, err
+		return EnrichOutcomeDTO{}, err
 	}
-	return applied, append(preview.Skipped, commitSkipped...), nil
+	out.Skipped = append(preview.Skipped, out.Skipped...)
+	out.Warnings = append(preview.Warnings, out.Warnings...)
+	return out, nil
 }
 
 func validateEnrichWants(wants []string) error {
@@ -865,9 +928,6 @@ type enrichItemState struct {
 	locked     map[string]bool
 	// catalogAfter says the catalog's own pass follows for what is unmet.
 	catalogAfter bool
-	// reader is who reads the result, nil for anyone: a file a write could
-	// not reach is named to them only as mayReadFailure allows.
-	reader *UserCtx
 }
 
 // loadEnrichItemState reads the item, its release status, and - for
@@ -935,33 +995,36 @@ func (l *Enrichment) enrichPropose(ctx context.Context, st enrichItemState, want
 		return out
 	}
 	for _, w := range wants {
-		var s string
+		var s, warning string
 		switch w {
 		case enrichWantCover:
-			out.Cover, s = l.proposeCover(ctx, st)
+			out.Cover, s, warning = l.proposeCover(ctx, st)
 		case enrichWantGenres:
 			var p *EnrichFieldProposalDTO
-			p, s = l.proposeGenres(ctx, st)
+			p, s, warning = l.proposeGenres(ctx, st)
 			if p != nil {
 				out.Fields = append(out.Fields, *p)
 			}
 		case enrichWantLyrics:
 			var p *EnrichFieldProposalDTO
-			p, s = l.proposeLyrics(ctx, st)
+			p, s, warning = l.proposeLyrics(ctx, st)
 			if p != nil {
 				out.Fields = append(out.Fields, *p)
 			}
 		case enrichWantBook:
 			var ps []EnrichFieldProposalDTO
-			ps, s = l.proposeBook(ctx, st)
+			ps, s, warning = l.proposeBook(ctx, st)
 			out.Fields = append(out.Fields, ps...)
 		case enrichWantFields:
 			var ps []EnrichFieldProposalDTO
-			ps, s = l.proposeFields(ctx, st)
+			ps, s, warning = l.proposeFields(ctx, st)
 			out.Fields = append(out.Fields, ps...)
 		}
 		if s != "" {
 			out.Skipped = append(out.Skipped, s)
+		}
+		if warning != "" {
+			out.Warnings = append(out.Warnings, warning)
 		}
 	}
 	return out
@@ -1054,15 +1117,14 @@ func (l *Enrichment) validateEnrichProposal(wants []string, proposal EnrichPropo
 // enrichCommitProposal is the API's apply-with-proposal entry: load the
 // item state fresh (this is a separate request from the preview) and
 // commit.
-func (l *Enrichment) enrichCommitProposal(ctx context.Context, reader *UserCtx, pid model.PID, wants []string, proposal EnrichProposalDTO) (applied, skipped []string, err error) {
+func (l *Enrichment) enrichCommitProposal(ctx context.Context, pid model.PID, wants []string, proposal EnrichProposalDTO) (EnrichOutcomeDTO, error) {
 	if err := validateEnrichWants(wants); err != nil {
-		return nil, nil, err
+		return EnrichOutcomeDTO{}, err
 	}
 	st, err := l.loadEnrichItemState(ctx, pid)
 	if err != nil {
-		return nil, nil, err
+		return EnrichOutcomeDTO{}, err
 	}
-	st.reader = reader
 	return l.enrichCommit(ctx, st, wants, proposal)
 }
 
@@ -1071,27 +1133,32 @@ func (l *Enrichment) enrichCommitProposal(ctx context.Context, reader *UserCtx, 
 // field locked or filled since the propose is skipped with the reason
 // rather than overwritten, and nothing is fetched - the values written
 // are the proposal's own.
-func (l *Enrichment) enrichCommit(ctx context.Context, st enrichItemState, wants []string, proposal EnrichProposalDTO) (applied, skipped []string, err error) {
+func (l *Enrichment) enrichCommit(ctx context.Context, st enrichItemState, wants []string, proposal EnrichProposalDTO) (EnrichOutcomeDTO, error) {
+	var out EnrichOutcomeDTO
 	if err := l.validateEnrichProposal(wants, proposal); err != nil {
-		return nil, nil, err
+		return out, err
 	}
-	applied, skipped = []string{}, []string{}
 	if st.unofficial {
 		for _, w := range wants {
-			skipped = append(skipped, w+": item is marked unofficial")
+			out.Skipped = append(out.Skipped, w+": item is marked unofficial")
 		}
-		return applied, skipped, nil
+		return out, nil
 	}
-	record := func(a, s string) {
+	record := func(a, s, warning string) {
 		if a != "" {
-			applied = append(applied, a)
+			out.Applied = append(out.Applied, a)
 		}
 		if s != "" {
-			skipped = append(skipped, s)
+			out.Skipped = append(out.Skipped, s)
+		}
+		if warning != "" {
+			out.Warnings = append(out.Warnings, warning)
 		}
 	}
 	if proposal.Cover != nil {
-		record(l.commitCover(ctx, st.it, *proposal.Cover, st.locked, st.reader))
+		a, s, warning, unwritten := l.commitCover(ctx, st.it, *proposal.Cover, st.locked)
+		record(a, s, warning)
+		out.Failures = unwritten
 	}
 	// Routed on the want each field belongs to, which enrichWantForField
 	// already owns: a second list of names here would let a field added
@@ -1113,7 +1180,7 @@ func (l *Enrichment) enrichCommit(ctx context.Context, st enrichItemState, wants
 	if books := byWant[enrichWantBook]; len(books) > 0 {
 		record(l.commitBook(ctx, st.it, books, st.locked))
 	}
-	return applied, skipped, nil
+	return out, nil
 }
 
 // namedEnrichProviders drops an injected provider that reports no name,
@@ -1199,27 +1266,29 @@ func (l *Enrichment) coverGuard(ctx context.Context, it *model.ItemView, locked 
 
 // proposeCover asks the cover providers for one item's front cover and
 // returns the first answer as a proposal, writing nothing.
-func (l *Enrichment) proposeCover(ctx context.Context, st enrichItemState) (proposal *EnrichCoverProposalDTO, skippedEntry string) {
+func (l *Enrichment) proposeCover(ctx context.Context, st enrichItemState) (proposal *EnrichCoverProposalDTO, skippedEntry, warning string) {
 	it, locked := st.it, st.locked
 	if s, _ := l.coverGuard(ctx, it, locked); s != "" {
-		return nil, s
+		return nil, s, ""
 	}
 	providers, viaCatalog := l.itemProviders(st, enrichWantCover, enrich.CapCover, enrich.TargetReleaseGroup)
 	if viaCatalog {
-		return nil, "cover: asked through the catalog"
+		return nil, "cover: asked through the catalog", ""
 	}
 	if len(providers) == 0 {
-		return nil, "cover: no provider"
+		return nil, "cover: no provider", ""
 	}
 	req := enrich.Request{
 		Type:   enrich.TargetReleaseGroup,
 		Title:  firstNonEmpty(it.Album, it.Title),
 		Artist: firstNonEmpty(it.AlbumArtist, it.Artist),
 	}
+	var failed []string
 	for _, p := range providers {
 		cand, err := enrichAsk(ctx, p, req, enrich.CapCover)
 		if err != nil {
 			l.log.Warn("enrich: cover provider", "provider", p.Name(), "err", err)
+			failed = append(failed, l.ProviderName(p.Name()))
 			continue
 		}
 		if cand == nil || cand.Cover == nil || len(cand.Cover.Data) == 0 {
@@ -1236,18 +1305,19 @@ func (l *Enrichment) proposeCover(ctx context.Context, st enrichItemState) (prop
 		return &EnrichCoverProposalDTO{
 			Provider: p.Name(), Format: cand.Cover.Format,
 			SourceURL: cand.Cover.SourceURL, Data: cand.Cover.Data,
-		}, ""
+		}, "", ""
 	}
-	return nil, "cover: no provider hit"
+	skippedEntry, warning = unmet(enrichWantCover, "no provider hit", failed)
+	return nil, skippedEntry, warning
 }
 
 // commitCover stores a proposed cover. The bytes were validated with
-// the whole proposal before any write. reader is who reads the result,
-// nil for anyone.
-func (l *Enrichment) commitCover(ctx context.Context, it *model.ItemView, proposal EnrichCoverProposalDTO, locked map[string]bool, reader *UserCtx) (appliedEntry, skippedEntry string) {
+// the whole proposal before any write. unwritten are the files it was
+// meant to reach and did not.
+func (l *Enrichment) commitCover(ctx context.Context, it *model.ItemView, proposal EnrichCoverProposalDTO, locked map[string]bool) (appliedEntry, skippedEntry, warning string, unwritten []WriteBackFailureDTO) {
 	s, rank := l.coverGuard(ctx, it, locked)
 	if s != "" {
-		return "", s
+		return "", s, "", nil
 	}
 	// The cover is stamped with the provider that supplied it, so a
 	// fetched picture is not reported as one a person chose. The lock is
@@ -1263,11 +1333,9 @@ func (l *Enrichment) commitCover(ctx context.Context, it *model.ItemView, propos
 	// Over a placeholder the cover goes into the file too, as an
 	// approval's does: the file still carries the thumbnail every other
 	// player reads.
-	const unwritten = "cover: not written to the file: "
-	var note string
 	if rank == artRankDownload {
 		if err := l.Settings.checkPathWritable(ctx, string(it.Path)); err != nil {
-			note = unwritten + l.Ingest.failureWords(err.Error())
+			unwritten = []WriteBackFailureDTO{{Path: string(it.Path), Reason: l.Ingest.failureWords(err.Error())}}
 		} else {
 			opts.WriteBack = true
 		}
@@ -1276,18 +1344,13 @@ func (l *Enrichment) commitCover(ctx context.Context, it *model.ItemView, propos
 	var wbe *waxbin.WriteBackError
 	if err != nil && !errors.As(err, &wbe) {
 		l.log.Warn("enrich: applying cover", "provider", proposal.Provider, "item", it.PID, "err", err)
-		return "", "cover: could not be stored"
+		return "", "", "cover: could not be stored", nil
 	}
 	if wbe != nil {
-		for _, f := range wbe.Failures {
-			if l.Ingest.mayReadFailure(ctx, reader, f) {
-				note = unwritten + l.Ingest.failureWords(f.Reason)
-				break
-			}
-		}
+		unwritten = writeBackFailures(wbe)
 	}
 	l.forgetApprovalFront(ctx, it.PID)
-	return "cover: " + l.ProviderName(proposal.Provider), note
+	return "cover: " + l.ProviderName(proposal.Provider), "", "", unwritten
 }
 
 // genresGuard is the genre want's local preconditions, shared by the
@@ -1304,27 +1367,29 @@ func genresGuard(it *model.ItemView, locked map[string]bool) (skippedEntry strin
 
 // proposeGenres asks the genre providers and returns the first
 // answer's normalized, capped join as a proposal, writing nothing.
-func (l *Enrichment) proposeGenres(ctx context.Context, st enrichItemState) (proposal *EnrichFieldProposalDTO, skippedEntry string) {
+func (l *Enrichment) proposeGenres(ctx context.Context, st enrichItemState) (proposal *EnrichFieldProposalDTO, skippedEntry, warning string) {
 	it, locked := st.it, st.locked
 	if s := genresGuard(it, locked); s != "" {
-		return nil, s
+		return nil, s, ""
 	}
 	providers, viaCatalog := l.itemProviders(st, enrichWantGenres, enrich.CapGenres, enrich.TargetReleaseGroup)
 	if viaCatalog {
-		return nil, "genres: asked through the catalog"
+		return nil, "genres: asked through the catalog", ""
 	}
 	if len(providers) == 0 {
-		return nil, "genres: no provider"
+		return nil, "genres: no provider", ""
 	}
 	req := enrich.Request{
 		Type:   enrich.TargetReleaseGroup,
 		Title:  firstNonEmpty(it.Album, it.Title),
 		Artist: firstNonEmpty(it.AlbumArtist, it.Artist),
 	}
+	var failed []string
 	for _, p := range providers {
 		cand, err := enrichAsk(ctx, p, req, enrich.CapGenres)
 		if err != nil {
 			l.log.Warn("enrich: genre provider", "provider", p.Name(), "err", err)
+			failed = append(failed, l.ProviderName(p.Name()))
 			continue
 		}
 		if cand == nil || len(cand.Genres) == 0 {
@@ -1344,18 +1409,19 @@ func (l *Enrichment) proposeGenres(ctx context.Context, st enrichItemState) (pro
 		}
 		return &EnrichFieldProposalDTO{
 			Name: "genre", Current: it.Genre, Proposed: genre.Join(genres), Provider: p.Name(),
-		}, ""
+		}, "", ""
 	}
-	return nil, "genres: no provider hit"
+	skippedEntry, warning = unmet(enrichWantGenres, "no provider hit", failed)
+	return nil, skippedEntry, warning
 }
 
 // commitGenres writes a proposed genre scalar.
-func (l *Enrichment) commitGenres(ctx context.Context, it *model.ItemView, proposal EnrichFieldProposalDTO, locked map[string]bool) (appliedEntry, skippedEntry string) {
+func (l *Enrichment) commitGenres(ctx context.Context, it *model.ItemView, proposal EnrichFieldProposalDTO, locked map[string]bool) (appliedEntry, skippedEntry, warning string) {
 	if s := genresGuard(it, locked); s != "" {
-		return "", s
+		return "", s, ""
 	}
 	if proposal.Proposed == "" {
-		return "", "genres: the proposal carries no value"
+		return "", "genres: the proposal carries no value", ""
 	}
 	if err := l.lib.EditFields(ctx, it.PID,
 		map[string]string{"genre": proposal.Proposed},
@@ -1363,9 +1429,9 @@ func (l *Enrichment) commitGenres(ctx context.Context, it *model.ItemView, propo
 			Source: model.SourceEnrichment, Provider: proposal.Provider, Lock: model.LockUnchanged,
 		}); err != nil {
 		l.log.Warn("enrich: applying genres", "provider", proposal.Provider, "item", it.PID, "err", err)
-		return "", "genres: could not be stored"
+		return "", "", "genres: could not be stored"
 	}
-	return "genres: " + l.ProviderName(proposal.Provider), ""
+	return "genres: " + l.ProviderName(proposal.Provider), "", ""
 }
 
 // lyricsGuard is the lyrics want's local preconditions, shared by the
@@ -1390,17 +1456,17 @@ func (l *Enrichment) lyricsGuard(ctx context.Context, it *model.ItemView, locked
 // lrclib built-in is not on the injected-provider port, so with no
 // registered lyrics provider the want reports "no provider" and the
 // whole-library pass remains the way to fetch lyrics.
-func (l *Enrichment) proposeLyrics(ctx context.Context, st enrichItemState) (proposal *EnrichFieldProposalDTO, skippedEntry string) {
+func (l *Enrichment) proposeLyrics(ctx context.Context, st enrichItemState) (proposal *EnrichFieldProposalDTO, skippedEntry, warning string) {
 	it, locked := st.it, st.locked
 	if s := l.lyricsGuard(ctx, it, locked); s != "" {
-		return nil, s
+		return nil, s, ""
 	}
 	providers, viaCatalog := l.itemProviders(st, enrichWantLyrics, enrich.CapLyrics, enrich.TargetRecording)
 	if viaCatalog {
-		return nil, "lyrics: asked through the catalog"
+		return nil, "lyrics: asked through the catalog", ""
 	}
 	if len(providers) == 0 {
-		return nil, "lyrics: no provider"
+		return nil, "lyrics: no provider", ""
 	}
 	req := enrich.Request{
 		Type:        enrich.TargetRecording,
@@ -1409,10 +1475,12 @@ func (l *Enrichment) proposeLyrics(ctx context.Context, st enrichItemState) (pro
 		Album:       it.Album,
 		DurationSec: int(it.DurationMS / 1000),
 	}
+	var failed []string
 	for _, p := range providers {
 		cand, err := enrichAsk(ctx, p, req, enrich.CapLyrics)
 		if err != nil {
 			l.log.Warn("enrich: lyrics provider", "provider", p.Name(), "err", err)
+			failed = append(failed, l.ProviderName(p.Name()))
 			continue
 		}
 		if cand == nil || !cand.Lyrics.HasContent() {
@@ -1424,16 +1492,17 @@ func (l *Enrichment) proposeLyrics(ctx context.Context, st enrichItemState) (pro
 		}
 		return &EnrichFieldProposalDTO{
 			Name: "lyrics", Proposed: proposed, Provider: p.Name(),
-		}, ""
+		}, "", ""
 	}
-	return nil, "lyrics: no provider hit"
+	skippedEntry, warning = unmet(enrichWantLyrics, "no provider hit", failed)
+	return nil, skippedEntry, warning
 }
 
 // commitLyrics stores proposed lyrics, parsing the proposal's one
 // string back into timed lines when it is LRC.
-func (l *Enrichment) commitLyrics(ctx context.Context, it *model.ItemView, proposal EnrichFieldProposalDTO, locked map[string]bool) (appliedEntry, skippedEntry string) {
+func (l *Enrichment) commitLyrics(ctx context.Context, it *model.ItemView, proposal EnrichFieldProposalDTO, locked map[string]bool) (appliedEntry, skippedEntry, warning string) {
 	if s := l.lyricsGuard(ctx, it, locked); s != "" {
-		return "", s
+		return "", s, ""
 	}
 	ly := &model.Lyrics{Source: model.SourceEnrichment, Provider: proposal.Provider}
 	// Synced only when the whole text is LRC. A plain block with one
@@ -1451,13 +1520,13 @@ func (l *Enrichment) commitLyrics(ctx context.Context, it *model.ItemView, propo
 		ly.Unsynced = proposal.Proposed
 	}
 	if !ly.HasContent() {
-		return "", "lyrics: the proposal carries no text"
+		return "", "lyrics: the proposal carries no text", ""
 	}
 	if err := l.lib.SetLyrics(ctx, it.PID, ly, model.LockUnchanged, false); err != nil {
 		l.log.Warn("enrich: applying lyrics", "provider", proposal.Provider, "item", it.PID, "err", err)
-		return "", "lyrics: could not be stored"
+		return "", "", "lyrics: could not be stored"
 	}
-	return "lyrics: " + l.ProviderName(proposal.Provider), ""
+	return "lyrics: " + l.ProviderName(proposal.Provider), "", ""
 }
 
 // fieldsGuard is the track-fields want's kind precondition. The walk's
@@ -1522,17 +1591,17 @@ func trackValueValid(name, value string) bool {
 // would leave the second's field for the nightly pass to find later.
 // The walk stops early for the same reason upstream's does: once every
 // fillable key is answered there is nothing left to ask about.
-func (l *Enrichment) proposeFields(ctx context.Context, st enrichItemState) (proposals []EnrichFieldProposalDTO, skippedEntry string) {
+func (l *Enrichment) proposeFields(ctx context.Context, st enrichItemState) (proposals []EnrichFieldProposalDTO, skippedEntry, warning string) {
 	it, locked := st.it, st.locked
 	if s := fieldsGuard(it); s != "" {
-		return nil, s
+		return nil, s, ""
 	}
 	providers, viaCatalog := l.itemProviders(st, enrichWantFields, enrich.CapFields, enrich.TargetRecording)
 	if viaCatalog {
-		return nil, "fields: asked through the catalog"
+		return nil, "fields: asked through the catalog", ""
 	}
 	if len(providers) == 0 {
-		return nil, "fields: no provider"
+		return nil, "fields: no provider", ""
 	}
 	fillable := 0
 	for name := range model.EnrichFillFields(model.KindTrack) {
@@ -1541,7 +1610,7 @@ func (l *Enrichment) proposeFields(ctx context.Context, st enrichItemState) (pro
 		}
 	}
 	if fillable == 0 {
-		return nil, "fields: nothing new to fill"
+		return nil, "fields: nothing new to fill", ""
 	}
 	req := enrich.Request{
 		Type:        enrich.TargetRecording,
@@ -1554,10 +1623,12 @@ func (l *Enrichment) proposeFields(ctx context.Context, st enrichItemState) (pro
 	}
 	answered := false
 	edits := map[string]EnrichFieldProposalDTO{}
+	var failed []string
 	for _, p := range providers {
 		cand, err := enrichAsk(ctx, p, req, enrich.CapFields)
 		if err != nil {
 			l.log.Warn("enrich: fields provider", "provider", p.Name(), "err", err)
+			failed = append(failed, l.ProviderName(p.Name()))
 			continue
 		}
 		if cand == nil {
@@ -1580,10 +1651,12 @@ func (l *Enrichment) proposeFields(ctx context.Context, st enrichItemState) (pro
 		}
 	}
 	if len(edits) == 0 {
+		reason := "no provider hit"
 		if answered {
-			return nil, "fields: nothing new to fill"
+			reason = "nothing new to fill"
 		}
-		return nil, "fields: no provider hit"
+		skippedEntry, warning = unmet(enrichWantFields, reason, failed)
+		return nil, skippedEntry, warning
 	}
 	names := make([]string, 0, len(edits))
 	for name := range edits {
@@ -1594,7 +1667,12 @@ func (l *Enrichment) proposeFields(ctx context.Context, st enrichItemState) (pro
 	for _, name := range names {
 		out = append(out, edits[name])
 	}
-	return out, ""
+	// The merge runs across the sources, so what one failed to answer may
+	// be a field still open.
+	if len(edits) < fillable {
+		warning = unanswered(enrichWantFields, failed)
+	}
+	return out, "", warning
 }
 
 // commitFields writes proposed track fields, re-filtered through the
@@ -1602,9 +1680,9 @@ func (l *Enrichment) proposeFields(ctx context.Context, st enrichItemState) (pro
 // so each field carries the provenance the sheet showed for it: the
 // propose half merges per key across providers, so the rows here are
 // not all one provider's the way the book want's are.
-func (l *Enrichment) commitFields(ctx context.Context, it *model.ItemView, proposals []EnrichFieldProposalDTO, locked map[string]bool) (appliedEntry, skippedEntry string) {
+func (l *Enrichment) commitFields(ctx context.Context, it *model.ItemView, proposals []EnrichFieldProposalDTO, locked map[string]bool) (appliedEntry, skippedEntry, warning string) {
 	if s := fieldsGuard(it); s != "" {
-		return "", s
+		return "", s, ""
 	}
 	byProvider := map[string]map[string]string{}
 	for _, p := range proposals {
@@ -1617,14 +1695,14 @@ func (l *Enrichment) commitFields(ctx context.Context, it *model.ItemView, propo
 		byProvider[p.Provider][p.Name] = p.Proposed
 	}
 	if len(byProvider) == 0 {
-		return "", "fields: nothing new to fill"
+		return "", "fields: nothing new to fill", ""
 	}
 	names := make([]string, 0, len(byProvider))
 	for provider := range byProvider {
 		names = append(names, provider)
 	}
 	sort.Strings(names)
-	var applied []string
+	var applied, unstored []string
 	for _, provider := range names {
 		if err := l.lib.EditFields(ctx, it.PID, byProvider[provider], waxbin.EditOptions{
 			Source: model.SourceEnrichment, Provider: provider, Lock: model.LockUnchanged,
@@ -1633,14 +1711,18 @@ func (l *Enrichment) commitFields(ctx context.Context, it *model.ItemView, propo
 			// they are separate writes of separate fields, and taking
 			// the whole want down would lose values that did land.
 			l.log.Warn("enrich: applying track fields", "provider", provider, "item", it.PID, "err", err)
+			unstored = append(unstored, l.ProviderName(provider))
 			continue
 		}
 		applied = append(applied, l.ProviderName(provider))
 	}
-	if len(applied) == 0 {
-		return "", "fields: could not be stored"
+	if len(unstored) > 0 {
+		warning = "fields: could not be stored from " + strings.Join(unstored, ", ")
 	}
-	return "fields: " + strings.Join(applied, ", "), ""
+	if len(applied) > 0 {
+		appliedEntry = "fields: " + strings.Join(applied, ", ")
+	}
+	return appliedEntry, "", warning
 }
 
 // bookGuard is the book want's kind precondition, shared by the
@@ -1659,25 +1741,25 @@ func bookGuard(it *model.ItemView) (skippedEntry string) {
 // (narrator, publisher, description, identifiers) and returns the
 // first useful answer's fill-when-empty edits as one proposal row per
 // field, writing nothing.
-func (l *Enrichment) proposeBook(ctx context.Context, st enrichItemState) (proposals []EnrichFieldProposalDTO, skippedEntry string) {
+func (l *Enrichment) proposeBook(ctx context.Context, st enrichItemState) (proposals []EnrichFieldProposalDTO, skippedEntry, warning string) {
 	it, locked := st.it, st.locked
 	if s := bookGuard(it); s != "" {
-		return nil, s
+		return nil, s, ""
 	}
 	providers, viaCatalog := l.itemProviders(st, enrichWantBook, enrich.CapBookMeta, enrich.TargetBook)
 	if viaCatalog {
-		return nil, "book: asked through the catalog"
+		return nil, "book: asked through the catalog", ""
 	}
 	if len(providers) == 0 {
-		return nil, "book: no provider"
+		return nil, "book: no provider", ""
 	}
 	detail, err := l.lib.Book(ctx, it.PID)
 	if err != nil {
 		l.log.Warn("enrich: reading book detail", "item", it.PID, "err", err)
-		return nil, "book: unreadable"
+		return nil, "", "book: could not be read"
 	}
 	if it.ASIN == "" && detail.ISBN == "" {
-		return nil, "book: book metadata needs an ASIN or an ISBN"
+		return nil, "book: book metadata needs an ASIN or an ISBN", ""
 	}
 	req := enrich.Request{
 		Type:   enrich.TargetBook,
@@ -1687,10 +1769,12 @@ func (l *Enrichment) proposeBook(ctx context.Context, st enrichItemState) (propo
 		ISBN:   detail.ISBN,
 	}
 	answered := false
+	var failed []string
 	for _, p := range providers {
 		cand, err := enrichAsk(ctx, p, req, enrich.CapBookMeta)
 		if err != nil {
 			l.log.Warn("enrich: book provider", "provider", p.Name(), "err", err)
+			failed = append(failed, l.ProviderName(p.Name()))
 			continue
 		}
 		if cand == nil {
@@ -1719,33 +1803,35 @@ func (l *Enrichment) proposeBook(ctx context.Context, st enrichItemState) (propo
 		for _, name := range names {
 			out = append(out, EnrichFieldProposalDTO{Name: name, Proposed: edits[name], Provider: p.Name()})
 		}
-		return out, ""
+		return out, "", ""
 	}
+	reason := "no provider hit"
 	if answered {
-		return nil, "book: nothing new to fill"
+		reason = "nothing new to fill"
 	}
-	return nil, "book: no provider hit"
+	skippedEntry, warning = unmet(enrichWantBook, reason, failed)
+	return nil, skippedEntry, warning
 }
 
 // commitBook writes proposed book fields, re-filtered through the
 // fill-when-empty rules, as one edit: validation pinned the proposals
 // to a single provider, so there is no second write to half-fail into
 // a response that says nothing landed.
-func (l *Enrichment) commitBook(ctx context.Context, it *model.ItemView, proposals []EnrichFieldProposalDTO, locked map[string]bool) (appliedEntry, skippedEntry string) {
+func (l *Enrichment) commitBook(ctx context.Context, it *model.ItemView, proposals []EnrichFieldProposalDTO, locked map[string]bool) (appliedEntry, skippedEntry, warning string) {
 	if s := bookGuard(it); s != "" {
-		return "", s
+		return "", s, ""
 	}
 	detail, err := l.lib.Book(ctx, it.PID)
 	if err != nil {
 		l.log.Warn("enrich: reading book detail", "item", it.PID, "err", err)
-		return "", "book: unreadable"
+		return "", "", "book: could not be read"
 	}
 	// The same identifier precondition the propose half enforces. The
 	// commit writes client-supplied values, so without this an item no
 	// provider could ever have been asked about would still take a
 	// proposal stamped with that provider's provenance.
 	if it.ASIN == "" && detail.ISBN == "" {
-		return "", "book: book metadata needs an ASIN or an ISBN"
+		return "", "book: book metadata needs an ASIN or an ISBN", ""
 	}
 	edits := map[string]string{}
 	for _, p := range proposals {
@@ -1755,16 +1841,16 @@ func (l *Enrichment) commitBook(ctx context.Context, it *model.ItemView, proposa
 		edits[p.Name] = p.Proposed
 	}
 	if len(edits) == 0 {
-		return "", "book: nothing new to fill"
+		return "", "book: nothing new to fill", ""
 	}
 	provider := proposals[0].Provider
 	if err := l.lib.EditFields(ctx, it.PID, edits, waxbin.EditOptions{
 		Source: model.SourceEnrichment, Provider: provider, Lock: model.LockUnchanged,
 	}); err != nil {
 		l.log.Warn("enrich: applying book fields", "provider", provider, "item", it.PID, "err", err)
-		return "", "book: could not be stored"
+		return "", "", "book: could not be stored"
 	}
-	return "book: " + l.ProviderName(provider), ""
+	return "book: " + l.ProviderName(provider), "", ""
 }
 
 // bookFieldFillable reports whether one book scalar is still honestly

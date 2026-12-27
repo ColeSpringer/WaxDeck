@@ -419,10 +419,65 @@ void main() {
 
     final l10n = AppLocalizationsEn();
     expect(reportedOnBell(container), [
-      l10n.errorInternal,
+      '${l10n.errorInternal}\nc.flac',
       '2 files were not uploaded\n'
           'a.flac: ${l10n.errorStorageFull}\n'
           'b.flac: ${l10n.errorUnsupportedFormat}',
+    ]);
+  });
+
+  testWidgets('a share names its files where the server opens no batch, and '
+      'the file whose copy has gone', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('share-intake-test');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final here = File('${dir.path}/share-1-here.flac')
+      ..writeAsBytesSync([1, 2]);
+    final repo = FakeRepository(sessionState: testUploaderSession());
+    final port = FakeShareIntake();
+    final container = appContainer(
+      repo: repo,
+      extra: [shareIntakeProvider.overrideWithValue(port)],
+    );
+    await tester.runAsync(() => container.read(uploadsProvider.future));
+
+    /// Shares the two files, and waits for [told].
+    Future<void> share(bool Function() told) => tester.runAsync(() async {
+      port.intake = SharedFilesIntake([
+        SharedFile(path: '${dir.path}/share-2-gone.flac', name: 'gone.flac'),
+        SharedFile(path: here.path, name: 'here.flac'),
+      ]);
+      tester.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      for (var waited = 0; waited < 5000; waited += 10) {
+        if (told()) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    await mountApp(
+      tester,
+      const ShareIntakeGate(child: Scaffold(body: Text('library'))),
+      container: container,
+    );
+    await tester.pumpAndSettle();
+
+    repo.uploadError = const WaxDeckApiException(
+      code: 'internal',
+      message: 'no',
+    );
+    await share(() => reportedOnBell(container).isNotEmpty);
+    final l10n = AppLocalizationsEn();
+    expect(reportedOnBell(container), [
+      '${l10n.errorInternal}\ngone.flac\nhere.flac',
+    ]);
+
+    repo.uploadError = null;
+    await share(
+      () => repo.uploadsById.values.any((upload) => upload.state == 'staged'),
+    );
+    expect(repo.uploadsById.values.single.fileName, 'here.flac');
+    expect(reportedOnBell(container), [
+      l10n.uploadsFileFailed('gone.flac', l10n.uploadsFileUnreadable),
     ]);
   });
 

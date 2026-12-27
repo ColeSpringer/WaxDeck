@@ -470,11 +470,9 @@ void main() {
     String failed(int i) =>
         _l10n.uploadsFileFailed('bad $i.flac', _l10n.errorStorageFull);
     final row = container.read(notificationsViewProvider).rows.single;
-    expect(row.bellLineOf(_l10n), '12 files were not uploaded');
     expect(row.detailOf(_l10n).split('\n'), [
       '12 files were not uploaded',
-      for (var i = 1; i <= 10; i++) failed(i),
-      'and 2 more',
+      for (var i = 1; i <= 12; i++) failed(i),
     ]);
     expect(raised.take(2), [failed(1), '2 files were not uploaded']);
     expect(raised, contains('12 files were not uploaded'));
@@ -484,7 +482,7 @@ void main() {
     expect(
       [
         for (final row in container.read(notificationsViewProvider).rows)
-          row.bellLineOf(_l10n),
+          row.bellLineOf(_l10n).split('\n').first,
       ],
       [failed(1), '12 files were not uploaded'],
     );

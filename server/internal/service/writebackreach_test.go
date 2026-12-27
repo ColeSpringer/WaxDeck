@@ -116,6 +116,32 @@ func TestAWriteBackFailureReachesOnlyWhoMayReadItsFile(t *testing.T) {
 	}
 }
 
+// An album's id goes on every member file or none, so one in a library the
+// reader is not granted is why their own file went unwritten: they are not
+// told its name.
+func TestAWriteBackFailureDoesNotNameTheUngrantedFileThatCausedIt(t *testing.T) {
+	c := newCopyReach(t)
+	if err := c.svc.Settings.LibraryReadOnlySet(c.ctx, c.admin, apiPID(PrefixLibrary, model.PID(c.other.PID)), true); err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.svc.Editor.EditEntity(c.ctx, "album", apiPID(PrefixAlbum, c.item.AlbumPID), map[string]string{"mbid": approvedRelease}, MetadataEditParams{WriteBack: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Base(string(c.copy.Path))
+	mine := func(f WriteBackFailureDTO) bool { return f.FilePID == string(c.primary.FilePID) }
+	if i := slices.IndexFunc(out.Failures, mine); i < 0 || !strings.Contains(out.Failures[i].Reason, other) {
+		t.Fatalf("failures = %+v, want bob's file kept from the id by the copy", out.Failures)
+	}
+	got := c.svc.Editor.WriteBackFailuresFor(c.ctx, c.bob, out.Failures)
+	if want := "it failed on a file in a library you are not granted"; len(got) != 1 || !mine(got[0]) || got[0].Reason != want {
+		t.Fatalf("bob reads %+v, want his own file's failure saying %q", got, want)
+	}
+	if again := c.svc.Editor.WriteBackFailuresFor(c.ctx, c.bob, got); !slices.Equal(again, got) {
+		t.Fatalf("narrowed twice = %+v, want %+v", again, got)
+	}
+}
+
 // A kind change's report, read by an uploader whose item has a copy in a
 // library they are not granted, says nothing of that copy: not the
 // write-back it refused, nor its file.

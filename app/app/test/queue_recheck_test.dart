@@ -275,10 +275,10 @@ void main() {
     expect(_queued(s), [_c]);
     expect(s.engine.loadedUrl, contains(_c));
     expect(s.engine.playing, isFalse);
-    // Said, not swapped in silence.
+    // Said, not swapped in silence, and of what: the deck shows the next.
     expect(
       shellMessageText(s.container.read(shellMessagesProvider)),
-      'What was playing is no longer in the library.',
+      '${testItem(_b).title}: What was playing is no longer in the library.',
     );
     await _end(tester, s);
   });

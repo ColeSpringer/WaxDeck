@@ -16,6 +16,7 @@ import '../shell/in_flight.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
+import '../shell/shell_messages.dart';
 import 'account_shape.dart';
 import 'invite_link.dart';
 import 'people_providers.dart';
@@ -163,6 +164,13 @@ enum _InviteAction {
   };
 }
 
+/// Who [invite] is for.
+String _inviteName(AppLocalizations l10n, Invite invite) =>
+    switch (invite.note) {
+      final note? when note.isNotEmpty => note,
+      _ => l10n.adminInviteNoNote,
+    };
+
 /// An invite: who it is for, what it gives, how long it works, who joined
 /// by it, and what can be done with it.
 class InviteRow extends ConsumerStatefulWidget {
@@ -177,11 +185,6 @@ class InviteRow extends ConsumerStatefulWidget {
 class _InviteRowState extends ConsumerState<InviteRow>
     with InFlight<InviteRow, bool> {
   Invite get _invite => widget.invite;
-
-  String _name(AppLocalizations l10n) => switch (_invite.note) {
-    final note? when note.isNotEmpty => note,
-    _ => l10n.adminInviteNoNote,
-  };
 
   Future<void> _run(_InviteAction action) => switch (action) {
     _InviteAction.newLink => _newLink(),
@@ -218,7 +221,9 @@ class _InviteRowState extends ConsumerState<InviteRow>
     final container = ProviderScope.containerOf(context, listen: false);
     final asked = AskedFrom.of(context);
     final created = await _write(
+      'link:${_invite.id}',
       (repository) => repository.reissueInvite(_invite.id),
+      what: l10n.adminInviteNewLink,
     );
     if (created != null) {
       unawaited(showInviteLink(asked, container, created));
@@ -253,15 +258,29 @@ class _InviteRowState extends ConsumerState<InviteRow>
         ],
       ),
     );
-    if (sure == true && mounted) await _write(write);
+    if (sure != true || !mounted) return;
+    final id = _invite.id;
+    await _write(
+      '${action.name}:$id',
+      write,
+      what: action.labelOf(l10n),
+      // A deleted invite has nothing left to retry.
+      alsoSettles: action == _InviteAction.delete
+          ? ['revoke:$id', 'link:$id', id]
+          : const [],
+    );
   }
 
-  /// Runs [write] and answers what it did, null where it was refused, which
-  /// is said. The lists are read again either way: a refusal is somebody
-  /// else having been here first.
+  /// Runs [write], which [what] says, and answers what it did, null where it
+  /// was refused, which is said of [subject]; done, it settles that and [alsoSettles]. The lists
+  /// are read again either way: a refusal is somebody else having been here
+  /// first.
   Future<T?> _write<T>(
-    Future<T> Function(WaxDeckRepository repository) write,
-  ) async {
+    String subject,
+    Future<T> Function(WaxDeckRepository repository) write, {
+    required String what,
+    List<String> alsoSettles = const <String>[],
+  }) async {
     final l10n = context.l10n;
     // The row can be gone before the answer; the container outlives it.
     final container = ProviderScope.containerOf(context, listen: false);
@@ -270,11 +289,17 @@ class _InviteRowState extends ConsumerState<InviteRow>
     await runAs(true, () async {
       try {
         done = await write(container.read(repositoryProvider));
+        for (final settled in [subject, ...alsoSettles]) {
+          asked.settled(ShellChannel.people, settled);
+        }
       } on WaxDeckApiException catch (error) {
-        asked.say(
+        asked.failed(
           explainError(l10n, error),
           about: NotificationKind.administration,
           location: WaxRoute.peopleInvites,
+          channel: ShellChannel.people,
+          subject: subject,
+          name: l10n.bellNameOf(_inviteName(l10n, _invite), what),
         );
       }
       peopleMoved(container);
@@ -283,20 +308,24 @@ class _InviteRowState extends ConsumerState<InviteRow>
   }
 
   /// Opens the account [userId], which only its editor's opener holds.
-  Future<void> _open(String userId) async {
+  Future<void> _open(String userId, String username) async {
     final l10n = context.l10n;
     final container = ProviderScope.containerOf(context, listen: false);
     final asked = AskedFrom.of(context);
     try {
       final user = await container.read(repositoryProvider).getUser(userId);
+      asked.settled(ShellChannel.people, 'open:$userId');
       if (!mounted || asked.left) return;
       await openAccount(context, user);
     } on WaxDeckApiException catch (error) {
       if (error.isNotFound) peopleMoved(container);
-      asked.say(
+      asked.failed(
         explainError(l10n, error),
         about: NotificationKind.administration,
         location: WaxRoute.peopleInvites,
+        channel: ShellChannel.people,
+        subject: 'open:$userId',
+        name: username,
       );
     }
   }
@@ -306,7 +335,7 @@ class _InviteRowState extends ConsumerState<InviteRow>
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final invite = _invite;
-    final name = _name(l10n);
+    final name = _inviteName(l10n, _invite);
     final facts = WaxType.bodySmall.copyWith(color: colors.textSecondary);
     final me = ref.watch(
       authControllerProvider.select((auth) => auth.value?.user?.username),
@@ -353,7 +382,7 @@ class _InviteRowState extends ConsumerState<InviteRow>
                     label: join.username,
                     kind: WaxButtonKind.inline,
                     semanticsId: SemanticsIds.inviteJoined(invite.id, userId),
-                    onPressed: () => unawaited(_open(userId)),
+                    onPressed: () => unawaited(_open(userId, join.username)),
                   )
                 else
                   Text(join.username, style: facts),
@@ -486,7 +515,9 @@ class _ChangeInviteDialogState extends State<_ChangeInviteDialog>
               expiresInDays: life.days,
             );
         peopleMoved(container);
-        asked.closeFinished();
+        asked
+          ..settled(ShellChannel.people, _invite.id)
+          ..closeFinished();
       } on WaxDeckApiException catch (error) {
         peopleMoved(container);
         asked.refused(
@@ -494,6 +525,12 @@ class _ChangeInviteDialogState extends State<_ChangeInviteDialog>
           inline: (refusal) => setState(() => _refusal = refusal),
           about: NotificationKind.administration,
           location: WaxRoute.peopleInvites,
+          channel: ShellChannel.people,
+          subject: _invite.id,
+          name: l10n.bellNameOf(
+            _inviteName(l10n, _invite),
+            l10n.adminInviteChange,
+          ),
         );
       }
     });

@@ -14,6 +14,8 @@ import '../player/session_registry.dart';
 import '../providers.dart';
 import '../settings/integrations_controller.dart';
 import '../settings/prefs_controller.dart';
+import '../shell/asked_from.dart';
+import '../shell/routes.dart';
 import '../shell/shell_messages.dart';
 import 'radio_saved_controller.dart';
 
@@ -210,6 +212,40 @@ String radioPinRefusalMessage(AppLocalizations l10n, RadioPinRefusal refusal) =>
       RadioDialFull(:final limit) => l10n.radioDialFull(limit),
       RadioPinRejected(:final error) => explainError(l10n, error),
     };
+
+/// Says a pin the dial did not take, or takes back what was said of
+/// [stationPid]'s, called [name], once one landed. The same on the hub and on the player's
+/// face, so a refusal of one is settled from the other.
+void sayRadioPin(
+  AskedFrom asked,
+  AppLocalizations l10n,
+  String stationPid,
+  RadioPinRefusal? refusal, {
+  required String name,
+}) {
+  final subject = 'pin:$stationPid';
+  if (refusal == null) {
+    asked.settled(ShellChannel.radio, subject);
+    return;
+  }
+  asked.failed(
+    radioPinRefusalMessage(l10n, refusal),
+    about: NotificationKind.radio,
+    location: WaxRoute.radio,
+    channel: ShellChannel.radio,
+    subject: subject,
+    name: name,
+  );
+}
+
+/// What a message about a station that would not come on, or go off, is
+/// about: the controller settles both, whichever surface asked.
+String stationTuneSubject(String stationPid) => 'tune:$stationPid';
+String stationStopSubject(String stationPid) => 'stop:$stationPid';
+
+/// What a message about keeping an announced song, or letting it go, is
+/// about, on the heart and on the saved list.
+String savedSongSubject(String nowPlaying) => 'song:$nowPlaying';
 
 final radioFavoritesProvider = NotifierProvider<RadioFavorites, List<String>>(
   RadioFavorites.new,
@@ -427,10 +463,11 @@ class RadioPlaybackController extends Notifier<RadioPlayback> {
 
   void _sayCouldNotTune(RadioStation station) => ref
       .read(shellMessengerProvider)
-      .reportLocalized(
+      .problemLocalized(
         (l10n) => l10n.radioCouldNotTune(station.name),
         about: NotificationKind.radio,
         channel: ShellChannel.radio,
+        subject: stationTuneSubject(station.pid),
       );
 
   Future<void> play(RadioStation station) async {
@@ -510,6 +547,9 @@ class RadioPlaybackController extends Notifier<RadioPlayback> {
         nowPlayingSaved: info.nowPlayingSaved,
         nowPlayingSavedPid: info.nowPlayingSavedPid,
       );
+      ref
+          .read(shellMessengerProvider)
+          .withdraw(ShellChannel.radio, stationTuneSubject(station.pid));
       _startTitlePoll(station.pid);
       if (_wokenMidTune) {
         _wokenMidTune = false;
@@ -540,9 +580,12 @@ class RadioPlaybackController extends Notifier<RadioPlayback> {
     // Nothing tuned means nothing of the engine's to release: whatever is
     // holding it is an item session, and stopping that here would take the
     // media out from under the screen playing it.
-    if (state.station == null) return;
+    final station = state.station;
+    if (station == null) return;
+    final messenger = ref.read(shellMessengerProvider);
     state = const RadioPlayback();
     await ref.read(audioEngineProvider).stop();
+    messenger.withdraw(ShellChannel.radio, stationStopSubject(station.pid));
   }
 
   /// What the one transport control means, wherever it is drawn.

@@ -27,18 +27,53 @@ import 'uploads_controller.dart';
 class UploadsScreen extends ConsumerWidget {
   const UploadsScreen({super.key});
 
-  Future<void> _retry(BuildContext context, WidgetRef ref, String id) async {
+  /// What a failure of [upload] is about, as the pick that sent it named it.
+  static String _subjectOf(UploadsController uploads, UploadSession upload) =>
+      uploadSubject(
+        upload.fileName,
+        size: upload.sizeBytes,
+        dir: uploads.folderOf(upload.id),
+      );
+
+  /// Sends [upload] again, which is what its failure was about.
+  Future<void> _retry(
+    BuildContext context,
+    WidgetRef ref,
+    UploadSession upload,
+  ) async {
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
+    final uploads = ref.read(uploadsProvider.notifier);
+    final subject = _subjectOf(uploads, upload);
     try {
-      await ref.read(uploadsProvider.notifier).retry(id);
+      final sent = await uploads.retry(upload.id);
+      if (sent) asked.settled(ShellChannel.uploads, subject);
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.uploads,
         location: asked.location,
+        channel: ShellChannel.uploads,
+        subject: subject,
+        name: upload.fileName,
       );
     }
+  }
+
+  Future<void> _loadMore(BuildContext context, WidgetRef ref) async {
+    final l10n = context.l10n;
+    final asked = AskedFrom.of(context);
+    const subject = 'uploads';
+    if (await ref.read(uploadsProvider.notifier).loadMore()) {
+      asked.settled(ShellChannel.listing, subject);
+      return;
+    }
+    asked.failed(
+      l10n.uploadsLoadMoreFailed,
+      about: NotificationKind.uploads,
+      channel: ShellChannel.listing,
+      subject: subject,
+    );
   }
 
   Future<void> _discard(
@@ -60,13 +95,22 @@ class UploadsScreen extends ConsumerWidget {
       cancelSemanticsId: SemanticsIds.confirmCancel,
     );
     if (!confirmed) return;
+    final subject = 'discard:${upload.id}';
+    // Read before the discard, which lets go of the source.
+    final file = _subjectOf(uploads, upload);
     try {
       await uploads.discard(upload.id);
+      asked
+        ..settled(ShellChannel.uploads, subject)
+        ..settled(ShellChannel.uploads, file);
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.uploads,
         location: asked.location,
+        channel: ShellChannel.uploads,
+        subject: subject,
+        name: l10n.bellNameOf(upload.fileName, l10n.uploadsDiscardConfirm),
       );
     }
   }
@@ -188,7 +232,7 @@ class UploadsScreen extends ConsumerWidget {
                 key: group.key,
                 group: group,
                 phaseOf: phaseOf,
-                onRetry: (id) => _retry(context, ref, id),
+                onRetry: (upload) => _retry(context, ref, upload),
                 onDiscard: (upload) => _discard(context, ref, upload),
               ),
             if (state.hasMore)
@@ -197,7 +241,7 @@ class UploadsScreen extends ConsumerWidget {
                 loading: state.loadingMore,
                 semanticsId: SemanticsIds.uploadsMore,
                 padding: const EdgeInsets.only(top: WaxSpace.s16),
-                onLoadMore: () => ref.read(uploadsProvider.notifier).loadMore(),
+                onLoadMore: () => _loadMore(context, ref),
               ),
           ],
         ],
@@ -325,7 +369,7 @@ class _BatchGroup extends StatelessWidget {
 
   final _Batch group;
   final UploadPhase Function(UploadSession upload) phaseOf;
-  final void Function(String id) onRetry;
+  final void Function(UploadSession upload) onRetry;
   final void Function(UploadSession upload) onDiscard;
 
   @override
@@ -366,7 +410,7 @@ class _BatchGroup extends StatelessWidget {
               key: ValueKey(SemanticsIds.uploadRow(upload.id)),
               upload: upload,
               phase: phaseOf(upload),
-              onRetry: () => onRetry(upload.id),
+              onRetry: () => onRetry(upload),
               onDiscard: () => onDiscard(upload),
             ),
         ],

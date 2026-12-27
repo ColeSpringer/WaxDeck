@@ -89,11 +89,11 @@ func TestDecideDuringARescanIsCatalogBusy(t *testing.T) {
 }
 
 // A bulk decision reports each entry the way the single decide would:
-// a refusal by its code, a decision that stood with its warnings.
-func TestBulkDecideCarriesCodesAndWarnings(t *testing.T) {
+// a refusal by its code, a decision that stood with its notes.
+func TestBulkDecideCarriesCodesAndNotes(t *testing.T) {
 	t.Parallel()
 	h, bob := joinHarness(t)
-	// The library's alpha under other tags: deciding it joins, warning.
+	// The library's alpha under other tags: deciding it joins, which is noted.
 	paths, err := fixtures.Generate(t.TempDir(), fixtures.Spec{
 		Name: "alpha", Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
 		Tags: map[string]string{"TITLE": "Bulk Twin", "ARTIST": "Bob", "ALBUM": "Bulk Demo"},
@@ -110,8 +110,8 @@ func TestBulkDecideCarriesCodesAndWarnings(t *testing.T) {
 		t.Fatalf("results = %+v, want two", res.Results)
 	}
 	joined, missing := res.Results[0], res.Results[1]
-	if !joined.Ok || joined.Warnings == nil || !strings.Contains(strings.Join(*joined.Warnings, "\n"), "already in the library") {
-		t.Fatalf("joined outcome = %+v, want it decided with its warning", joined)
+	if !joined.Ok || joined.Warnings != nil || joined.Notes == nil || !strings.Contains(strings.Join(*joined.Notes, "\n"), "already in the library") {
+		t.Fatalf("joined outcome = %+v, want it decided with its note alone", joined)
 	}
 	if missing.Ok || missing.Code == nil || *missing.Code != "not-found" {
 		t.Fatalf("missing outcome = %+v, want not-found", missing)

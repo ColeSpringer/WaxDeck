@@ -437,6 +437,7 @@ func TestDiscordEmbedCarriesItsFurniture(t *testing.T) {
 		{"backup-failed", discordRed},
 		{"catalog-reset", discordRed},
 		{"subscription-failed", discordRed},
+		{"download-incomplete", discordRed},
 		{"backup-completed", discordGreen},
 		{"join-requested", discordBlue},
 		{"gpodder-device-removed", discordBlue},

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
@@ -101,7 +102,11 @@ class _TimingRepository extends FakeRepository {
 }
 
 ({ProviderContainer container, _TimingRepository repo, FakeEngine engine})
-_harness({List<ItemSummary>? items, Transitions transitions = kGaplessMusic}) {
+_harness({
+  List<ItemSummary>? items,
+  Transitions transitions = kGaplessMusic,
+  bool signedIn = false,
+}) {
   final engine = FakeEngine(
     mediaDuration: const Duration(milliseconds: _trackMs),
   );
@@ -112,7 +117,10 @@ _harness({List<ItemSummary>? items, Transitions transitions = kGaplessMusic}) {
   final container = appContainer(
     repo: repo,
     engine: engine,
-    extra: [transitionsAs(transitions)],
+    extra: [
+      transitionsAs(transitions),
+      if (signedIn) signedInAccountProvider.overrideWithValue('us-1'),
+    ],
   );
   return (container: container, repo: repo, engine: engine);
 }
@@ -543,7 +551,7 @@ void main() {
       'the queue plays one track at a time', () async {
     // Nothing had played, so playback did not pause: the item starts the
     // ordinary way, which is what a refusal at the mint leads to as well.
-    final h = _harness();
+    final h = _harness(signedIn: true);
     final raised = <ShellMessage>[];
     h.container.listen(shellMessagesProvider, (_, next) {
       if (next != null) raised.add(next);
@@ -566,6 +574,14 @@ void main() {
       [_l10n.playerGaplessBusy],
     );
     expect(h.container.read(webGaplessStatusProvider), 'transcode-limited');
+    expect(reportedOnBell(h.container), [_l10n.playerGaplessBusy]);
+
+    // The next rendering the server makes is the end of it.
+    h.container.playback.play([testItem(_b), testItem(_c)], source: _album);
+    await pumpEventQueue();
+    await pumpEventQueue();
+    expect(h.engine.loadedTimeline, isNotNull);
+    expect(reportedOnBell(h.container), isEmpty);
   });
 
   test('an engine that cannot play a timeline is never asked to', () async {

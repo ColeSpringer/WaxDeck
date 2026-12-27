@@ -7,6 +7,7 @@ import '../l10n/l10n.dart';
 import '../shell/semantics_ids.dart';
 import 'field_source_chip.dart';
 import 'metadata_controller.dart';
+import 'tags_owed.dart';
 
 /// The editor's shared form layer: the staged-edit model and the typed
 /// rows drawn from it. The item editor owns one draft today; the
@@ -2086,20 +2087,8 @@ class MetadataSaveBar extends StatelessWidget {
                     shrinkWrap: true,
                     itemCount: writeBackFailures.length,
                     itemBuilder: (context, index) {
-                      final failure = writeBackFailures[index];
-                      final file = failure.path ?? failure.filePid;
                       return Text(
-                        switch (failure.key) {
-                          final key? => l10n.metadataWriteBackKeyFailure(
-                            file,
-                            key,
-                            failure.reason,
-                          ),
-                          null => l10n.metadataWriteBackFailure(
-                            file,
-                            failure.reason,
-                          ),
-                        },
+                        writeBackLine(l10n, writeBackFailures[index]),
                         style: WaxType.monoData.copyWith(
                           color: colors.textSecondary,
                         ),

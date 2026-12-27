@@ -536,9 +536,70 @@ void main() {
         'Some settings changed offline were not saved',
       );
       expect(reportedOnBell(h.container), [
-        'Some settings changed offline were not saved',
+        'Some settings changed offline were not saved\nHome: Pinned',
       ]);
       expect(loaded.pinned, ['AL-1']);
+    });
+
+    test(
+      'a refused patch is settled by each setting it held, once saved',
+      () async {
+        final repo = _repo(pinned: const ['AL-1']);
+        final h = _native(repo);
+        h.container.listen(prefsControllerProvider, (_, _) {});
+        await _pinOffline(repo, h.container);
+        final prefs = h.container.read(prefsControllerProvider.notifier);
+        await prefs.setBrowseSort('artist', FacetSort.count);
+        await prefs.setReplayGain(true);
+        repo.putPrefsError = _refused;
+        // A change made while the one before it is being sent waits for the
+        // next flush.
+        do {
+          await h.engine.flushOutbox();
+        } while (await h.engine.pendingPrefsPatch(_user.id) != null);
+        await pumpEventQueue();
+        const said = 'Some settings changed offline were not saved';
+        List<String> bell() => reportedOnBell(h.container).single.split('\n');
+        expect(
+          bell(),
+          unorderedEquals([
+            startsWith(said),
+            'Home: Pinned',
+            'Artists order',
+            _l10n.settingsReplayGainTitle,
+          ]),
+        );
+
+        // As the two rows on the settings page say a save.
+        repo.putPrefsError = null;
+        h.container.read(shellMessengerProvider)
+          ..withdraw(ShellChannel.settings, 'browse-sort-artists')
+          ..withdraw(ShellChannel.settings, 'replay-gain');
+        expect(bell(), [startsWith(said), 'Home: Pinned']);
+        await prefs.setPinned(const ['AL-1', 'AL-3']);
+        expect(reportedOnBell(h.container), isEmpty);
+      },
+    );
+
+    // One refusal has the document read back, and another can come right
+    // behind it, before that read has begun.
+    test('a patch refused as the document is about to be read again is '
+        'said', () async {
+      final repo = _repo(pinned: const ['AL-1']);
+      final h = _native(repo);
+      // Ahead of the controller's own listener.
+      final ahead = h.engine.prefsRefused.listen(
+        (_) => h.container.invalidate(prefsControllerProvider),
+      );
+      addTearDown(ahead.cancel);
+      h.container.listen(prefsControllerProvider, (_, _) {});
+      await _pinOffline(repo, h.container);
+      repo.putPrefsError = _refused;
+      await h.engine.flushOutbox();
+      await pumpEventQueue();
+      expect(reportedOnBell(h.container), [
+        'Some settings changed offline were not saved\nHome: Pinned',
+      ]);
     });
 
     test('a patch the last account left is not the next one\'s', () async {

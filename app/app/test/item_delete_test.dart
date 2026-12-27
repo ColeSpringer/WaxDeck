@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_es.dart';
 import 'package:waxdeck/src/library/item_delete.dart';
@@ -14,6 +15,14 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'left_page.dart';
+
+/// What the bell of the app [tester] pumped keeps.
+List<String> _kept(WidgetTester tester) => reportedOnBell(
+  ProviderScope.containerOf(
+    tester.element(find.byType(Navigator).first),
+    listen: false,
+  ),
+);
 
 const _admin = WaxDeckUser(
   id: 'us-01JZX5N8QW3F4V9T2B7KDEXAMPLE',
@@ -816,10 +825,14 @@ void main() {
       sessionState: const SessionState(authenticated: true, user: _admin),
       items: [testItem('tr-1')],
     );
-    repo.deleteItemsWarnings = const [
+    repo.deleteItemsNotes = const [
       "Prancing Pony Blues: pony.flac is now the item's main file",
     ];
     await _mount(tester, repo);
+    await ProviderScope.containerOf(
+      tester.element(find.byType(Navigator).first),
+      listen: false,
+    ).read(authControllerProvider.future);
     await tester.pumpAndSettle();
 
     await _delete(tester);
@@ -833,6 +846,37 @@ void main() {
       "Moved 1 file to the trash\n"
       "Prancing Pony Blues: pony.flac is now the item's main file",
     );
+    // It went well, so the bell keeps nothing.
+    expect(_kept(tester), isEmpty);
+  });
+
+  testWidgets('a file that stayed is kept on the bell, and the copies that '
+      'took a place are named under it', (tester) async {
+    final repo = FakeRepository(
+      sessionState: const SessionState(authenticated: true, user: _admin),
+      items: [testItem('tr-1')],
+    );
+    repo
+      ..deleteItemsWarnings = const ['Pony: b.flac stayed: read-only']
+      ..deleteItemsNotes = const ["Pony: c.flac is now the item's main file"];
+    await _mount(tester, repo);
+    await ProviderScope.containerOf(
+      tester.element(find.byType(Navigator).first),
+      listen: false,
+    ).read(authControllerProvider.future);
+    await tester.pumpAndSettle();
+
+    await _delete(tester);
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.itemDeleteConfirm),
+    );
+    await tester.pumpAndSettle();
+
+    expect(_kept(tester), [
+      'Moved 1 file to the trash\n'
+          'Pony: b.flac stayed: read-only\n'
+          "Pony: c.flac is now the item's main file",
+    ]);
   });
 
   testWidgets('cancelling the dialog deletes nothing', (tester) async {

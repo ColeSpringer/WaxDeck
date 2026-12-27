@@ -28,6 +28,7 @@
   "libraryDeleteRipTitle": "¿Eliminar también las demás pistas?",
   "libraryDeleteRipTooMany": "Con las pistas que comparten sus archivos, son más de {max} pistas, demasiadas para eliminarlas de una vez.",
   "libraryDeleteSidecarsHeading": "{count, plural, =1{También elimina 1 archivo acompañante:} other{También elimina {count} archivos acompañantes:}}",
+  "libraryDeleteStayed": "{name}: {why}",
   "libraryDeleteTitle": "¿Eliminar los archivos?",
   "libraryDeleteTrashDone": "{count, plural, =1{Se ha movido 1 archivo a la papelera} other{Se han movido {count} archivos a la papelera}}",
   "libraryDeleteTrashPartial": "{failed} de {total} archivos no se pudieron mover a la papelera",

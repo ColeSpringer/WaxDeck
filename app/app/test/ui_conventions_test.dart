@@ -267,7 +267,10 @@ void main() {
         'report',
         'answerLocalized',
         'reportLocalized',
+        'problem',
+        'problemLocalized',
         'say',
+        'failed',
       ]) {
         expect(
           found("messenger.$raise('started'),"),
@@ -314,6 +317,15 @@ void main() {
       expect(found("FocusNode(debugLabel: 'wax-field')"), isEmpty);
       // Only that name. A field labelled for a reader still counts.
       expect(found("label: 'Search'"), hasLength(1));
+    });
+
+    test('what a shell message is settled by is not copy, a mail\'s subject '
+        'is', () {
+      expect(
+        found("channel: ShellChannel.people,\n  subject: 'invite',"),
+        isEmpty,
+      );
+      expect(found("subject: 'My year',"), hasLength(1));
     });
 
     test('a literal being matched against is not copy', () {
@@ -600,21 +612,6 @@ void main() {
       ]) {
         expect(count('raw-spacing', code), 0, reason: code);
       }
-    });
-
-    test('a refusal handed to an answer', () {
-      int hits(String code) => _AnsweredRefusalRule().find(code).length;
-      expect(hits('messenger.answer(explainError(l10n, e));'), 1);
-      expect(
-        hits(
-          'messenger.answer(a ? l.busy : explainRefusal(l, e), channel: c);',
-        ),
-        1,
-      );
-      expect(hits('m.answerLocalized((l) => explainError(l, e));'), 1);
-      expect(hits("_answer(messenger, l.moved(explainError(l, e)));"), 1);
-      expect(hits('asked.say(explainError(l10n, e), about: kind);'), 0);
-      expect(hits('messenger.answer(l10n.saved); explainError(l10n, e);'), 0);
     });
 
     test('error-only faces', () {
@@ -1134,11 +1131,13 @@ class _CopyRule extends _Rule {
         pattern: RegExp(
           r'\b(?:(?:Selectable)?Text|WaxProse)\(\s*|'
           // The shell messenger takes its sentence positionally.
-          r'\.(?:answer|report)(?:Localized)?\(\s*|\.say\(\s*|'
+          r'\.(?:answer|report|problem)(?:Localized)?\(\s*|'
+          r'\.(?:say|failed)\(\s*|'
           // So does a download notification, both its title and its body.
           r'\bTaskNotification\(\s*|'
-          // `debugLabel` names a diagnostic-tree node no reader sees.
-          r'\b(?!debugLabel\b)\w*(?:[Ll]abel|[Tt]itle|[Oo]verline|[Cc]aption|[Hh]elp'
+          // `debugLabel` names a diagnostic-tree node no reader sees, and a
+          // shell message's subject beside its channel what it is settled by.
+          r'\b(?!debugLabel\b)(?!(?<=\bchannel:\s*[\w.]+,\s*)subject\b)\w*(?:[Ll]abel|[Tt]itle|[Oo]verline|[Cc]aption|[Hh]elp'
           r'|[Hh]int|[Tt]ooltip|[Mm]essage|[Bb]lurb|[Dd]etail'
           r'|[Tt]agline|[Ss]ubject|[Tt]ext|[Cc]hannelName)\s*:\s*|'
           r'\b(?:confirmWord|semanticLabel)\s*:\s*',
@@ -1538,7 +1537,6 @@ final _rules = <_Rule>[
   _UnexplainedFailureRule(),
   _ProseSlotRule(),
   _RawMediaTileRule(),
-  _AnsweredRefusalRule(),
   _CopyRule(),
 ];
 
@@ -1561,63 +1559,6 @@ class _RawMediaTileRule extends _Rule {
   @override
   bool appliesTo(String path) =>
       path.startsWith('lib/') && !path.startsWith('lib/src/presenters/');
-}
-
-/// The refusal rule: a failure sentence handed to an answer, which is a
-/// bar for a few seconds and then nothing. A write or a start can be
-/// refused after its page was left, and only a report reaches the bell.
-///
-/// The argument list is walked whole, so a ternary, a closure and a
-/// helper whose name ends in `answer` are read too.
-class _AnsweredRefusalRule extends _Rule {
-  _AnsweredRefusalRule()
-    : super(
-        name: 'answered-refusal',
-        pattern: RegExp(r'answer(?:Localized)?\('),
-        fix:
-            'say a refused write or start with AskedFrom.say, its AskedFrom '
-            'taken before the await, so it is a row on the bell once the '
-            'page was left. An answer is for a read, a play or a queue '
-            'request, a load-more, a command to another device, a refused '
-            'seek, a page outside a session, an OS picker that failed, or a '
-            'dialog still up that says it itself',
-      );
-
-  static final _failure = RegExp(r'\bexplain(?:Error|Refusal)\(');
-
-  @override
-  bool appliesTo(String path) => path.startsWith('lib/');
-
-  @override
-  Iterable<_Hit> find(String code) sync* {
-    for (final match in pattern.allMatches(code)) {
-      if (_failure.hasMatch(_call(code, match.end))) yield _Hit(match.start);
-    }
-  }
-
-  /// Everything from [start] to the bracket that closes the call, nested
-  /// calls and closures included.
-  static String _call(String code, int start) {
-    var depth = 1;
-    String? quote;
-    for (var i = start; i < code.length; i++) {
-      final char = code[i];
-      if (quote != null) {
-        if (char == r'\') {
-          i++;
-        } else if (char == quote) {
-          quote = null;
-        }
-      } else if (char == "'" || char == '"') {
-        quote = char;
-      } else if (char == '(') {
-        depth++;
-      } else if (char == ')' && --depth == 0) {
-        return code.substring(start, i);
-      }
-    }
-    return code.substring(start);
-  }
 }
 
 /// The error-only-face rule: an `AsyncError` pattern, and a `when` family

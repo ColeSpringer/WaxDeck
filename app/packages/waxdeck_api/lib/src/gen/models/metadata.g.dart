@@ -350,16 +350,30 @@ class EnrichItemRequest {
 
 /// What a one-item enrichment fetched.
 class EnrichItemResult {
-  const EnrichItemResult({this.applied = const [], this.skipped = const []});
+  const EnrichItemResult({
+    this.applied = const [],
+    this.skipped = const [],
+    this.warnings = const [],
+    this.writeBackFailures = const [],
+  });
 
   /// Artifacts fetched and stored, each naming its provider as a person reads
   /// it (for example `cover: fanart.tv`).
   final List<String> applied;
 
   /// Artifacts not stored, each naming why (locked, already present, no
-  /// provider hit, provider unconfigured), and a cover stored in the catalog
-  /// but not written into the file it was meant to reach.
+  /// provider hit, provider unconfigured). None is a failure.
   final List<String> skipped;
+
+  /// What went wrong, each naming its want, or its wants where it cannot be
+  /// told whose it was ("cover, lyrics: a source did not answer"): a provider
+  /// that did not answer, a value that could not be stored, a catalog busy with
+  /// another pass. The same call made again may fill it.
+  final List<String> warnings;
+
+  /// The files a stored cover was meant to reach and did not. The catalog holds
+  /// it.
+  final List<WriteBackFailure> writeBackFailures;
 }
 
 /// What a one-item enrichment would change, without having changed it. `fields`
@@ -369,6 +383,7 @@ class EnrichPreview {
     this.fields = const [],
     this.skipped = const [],
     this.cover,
+    this.warnings = const [],
   });
 
   /// The field values providers would fill.
@@ -377,8 +392,12 @@ class EnrichPreview {
   final EnrichCoverProposal? cover;
 
   /// Wants nothing is proposed for, each naming why - the same reasons the
-  /// blind fetch reports.
+  /// blind fetch reports. None is a failure.
   final List<String> skipped;
+
+  /// What went wrong while asking, each naming its want: a provider that did
+  /// not answer, a book that could not be read.
+  final List<String> warnings;
 }
 
 /// A previewed enrichment to commit as approved. Both halves are the preview's

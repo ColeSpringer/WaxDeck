@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import 'package:waxdeck/src/notifications/notifications_binder.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/notifications/notifications_screen.dart';
 import 'package:waxdeck/src/review/review_entry_screen.dart';
+import 'package:waxdeck/src/settings/client_settings/browser_settings_store.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
@@ -32,6 +34,20 @@ const _user = WaxDeckUser(
   username: 'sam',
   roles: <String>['admin'],
 );
+
+/// One browser's storage, which its tabs share.
+class _Browser implements BrowserStorage {
+  final values = <String, String>{};
+
+  @override
+  String? getItem(String key) => values[key];
+
+  @override
+  void setItem(String key, String value) => values[key] = value;
+
+  @override
+  void removeItem(String key) => values.remove(key);
+}
 
 int _nf = 0;
 ServerNotification _inboxRow(
@@ -981,6 +997,578 @@ void main() {
       messenger.report('Skipped 2', about: NotificationKind.playback);
       expect(rows(), isEmpty);
       expect(unread(), 0);
+    });
+  });
+
+  group('what a problem leaves on the bell', () {
+    late FakeRepository repo;
+    late MemoryClientSettingsStore store;
+    late ProviderContainer container;
+    late LocalNotifications local;
+    late ShellMessenger messenger;
+
+    /// A launch of the app over [store], its stored rows read.
+    Future<ProviderContainer> launch() async {
+      final container = appContainer(repo: repo, settings: store);
+      await container.read(authControllerProvider.future);
+      container.read(localNotificationsProvider);
+      await pumpEventQueue();
+      return container;
+    }
+
+    setUp(() async {
+      repo = FakeRepository(
+        sessionState: const SessionState(authenticated: true, user: _user),
+      );
+      store = MemoryClientSettingsStore();
+      container = await launch();
+      local = container.read(localNotificationsProvider.notifier);
+      messenger = container.read(shellMessengerProvider);
+    });
+
+    List<String> sentencesIn(ProviderContainer container) => <String>[
+      for (final row in container.read(notificationsViewProvider).rows)
+        row.detailOf(AppLocalizationsEn()),
+    ];
+    List<WaxNotification> rows() =>
+        container.read(notificationsViewProvider).rows;
+    int unread() => container.read(unseenNotificationsProvider);
+
+    void failed(
+      String text,
+      String subject, {
+      List<String> also = const <String>[],
+      ShellMessenger? by,
+      ShellChannel channel = ShellChannel.episodes,
+      String? name,
+      Map<String, String> names = const <String, String>{},
+      List<String> details = const <String>[],
+    }) => (by ?? messenger).problem(
+      text,
+      about: NotificationKind.podcasts,
+      channel: channel,
+      subject: subject,
+      alsoSubjects: also,
+      name: name,
+      names: names,
+      details: details,
+    );
+
+    test('about the page in sight is unread', () {
+      container
+          .read(notificationsProvider.notifier)
+          .dismissUnder(WaxRoute.podcasts);
+      failed('Not downloaded', 'ep-1');
+      expect(rows().single.read, isFalse);
+      expect(unread(), 1);
+    });
+
+    test('two episodes that failed are two rows, the same failure twice is '
+        'one with a count', () {
+      failed('One was not downloaded', 'ep-1');
+      failed('Two was not downloaded', 'ep-2');
+      expect(sentencesIn(container), <String>[
+        'Two was not downloaded',
+        'One was not downloaded',
+      ]);
+      local.markAllSeen();
+
+      failed('One was not downloaded', 'ep-1');
+      expect(sentencesIn(container), <String>[
+        'One was not downloaded (2 times)',
+        'Two was not downloaded',
+      ]);
+      expect(rows().first.count, 2);
+      expect(rows().first.read, isFalse);
+      expect(unread(), 1);
+    });
+
+    test('a different failure of the same thing takes its row, wherever that '
+        'leads', () {
+      failed('No room', 'ep-1');
+      messenger.problem(
+        'No server',
+        about: NotificationKind.podcasts,
+        channel: ShellChannel.episodes,
+        subject: 'ep-1',
+        location: WaxRoute.episode('ep-1'),
+      );
+      expect(sentencesIn(container), <String>['No server']);
+    });
+
+    test('the same words with other lines under them are a row of their '
+        'own', () {
+      failed('2 were not deleted', 'a', details: const <String>['one', 'two']);
+      failed('2 were not deleted', 'b', details: const <String>['six', 'ten']);
+      expect(sentencesIn(container), <String>[
+        '2 were not deleted\nsix\nten',
+        '2 were not deleted\none\ntwo',
+      ]);
+    });
+
+    test('two settings refused alike, one saved, leave the other', () {
+      const said = 'The server could not be reached';
+      failed(said, 'autoplay', channel: ShellChannel.settings);
+      failed(said, 'language', channel: ShellChannel.settings);
+      failed(said, 'language', channel: ShellChannel.settings);
+      expect(sentencesIn(container), <String>['$said (3 times)']);
+
+      messenger.withdraw(ShellChannel.settings, 'language');
+      expect(sentencesIn(container), <String>[said]);
+      messenger.answer(
+        'Saved',
+        channel: ShellChannel.settings,
+        subject: 'autoplay',
+      );
+      expect(rows(), isEmpty);
+    });
+
+    test('three things refused alike are one row that names those still '
+        'open', () {
+      const said = 'The server could not be reached';
+      void refused(String setting, String name) =>
+          failed(said, setting, name: name, channel: ShellChannel.settings);
+      refused('autoplay', 'Autoplay');
+      refused('language', 'Language');
+      refused('theme', 'Theme');
+      refused('language', 'Language');
+      expect(sentencesIn(container), <String>[
+        '$said (4 times)\nLanguage\nTheme\nAutoplay',
+      ]);
+      expect(rows().single.wholeText, '$said\nLanguage\nTheme\nAutoplay');
+
+      messenger.withdraw(ShellChannel.settings, 'theme');
+      messenger.withdraw(ShellChannel.settings, 'language');
+      expect(sentencesIn(container), <String>['$said\nAutoplay']);
+      messenger.withdraw(ShellChannel.settings, 'autoplay');
+      expect(rows(), isEmpty);
+    });
+
+    test('a line goes with the thing it is of, one of the whole stays', () {
+      const a = 'https://a.example/feed';
+      const b = 'https://b.example/feed';
+      void refused(Map<String, String> feeds) => failed(
+        '2 feeds could not be added.',
+        feeds.keys.first,
+        also: feeds.keys.skip(1).toList(),
+        names: feeds,
+        channel: ShellChannel.opml,
+        details: const <String>['of podcasts.opml'],
+      );
+      refused(<String, String>{a: 'Alpha: No answer', b: 'Beta: Not a feed'});
+      // Imported again, one of them for another reason.
+      refused(<String, String>{a: 'Alpha: No room', b: 'Beta: Not a feed'});
+      expect(sentencesIn(container), <String>[
+        '2 feeds could not be added. (2 times)\n'
+            'Alpha: No room\nBeta: Not a feed\nof podcasts.opml',
+      ]);
+      messenger.withdraw(ShellChannel.opml, a);
+      expect(sentencesIn(container), <String>[
+        '2 feeds could not be added. (2 times)\n'
+            'Beta: Not a feed\nof podcasts.opml',
+      ]);
+    });
+
+    test('one or two short names are said by the bell, more are not', () {
+      void refused(String subject, String name) =>
+          failed('Not saved', subject, name: name);
+      final l10n = AppLocalizationsEn();
+      refused('one', 'Kind of Blue');
+      refused('two', 'Blue Train');
+      expect(
+        rows().single.bellLineOf(l10n),
+        'Not saved (2 times)\nBlue Train\nKind of Blue',
+      );
+      expect(rows().single.cutOnBell(l10n), isFalse);
+      refused('three', 'Giant Steps');
+      expect(rows().single.cutOnBell(l10n), isTrue);
+      messenger.withdraw(ShellChannel.episodes, 'three');
+      messenger.withdraw(ShellChannel.episodes, 'two');
+      expect(rows().single.cutOnBell(l10n), isFalse);
+      refused('long', 'Kind of Blue ' * 12);
+      expect(rows().single.cutOnBell(l10n), isTrue);
+    });
+
+    test('a bulk failure goes once each of its entries is settled, and says '
+        'it was said once', () {
+      void bulk(String text, List<String> entries) => failed(
+        text,
+        entries.first,
+        also: entries.sublist(1),
+        channel: ShellChannel.reviewBulk,
+      );
+      void settle(String entry) =>
+          messenger.withdraw(ShellChannel.reviewBulk, entry);
+      bulk('3 were refused', <String>['rv-1', 'rv-2', 'rv-3']);
+      expect(sentencesIn(container), <String>['3 were refused']);
+
+      // Others refused in the same words, the first ones again.
+      bulk('3 were refused', <String>['rv-4', 'rv-5', 'rv-6']);
+      bulk('3 were refused', <String>['rv-3', 'rv-2', 'rv-1']);
+      expect(sentencesIn(container), <String>['3 were refused (3 times)']);
+      for (final entry in <String>['rv-4', 'rv-5', 'rv-6']) {
+        settle(entry);
+      }
+      expect(sentencesIn(container), <String>['3 were refused (2 times)']);
+
+      // Another word about some of them leaves it, about what is left of
+      // them it takes its place.
+      bulk('1 was refused', <String>['rv-1']);
+      expect(sentencesIn(container), <String>[
+        '1 was refused',
+        '3 were refused (2 times)',
+      ]);
+      settle('rv-1');
+      bulk('2 were refused', <String>['rv-2', 'rv-3']);
+      expect(sentencesIn(container), <String>['2 were refused']);
+      settle('rv-2');
+      expect(sentencesIn(container), <String>['2 were refused']);
+      settle('rv-3');
+      expect(rows(), isEmpty);
+    });
+
+    test('good news reported of the same thing settles it', () {
+      failed('Not merged', 'al-1');
+      messenger.report(
+        'Merged',
+        about: NotificationKind.podcasts,
+        channel: ShellChannel.episodes,
+        subject: 'al-1',
+      );
+      expect(sentencesIn(container), <String>['Merged']);
+    });
+
+    test('fifty at most, apart from the twenty other reports', () {
+      for (var i = 0; i < 25; i++) {
+        messenger.report('ready $i', about: NotificationKind.library);
+      }
+      for (var i = 0; i < 55; i++) {
+        failed('failed $i', 'ep-$i');
+      }
+      final said = sentencesIn(container);
+      expect(said, hasLength(70));
+      expect(said, isNot(contains('failed 4')));
+      expect(said, containsAll(<String>['failed 5', 'failed 54', 'ready 5']));
+    });
+
+    test('survives a restart, read or not, for its own account only, and '
+        'goes at sign-out', () async {
+      failed('Refused', 'ep-1', details: const <String>['a.flac']);
+      failed('Refused', 'ep-2', details: const <String>['a.flac']);
+      local.markAllSeen();
+      failed('Not downloaded', 'ep-3', also: const <String>['ep-4']);
+      messenger.report('Mix ready', about: NotificationKind.library);
+      await pumpEventQueue();
+
+      final next = await launch();
+      expect(sentencesIn(next), <String>[
+        'Not downloaded',
+        'Refused (2 times)\na.flac',
+      ]);
+      expect(next.read(unseenNotificationsProvider), 1);
+      expect(
+        next.read(notificationsViewProvider).rows.first.kind,
+        NotificationKind.podcasts,
+      );
+      // What each was about is kept too.
+      next.read(shellMessengerProvider)
+        ..withdraw(ShellChannel.episodes, 'ep-1')
+        ..withdraw(ShellChannel.episodes, 'ep-3');
+      expect(sentencesIn(next), <String>['Not downloaded', 'Refused\na.flac']);
+
+      repo.sessionState = const SessionState(
+        authenticated: true,
+        user: WaxDeckUser(id: 'us-2', username: 'rosie', roles: <String>[]),
+      );
+      expect(sentencesIn(await launch()), isEmpty);
+
+      await next.read(authControllerProvider.notifier).signOutLocally();
+      expect(
+        await store.read(ClientSettingKeys.bellProblemsOf(_user.id)),
+        isNull,
+      );
+      repo.sessionState = const SessionState(authenticated: true, user: _user);
+      expect(sentencesIn(await launch()), isEmpty);
+    });
+
+    test('keeps what it names across a restart, and reads one stored '
+        'without', () async {
+      failed('Refused', 'ep-1', name: 'One');
+      failed('Refused', 'ep-2', name: 'Two');
+      await pumpEventQueue();
+      final next = await launch();
+      expect(sentencesIn(next), <String>['Refused (2 times)\nTwo\nOne']);
+      next.read(shellMessengerProvider).withdraw(ShellChannel.episodes, 'ep-2');
+      expect(sentencesIn(next), <String>['Refused\nOne']);
+      expect(sentencesIn(await launch()), <String>['Refused\nOne']);
+
+      await store.write(
+        ClientSettingKeys.bellProblemsOf(_user.id),
+        jsonEncode(<Object>[
+          <String, Object?>{
+            'text': 'Refused',
+            'details': <String>[],
+            'kind': NotificationKind.podcasts.token,
+            'location': null,
+            'at': DateTime.now().toUtc().toIso8601String(),
+            'read': false,
+            'sayings': <Object>[
+              <String, Object>{
+                'channel': ShellChannel.episodes.name,
+                'subjects': <String>['ep-1'],
+                'count': 1,
+              },
+            ],
+          },
+        ]),
+      );
+      final old = await launch();
+      expect(sentencesIn(old), <String>['Refused']);
+      failed(
+        'Refused',
+        'ep-2',
+        name: 'Two',
+        by: old.read(shellMessengerProvider),
+      );
+      expect(sentencesIn(old), <String>['Refused (2 times)\nTwo']);
+    });
+
+    test('what came before the stored rows were read is laid over '
+        'them', () async {
+      failed('Refused', 'ep-1');
+      failed('Refused', 'ep-2');
+      failed('No room', 'ep-3');
+      failed('No server', 'ep-4');
+      await pumpEventQueue();
+
+      final next = appContainer(repo: repo, settings: store);
+      await next.read(authControllerProvider.future);
+      final early = next.read(shellMessengerProvider)
+        ..withdraw(ShellChannel.episodes, 'ep-3');
+      failed('Refused', 'ep-1', by: early);
+      failed('Try later', 'ep-4', by: early);
+      await pumpEventQueue();
+      final want = <String>['Try later', 'Refused (3 times)'];
+      expect(sentencesIn(next), want);
+      expect(sentencesIn(await launch()), want, reason: 'and stored so');
+    });
+
+    test('is dropped thirty days after it last happened', () async {
+      failed('last month', 'ep-1');
+      failed('older', 'ep-2');
+      await pumpEventQueue();
+      final key = ClientSettingKeys.bellProblemsOf(_user.id);
+      final stored = (jsonDecode((await store.read(key))!) as List)
+          .cast<Map<String, Object?>>();
+      for (final row in stored) {
+        final days = row['text'] == 'older' ? 31 : 29;
+        row['at'] = DateTime.now()
+            .subtract(Duration(days: days))
+            .toUtc()
+            .toIso8601String();
+      }
+      await store.write(key, jsonEncode(stored));
+      expect(sentencesIn(await launch()), <String>['last month']);
+    });
+
+    test('a stored value that does not decode reads as none', () async {
+      for (final raw in <String>['', '{"text": 1}', 'null', '[[1], {}]']) {
+        await store.write(ClientSettingKeys.bellProblemsOf(_user.id), raw);
+        final next = await launch();
+        expect(sentencesIn(next), isEmpty, reason: raw);
+        failed('Not saved', 'ep-1', by: next.read(shellMessengerProvider));
+        expect(sentencesIn(next), <String>['Not saved']);
+      }
+    });
+
+    test('that holds a result keeps it for the session, and is not folded', () {
+      final opened = <String>[];
+      for (final name in <String>['one', 'two']) {
+        messenger.problem(
+          '3 songs were not found',
+          about: NotificationKind.playlists,
+          channel: ShellChannel.playlists,
+          subject: 'import',
+          open: () => opened.add(name),
+        );
+      }
+      for (final row in rows()) {
+        row.open?.call();
+      }
+      expect(opened, <String>['two', 'one']);
+    });
+  });
+
+  group('two tabs of one browser', () {
+    late _Browser browser;
+    late ProviderContainer a;
+    late ProviderContainer b;
+
+    /// A tab opened now, which a reload is too.
+    Future<ProviderContainer> tab() async {
+      final container = appContainer(
+        repo: FakeRepository(
+          sessionState: const SessionState(authenticated: true, user: _user),
+        ),
+        settings: BrowserClientSettingsStore(browser),
+      );
+      await container.read(authControllerProvider.future);
+      container.read(localNotificationsProvider);
+      return container;
+    }
+
+    void failed(
+      ProviderContainer tab,
+      String text, {
+      String? subject,
+      String? name,
+      void Function()? open,
+    }) => tab
+        .read(shellMessengerProvider)
+        .problem(
+          text,
+          about: NotificationKind.settings,
+          channel: ShellChannel.settings,
+          subject: subject ?? text,
+          name: name,
+          open: open,
+        );
+
+    LocalNotifications bellOf(ProviderContainer tab) =>
+        tab.read(localNotificationsProvider.notifier);
+    WaxNotification rowOf(ProviderContainer tab, String text) => tab
+        .read(localNotificationsProvider)
+        .singleWhere((row) => row.text == text);
+
+    /// What a reload shows, a row nobody has read with a mark.
+    Future<List<String>> reloaded() async => <String>[
+      for (final row in (await tab()).read(localNotificationsProvider))
+        '${row.read ? '' : '* '}${row.bellLineOf(AppLocalizationsEn())}',
+    ];
+
+    setUp(() async {
+      browser = _Browser();
+      a = await tab();
+      b = await tab();
+    });
+
+    test('good news in one leaves the other its problem', () async {
+      failed(a, 'Not saved');
+      b
+          .read(shellMessengerProvider)
+          .report('Mix ready', about: NotificationKind.library);
+      expect(await reloaded(), <String>['* Not saved']);
+    });
+
+    test('a problem in each leaves both, and one in both is one with a '
+        'count', () async {
+      failed(a, 'A failed');
+      failed(b, 'B failed');
+      expect(await reloaded(), <String>['* B failed', '* A failed']);
+      failed(b, 'A failed');
+      expect(await reloaded(), <String>['* A failed (2 times)', '* B failed']);
+    });
+
+    test('one deleted or read in one stays so', () async {
+      for (final text in <String>['deleted', 'read', 'closed', 'left']) {
+        failed(a, text);
+      }
+      // Each has them all from here on.
+      a = await tab();
+      b = await tab();
+      final bell = bellOf(a);
+      bell.delete(rowOf(a, 'deleted'));
+      bell.markSeen(<WaxNotification>[rowOf(a, 'read')]);
+      bell.markRead(rowOf(a, 'closed'));
+      failed(b, 'B failed');
+      expect(await reloaded(), <String>[
+        '* B failed',
+        '* left',
+        'closed',
+        'read',
+      ]);
+    });
+
+    test('reading or clearing all in one leaves what only the other '
+        'showed', () async {
+      failed(a, 'A failed');
+      failed(b, 'B failed');
+      bellOf(a).markAllSeen();
+      expect(await reloaded(), <String>['* B failed', 'A failed']);
+      bellOf(a).clear();
+      expect(await reloaded(), <String>['* B failed']);
+    });
+
+    test('one said again in the other since is unread, whatever became of it '
+        'here', () async {
+      failed(a, 'Not saved');
+      b = await tab();
+      failed(b, 'Not saved');
+      bellOf(a).markAllSeen();
+      expect(await reloaded(), <String>['* Not saved (2 times)']);
+      bellOf(a).delete(rowOf(a, 'Not saved'));
+      expect(await reloaded(), <String>['* Not saved (2 times)']);
+    });
+
+    test('what one settles is settled, whichever said it', () async {
+      failed(a, 'Not saved', subject: 'language');
+      failed(b, 'B failed');
+      b
+          .read(shellMessengerProvider)
+          .withdraw(ShellChannel.settings, 'language');
+      expect(await reloaded(), <String>['* B failed']);
+    });
+
+    test('a thing taken away in one takes what the other said of it', () async {
+      failed(a, 'Not played', subject: 'play:rs-1');
+      failed(a, 'Not saved', subject: 'rs-1');
+      failed(a, 'Another', subject: 'play:rs-10');
+      b.read(shellMessengerProvider).withdrawAllOf('rs-1');
+      expect(await reloaded(), <String>['* Another']);
+    });
+
+    test('one row names what each could not do, and drops what either '
+        'settles', () async {
+      failed(a, 'Not saved', subject: 'language', name: 'Language');
+      failed(b, 'Not saved', subject: 'theme', name: 'Theme');
+      expect(await reloaded(), <String>[
+        '* Not saved (2 times)\nTheme\nLanguage',
+      ]);
+      b
+          .read(shellMessengerProvider)
+          .withdraw(ShellChannel.settings, 'language');
+      expect(await reloaded(), <String>['* Not saved\nTheme']);
+    });
+
+    test('one that holds a result is stored beside the next, and deleted '
+        'alone', () async {
+      failed(a, '2 were not found', subject: 'import', open: () {});
+      failed(a, 'No answer', subject: 'import');
+      expect(await reloaded(), <String>['* No answer', '* 2 were not found']);
+      bellOf(a).delete(rowOf(a, '2 were not found'));
+      expect(await reloaded(), <String>['* No answer']);
+    });
+
+    test('keep fifty problems between them, the newest', () async {
+      for (var i = 0; i < 30; i++) {
+        failed(a, 'a $i');
+        failed(b, 'b $i');
+      }
+      final kept = await reloaded();
+      expect(kept, hasLength(LocalNotifications.problemCap));
+      expect(kept.first, '* b 29');
+      expect(kept.last, '* a 5');
+    });
+
+    test('signed out of in one, the other brings nothing back', () async {
+      failed(a, 'Not saved');
+      b = await tab();
+      await a.read(authControllerProvider.notifier).signOutLocally();
+      bellOf(b).markAllSeen();
+      failed(b, 'Signed out');
+      expect(await reloaded(), <String>['* Signed out']);
+      await b.read(authControllerProvider.notifier).signOutLocally();
+      expect(await reloaded(), isEmpty);
     });
   });
 

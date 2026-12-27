@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -151,7 +152,8 @@ func (l *Tools) failToolTask(ctx context.Context, t *wdb.ToolTask, cause error) 
 // recorded (FinishToolTask), under the task's settle lock, and then ends
 // the marker that write set, so the startup pass takes again what a stop
 // cut off. Each step is safe to take again. notice files a failure, or a
-// park, in its starter's inbox.
+// park, in its starter's inbox. A download that ended done without some of
+// its videos tells its starter either way.
 func (l *Tools) runEnded(ctx context.Context, t *wdb.ToolTask, notice bool) {
 	if t.ParkEndPending {
 		l.parkEnded(ctx, t)
@@ -162,7 +164,10 @@ func (l *Tools) runEnded(ctx context.Context, t *wdb.ToolTask, notice bool) {
 	l.Migrate.settleMigrationExport(ctx, t.ID)
 	l.scrubTaskSecrets(ctx, t.ID)
 	l.notifyToolTask(ctx, t.ID)
-	if notice && t.State != taskStateDone {
+	switch {
+	case t.State == taskStateDone:
+		l.notifyDownloadIncomplete(ctx, t)
+	case notice:
 		l.notifyToolTaskEnd(ctx, t)
 	}
 	l.taskEnded(ctx, t)
@@ -364,10 +369,7 @@ func (l *Tools) notifyToolTaskEnd(ctx context.Context, t *wdb.ToolTask) {
 			return
 		}
 	}
-	what := t.ItemTitle
-	if what == "" && t.Type == taskTypeAcquire {
-		what = taskParamsOf(t).URL
-	}
+	what := noticeSubject(t)
 	title := name + " failed"
 	if t.State == taskStateParked {
 		title = name + " needs attention"
@@ -394,6 +396,61 @@ func (l *Tools) notifyToolTaskEnd(ctx context.Context, t *wdb.ToolTask) {
 		subject += " of " + what
 	}
 	l.Integrations.EmitNotificationFor(ctx, "tool-task-failed", title, subject+": "+body, t.ID, []string{t.UserID}, notifyOnce())
+}
+
+// noticeSubject is what a task worked on, "" when it is not known: an
+// untitled download by its link.
+func noticeSubject(t *wdb.ToolTask) string {
+	if t.ItemTitle == "" && t.Type == taskTypeAcquire {
+		return taskParamsOf(t).URL
+	}
+	return t.ItemTitle
+}
+
+// skippedNamesMax bounds, in bytes, the titles a download's notice names,
+// so the whole of it fits the shortest message a delivery target takes
+// (Pushover's 1024 characters).
+const skippedNamesMax = 700
+
+// skippedNames is the titles of skipped in order, as many as fit
+// skippedNamesMax, and how many more there are.
+func skippedNames(skipped []skippedItem) string {
+	var b strings.Builder
+	for i, s := range skipped {
+		if i > 0 && b.Len()+len(s.Title) > skippedNamesMax {
+			fmt.Fprintf(&b, "; and %d more", len(skipped)-i)
+			break
+		}
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString(s.Title)
+	}
+	return b.String()
+}
+
+// notifyDownloadIncomplete tells the starter of a URL download that
+// finished which of its videos the source would not deliver, once.
+func (l *Tools) notifyDownloadIncomplete(ctx context.Context, t *wdb.ToolTask) {
+	if t.Type != taskTypeAcquire {
+		return
+	}
+	skipped := taskParamsOf(t).Skipped
+	if len(skipped) == 0 {
+		return
+	}
+	without := " finished without 1 video"
+	if len(skipped) > 1 {
+		without = fmt.Sprintf(" finished without %d videos", len(skipped))
+	}
+	name := failureNoticeNames[taskTypeAcquire]
+	title, subject := name+without, name
+	if what := noticeSubject(t); what != "" {
+		title += ": " + what
+		subject += " of " + what
+	}
+	l.Integrations.EmitNotificationFor(ctx, "download-incomplete", title, subject+without+": "+skippedNames(skipped),
+		t.ID, []string{t.UserID}, notifyOnce())
 }
 
 // taskEnded is what a task's end tells beyond its own marker, once

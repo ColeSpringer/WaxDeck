@@ -5,12 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 // Override lives here rather than in the root library.
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/connect/connect_bus.dart';
 import 'package:waxdeck/src/connect/connect_providers.dart';
 import 'package:waxdeck/src/connect/device_picker.dart';
 import 'package:waxdeck/src/connect/remote_screen.dart';
 import 'package:waxdeck/src/connect/remote_session.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
@@ -19,6 +22,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'left_page.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'player_host.dart';
@@ -123,6 +127,109 @@ ProviderContainer _container({
 }) => playbackContainer(repo: repo, engine: FakeEngine(), extra: extra);
 
 void main() {
+  group('a command a device refused', () {
+    const verbs = ['toggle', 'next', 'previous', 'seek', 'stop', 'here'];
+    void refuse(ProviderContainer container) => keepProblems(
+      container,
+      ShellChannel.remote,
+      [for (final verb in verbs) '$verb:pe-speaker', 'toggle:pe-porch'],
+    );
+    final signedIn = [signedInAccountProvider.overrideWith((ref) => 'us-1')];
+
+    testWidgets('is settled as a session starts there', (tester) async {
+      final repo = FakeRepository(items: [testItem('tr-current')])
+        ..playerEndpoints = [_endpoint];
+      final container = _container(repo: repo, extra: signedIn);
+      await mountApp(tester, const _PickerHost(), container: container);
+      refuse(container);
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.endpoint('pe-speaker')),
+      );
+      await tester.pumpAndSettle();
+      expect(bellWords(container), ['remote toggle:pe-porch']);
+    });
+
+    testWidgets('is settled as its session moves to another', (tester) async {
+      final repo = FakeRepository(items: [testItem('tr-x')])
+        ..playerEndpoints = [
+          _endpoint,
+          const PlayerEndpoint(
+            id: 'pe-attic',
+            kind: 'cast',
+            name: 'Attic',
+            online: true,
+            shared: true,
+            mine: false,
+            volumeControl: true,
+            rateControl: false,
+          ),
+        ];
+      final container = _container(repo: repo, extra: signedIn);
+      container.read(remoteSessionProvider.notifier).adopt(_session());
+      await mountApp(
+        tester,
+        const _PickerHost(from: CastSource.elsewhere),
+        container: container,
+      );
+      refuse(container);
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.endpoint('pe-attic')),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.transferPlaybackSessionCalls, hasLength(1));
+      expect(bellWords(container), ['remote toggle:pe-porch']);
+      container.read(remoteSessionProvider.notifier).release();
+    });
+
+    for (final (id, what) in const [
+      (SemanticsIds.remoteStopThere, 'stopped'),
+      (SemanticsIds.remotePlayHere, 'brought here'),
+      (SemanticsIds.remoteLeave, 'left playing'),
+    ]) {
+      testWidgets('is settled as its session is $what', (tester) async {
+        final repo = FakeRepository(items: [testItem('tr-x')]);
+        final container = _container(repo: repo, extra: signedIn);
+        container.read(remoteSessionProvider.notifier).adopt(_session());
+        container.read(connectControllerProvider).endpointId.value = 'pe-me';
+        await mountApp(
+          tester,
+          const RemoteControlScreen(),
+          container: container,
+          pushed: true,
+        );
+        await tester.pump();
+        refuse(container);
+        await tester.tap(find.bySemanticsIdentifier(id));
+        await tester.pumpAndSettle();
+        expect(bellWords(container), ['remote toggle:pe-porch']);
+      });
+    }
+
+    testWidgets('is settled as its session is left playing from the picker', (
+      tester,
+    ) async {
+      final repo = FakeRepository(items: [testItem('tr-current')])
+        ..playerEndpoints = [_endpoint];
+      final container = _container(repo: repo, extra: signedIn);
+      container.read(remoteSessionProvider.notifier).adopt(_session());
+      await mountApp(tester, const _PickerHost(), container: container);
+      refuse(container);
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.pickerThisDevice),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.remoteLeave));
+      await tester.pumpAndSettle();
+      expect(bellWords(container), ['remote toggle:pe-porch']);
+    });
+  });
+
   testWidgets('the picker lists endpoints and starts playback there', (
     tester,
   ) async {
@@ -777,6 +884,7 @@ void main() {
       final container = _container(
         repo: repo,
         extra: [
+          signedInAccountProvider.overrideWith((ref) => 'us-1'),
           connectBusProvider.overrideWith((ref) {
             final bus = ConnectBus(
               send: (f) {
@@ -828,8 +936,40 @@ void main() {
       final es = lookupAppLocalizations(const Locale('es'));
       expect(
         raisedMessage(tester)?.resolve(es),
-        'Ese dispositivo ya está al final de su cola.',
+        'Kitchen speaker: Ese dispositivo ya está al final de su cola.',
       );
+    });
+
+    testWidgets('a command a device refused is on the bell until the same '
+        'one goes through', (tester) async {
+      final (:container, :sent) = await pumpRemote(tester, _session());
+      Future<void> press(String id, {required bool taken}) async {
+        await tester.tap(find.bySemanticsIdentifier(id));
+        await tester.pump();
+        final cmd = sent.lastWhere((f) => f['type'] == 'cmd');
+        container.read(connectBusProvider).handleFrame({
+          'type': taken ? 'ack' : 'error',
+          'id': cmd['id'],
+          if (!taken) 'code': 'endpoint-idle',
+          if (!taken) 'message': 'nothing to play',
+        });
+        await tester.pump();
+      }
+
+      await press(SemanticsIds.remoteToggle, taken: false);
+      final es = lookupAppLocalizations(const Locale('es'));
+      expect(reportedOnBell(container), [
+        '${es.errorEndpointIdle}\nKitchen speaker',
+      ]);
+      expect(
+        raisedMessage(tester)?.resolve(es),
+        'Kitchen speaker: ${es.errorEndpointIdle}',
+      );
+      expect(container.read(unseenNotificationsProvider), 1);
+      await press(SemanticsIds.remoteNext, taken: true);
+      expect(reportedOnBell(container), hasLength(1));
+      await press(SemanticsIds.remoteToggle, taken: true);
+      expect(reportedOnBell(container), isEmpty);
     });
 
     for (final (code, sentence) in <(String, String)>[
@@ -857,7 +997,10 @@ void main() {
         await tester.pump();
 
         final es = lookupAppLocalizations(const Locale('es'));
-        expect(raisedMessage(tester)?.resolve(es), sentence);
+        expect(
+          raisedMessage(tester)?.resolve(es),
+          'Kitchen speaker: $sentence',
+        );
       });
     }
   });

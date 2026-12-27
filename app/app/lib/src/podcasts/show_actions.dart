@@ -167,27 +167,32 @@ Future<void> runShowAction(
     case ShowAction.pin:
       await togglePin(context, ref, pid, label: title);
     case ShowAction.refresh:
-      await _refresh(context, pid);
+      await _refresh(context, pid, title);
     case ShowAction.markOlder:
       await showDialog<void>(
         context: context,
-        builder: (_) => MarkOlderPlayedDialog(pid: pid),
+        builder: (_) => MarkOlderPlayedDialog(pid: pid, title: title),
       );
     case ShowAction.setCover:
       await showWaxSheet<void>(
         context: context,
         isScrollControlled: true,
-        builder: (_) => ShowCoverSheet(pid: pid, initialHasArtwork: hasArtwork),
+        builder: (_) => ShowCoverSheet(
+          pid: pid,
+          title: title,
+          initialHasArtwork: hasArtwork,
+        ),
       );
   }
 }
 
-Future<void> _refresh(BuildContext context, String pid) async {
+Future<void> _refresh(BuildContext context, String pid, String? title) async {
   final l10n = context.l10n;
   // The container rather than a widget's ref, which a card can outlive.
   final container = ProviderScope.containerOf(context, listen: false);
   final asked = AskedFrom.of(context);
   final writes = container.read(catalogWritesProvider);
+  final subject = 'refresh:$pid';
   try {
     final result = await container.read(repositoryProvider).refreshPodcast(pid);
     // New episodes change what the show's listing, the hub's tile and
@@ -197,6 +202,7 @@ Future<void> _refresh(BuildContext context, String pid) async {
       asked.messenger.answer(
         l10n.podcastNoNewEpisodes,
         channel: ShellChannel.podcasts,
+        subject: subject,
       );
       return;
     }
@@ -205,13 +211,16 @@ Future<void> _refresh(BuildContext context, String pid) async {
       about: NotificationKind.podcasts,
       location: WaxRoute.show(pid),
       channel: ShellChannel.podcasts,
+      subject: subject,
     );
   } on WaxDeckApiException catch (e) {
-    asked.say(
+    asked.failed(
       explainError(l10n, e),
       about: NotificationKind.podcasts,
       location: WaxRoute.show(pid),
       channel: ShellChannel.podcasts,
+      subject: subject,
+      name: title,
     );
   }
 }
@@ -226,16 +235,25 @@ EpisodeSummary nextEpisodeOf(
   orElse: () => newestFirst.first,
 );
 
-/// Plays show [showPid] from its cover: [nextEpisodeOf] its first page,
+/// Plays [show] from its cover: [nextEpisodeOf] its first page,
 /// resumed at its checkpoint, a finished one from the start.
 Future<void> playShowLatest(
   BuildContext context,
   WidgetRef ref,
-  String showPid,
+  PodcastShow show,
 ) async {
   // Read before the awaits: the card may be gone when the answer lands,
   // and the play is honoured anyway.
   final messenger = ref.read(shellMessengerProvider);
+  final showPid = show.pid;
+  void failed(String why, {String? name}) => messenger.problem(
+    why,
+    about: NotificationKind.podcasts,
+    location: WaxRoute.show(showPid),
+    channel: ShellChannel.podcasts,
+    subject: showPlaySubject(showPid),
+    name: name,
+  );
   final l10n = context.l10n;
   final repository = ref.read(repositoryProvider);
   final playback = ref.read(nowPlayingProvider.notifier);
@@ -244,7 +262,10 @@ Future<void> playShowLatest(
       showPid,
       limit: EpisodesController.pageSize,
     );
-    if (page.items.isEmpty) return;
+    if (page.items.isEmpty) {
+      failed(l10n.playerNothingToPlay(show.title));
+      return;
+    }
     final states = await repository.listPlayStates(<String>[
       for (final episode in page.items) episode.pid,
     ]);
@@ -268,7 +289,7 @@ Future<void> playShowLatest(
       positionMs: progress[episode.pid].finished ? 0 : null,
     );
   } on WaxDeckApiException catch (e) {
-    messenger.answer(explainError(l10n, e), channel: ShellChannel.podcasts);
+    failed(explainError(l10n, e), name: show.title);
   }
 }
 
@@ -279,10 +300,12 @@ class ShowCoverSheet extends ConsumerWidget {
   const ShowCoverSheet({
     super.key,
     required this.pid,
+    required this.title,
     required this.initialHasArtwork,
   });
 
   final String pid;
+  final String? title;
 
   /// What the show detail knew when the sheet opened, so the first
   /// frame does not read "no cover" while the art-roles read is in flight.
@@ -306,6 +329,7 @@ class ShowCoverSheet extends ConsumerWidget {
       child: SingleChildScrollView(
         child: ArtworkManager(
           pid: pid,
+          title: title,
           hasArtwork: hasArtwork,
           entityType: 'podcast',
           form: ArtworkForm.cover,

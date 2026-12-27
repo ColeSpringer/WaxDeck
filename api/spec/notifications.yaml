@@ -21,15 +21,17 @@ paths:
         `episode-downloaded`, `feed-disabled`, `subscription-failed`,
         `gpodder-device-removed`, `review-ready`, `import-completed`,
         `playlist-synced`, `invite-used`, `job-finished`, `job-failed`,
-        `tool-task-failed`, and `health-fix-finished`. The last four
+        `tool-task-failed`, `download-incomplete`, and
+        `health-fix-finished`. The last five
         reach the account that started the work: a catalog job (a scan,
         an analysis, an enrichment or organize run, emptying the
         trash) finished or failed, a book merge or split or a CUE split
         failed or stopped for good (parked), a URL download or a file
         restore failed, or
         a playlist sync asked for with Sync now failed (one whose
-        playlist or binding was removed meanwhile files nothing), or a
-        health fix finished.
+        playlist or binding was removed meanwhile files nothing), a URL
+        download finished without some of its videos, which the row's
+        body names, or a health fix finished.
         Work the server started on its own schedule notifies nobody,
         backups apart. `backup-failed` also says that a backup could not
         take everything it was asked for, naming what it saved and what
@@ -632,7 +634,9 @@ components:
         the listing under the same `id`, and marks it unread, except
         an `import-completed` for the account that submitted the upload
         or acquisition, which arrives read and folds without changing
-        the row's read state (an unread row stays unread).
+        the row's read state (an unread row stays unread). An
+        `import-completed` whose import could not do everything adds an
+        unread row of its own, and the entry's `warnings` say what.
         `review-ready`'s `count` is recomputed from the account's review
         queue as it changes, and `join-requested`'s from the requests
         that wait; a fall leaves the read state and `updatedAt` as they
@@ -671,7 +675,8 @@ components:
             the review entry (`rv-`) for `import-completed`, the catalog
             job (`jb-`) for `job-finished` and `job-failed`, the tool task
             (`tk-`) for `tool-task-failed` (a book merge or split, a CUE
-            split, a URL download, a playlist sync or a file restore),
+            split, a URL download, a playlist sync or a file restore) and
+            for `download-incomplete`,
             the job or the tool task that ran the fix for `health-fix-finished`, and the
             new account (`us-`) for `invite-used`. Absent for
             other events that are about the server rather than an item,

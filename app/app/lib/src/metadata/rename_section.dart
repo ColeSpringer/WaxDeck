@@ -17,7 +17,9 @@ import '../shell/routes.dart';
 import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
+import 'edit_refused.dart';
 import 'metadata_form.dart';
+import 'tags_owed.dart';
 
 /// Where an edit's answer takes the page whose record it edited. Read from
 /// that page while it is mounted, before the server is asked, so the
@@ -46,21 +48,17 @@ class EditFollow {
   /// from then on, under the page on top, in every visit behind or ahead
   /// and in a branch off screen, so back reaches the survivor's page
   /// whichever door opened the record's. Only a page that would then lie
-  /// directly on itself goes (see [WaxHistory.forget]). [also] goes under
-  /// either message. Each release the write [folded] is followed the same
-  /// way, into the one it became. Answers whether the visitor was taken
-  /// along.
-  Future<bool> merged(
+  /// directly on itself goes (see [WaxHistory.forget]). Each release the
+  /// write [folded] is followed the same way, into the one it became. What
+  /// the files still owe is said once this is done, a message of its own.
+  Future<void> merged(
     String survivor, {
     required String Function(AppLocalizations l10n) said,
-    List<String Function(AppLocalizations l10n)> also = const [],
     List<FoldedEntity> folded = const [],
   }) async {
     final to = WaxRoute.metadata(survivor);
     final pages = [..._pagesOf(pid, survivor), ..._foldedPages(folded)];
     final instead = _insteadOf(pages);
-    String lines(AppLocalizations l10n, String first) =>
-        <String>[first, for (final line in also) line(l10n)].join('\n');
     closeFinished(closing);
     String? swapTo;
     final on = await stillOnTop(_router, (page) {
@@ -68,13 +66,13 @@ class EditFollow {
       return swapTo != null;
     });
     if (on) {
-      _messenger.answerLocalized((l10n) => lines(l10n, said(l10n)));
+      _messenger.answerLocalized(said);
       _swap(swapTo!);
     }
     _rewrite(pages, instead);
-    if (on) return true;
+    if (on) return;
     _messenger.reportLocalized(
-      (l10n) => lines(l10n, l10n.metadataMergedReady),
+      (l10n) => l10n.metadataMergedReady,
       about: NotificationKind.library,
       // Not over itself, where back has reached it since.
       open: () {
@@ -82,7 +80,6 @@ class EditFollow {
         unawaited(_router.pushInShell<void>(to));
       },
     );
-    return false;
   }
 
   /// The write kept the record and dissolved the releases in [folded]:
@@ -252,6 +249,7 @@ class EntityRenameSection extends ConsumerStatefulWidget {
     super.key,
     required this.entityType,
     required this.pid,
+    required this.title,
     required this.fields,
     required this.seed,
     required this.onRetrySeed,
@@ -268,6 +266,9 @@ class EntityRenameSection extends ConsumerStatefulWidget {
   /// The wire entity type the rename endpoint takes.
   final String entityType;
   final String pid;
+
+  /// What the record is called, once known.
+  final String? title;
 
   /// The keying fields this rung owns, in the order they are drawn.
   final List<String> fields;
@@ -321,7 +322,8 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
   var _writeBack = false;
   var _reportedDirty = false;
 
-  /// What the last rename came to, said here while this is in a sheet.
+  /// What the last rename came to, said here while this is in a sheet, and
+  /// what of it was refused wherever it is.
   SheetLine? _note;
 
   /// Takes a seed that changed into the fields nobody has typed in: the
@@ -505,20 +507,35 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
     setState(() => _note = null);
     final asked = AskedFrom.of(context);
     final pid = widget.pid;
-    // A sheet hides the bar the page under it draws, so it says its own.
-    void say(String text, {String? now, bool failed = false}) {
-      if (asked.overPage && asked.stillThere) {
+    void note(String text, {bool failed = true}) =>
         setState(() => _note = (text: text, failed: failed));
-      } else {
-        asked.say(
-          text,
-          about: NotificationKind.library,
-          location: WaxRoute.metadata(now ?? pid),
+    // A sheet hides the bar the page under it draws, so it says its own.
+    bool inSheet() => asked.overPage && asked.stillThere;
+    final subject = 'rename:$pid';
+    final title = widget.title;
+    final name = title == null
+        ? null
+        : l10n.bellNameOf(title, widget.copy.title);
+    // Says what it came to, and keeps what the files of [now] still owe.
+    void say(String text, EntityRenameResult result, {required String now}) {
+      final failures = result.writeBackFailures;
+      final location = WaxRoute.metadata(now);
+      if (inSheet()) {
+        note(
+          <String>[
+            text,
+            if (failures.isNotEmpty) l10n.metadataWriteBackWarning,
+          ].join('\n'),
+          failed: failures.isNotEmpty,
         );
+      } else {
+        asked.say(text, about: NotificationKind.library, location: location);
       }
     }
 
     final copy = widget.copy;
+    final names = widget.fields;
+    final writeBack = _writeBack;
     final follow = widget.follow();
     final writes = ref.read(catalogWritesProvider);
     try {
@@ -535,19 +552,31 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
             widget.entityType,
             widget.pid,
             fields: fields,
-            writeBack: _writeBack,
+            writeBack: writeBack,
             force: true,
           );
       // Merged or not: the members moved under every read that holds
       // them.
       writes.landed();
       final merged = result.outcome == EntityRenameOutcome.merged;
-      final warning = <String Function(AppLocalizations l10n)>[
-        if (result.writeBackFailures.isNotEmpty)
-          (l10n) => l10n.metadataWriteBackWarning,
-      ];
-      String said(String first) =>
-          <String>[first, for (final line in warning) line(l10n)].join('\n');
+      asked.settled(ShellChannel.metadata, subject);
+      if (merged) settleMerged(asked, pid);
+      // The names the files still owe, which are the survivor's once merged.
+      void owe(String of) {
+        final failures = result.writeBackFailures;
+        if (failures.isEmpty && !writeBack) return;
+        sayWriteBack(
+          asked,
+          l10n,
+          // With none typed it wrote every name the record has.
+          parts: tagsOwedOfAll(of, fields.isEmpty ? names : fields.keys),
+          failures: failures,
+          // By the name it has now.
+          titleOf: (_) => fields['name'] ?? fields['album'] ?? title,
+          location: WaxRoute.metadata(of),
+        );
+      }
+
       // The write may land while the surface is being left - a merge
       // moves it, and a sheet can be closed under it. Reading through a
       // disposed ref throws past the catch, which only knows the
@@ -563,15 +592,13 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
       if (result.mergedInto case final survivor? when merged) {
         if (follow != null) {
           unawaited(
-            follow.merged(
-              survivor,
-              said: copy.merged,
-              also: warning,
-              folded: result.folded,
-            ),
+            follow
+                .merged(survivor, said: copy.merged, folded: result.folded)
+                .then((_) => owe(survivor)),
           );
         } else {
-          say(said(copy.merged(l10n)), now: survivor);
+          say(copy.merged(l10n), result, now: survivor);
+          owe(survivor);
         }
         return;
       }
@@ -579,11 +606,37 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
       unawaited(follow?.folded(result.folded));
       // Said where the visitor is, this section up or not.
       say(
-        said(merged ? copy.merged(l10n) : copy.renamed(result.members)),
-        failed: result.writeBackFailures.isNotEmpty,
+        merged ? copy.merged(l10n) : copy.renamed(result.members),
+        result,
+        now: pid,
       );
+      owe(pid);
     } on WaxDeckApiException catch (e) {
-      say(explainRefusal(l10n, e), failed: true);
+      final refusal = explainRefusal(l10n, e);
+      if (fields.isEmpty) {
+        // With no name typed it refuses none.
+        if (inSheet()) note(refusal);
+        asked.failed(
+          refusal,
+          about: NotificationKind.library,
+          location: WaxRoute.metadata(pid),
+          channel: ShellChannel.metadata,
+          subject: subject,
+          name: name,
+        );
+      } else {
+        sayEditRefused(
+          asked,
+          refusal,
+          e,
+          location: WaxRoute.metadata(pid),
+          subject: subject,
+          name: name,
+          inline: asked.left ? null : note,
+          // A name that would split the record.
+          clashes: true,
+        );
+      }
     } finally {
       if (mounted) widget.onBusyChanged(false);
     }

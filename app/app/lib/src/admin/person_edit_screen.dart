@@ -13,6 +13,7 @@ import '../shell/navigation_history.dart';
 import '../shell/router.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'account_shape.dart';
 import 'people_providers.dart';
 
@@ -56,6 +57,7 @@ class _PersonEditScreenState extends ConsumerState<PersonEditScreen> {
         // 0 removes the limit.
         uploadQuotaBytes: _shape.quotaBytes,
       );
+      asked.settled(ShellChannel.people, 'save:${widget.user.id}');
       // Saved, Save stays off: the editor is done with. Left only while
       // it is still on top; a visitor who went elsewhere keeps their
       // screen, and the lists are told here, since no opener hears.
@@ -66,10 +68,13 @@ class _PersonEditScreenState extends ConsumerState<PersonEditScreen> {
       peopleMoved(container);
       forgetFinished(router, WaxRoute.personEdit, args);
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainRefusal(l10n, e),
         about: NotificationKind.administration,
         location: WaxRoute.people,
+        channel: ShellChannel.people,
+        subject: 'save:${widget.user.id}',
+        name: l10n.bellNameOf(widget.user.username, l10n.commonSave),
       );
       if (mounted) setState(() => _busy = false);
     }
@@ -83,16 +88,24 @@ class _PersonEditScreenState extends ConsumerState<PersonEditScreen> {
       builder: (_) => const _SetPasswordDialog(),
     );
     if (password == null || password.isEmpty) return;
+    final subject = 'password:${widget.user.id}';
     try {
       await ref
           .read(repositoryProvider)
           .setUserPassword(widget.user.id, password);
-      asked.messenger.answer(l10n.adminUserPasswordSet);
+      asked.messenger.answer(
+        l10n.adminUserPasswordSet,
+        channel: ShellChannel.people,
+        subject: subject,
+      );
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainRefusal(l10n, e),
         about: NotificationKind.administration,
         location: WaxRoute.people,
+        channel: ShellChannel.people,
+        subject: subject,
+        name: l10n.bellNameOf(widget.user.username, l10n.adminUserSetPassword),
       );
     }
   }
@@ -106,14 +119,22 @@ class _PersonEditScreenState extends ConsumerState<PersonEditScreen> {
       action: l10n.adminUserRevokeAction,
     );
     if (!confirmed) return;
+    final subject = 'sessions:${widget.user.id}';
     try {
       await ref.read(repositoryProvider).revokeUserSessions(widget.user.id);
-      asked.messenger.answer(l10n.adminUserSessionsRevoked);
+      asked.messenger.answer(
+        l10n.adminUserSessionsRevoked,
+        channel: ShellChannel.people,
+        subject: subject,
+      );
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.administration,
         location: WaxRoute.people,
+        channel: ShellChannel.people,
+        subject: subject,
+        name: l10n.bellNameOf(widget.user.username, l10n.adminUserRevokeAll),
       );
     }
   }
@@ -138,13 +159,22 @@ class _PersonEditScreenState extends ConsumerState<PersonEditScreen> {
     try {
       await repo.deleteUser(id, playlists: playlists);
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.administration,
         location: WaxRoute.people,
+        channel: ShellChannel.people,
+        subject: 'delete:$id',
+        name: l10n.bellNameOf(
+          widget.user.username,
+          l10n.adminUserDeleteAccount,
+        ),
       );
       return;
     }
+    asked
+      ..settled(ShellChannel.people, 'delete:$id')
+      ..settledAllOf(id);
     // The list is told whether or not this editor is still up to answer.
     peopleMoved(container);
     // Left only from this account's editor: the editor's location names no

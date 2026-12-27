@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/desktop/desktop_ports.dart';
 import 'package:waxdeck/src/desktop/tray_binder.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
+import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/settings/setting_anchor.dart';
 import 'package:waxdeck/src/settings/settings_registry.dart';
@@ -22,6 +24,33 @@ const _admin = WaxDeckUser(
 );
 
 void main() {
+  test('a refused save names its setting, each apart', () {
+    final names = [
+      for (final setting in [
+        'accept-best-match',
+        'autoplay',
+        'browse-unknown',
+        'crossfade',
+        'identify-uploads',
+        'language',
+        'music-transition',
+        'radio-scrobbling',
+        'replay-gain',
+        'shared-stats',
+        'spoken-transition',
+        'timezone',
+        for (final dimension in MusicDimension.values)
+          'browse-sort-${dimension.segment}',
+        'pinned',
+        'radioFavorites',
+      ])
+        settingNameOf(AppLocalizationsEn(), setting),
+    ];
+    expect(names, isNot(contains(null)));
+    expect(names.toSet(), hasLength(names.length));
+    expect(names, containsAll(['Crossfade length', 'Albums order']));
+  });
+
   group('the fold both searches share', () {
     test('an accent is folded whichever way it is spelled', () {
       // Precomposed and decomposed, which is the same word twice. A

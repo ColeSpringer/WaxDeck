@@ -9,6 +9,7 @@ import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/in_flight.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 import 'number_box.dart';
@@ -79,6 +80,8 @@ class _Switches extends ConsumerWidget {
   Future<void> _save(
     BuildContext context,
     WidgetRef ref,
+    String setting,
+    String name,
     AdminSettingsChange change,
   ) async {
     // Taken before the write: a refusal has to be sayable even when the
@@ -87,11 +90,15 @@ class _Switches extends ConsumerWidget {
     final l10n = context.l10n;
     try {
       await ref.read(adminSettingsProvider.notifier).edit(change);
+      asked.settled(ShellChannel.serverSettings, setting);
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainError(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.serverSettings,
+        subject: setting,
+        name: name,
       );
     }
   }
@@ -114,6 +121,8 @@ class _Switches extends ConsumerWidget {
             onChanged: (value) => _save(
               context,
               ref,
+              'join-requests',
+              l10n.adminServerJoinTitle,
               AdminSettingsChange(joinRequestsEnabled: value),
             ),
           ),
@@ -124,6 +133,8 @@ class _Switches extends ConsumerWidget {
             onSave: (limit) => _save(
               context,
               ref,
+              'join-limit',
+              l10n.adminServerJoinLimitLabel,
               AdminSettingsChange(joinRequestLimit: limit),
             ),
           ),
@@ -136,8 +147,13 @@ class _Switches extends ConsumerWidget {
               label: l10n.adminServerSsoApprovalTitle,
               value: settings.ssoApproval,
               semanticsId: SemanticsIds.settingSsoApproval,
-              onChanged: (value) =>
-                  _save(context, ref, AdminSettingsChange(ssoApproval: value)),
+              onChanged: (value) => _save(
+                context,
+                ref,
+                'sso-approval',
+                l10n.adminServerSsoApprovalTitle,
+                AdminSettingsChange(ssoApproval: value),
+              ),
             ),
           ),
         WaxSettingRow(
@@ -147,8 +163,13 @@ class _Switches extends ConsumerWidget {
             label: l10n.adminServerReadOnlyTitle,
             value: settings.readOnly,
             semanticsId: SemanticsIds.settingReadOnly,
-            onChanged: (value) =>
-                _save(context, ref, AdminSettingsChange(readOnly: value)),
+            onChanged: (value) => _save(
+              context,
+              ref,
+              'read-only',
+              l10n.adminServerReadOnlyTitle,
+              AdminSettingsChange(readOnly: value),
+            ),
           ),
         ),
         SizedBox(height: sectionGap),
@@ -159,8 +180,13 @@ class _Switches extends ConsumerWidget {
             label: l10n.adminServerSonicTitle,
             value: settings.sonicAnalysis,
             semanticsId: SemanticsIds.settingSonicAnalysis,
-            onChanged: (value) =>
-                _save(context, ref, AdminSettingsChange(sonicAnalysis: value)),
+            onChanged: (value) => _save(
+              context,
+              ref,
+              'sonic-analysis',
+              l10n.adminServerSonicTitle,
+              AdminSettingsChange(sonicAnalysis: value),
+            ),
           ),
         ),
         SizedBox(height: sectionGap),
@@ -175,6 +201,8 @@ class _Switches extends ConsumerWidget {
             onChanged: (value) => _save(
               context,
               ref,
+              'radio-art',
+              l10n.adminServerRadioArtTitle,
               AdminSettingsChange(radioExternalArt: value),
             ),
           ),
@@ -309,8 +337,31 @@ class _TranscodingGroupState extends ConsumerState<_TranscodingGroup> {
     _defaultKbps.text = '${limits.defaultMaxBitrateKbps}';
   }
 
-  Future<void> _save(TranscodingLimits current) async {
+  /// The boxes the last save refused, for holding no whole number.
+  final _refused = <TextEditingController>{};
+
+  Future<void> _save() async {
     if (_busy) return;
+    // Refused outright rather than falling back to the stored value and
+    // still reporting success, each under its own field.
+    int? read(TextEditingController box) =>
+        switch (int.tryParse(box.text.trim())) {
+          final limit? when limit >= 0 => limit,
+          _ => null,
+        };
+    final most = read(_maxConcurrent);
+    final perUser = read(_maxPerUser);
+    final kbps = read(_defaultKbps);
+    setState(() {
+      _refused
+        ..clear()
+        ..addAll([
+          if (most == null) _maxConcurrent,
+          if (perUser == null) _maxPerUser,
+          if (kbps == null) _defaultKbps,
+        ]);
+    });
+    if (most == null || perUser == null || kbps == null) return;
     setState(() => _busy = true);
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
@@ -319,23 +370,24 @@ class _TranscodingGroupState extends ConsumerState<_TranscodingGroup> {
           .read(transcodingLimitsProvider.notifier)
           .save(
             TranscodingLimits(
-              maxConcurrent:
-                  int.tryParse(_maxConcurrent.text.trim()) ??
-                  current.maxConcurrent,
-              maxConcurrentPerUser:
-                  int.tryParse(_maxPerUser.text.trim()) ??
-                  current.maxConcurrentPerUser,
-              defaultMaxBitrateKbps:
-                  int.tryParse(_defaultKbps.text.trim()) ??
-                  current.defaultMaxBitrateKbps,
+              maxConcurrent: most,
+              maxConcurrentPerUser: perUser,
+              defaultMaxBitrateKbps: kbps,
             ),
           );
-      asked.messenger.answer(l10n.adminServerTranscodingSaved);
+      asked.messenger.answer(
+        l10n.adminServerTranscodingSaved,
+        channel: ShellChannel.serverSettings,
+        subject: 'transcoding',
+      );
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainRefusal(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.serverSettings,
+        subject: 'transcoding',
+        name: l10n.adminServerTranscodingGroup,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -362,6 +414,8 @@ class _TranscodingGroupState extends ConsumerState<_TranscodingGroup> {
       );
     }
     _seed(limits);
+    String? refusalOf(TextEditingController box) =>
+        _refused.contains(box) ? l10n.adminServerJoinLimitInvalid : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -384,6 +438,9 @@ class _TranscodingGroupState extends ConsumerState<_TranscodingGroup> {
                 label: l10n.adminServerTranscodesMaxLabel,
                 keyboardType: TextInputType.number,
                 controller: _maxConcurrent,
+                errorText: refusalOf(_maxConcurrent),
+                onChanged: (_) =>
+                    setState(() => _refused.remove(_maxConcurrent)),
                 semanticsId: SemanticsIds.transcodingMaxConcurrent,
               ),
               const SizedBox(height: WaxSpace.s12),
@@ -391,6 +448,8 @@ class _TranscodingGroupState extends ConsumerState<_TranscodingGroup> {
                 label: l10n.adminServerTranscodesPerUserLabel,
                 keyboardType: TextInputType.number,
                 controller: _maxPerUser,
+                errorText: refusalOf(_maxPerUser),
+                onChanged: (_) => setState(() => _refused.remove(_maxPerUser)),
                 semanticsId: SemanticsIds.transcodingMaxPerUser,
               ),
               const SizedBox(height: WaxSpace.s12),
@@ -399,6 +458,8 @@ class _TranscodingGroupState extends ConsumerState<_TranscodingGroup> {
                 helperText: l10n.adminServerDefaultKbpsHelp,
                 keyboardType: TextInputType.number,
                 controller: _defaultKbps,
+                errorText: refusalOf(_defaultKbps),
+                onChanged: (_) => setState(() => _refused.remove(_defaultKbps)),
                 semanticsId: SemanticsIds.transcodingDefaultKbps,
               ),
               const SizedBox(height: WaxSpace.s16),
@@ -409,7 +470,7 @@ class _TranscodingGroupState extends ConsumerState<_TranscodingGroup> {
                   kind: WaxButtonKind.tonal,
                   semanticsId: SemanticsIds.transcodingSave,
                   busy: _busy,
-                  onPressed: () => _save(limits),
+                  onPressed: _save,
                 ),
               ),
             ],
@@ -523,12 +584,19 @@ class _TransfersGroupState extends ConsumerState<_TransfersGroup> {
       // Reflect what was stored, so "2,50" reads back as it is kept.
       final stored = mounted ? ref.read(transferLimitsProvider).value : null;
       if (stored != null) _show(stored);
-      asked.messenger.answer(l10n.adminServerTransfersSaved);
+      asked.messenger.answer(
+        l10n.adminServerTransfersSaved,
+        channel: ShellChannel.serverSettings,
+        subject: 'transfers',
+      );
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainRefusal(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.serverSettings,
+        subject: 'transfers',
+        name: l10n.adminServerTransfersGroup,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -627,6 +695,10 @@ class _RetentionGroupState extends ConsumerState<_RetentionGroup> {
   int? _storedDays;
   int? _storedTaskDays;
 
+  /// What was wrong with each box, until it is typed in again.
+  String? _daysRefused;
+  String? _taskDaysRefused;
+
   @override
   void initState() {
     super.initState();
@@ -660,18 +732,21 @@ class _RetentionGroupState extends ConsumerState<_RetentionGroup> {
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
     // Refused outright rather than falling back to the stored value and
-    // still reporting success. One save writes both windows, so each
-    // message names its own field.
-    final parsed = int.tryParse(_days.text.trim());
-    if (parsed == null || parsed < 0) {
-      asked.messenger.answer(l10n.adminServerTrashDaysInvalid);
-      return;
-    }
-    final parsedTasks = int.tryParse(_taskDays.text.trim());
-    if (parsedTasks == null || parsedTasks < 0) {
-      asked.messenger.answer(l10n.adminServerTaskDaysInvalid);
-      return;
-    }
+    // still reporting success, each under its own field.
+    int? read(TextEditingController box) =>
+        switch (int.tryParse(box.text.trim())) {
+          final days? when days >= 0 => days,
+          _ => null,
+        };
+    final parsed = read(_days);
+    final parsedTasks = read(_taskDays);
+    setState(() {
+      _daysRefused = parsed == null ? l10n.adminServerTrashDaysInvalid : null;
+      _taskDaysRefused = parsedTasks == null
+          ? l10n.adminServerTaskDaysInvalid
+          : null;
+    });
+    if (parsed == null || parsedTasks == null) return;
     setState(() => _busy = true);
     try {
       await ref
@@ -693,12 +768,19 @@ class _RetentionGroupState extends ConsumerState<_RetentionGroup> {
         _days.text = '$_storedDays';
         _taskDays.text = '$_storedTaskDays';
       }
-      asked.messenger.answer(l10n.adminServerRetentionSaved);
+      asked.messenger.answer(
+        l10n.adminServerRetentionSaved,
+        channel: ShellChannel.serverSettings,
+        subject: 'retention',
+      );
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainRefusal(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.serverSettings,
+        subject: 'retention',
+        name: l10n.bellNameOf(l10n.adminServerTitle, l10n.adminServerRetention),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -727,6 +809,8 @@ class _RetentionGroupState extends ConsumerState<_RetentionGroup> {
                 helperText: l10n.adminServerTrashDaysHelp,
                 keyboardType: TextInputType.number,
                 controller: _days,
+                errorText: _daysRefused,
+                onChanged: (_) => setState(() => _daysRefused = null),
                 semanticsId: SemanticsIds.trashRetentionDays,
               ),
               const SizedBox(height: WaxSpace.s16),
@@ -738,6 +822,8 @@ class _RetentionGroupState extends ConsumerState<_RetentionGroup> {
                 helperText: l10n.adminServerTaskDaysHelp,
                 keyboardType: TextInputType.number,
                 controller: _taskDays,
+                errorText: _taskDaysRefused,
+                onChanged: (_) => setState(() => _taskDaysRefused = null),
                 semanticsId: SemanticsIds.taskRetentionDays,
               ),
               const SizedBox(height: WaxSpace.s16),

@@ -117,11 +117,11 @@ func (f recordingFixture) approve(t *testing.T, recording string) (string, []str
 		Pairings: []reviewPairingDoc{{TrackIndex: 0, Position: 1, Title: "Stray", RecordingMBID: recording}},
 	}
 	e := pendingMatch(t, f.ctx, f.svc, cand, f.item(t))
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
+	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	return e.ID, warnings
+	return e.ID, said.Warnings
 }
 
 // reread forces a re-read of every file and returns the pid of the track
@@ -550,7 +550,7 @@ func TestAnApprovalWritesARecordingTheReleaseRepeatsIntoOneFile(t *testing.T) {
 		},
 	}
 	e := pendingMatch(t, f.ctx, f.svc, cand, f.item(t), again)
-	_, warnings, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
+	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
@@ -564,13 +564,13 @@ func TestAnApprovalWritesARecordingTheReleaseRepeatsIntoOneFile(t *testing.T) {
 		t.Errorf("files carrying the recording id = %d, want one", written)
 	}
 	held := 0
-	for _, w := range warnings {
+	for _, w := range said.Warnings {
 		if strings.Contains(w, heldRecordingWords) {
 			held++
 		}
 	}
 	if held != 1 {
-		t.Errorf("warnings = %v, want the other track's kept recording id named once", warnings)
+		t.Errorf("warnings = %v, want the other track's kept recording id named once", said.Warnings)
 	}
 	if got := f.reread(t, "Stray"); got != f.pid {
 		t.Fatalf("pid after a forced re-read = %s, want %s kept", got, f.pid)

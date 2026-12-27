@@ -117,6 +117,13 @@ type ReviewDetailDTO struct {
 	// SuggestedName is what the entry's track reads once filed under the
 	// suggested name, nil where the entry offers no suggestion.
 	SuggestedName *ReviewNameDTO
+	// Warnings are what the decision that stands could not do, as the
+	// entry's uploader may read it, whoever reads the entry.
+	Warnings []string
+	// ApplyFailed is why what a pending entry was to do without review,
+	// apply its match or import itself, was not done, empty when nothing
+	// was tried or it waits.
+	ApplyFailed string
 }
 
 // ReviewStatsDTO mirrors the calibration surface: entry counts by status
@@ -325,8 +332,11 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 			detail.UploadedByName = cmp.Or(u.DisplayName, u.Username)
 		}
 	}
-	if e.Status == reviewPending && !e.Identifying {
-		detail.AcceptBestWithheld = payload.AcceptBestWithheld
+	switch {
+	case e.Status != reviewPending:
+		detail.Warnings = payload.Warnings
+	case !e.Identifying:
+		detail.AcceptBestWithheld, detail.ApplyFailed = payload.AcceptBestWithheld, payload.ApplyFailed
 	}
 	if o := payload.Override; o != nil {
 		detail.Override = &ReviewOverrideDTO{
@@ -499,40 +509,40 @@ func errEntryDecided() error {
 // entry suggests onto its tracks once they land, as a metadata edit does;
 // the files keep the place their delivered tags gave them until
 // organized. An unofficial one writes them unless useSuggested is false.
-func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested *bool) (ReviewEntryDTO, []string, error) {
-	e, warnings, err := l.decideReviewEntry(ctx, uc, id, action, candidateMBID, mediaType, useSuggested)
+func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested *bool) (ReviewEntryDTO, DecisionWords, error) {
+	e, said, err := l.decideReviewEntry(ctx, uc, id, action, candidateMBID, mediaType, useSuggested)
 	if err != nil {
-		return ReviewEntryDTO{}, warnings, err
+		return ReviewEntryDTO{}, said, err
 	}
-	return l.entryDTO(ctx, uc, e), warnings, nil
+	return l.entryDTO(ctx, uc, e), said, nil
 }
 
 // decideReviewEntry is DecideReviewEntry answering the decided row, which
 // a bulk decision reads nothing of.
-func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested *bool) (wdb.ReviewEntry, []string, error) {
+func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested *bool) (wdb.ReviewEntry, DecisionWords, error) {
 	release, ok := l.claimEntry(id)
 	if !ok {
-		return wdb.ReviewEntry{}, nil, errEntryBusy()
+		return wdb.ReviewEntry{}, DecisionWords{}, errEntryBusy()
 	}
 	defer release()
 	ctx, cancel := l.untilShutdown(ctx)
 	defer cancel()
 	e, err := l.reviewEntryForCaller(ctx, uc, id)
 	if err != nil {
-		return wdb.ReviewEntry{}, nil, err
+		return wdb.ReviewEntry{}, DecisionWords{}, err
 	}
 	if e.Status != reviewPending {
-		return wdb.ReviewEntry{}, nil, errEntryDecided()
+		return wdb.ReviewEntry{}, DecisionWords{}, errEntryDecided()
 	}
 	var payload reviewPayload
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
-		return wdb.ReviewEntry{}, nil, &Error{Kind: KindInternal, Err: err}
+		return wdb.ReviewEntry{}, DecisionWords{}, &Error{Kind: KindInternal, Err: err}
 	}
 	// A person deciding takes the entry from an auto-apply waiting for
 	// the catalog, whether their decision stands or fails.
 	dropsWait := payload.WaitingApply != ""
 	if err := l.writeDroppedWait(ctx, &e, &payload); err != nil {
-		return wdb.ReviewEntry{}, nil, &Error{Kind: KindInternal, Err: err}
+		return wdb.ReviewEntry{}, DecisionWords{}, &Error{Kind: KindInternal, Err: err}
 	}
 	decided := false
 	if dropsWait {
@@ -554,21 +564,21 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 	// unofficial decision with no suggestion has nothing to refuse.
 	if suggested && action == "as-is" &&
 		cmp.Or(mediaType, e.MediaType) == "music" && payload.Suggested == nil {
-		return wdb.ReviewEntry{}, nil, errInvalid("the entry offers no suggested artist and title")
+		return wdb.ReviewEntry{}, DecisionWords{}, errInvalid("the entry offers no suggested artist and title")
 	}
 
 	// Skips and discards touch no files; every other decision can write
 	// into the entry's target library.
 	if action != "skip" && action != "discard" {
 		if err := l.chooseMedium(ctx, &e, &payload, action, mediaType); err != nil {
-			return wdb.ReviewEntry{}, nil, err
+			return wdb.ReviewEntry{}, DecisionWords{}, err
 		}
 		bareLib := ""
 		if prefix, pid, ok := parseAPIPID(e.LibraryPID); ok && prefix == PrefixLibrary {
 			bareLib = string(pid)
 		}
 		if err := l.Settings.CheckWritable(ctx, bareLib); err != nil {
-			return wdb.ReviewEntry{}, nil, err
+			return wdb.ReviewEntry{}, DecisionWords{}, err
 		}
 	}
 
@@ -576,29 +586,30 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 	// the files it landed too before a discard leaves them standing.
 	if action == "as-is" || action == "unofficial" || action == "skip" || (action == "discard" && e.Kind == reviewKindImport) {
 		if err := l.undoFailedApply(ctx, &e); err != nil {
-			return wdb.ReviewEntry{}, nil, err
+			return wdb.ReviewEntry{}, DecisionWords{}, err
 		}
 	}
 
-	var warnings []string
+	readers := l.decisionReadersOf(ctx, uc, &e)
+	var warnings []decisionWarning
 	switch action {
 	case "approve":
 		if candidateMBID == "" {
 			candidateMBID = e.BestMBID
 		}
 		if candidateMBID == "" {
-			return wdb.ReviewEntry{}, nil, errInvalid("the entry has no candidates to approve")
+			return wdb.ReviewEntry{}, DecisionWords{}, errInvalid("the entry has no candidates to approve")
 		}
-		warnings, err = l.applyEntry(ctx, &e, &payload, candidateMBID, uc, false)
+		warnings, err = l.applyEntry(ctx, &e, &payload, candidateMBID, readers, false)
 		if err != nil {
-			return wdb.ReviewEntry{}, warnings, err
+			return wdb.ReviewEntry{}, saidWords(warnings), err
 		}
 	case "as-is", "unofficial":
 		if e.Kind == reviewKindImport {
-			w, ierr := l.importEntryFiles(ctx, uc, &e, &payload)
+			w, ierr := l.importEntryFiles(ctx, readers, &e, &payload)
 			warnings = append(warnings, w...)
 			if ierr != nil {
-				return wdb.ReviewEntry{}, warnings, ierr
+				return wdb.ReviewEntry{}, saidWords(warnings), ierr
 			}
 			e.Payload = marshalJSON(payload)
 		}
@@ -617,12 +628,12 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		// What landed is stored already (importEntryFiles), so a retry
 		// after this finds it.
 		if err := l.recordDecisionWrites(ctx, &e, &payload, name, action == "unofficial"); err != nil {
-			return wdb.ReviewEntry{}, warnings, &Error{Kind: KindInternal, Err: err}
+			return wdb.ReviewEntry{}, saidWords(warnings), &Error{Kind: KindInternal, Err: err}
 		}
 		if name != nil {
-			warnings = append(warnings, l.writeSuggested(ctx, &e, &payload, uc)...)
+			warnings = append(warnings, l.writeSuggested(ctx, &e, &payload, readers)...)
 		}
-		w, failed := l.defaultSingleAlbum(ctx, &e, &payload, uc)
+		w, failed := l.defaultSingleAlbum(ctx, &e, &payload, readers)
 		warnings = append(append(warnings, w...), failed...)
 		status := reviewAsIs
 		if action == "unofficial" {
@@ -634,30 +645,24 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 				// entry, and is not this decision's to mark; it says so,
 				// as an approval says what it left alone.
 				if doc.heldBefore() {
-					if !doc.Revived {
-						warnings = append(warnings, filepath.Base(doc.Path)+": already in the library; it was not marked unofficial")
-					} else if w := revivedWords(filepath.Base(doc.Path)); !slices.Contains(warnings, w) {
-						warnings = append(warnings, w)
-					}
+					warnings = leftAlone(warnings, doc, "it was not marked unofficial")
 					continue
 				}
 				if doc.PID == "" {
 					continue
 				}
-				w, err := l.markUnofficial(ctx, uc, model.PID(doc.PID), writeBack)
+				w, err := l.markUnofficial(ctx, readers, model.PID(doc.PID), writeBack)
 				if err != nil {
-					warnings = append(warnings, filepath.Base(doc.Path)+": "+err.Error())
+					warnings = append(warnings, l.errorWarning(readers, filepath.Base(doc.Path)+": ", err))
 				}
 				warnings = append(warnings, w...)
 			}
 		}
 		l.settleDecisionSnapshot(ctx, &e)
 		markDecided(&e, status, uc.ID)
-		if filed != nil {
-			decided := payload
-			decided.Filed = filed
-			e.Payload = marshalJSON(decided)
-		}
+		l.keepWarnings(e.ID, &payload, warnings)
+		payload.Filed = filed
+		e.Payload = marshalJSON(payload)
 		err = nil
 		if l.decidedWriteHook != nil {
 			err = l.decidedWriteHook()
@@ -666,48 +671,49 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 			err = l.db.UpdateReviewEntry(ctx, e)
 		}
 		if err != nil {
-			return wdb.ReviewEntry{}, warnings, &Error{Kind: KindInternal, Err: err}
+			return wdb.ReviewEntry{}, saidWords(warnings), &Error{Kind: KindInternal, Err: err}
 		}
 	case "skip":
 		// A search queued or running never lands on a decided entry, so
 		// a reopen owes the entry its search.
-		if e.Identifying {
-			payload.SearchCut = true
-			e.Payload = marshalJSON(payload)
-		}
+		payload.SearchCut = e.Identifying
+		payload.ApplyFailed = ""
+		e.Payload = marshalJSON(payload)
 		markDecided(&e, reviewSkipped, uc.ID)
 		if err := l.db.UpdateReviewEntry(ctx, e); err != nil {
-			return wdb.ReviewEntry{}, nil, &Error{Kind: KindInternal, Err: err}
+			return wdb.ReviewEntry{}, DecisionWords{}, &Error{Kind: KindInternal, Err: err}
 		}
 	case "discard":
 		if e.Kind != reviewKindImport {
-			return wdb.ReviewEntry{}, nil, errInvalid("only entries staging new files can discard them")
+			return wdb.ReviewEntry{}, DecisionWords{}, errInvalid("only entries staging new files can discard them")
 		}
 		// A failed decide may have moved part of the unit into the
 		// library already. Those files stay where they landed, as their
 		// own items or copies; the discard drops what is still staged,
 		// and says what stayed.
 		if landed := l.landedTracks(ctx, &payload); landed > 0 {
-			warnings = append(warnings, fmt.Sprintf(
-				"%d of the files already entered the library and stay there", landed))
+			warnings = append(warnings, everyones(fmt.Sprintf(
+				"%d of the files already entered the library and stay there", landed)))
 		}
 		discarded, err := l.discardEntryFiles(ctx, &e)
 		if err != nil {
-			return wdb.ReviewEntry{}, warnings, err
+			return wdb.ReviewEntry{}, saidWords(warnings), err
 		}
+		l.keepWarnings(e.ID, &payload, warnings)
+		e.Payload = marshalJSON(payload)
 		markDecided(&e, reviewDiscarded, uc.ID)
 		e.ArtRef = ""
 		if err := l.db.UpdateReviewEntryArt(ctx, e); err != nil {
-			return wdb.ReviewEntry{}, warnings, &Error{Kind: KindInternal, Err: err}
+			return wdb.ReviewEntry{}, saidWords(warnings), &Error{Kind: KindInternal, Err: err}
 		}
 		l.dropRendition(e.ID)
 		l.Playlists.wakeWaiting(ctx, discarded, true)
 	default:
-		return wdb.ReviewEntry{}, nil, errInvalid("unknown decision")
+		return wdb.ReviewEntry{}, DecisionWords{}, errInvalid("unknown decision")
 	}
 	decided = true
 	l.notifyReview(ctx, e.ID, e.UploadedBy, e.Origin, reviewNoJoin)
-	return e, warnings, nil
+	return e, saidWords(warnings), nil
 }
 
 // markDecided records a decision on e: its status, when, and who (empty
@@ -885,17 +891,17 @@ func (l *Ingest) previewName(ctx context.Context, uc *UserCtx, name reviewName, 
 // named in the warnings, but one an item a file brought back returned
 // with does not (editOwnTracks). One edit per field, since a lock refuses
 // the whole edit it is named in.
-func (l *Ingest) writeSuggested(ctx context.Context, e *wdb.ReviewEntry, payload *reviewPayload, decider *UserCtx) []string {
+func (l *Ingest) writeSuggested(ctx context.Context, e *wdb.ReviewEntry, payload *reviewPayload, readers decisionReaders) []decisionWarning {
 	name := suggestedNameFor(payload)
 	if name == nil || !acquiredMusic(e) {
 		return nil
 	}
-	var out []string
+	var out []decisionWarning
 	write := func(field, value string, writes func(nameInputs) bool) {
 		if value == "" {
 			return
 		}
-		warnings, failed := l.editOwnTracks(ctx, payload, decider, waxbin.EditOptions{Lock: model.LockOn},
+		warnings, failed := l.editOwnTracks(ctx, payload, readers, waxbin.EditOptions{Lock: model.LockOn},
 			func(it *model.ItemView) map[string]string {
 				if !writes(l.itemNameInputs(ctx, it)) {
 					return nil
@@ -1018,11 +1024,11 @@ func (l *Ingest) settleDecisionSnapshot(ctx context.Context, e *wdb.ReviewEntry)
 // artist, unlocked and attributed to normalization, so a match, an
 // enrichment or an edit replaces it. It answers the files the write
 // could not reach apart from the items the edit refused.
-func (l *Ingest) defaultSingleAlbum(ctx context.Context, e *wdb.ReviewEntry, payload *reviewPayload, decider *UserCtx) (warnings, failed []string) {
+func (l *Ingest) defaultSingleAlbum(ctx context.Context, e *wdb.ReviewEntry, payload *reviewPayload, readers decisionReaders) (warnings, failed []decisionWarning) {
 	if !acquiredMusic(e) {
 		return nil, nil
 	}
-	return l.editOwnTracks(ctx, payload, decider, waxbin.EditOptions{Lock: model.LockOff, Source: model.SourceNormalize},
+	return l.editOwnTracks(ctx, payload, readers, waxbin.EditOptions{Lock: model.LockOff, Source: model.SourceNormalize},
 		func(it *model.ItemView) map[string]string {
 			if it.Album != "" || it.Title == "" {
 				return nil
@@ -1038,10 +1044,10 @@ func (l *Ingest) defaultSingleAlbum(ctx context.Context, e *wdb.ReviewEntry, pay
 // editOwnTracks edits each of the entry's own items as fields says, in
 // the files too where the library allows. An item a file brought back is
 // written over the locks it returned with, as one the import made has
-// none. It answers the files the write could not reach, as reader may
-// read of them, and apart, each item the edit refused, by its file's
+// none. It answers the files the write could not reach, as each of readers
+// may read of them, and apart, each item the edit refused, by its file's
 // name; the decision stands either way.
-func (l *Ingest) editOwnTracks(ctx context.Context, payload *reviewPayload, reader *UserCtx, opts waxbin.EditOptions, fields func(*model.ItemView) map[string]string) (warnings, failed []string) {
+func (l *Ingest) editOwnTracks(ctx context.Context, payload *reviewPayload, readers decisionReaders, opts waxbin.EditOptions, fields func(*model.ItemView) map[string]string) (warnings, failed []decisionWarning) {
 	opts.WriteBack = l.unitWritable(ctx, ownLanded(payload))
 	for _, doc := range payload.Tracks {
 		if doc.PID == "" || doc.heldBefore() {
@@ -1049,7 +1055,7 @@ func (l *Ingest) editOwnTracks(ctx context.Context, payload *reviewPayload, read
 		}
 		it, err := l.lib.Get(ctx, model.PID(doc.PID))
 		if err != nil {
-			failed = append(failed, filepath.Base(doc.Path)+": "+classify(err).Error())
+			failed = append(failed, l.errorWarning(readers, filepath.Base(doc.Path)+": ", classify(err)))
 			continue
 		}
 		f := fields(it)
@@ -1058,9 +1064,9 @@ func (l *Ingest) editOwnTracks(ctx context.Context, payload *reviewPayload, read
 		}
 		o := opts
 		o.Force = o.Force || doc.Revived
-		w, err := l.tagWriteBackWarnings(ctx, reader, l.lib.EditFields(ctx, it.PID, f, o))
+		w, err := l.tagWarnings(ctx, readers, l.lib.EditFields(ctx, it.PID, f, o))
 		if err != nil {
-			failed = append(failed, filepath.Base(doc.Path)+": "+err.Error())
+			failed = append(failed, l.errorWarning(readers, filepath.Base(doc.Path)+": ", err))
 		}
 		warnings = append(warnings, w...)
 	}
@@ -1115,9 +1121,9 @@ func (l *Ingest) chooseMedium(ctx context.Context, e *wdb.ReviewEntry, payload *
 }
 
 // markUnofficial sets the locked release-status tag, in the files too
-// with writeBack, answering reader the files that could not take it.
-func (l *Ingest) markUnofficial(ctx context.Context, reader *UserCtx, pid model.PID, writeBack bool) ([]string, error) {
-	return l.tagWriteBackWarnings(ctx, reader, l.setReleaseStatus(ctx, pid, true, writeBack))
+// with writeBack, answering readers the files that could not take it.
+func (l *Ingest) markUnofficial(ctx context.Context, readers decisionReaders, pid model.PID, writeBack bool) ([]decisionWarning, error) {
+	return l.tagWarnings(ctx, readers, l.setReleaseStatus(ctx, pid, true, writeBack))
 }
 
 // setReleaseStatus marks an item unofficial, the release-status tag
@@ -1149,10 +1155,21 @@ func (l *Ingest) tagWriteBackWarnings(ctx context.Context, reader *UserCtx, err 
 	out := make([]string, 0, len(wbe.Failures))
 	for _, f := range wbe.Failures {
 		if l.mayReadFailure(ctx, reader, f) {
-			out = append(out, l.writeBackWarning(f))
+			out = append(out, l.writeBackWarning(reader, f))
 		}
 	}
 	return out, nil
+}
+
+// tagWarnings is tagWriteBackWarnings for each of a decision's readers.
+func (l *Ingest) tagWarnings(ctx context.Context, readers decisionReaders, err error) ([]decisionWarning, error) {
+	if _, failed := l.tagWriteBackWarnings(ctx, nil, err); err == nil || failed != nil {
+		return nil, failed
+	}
+	return readers.words(func(reader *UserCtx) []string {
+		w, _ := l.tagWriteBackWarnings(ctx, reader, err)
+		return w
+	}), nil
 }
 
 // mayReadFailure reports whether reader may read of a file a write could
@@ -1162,11 +1179,11 @@ func (l *Ingest) mayReadFailure(ctx context.Context, reader *UserCtx, f waxbin.W
 	return reader == nil || reader.Admin || f.FilePID == "" || l.Editor.fileGranted(ctx, reader, f.FilePID)
 }
 
-// writeBackWarning words one file a write could not reach, by name
-// rather than by path: the reader may not be an administrator. A failure
-// that names no file says so without a name.
-func (l *Ingest) writeBackWarning(f waxbin.WriteBackFailure) string {
-	msg := "tags not written: " + l.failureWords(f.Reason)
+// writeBackWarning words for reader one file a write could not reach, by
+// name rather than by path: the reader may not be an administrator. A
+// failure that names no file says so without a name.
+func (l *Ingest) writeBackWarning(reader *UserCtx, f waxbin.WriteBackFailure) string {
+	msg := "tags not written: " + l.failureWordsTo(reader, f.Reason)
 	if f.Path == "" {
 		return msg
 	}
@@ -1341,6 +1358,7 @@ func (l *Ingest) ReidentifyEntry(ctx context.Context, uc *UserCtx, id string, o 
 	payload.IdentifyDeclined = false
 	payload.ImportStalled = false
 	payload.AcceptBestWithheld = ""
+	payload.ApplyFailed = ""
 	// A declined import waiting for the catalog is moot with it.
 	payload.WaitingForCatalog = false
 	raw, err := json.Marshal(payload)
@@ -1363,27 +1381,27 @@ func (l *Ingest) ReidentifyEntry(ctx context.Context, uc *UserCtx, id string, o 
 
 // BulkOutcome is one entry's outcome in a bulk decision.
 type BulkOutcome struct {
-	EntryID  string
-	OK       bool
-	Code     string
-	Error    string
-	Params   map[string]string
-	Warnings []string
+	EntryID string
+	OK      bool
+	Code    string
+	Error   string
+	Params  map[string]string
+	DecisionWords
 }
 
 // DecideReviewBulk applies one decision to many entries independently,
 // reporting each as the single decide would: a refusal by its code, a
-// decision that stood with its warnings, and a refusal with none, since
-// what landed before it is no part of a decision.
+// decision that stood with its warnings and notes, and a refusal with
+// none, since what landed before it is no part of a decision.
 func (l *Ingest) DecideReviewBulk(ctx context.Context, uc *UserCtx, entryIDs []string, action string) []BulkOutcome {
 	// One bound on the approvals' cover fetches for the whole call.
 	ctx = withCoverBudget(ctx, bulkCoverBudget)
 	out := make([]BulkOutcome, 0, len(entryIDs))
 	for _, id := range entryIDs {
-		_, warnings, err := l.decideReviewEntry(ctx, uc, id, action, "", "", nil)
+		_, said, err := l.decideReviewEntry(ctx, uc, id, action, "", "", nil)
 		o := BulkOutcome{EntryID: id, OK: err == nil}
 		if err == nil {
-			o.Warnings = warnings
+			o.DecisionWords = said
 		} else {
 			o.Code, o.Error, o.Params = string(KindOf(err)), err.Error(), RefusalParams(err)
 			if KindOf(err) == KindInternal {

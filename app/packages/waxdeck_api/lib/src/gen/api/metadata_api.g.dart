@@ -432,20 +432,18 @@ abstract interface class MetadataApi {
   ///
   /// Takes the origin row off, so the item reads the source it has without one:
   /// its show's type for an episode, and `local` for everything else.
-  /// Idempotent - an item with no row answers 204 the same way.
+  /// Idempotent - an item with no row answers the same way.
   ///
   /// `lock` defaults **true** here, and it is what makes the clear stick: the
   /// row came from evidence that is still in the file, so the next full scan
   /// re-derives it. `writeBack` is the durable half, stripping those tags
   /// outright, after which the origin stays gone with no lock holding it.
   ///
-  /// A write-back that fails on some files is **not** reported: the catalog row
-  /// is gone either way, and a 204 carries no body to name them in. It is
-  /// logged server-side, and the tags that stayed are what a later full rescan
-  /// would re-derive from - so `PUT` back with `writeBack` if the clear has to
-  /// be durable and this one did not take. The `PUT` reports its own write-back
-  /// failures in `MetadataEditResult`.
-  Future<void> clearItemAcquisition(
+  /// The catalog row is gone even where a file could not be written:
+  /// `writeBackFailures` names those, whose tags a later full rescan would
+  /// re-derive the row from once nothing locks it. The same call made again
+  /// strips them.
+  Future<MetadataEditResult> clearItemAcquisition(
     String pid, {
     bool writeBack = false,
     bool lock = true,
@@ -636,8 +634,8 @@ abstract interface class MetadataApi {
   /// A cover lands in the catalog. One that replaces a download's thumbnail (an
   /// `acquisition` cover) is written into the item's file too, as a review
   /// approval's cover is, so a later re-read of the file keeps it; where the
-  /// file cannot be written the cover stands in the catalog alone and `skipped`
-  /// carries `cover: not written to the file: ` and why.
+  /// file cannot be written the cover stands in the catalog alone and
+  /// `writeBackFailures` names the file and why.
   ///
   /// With a `proposal` in the body, nothing is fetched: the call commits
   /// exactly the proposal a preview returned, so what was approved is what
@@ -663,10 +661,10 @@ abstract interface class MetadataApi {
   /// this one item and reports what they would change without writing anything.
   /// The answer is a proposal: pass it back on `enrichItem` to commit exactly
   /// these values. Skipped wants carry the same reasons the blind fetch reports
-  /// (locked, already present, no provider, no provider hit). The catalog's
-  /// key-free built-ins are absent here - they cannot be previewed - so a want
-  /// this preview reports empty may still be filled by them when the apply
-  /// runs.
+  /// (locked, already present, no provider, no provider hit), and `warnings`
+  /// name those a failure left without an answer. The catalog's key-free
+  /// built-ins are absent here - they cannot be previewed - so a want this
+  /// preview reports empty may still be filled by them when the apply runs.
   Future<EnrichPreview> previewEnrichItem(
     String pid, {
     required List<String> want,

@@ -10,6 +10,7 @@ import '../l10n/l10n.dart';
 import '../library/page_walk.dart';
 import '../music/entity_facts.dart';
 import '../music/music_controllers.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../shell/shell_messages.dart';
 import 'queue_controller.dart';
@@ -37,11 +38,18 @@ import 'queue_state.dart';
 /// answers instantly from what it already holds.
 @immutable
 class QueueDrop {
-  const QueueDrop({required this.label, required this.resolve});
+  const QueueDrop({
+    required this.label,
+    required this.subject,
+    required this.resolve,
+  });
 
   /// One item, already in hand.
-  factory QueueDrop.item(ItemSummary item) =>
-      QueueDrop(label: item.title, resolve: () async => <ItemSummary>[item]);
+  factory QueueDrop.item(ItemSummary item) => QueueDrop(
+    label: item.title,
+    subject: item.pid,
+    resolve: () async => <ItemSummary>[item],
+  );
 
   /// A bucket of an index, resolved when it lands. Bounded by the
   /// queue's own cap: dropping "Rock" is not a request to enqueue nine
@@ -54,6 +62,7 @@ class QueueDrop {
     MediaType? mediaType,
   }) => QueueDrop(
     label: label,
+    subject: '$facet:$facetKey',
     resolve: () => bucketItems(
       repository,
       facet: facet,
@@ -64,6 +73,9 @@ class QueueDrop {
 
   /// What the drag is of, for the feedback and for what is said after.
   final String label;
+
+  /// What it is of to a message about it, as two buckets can share a name.
+  final String subject;
 
   /// The rows to append. Called once, when the drop lands.
   final Future<List<ItemSummary>> Function() resolve;
@@ -357,10 +369,18 @@ class _QueueDropTargetState extends ConsumerState<QueueDropTarget> {
     final messenger = container.read(shellMessengerProvider);
     final playing = container.read(nowPlayingProvider.notifier);
     final l10n = context.l10n;
+    final subject = 'drop:${drop.subject}';
+    void failed(String why, {String? name}) => messenger.problem(
+      why,
+      about: NotificationKind.playback,
+      channel: ShellChannel.queue,
+      subject: subject,
+      name: name,
+    );
     try {
       final items = await drop.resolve();
       if (items.isEmpty) {
-        messenger.answer(l10n.queueDropNothing(drop.label));
+        failed(l10n.queueDropNothing(drop.label));
         return;
       }
       final at = slot == null ? null : _indexOf(container, slot);
@@ -380,11 +400,13 @@ class _QueueDropTargetState extends ConsumerState<QueueDropTarget> {
         items.length == 1
             ? l10n.queueAddedOne(items.first.title)
             : l10n.queueAddedMany(added),
+        channel: ShellChannel.queue,
+        subject: subject,
       );
     } on WaxDeckApiException catch (error) {
       // A bucket resolves over the network, so this is the one drop
       // that can fail on its way into the queue.
-      messenger.answer(explainError(l10n, error));
+      failed(explainError(l10n, error), name: drop.label);
     }
   }
 }

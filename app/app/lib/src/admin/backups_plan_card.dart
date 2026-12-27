@@ -9,6 +9,7 @@ import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/pending_actions.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'admin_providers.dart';
 import 'backups_words.dart';
 
@@ -47,18 +48,28 @@ class _BackupPlanCardState extends ConsumerState<BackupPlanCard> {
     }
   }
 
-  Future<void> _change(BackupPlan Function(BackupPlan) change) async {
+  /// [setting] is the part of the plan [change] is to, [name] what its row
+  /// is titled.
+  Future<void> _change(
+    String setting,
+    String name,
+    BackupPlan Function(BackupPlan) change,
+  ) async {
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
     final settings = ref.read(adminSettingsProvider.notifier);
     setState(() => _changes.add(change));
     try {
       await settings.editBackupPlan(change);
+      asked.settled(ShellChannel.backups, 'plan:$setting');
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.backups,
+        subject: 'plan:$setting',
+        name: name,
       );
     } finally {
       if (mounted) setState(() => _changes.remove(change));
@@ -134,14 +145,18 @@ class _BackupPlanCardState extends ConsumerState<BackupPlanCard> {
         try {
           await container.read(repositoryProvider).createBackup(plan: plan);
           container.invalidate(backupsProvider);
+          asked.settled(ShellChannel.backups, 'create');
         } on WaxDeckApiException catch (e) {
           // One is running that this list may not have: read it, so it
           // shows with its Cancel.
           if (e.code == 'conflict') container.invalidate(backupsProvider);
-          asked.say(
+          asked.failed(
             explainError(l10n, e),
             about: NotificationKind.administration,
             location: asked.location,
+            channel: ShellChannel.backups,
+            subject: 'create',
+            name: l10n.adminBackupNow,
           );
         }
       },
@@ -270,6 +285,8 @@ class _BackupPlanCardState extends ConsumerState<BackupPlanCard> {
             value: plan.databaseCompression,
             semanticsId: SemanticsIds.backupDatabaseCompression,
             onChanged: (value) => _change(
+              'database',
+              l10n.adminBackupDatabaseCompression,
               (p) => _with(components, p, databaseCompression: value),
             ),
           ),
@@ -280,8 +297,11 @@ class _BackupPlanCardState extends ConsumerState<BackupPlanCard> {
               info: l10n.adminBackupAudioCompressionHelp,
               value: plan.audioCompression,
               semanticsId: SemanticsIds.backupAudioCompression,
-              onChanged: (value) =>
-                  _change((p) => _with(components, p, audioCompression: value)),
+              onChanged: (value) => _change(
+                'audio',
+                l10n.adminBackupAudioCompression,
+                (p) => _with(components, p, audioCompression: value),
+              ),
             ),
         ],
         Padding(
@@ -339,8 +359,11 @@ class _BackupPlanCardState extends ConsumerState<BackupPlanCard> {
         label: title,
         value: plan.libraries.contains(library.name),
         semanticsId: SemanticsIds.backupLibrary(library.name),
-        onChanged: (on) =>
-            _change((p) => _with(components, p, library: library.name, on: on)),
+        onChanged: (on) => _change(
+          'library:${library.name}',
+          title,
+          (p) => _with(components, p, library: library.name, on: on),
+        ),
       ),
     );
   }
@@ -358,8 +381,11 @@ class _BackupPlanCardState extends ConsumerState<BackupPlanCard> {
       label: name,
       value: true,
       semanticsId: SemanticsIds.backupLibrary(name),
-      onChanged: (on) =>
-          _change((p) => _with(components, p, library: name, on: on)),
+      onChanged: (on) => _change(
+        'library:$name',
+        name,
+        (p) => _with(components, p, library: name, on: on),
+      ),
     ),
   );
 

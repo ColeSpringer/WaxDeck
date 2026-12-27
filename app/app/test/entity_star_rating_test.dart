@@ -64,7 +64,11 @@ void main() {
     await _pump(
       tester,
       repo,
-      const EntityStarRatingRow(pid: albumPid, label: 'album'),
+      const EntityStarRatingRow(
+        pid: albumPid,
+        title: 'Kind of Blue',
+        label: 'album',
+      ),
     );
 
     expect(find.byIcon(WaxIcons.heart.regular), findsOneWidget);
@@ -87,7 +91,11 @@ void main() {
     await _pump(
       tester,
       repo,
-      const EntityStarRatingRow(pid: albumPid, label: 'album'),
+      const EntityStarRatingRow(
+        pid: albumPid,
+        title: 'Kind of Blue',
+        label: 'album',
+      ),
     );
 
     await tester.tap(find.byKey(const Key('entity-rating-3')));
@@ -109,7 +117,11 @@ void main() {
     await _pump(
       tester,
       repo,
-      const EntityStarRatingRow(pid: albumPid, label: 'album'),
+      const EntityStarRatingRow(
+        pid: albumPid,
+        title: 'Kind of Blue',
+        label: 'album',
+      ),
     );
 
     expect(find.byIcon(WaxIcons.heart.fill), findsOneWidget);
@@ -128,7 +140,11 @@ void main() {
     await _pump(
       tester,
       repo,
-      const EntityStarRatingRow(pid: albumPid, label: 'album'),
+      const EntityStarRatingRow(
+        pid: albumPid,
+        title: 'Kind of Blue',
+        label: 'album',
+      ),
     );
 
     await tester.tap(find.byKey(const Key('entity-star-button')));
@@ -145,7 +161,11 @@ void main() {
     await _pump(
       tester,
       _NoEntities(),
-      const EntityStarRatingRow(pid: 'ar-gone', label: 'artist'),
+      const EntityStarRatingRow(
+        pid: 'ar-gone',
+        title: 'Miles Davis',
+        label: 'artist',
+      ),
     );
 
     expect(_raised(tester), isNull);
@@ -156,7 +176,11 @@ void main() {
     await _pump(
       tester,
       repo,
-      const EntityStarRatingRow(pid: albumPid, label: 'album'),
+      const EntityStarRatingRow(
+        pid: albumPid,
+        title: 'Kind of Blue',
+        label: 'album',
+      ),
     );
 
     await tester.tap(find.byKey(const Key('entity-star-button')));

@@ -1362,6 +1362,17 @@ class _ComponentsPageState extends State<ComponentsPage> {
             actionLabel: 'Open review',
             onAction: () {},
           ),
+          WaxMessageBar(
+            message: List.filled(
+              12,
+              'a.flac: the cover could not be fetched',
+            ).join(', '),
+            maxLines: 6,
+            actionLabel: 'Details',
+            onAction: () {},
+            onCut: () {},
+            onClose: () {},
+          ),
         ])
           Align(
             alignment: AlignmentDirectional.centerStart,

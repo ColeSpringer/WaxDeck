@@ -10,10 +10,10 @@ import 'shell_messages.dart';
 
 /// The surface a piece of work was asked from, read there before the
 /// work's await, so its outcome is said for where the visitor is once it
-/// lands: on the surface while it is still there, else in the shell, as an
-/// answer while they have in front of them what they asked from and as a
-/// report once they [left] it or its page is out of sight. Through a
-/// messenger taken in the session that asked.
+/// lands: a refusal on the surface while they are still at it, else in the
+/// shell; good news as an answer while they have in front of them what they
+/// asked from and as a report once they [left] it or its page is out of
+/// sight. Through a messenger taken in the session that asked.
 ///
 /// Read before the await because after it the surface may have gone, and
 /// with it the context and the `ref` it would have read them through.
@@ -152,7 +152,7 @@ class AskedFrom {
     );
   }
 
-  /// Says how the work came out, once it has: an answer where its bar is in
+  /// Says what came of the work once it went well: an answer where its bar is in
   /// sight of a visitor who still has what they asked from in front of
   /// them, and otherwise a report, with [ShellMessenger.report]'s [about],
   /// [location] and [open]. So it is a report once they [left], and while
@@ -164,12 +164,13 @@ class AskedFrom {
   ///
   /// Not for a plain success with nothing left to see or do (saved,
   /// nothing new, already so): that is [messenger]'s answer wherever the
-  /// visitor is, as its row would tell nobody anything an hour on. What was
-  /// refused, failed in part or is still owed, what can be opened, and what
-  /// a long run came to are said here.
+  /// visitor is, as its row would tell nobody anything an hour on. What can
+  /// be opened and what a long run came to are said here, and what was
+  /// refused, failed in part or is still owed through [failed].
   void say(
     String text, {
     required NotificationKind about,
+    List<String> details = const <String>[],
     String? location,
     VoidCallback? open,
     String? actionLabel,
@@ -196,6 +197,7 @@ class AskedFrom {
       messenger.report(
         text,
         about: about,
+        details: details,
         location: location,
         open: open,
         actionLabel: actionLabel,
@@ -209,6 +211,63 @@ class AskedFrom {
     }
   }
 
+  /// Says that the work failed, in part or whole, or what it warned of:
+  /// [ShellMessenger.problem], whose parameters these are, wherever the
+  /// visitor is. A row on the bell until it is read there, its bar is
+  /// closed by hand, or the same [channel] and [subject] are [settled].
+  void failed(
+    String text, {
+    required NotificationKind about,
+    required ShellChannel channel,
+    required String subject,
+    List<String> alsoSubjects = const <String>[],
+    String? name,
+    Map<String, String> names = const <String, String>{},
+    bool nameOnBar = false,
+    List<String> details = const <String>[],
+    String? location,
+    VoidCallback? open,
+    String? actionLabel,
+    VoidCallback? onAction,
+    String? actionSemanticsId,
+    bool actionReads = false,
+    bool persist = false,
+    bool interrupts = false,
+  }) => messenger.problem(
+    text,
+    about: about,
+    channel: channel,
+    subject: subject,
+    alsoSubjects: alsoSubjects,
+    name: name,
+    names: names,
+    nameOnBar: nameOnBar,
+    details: details,
+    location: location,
+    open: open,
+    actionLabel: actionLabel,
+    onAction: onAction,
+    actionSemanticsId: actionSemanticsId,
+    actionReads: actionReads,
+    persist: persist,
+    interrupts: interrupts,
+  );
+
+  /// Takes back what [failed] said of [subject] on [channel], for a success
+  /// that says nothing of its own. One that does names the two in its
+  /// message instead.
+  void settled(ShellChannel channel, String subject) =>
+      messenger.withdraw(channel, subject);
+
+  /// Takes back every failure about [thing], for one taken away or for work
+  /// that did all of them: [ShellMessenger.withdrawAllOf].
+  void settledAllOf(String thing, {List<ShellChannel>? on}) =>
+      messenger.withdrawAllOf(thing, on: on);
+
+  /// [settled] for each of [subjects] at once.
+  void settledAll(ShellChannel channel, Iterable<String> subjects) =>
+      messenger.withdrawAll(channel, subjects.toSet());
+
   bool get _pageInSight =>
       _container.read(localNotificationsProvider.notifier).pageInSight;
 
@@ -216,22 +275,36 @@ class AskedFrom {
   /// action that leads back to what the bar is about.
   void goTo(String location) => _router?.go(location);
 
-  /// Says [refusal] through [inline], on the surface, while it is
-  /// [stillThere]; else, or with no [inline], in the shell as [say] does.
-  /// [about] is null for a page outside a session alone, which has no bell.
+  /// Says [refusal] through [inline], on the surface, while the visitor has
+  /// it in front of them: a page or a sheet of it they have not [left], or a
+  /// dialog over the whole app, which nothing beside it can leave. Else, or with no [inline], in the shell as
+  /// [failed] does. [about] is null for a page outside a session alone,
+  /// which has no bell.
   void refused(
     String refusal, {
     required NotificationKind? about,
+    required ShellChannel channel,
+    required String subject,
+    String? name,
+    List<String> details = const <String>[],
     String? location,
     void Function(String refusal)? inline,
-    ShellChannel? channel,
   }) {
-    if (inline != null && stillThere) {
+    final overApp = overPage && route?.navigator == _root;
+    if (inline != null && stillThere && (overApp || !left)) {
       inline(refusal);
     } else if (about == null) {
-      messenger.answer(refusal, channel: channel);
+      messenger.answer(refusal, channel: channel, subject: subject);
     } else {
-      say(refusal, about: about, location: location, channel: channel);
+      failed(
+        refusal,
+        about: about,
+        channel: channel,
+        subject: subject,
+        name: name,
+        details: details,
+        location: location,
+      );
     }
   }
 

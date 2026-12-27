@@ -1535,6 +1535,19 @@ void main() {
                 onAction: () {},
               ),
             ),
+            (
+              'cut short',
+              WaxMessageBar(
+                message: List.filled(
+                  12,
+                  'a.flac: the cover could not be fetched',
+                ).join(', '),
+                maxLines: 6,
+                actionLabel: 'Details',
+                onAction: () {},
+                onClose: () {},
+              ),
+            ),
           ])
             for (final variant in _lightAndDark)
               GoldenTestScenario(

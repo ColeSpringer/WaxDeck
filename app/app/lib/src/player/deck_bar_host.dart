@@ -10,6 +10,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/artwork_providers.dart';
 import '../connect/device_picker.dart';
+import '../connect/remote_refusal.dart';
 import '../connect/remote_session.dart';
 import '../desktop/mini_window.dart';
 import '../l10n/l10n.dart';
@@ -278,6 +279,11 @@ class _PlayingDeckBarState extends ConsumerState<_PlayingDeckBar> {
                     () => ref
                         .read(playStateControllerProvider(item.pid).notifier)
                         .setStarred(value),
+                    subject: starOf(item.pid),
+                    name: context.l10n.bellNameOf(
+                      item.title,
+                      context.l10n.playerStar,
+                    ),
                     location: WaxRoute.nowPlaying,
                   ),
                 ),
@@ -490,10 +496,15 @@ class _RemoteDeckBar extends ConsumerWidget {
       ),
       positionTicker: controller.position,
       actions: DeckBarActions(
-        onPlayPause: () => unawaited(_report(context, controller.toggle())),
-        onNext: () => unawaited(_report(context, controller.next())),
-        onPrevious: () => unawaited(_report(context, controller.previous())),
-        onSeek: (at) => unawaited(_report(context, controller.seek(at))),
+        onPlayPause: () =>
+            unawaited(_report(context, RemoteVerb.toggle, controller.toggle())),
+        onNext: () =>
+            unawaited(_report(context, RemoteVerb.next, controller.next())),
+        onPrevious: () => unawaited(
+          _report(context, RemoteVerb.previous, controller.previous()),
+        ),
+        onSeek: (at) =>
+            unawaited(_report(context, RemoteVerb.seek, controller.seek(at))),
         // No _report: the level fires per step crossed and the
         // controller swallows refusals - the knob following the frames
         // is the report.
@@ -520,15 +531,18 @@ class _RemoteDeckBar extends ConsumerWidget {
   /// offline, a command that timed out, a device in the middle of
   /// something. The bus keeps the server's own code and message, and that
   /// message is what a listener reads.
-  Future<void> _report(BuildContext context, Future<void> work) async {
-    final messenger = ShellMessenger.of(context);
-    final l10n = context.l10n;
-    try {
-      await work;
-    } on WaxDeckApiException catch (e) {
-      messenger.answer(explainRefusal(l10n, e), channel: ShellChannel.remote);
-    }
-  }
+  Future<void> _report(
+    BuildContext context,
+    RemoteVerb verb,
+    Future<void> work,
+  ) => sayRefusedCommand(
+    ShellMessenger.of(context),
+    context.l10n,
+    remote.session.endpointId,
+    remote.endpointNameIn(context.l10n),
+    verb,
+    work,
+  );
 }
 
 /// The bar as an offer: a queue this launch found, named so accepting it
@@ -736,6 +750,7 @@ Future<void> _showActions(
                 showShareLinkDialog(
                   rootContext,
                   pid: item.pid,
+                  title: item.title,
                   // Episodes offer the current position as the share's
                   // start point; other media share from the top.
                   positionMs: item.mediaType == MediaType.podcast

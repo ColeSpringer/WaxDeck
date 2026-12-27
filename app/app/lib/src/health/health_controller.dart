@@ -9,6 +9,10 @@ import '../providers.dart';
 import '../sync/catalog_writes.dart';
 import '../tools/tool_tasks_provider.dart';
 
+/// The rule whose fix moves files: the whole library's is an organize
+/// pass, and a fix of named items moves them as organize jobs.
+const healthPathRule = 'path-mismatch';
+
 /// The library health scoreboard. The `health` marker refetches it when a
 /// sweep or a fix lands.
 class HealthController extends AsyncNotifier<HealthSummary> {

@@ -37,6 +37,7 @@ Future<String?> subscribeToDirectoryEntry(
     final subscription = await ref
         .read(subscriptionsProvider.notifier)
         .subscribe(url: entry.feedUrl);
+    settleFollowed(asked, entry.feedUrl, subscription.show.pid);
     // Safe from the dialog too: it pops on success, so the message is
     // uncovered by the time it matters.
     asked.say(
@@ -44,6 +45,7 @@ Future<String?> subscribeToDirectoryEntry(
       about: NotificationKind.podcasts,
       location: WaxRoute.show(subscription.show.pid),
       channel: ShellChannel.podcasts,
+      subject: entry.feedUrl,
     );
     return null;
   } on WaxDeckApiException catch (e) {
@@ -217,19 +219,22 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
         if (from.route?.isCurrent ?? false) from.closeFinished();
         return;
       }
-      _refused(from, refusal);
+      _refused(from, entry.feedUrl, refusal, name: entry.name);
     });
   }
 
   /// Inline while this dialog is still there, where a snackbar would
   /// render behind it; in the shell once it was dismissed while the
   /// subscribe was out.
-  void _refused(AskedFrom from, String refusal) => from.refused(
-    refusal,
-    inline: (refusal) => setState(() => _error = refusal),
-    about: NotificationKind.podcasts,
-    channel: ShellChannel.podcasts,
-  );
+  void _refused(AskedFrom from, String url, String refusal, {String? name}) =>
+      from.refused(
+        refusal,
+        inline: (refusal) => setState(() => _error = refusal),
+        about: NotificationKind.podcasts,
+        channel: ShellChannel.podcasts,
+        subject: url,
+        name: name ?? url,
+      );
 
   Future<void> _subscribeToUrl() async {
     final url = _urlController.text.trim();
@@ -239,15 +244,16 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
     await runAs(_Wait.url, () async {
       setState(() => _error = null);
       try {
-        await ref
+        final subscription = await ref
             .read(subscriptionsProvider.notifier)
             .subscribe(url: url, sourceType: _sourceType);
+        settleFollowed(from, url, subscription.show.pid);
         // As for a directory match: not over a dialog on its way out.
         if (from.route?.isCurrent ?? false) from.closeFinished();
       } on WaxDeckApiException catch (e) {
         // The URL was just typed, so the server's own words about it:
         // "the feed's own server did not answer" names the address.
-        _refused(from, explainRefusal(l10n, e));
+        _refused(from, url, explainRefusal(l10n, e));
       }
     });
   }

@@ -11,6 +11,7 @@ import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'organize_screen.dart';
 
 /// How long typing rests before the samples are asked for again.
@@ -121,12 +122,16 @@ class _ProfileEditorSheetState extends ConsumerState<_ProfileEditorSheet>
 
   /// Shows a refusal in the sheet, or, the sheet dismissed, as a toast:
   /// on its way out it is still mounted, with nobody to read it.
-  void _refused(AskedFrom from, String message) => from.refused(
-    message,
-    inline: (message) => setState(() => _refusal = message),
-    about: NotificationKind.administration,
-    location: WaxRoute.organize,
-  );
+  void _refused(AskedFrom from, String subject, String name, String message) =>
+      from.refused(
+        message,
+        inline: (message) => setState(() => _refusal = message),
+        about: NotificationKind.administration,
+        location: WaxRoute.organize,
+        channel: ShellChannel.organize,
+        subject: subject,
+        name: name,
+      );
 
   Future<void> _save() async {
     final name = _name.text.trim();
@@ -149,10 +154,14 @@ class _ProfileEditorSheetState extends ConsumerState<_ProfileEditorSheet>
               compilationFolder: _compilationFolder,
             );
         container.invalidate(organizeProfilesProvider);
-        from.messenger.answer(l10n.organizeProfileSaved(name));
+        from.messenger.answer(
+          l10n.organizeProfileSaved(name),
+          channel: ShellChannel.organize,
+          subject: 'save:$name',
+        );
         from.closeFinished();
       } on WaxDeckApiException catch (error) {
-        _refused(from, explainRefusal(l10n, error));
+        _refused(from, 'save:$name', name, explainRefusal(l10n, error));
       }
     });
   }
@@ -187,11 +196,19 @@ class _ProfileEditorSheetState extends ConsumerState<_ProfileEditorSheet>
       try {
         await container.read(repositoryProvider).deleteOrganizeProfile(name);
         container.invalidate(organizeProfilesProvider);
-        from.messenger.answer(l10n.organizeProfileDeleted(name));
+        from
+          ..settled(ShellChannel.organize, 'save:$name')
+          ..settled(ShellChannel.organize, 'preview:$name')
+          ..settled(ShellChannel.organize, 'apply:$name');
+        from.messenger.answer(
+          l10n.organizeProfileDeleted(name),
+          channel: ShellChannel.organize,
+          subject: 'delete:$name',
+        );
         from.closeFinished();
       } on WaxDeckApiException catch (error) {
         // What the contract says each refusal of a delete means.
-        _refused(from, switch (error.code) {
+        _refused(from, 'delete:$name', name, switch (error.code) {
           'conflict' => l10n.organizeProfileDeleteInUse,
           'invalid-request' => l10n.organizeProfileDeleteBuiltIn,
           _ => explainError(l10n, error),

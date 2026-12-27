@@ -170,6 +170,15 @@ String explainRefusal(AppLocalizations l10n, Object error) {
   return explainError(l10n, error);
 }
 
+/// Whether [error] refuses what somebody just typed, which is said beside
+/// the field alone. Any other failure is kept on the bell, the form there or
+/// not. [clashes] is for a form whose `conflict` is over a value it sent: a
+/// name that is taken, a folder another library covers.
+/// A locked field is refused where Force stands beside it.
+bool refusesInput(WaxDeckApiException error, {bool clashes = false}) =>
+    const {'invalid-request', 'field-locked'}.contains(error.code) ||
+    clashes && error.code == 'conflict';
+
 /// Shows [text] for something refused, with a Retry for the requests in
 /// [refused] (keyed, with the code each was refused with) whose refusal
 /// clears on its own: a busy catalog lets go once the job holding it
@@ -178,41 +187,73 @@ String explainRefusal(AppLocalizations l10n, Object error) {
 /// what it sends again was started from the caller's own state. Once that
 /// is gone the button leads to where it can be sent again: it is Open where
 /// the caller had gone already, and a Retry pressed after it went does the
-/// same. With none of them, the message stands alone. Said as
-/// [AskedFrom.say] says an outcome, whose [about], [location], [channel],
-/// [subject] and [interrupts] these are.
+/// same. With none of them, the message stands alone.
+///
+/// Said as [AskedFrom.failed] where [problem] says that anything in it was
+/// refused, held back or warned of, and as [AskedFrom.say] where all of it
+/// went well, which settles what failed before. Their [about], [details],
+/// [location], [channel], [subject] and [interrupts] these are,
+/// [alsoSubjects] naming what else a run over several things failed for.
+/// [name] and [names] are the problem's alone.
 void showRefusal<K>(
   AskedFrom asked,
   AppLocalizations l10n,
   String text, {
   required NotificationKind about,
   String? location,
+  required ShellChannel channel,
+  required String subject,
+  List<String> alsoSubjects = const <String>[],
+  String? name,
+  Map<String, String> names = const <String, String>{},
+  required bool problem,
+  List<String> details = const <String>[],
   required Map<K, String?> refused,
   required bool Function() mounted,
   required void Function(List<K> again) retry,
-  ShellChannel? channel,
-  Object? subject,
   bool interrupts = false,
 }) {
   final again = <K>[
     for (final MapEntry(:key, :value) in refused.entries)
       if (value == 'catalog-busy') key,
   ];
-  asked.say(
+  if (!problem) {
+    for (final also in alsoSubjects) {
+      asked.settled(channel, also);
+    }
+    asked.say(
+      text,
+      about: about,
+      details: details,
+      location: location,
+      channel: channel,
+      subject: subject,
+      interrupts: interrupts,
+    );
+    return;
+  }
+  final gone = !mounted();
+  asked.failed(
     text,
     about: about,
+    channel: channel,
+    subject: subject,
+    alsoSubjects: alsoSubjects,
+    name: name,
+    names: names,
+    details: details,
     location: location,
     actionLabel: again.isEmpty
         ? null
-        : mounted()
-        ? l10n.commonRetry
-        : l10n.commonOpen,
+        : gone
+        ? l10n.commonOpen
+        : l10n.commonRetry,
     onAction: again.isEmpty
         ? null
         : () =>
               mounted() ? retry(again) : asked.goTo(location ?? about.location),
-    channel: channel,
-    subject: subject,
+    // Open leads where the row does, which has the lines the bar left out.
+    actionReads: gone && names.isEmpty && details.isEmpty,
     interrupts: interrupts,
   );
 }

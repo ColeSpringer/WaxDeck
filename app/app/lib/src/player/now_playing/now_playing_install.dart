@@ -149,6 +149,7 @@ mixin _NowPlayingInstall
         _ => item,
       };
       state = NowPlaying(entry: entry, item: named, session: session);
+      _startSettled(entry);
       _sessionEntryLoaded = true;
       // The place it read for itself is known now, and one that landed
       // paused has nothing else to report it by.
@@ -267,6 +268,7 @@ mixin _NowPlayingInstall
       _sessionEntryLoaded = true;
       await adopting;
       if (_superseded(token)) return;
+      _startSettled(entry);
       await _leaveRendering();
       if (_superseded(token)) return;
       await _syncPreload();
@@ -513,6 +515,7 @@ mixin _NowPlayingInstall
     });
     _seekedSub = session.seekLanded.listen((_) {
       _connect.onSeeked();
+      _moveSettled(entry);
       _sought = true;
       unawaited(_syncPreload());
     });

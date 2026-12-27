@@ -130,6 +130,15 @@
       }
     }
   },
+  "metadataEnrichFailed": "Failed: {problems}",
+  "@metadataEnrichFailed": {
+    "description": "Part of the message after a metadata fetch, and a line of its preview. {problems} is the server's own comma-joined list of what went wrong and where (cover: Deezer did not answer), not translated.",
+    "placeholders": {
+      "problems": {
+        "type": "String"
+      }
+    }
+  },
   "metadataEnrichSkipped": "Skipped: {fields}",
   "@metadataEnrichSkipped": {
     "description": "Half of the message after fetching metadata, listing what was left alone. {fields} is a comma-separated run of field names from the server.",

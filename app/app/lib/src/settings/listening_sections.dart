@@ -11,6 +11,7 @@ import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'prefs_controller.dart';
 import 'save_setting.dart';
 import 'setting_anchor.dart';
@@ -53,6 +54,7 @@ class ListeningSection extends ConsumerWidget {
                       ref
                           .read(prefsControllerProvider.notifier)
                           .setSharedStatsOptOut(!include),
+                      setting: 'shared-stats',
                     ),
             ),
           ),
@@ -130,7 +132,9 @@ class _TimezoneDialogState extends ConsumerState<_TimezoneDialog> {
       } else {
         await ref.read(prefsControllerProvider.notifier).setTimezone(timezone);
       }
-      from.closeFinished();
+      from
+        ..settled(ShellChannel.settings, 'timezone')
+        ..closeFinished();
     } on WaxDeckApiException catch (e) {
       // A refusal keeps the server's sentence (what a timezone name may
       // be is its rule), under the field or in the shell once the field
@@ -141,6 +145,9 @@ class _TimezoneDialogState extends ConsumerState<_TimezoneDialog> {
         inline: (refusal) => setState(() => _error = refusal),
         about: NotificationKind.settings,
         location: from.location,
+        channel: ShellChannel.settings,
+        subject: 'timezone',
+        name: l10n.settingsTimezoneTitle,
       );
     } finally {
       if (mounted) setState(() => _busy = false);

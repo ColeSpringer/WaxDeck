@@ -8,23 +8,34 @@ import '../shell/shell_messages.dart';
 
 /// Says a star or a rating the server refused: on the page it was tapped
 /// on, or on the bell once that page was left. [write] answers false where
-/// it was refused. [location] is where the row leads for a control that
+/// it was refused. [subject] is what of which item it changes, one of
+/// [starOf] and [ratingOf], and [name] says it in words. [location] is where the row leads for a control that
 /// lies over pages which do not show what it starred.
 Future<void> sayRefusedRating(
   BuildContext context,
   Future<bool> Function() write, {
+  required String subject,
+  required String name,
   String? location,
 }) async {
   final asked = AskedFrom.of(context);
   final l10n = context.l10n;
-  if (await write()) return;
-  asked.say(
+  if (await write()) {
+    asked.settled(ShellChannel.rating, subject);
+    return;
+  }
+  asked.failed(
     l10n.playerRatingFailed,
     about: NotificationKind.library,
     location: location ?? asked.location,
     channel: ShellChannel.rating,
+    subject: subject,
+    name: name,
   );
 }
+
+String starOf(String pid) => 'star:$pid';
+String ratingOf(String pid) => 'rating:$pid';
 
 /// Star toggle plus the five-star rating row, shared by the item
 /// controls and their artist/album twin. Ratings map star N to N times

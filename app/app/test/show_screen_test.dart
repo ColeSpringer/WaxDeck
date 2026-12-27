@@ -5,13 +5,16 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/podcasts/podcasts_screen.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/auth/oidc_flow.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/metadata/artwork_manager.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/playback_session.dart';
+import 'package:waxdeck/src/podcasts/episode_actions.dart';
 import 'package:waxdeck/src/podcasts/episode_screen.dart';
 import 'package:waxdeck/src/podcasts/podcasts_controller.dart';
 import 'package:waxdeck/src/podcasts/show_actions.dart';
@@ -33,6 +36,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'entity_header_bar.dart';
 import 'fakes.dart';
+import 'left_page.dart';
 import 'player_host.dart';
 import 'router_stack.dart';
 import 'secondary_click.dart';
@@ -76,7 +80,119 @@ Future<void> _stop(WidgetTester tester, ProviderContainer container) async {
   await tester.pumpAndSettle();
 }
 
+/// Refuses to fetch the episodes in [refused].
+class _RefusedFetches extends FakeRepository {
+  _RefusedFetches(this.refused);
+
+  final Set<String> refused;
+
+  @override
+  Future<void> fetchEpisode(String pid) async {
+    if (refused.contains(pid)) {
+      throw const WaxDeckApiException(code: 'unavailable', message: 'busy');
+    }
+    await super.fetchEpisode(pid);
+  }
+}
+
 void main() {
+  group('what was said of a show', () {
+    Future<ProviderContainer> open(WidgetTester tester, FakeRepository repo) {
+      tester.view.physicalSize = const Size(900, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      return openPushed(tester, const ShowScreen(pid: showPid), repo);
+    }
+
+    testWidgets('a play refused from its card is settled by an episode of it '
+        'played from its page', (tester) async {
+      final container = await open(tester, _repo());
+      keepProblems(container, ShellChannel.podcasts, ['play:$showPid']);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.episode(downloadedPid)),
+      );
+      await frames(tester);
+      expect(container.read(queueControllerProvider).pids, [downloadedPid]);
+      expect(bellRows(container), isEmpty);
+      await _stop(tester, container);
+    });
+
+    testWidgets('a follow from its page settles the feed an import could not '
+        'add', (tester) async {
+      final show = testShow(showPid);
+      final repo = FakeRepository()
+        ..shows[showPid] = show
+        ..episodesByShow[showPid] = <EpisodeSummary>[];
+      final container = await open(tester, repo);
+      keepProblems(container, ShellChannel.opml, [show.feedUrl!]);
+      keepProblems(container, ShellChannel.podcasts, [show.feedUrl!]);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.podcastSubscribe),
+      );
+      await tester.pumpAndSettle();
+      expect(bellRows(container), isEmpty);
+    });
+
+    testWidgets('goes with it as it is unfollowed', (tester) async {
+      final repo = FakeRepository()
+        ..addSubscription(testShow(showPid))
+        ..episodesByShow[showPid] = <EpisodeSummary>[
+          testEpisode(remotePid, downloaded: false),
+        ];
+      final container = await open(tester, repo);
+      keepProblems(container, ShellChannel.podcasts, [
+        for (final verb in const ['refresh', 'play', 'settings', 'follow'])
+          '$verb:$showPid',
+        'refresh:pc-other',
+      ]);
+      keepProblems(container, ShellChannel.markOlder, [showPid]);
+      keepProblems(container, ShellChannel.episodes, [
+        for (final verb in const ['fetch', 'queue', 'played', 'remove'])
+          '$verb:$remotePid',
+      ]);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.podcastUnsubscribe),
+      );
+      await tester.pumpAndSettle();
+      expect(bellWords(container), ['podcasts refresh:pc-other']);
+    });
+
+    testWidgets('a voice boost the player could not store is settled by the '
+        'settings sheet that stores it', (tester) async {
+      final container = await open(tester, _repo());
+      keepProblems(container, ShellChannel.spokenEffects, [showPid]);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.podcastSettingsOpen),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('podcast-settings-boost')),
+          matching: find.byType(WaxSwitch),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.podcastSettingsSave),
+      );
+      await tester.pumpAndSettle();
+      expect(bellRows(container), isEmpty);
+    });
+
+    testWidgets('with no episode, its card says so', (tester) async {
+      final repo = FakeRepository()
+        ..addSubscription(testShow(showPid))
+        ..episodesByShow[showPid] = <EpisodeSummary>[];
+      final container = await openPushed(tester, const PodcastsScreen(), repo);
+      final card = tester.widget<MediaCard>(find.byType(MediaCard).first);
+      card.onPlay!();
+      await tester.pumpAndSettle();
+      expect(bellWords(container), [
+        'There is nothing to play in ${testShow(showPid).title}.',
+      ]);
+    });
+  });
+
   testWidgets('a refresh redraws the header and the episodes it has', (
     tester,
   ) async {
@@ -1743,7 +1859,7 @@ void main() {
         await set(tester);
 
         expectSaidIn(tester, sheet(), said);
-        expect(raised, isEmpty);
+        expect(raised.map(shellMessageText), [said], reason: 'and kept');
       });
     }
 
@@ -1768,7 +1884,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expectSaidIn(tester, sheet(), en.artworkCoverReplaced);
-      expect(raised, isEmpty);
+      expect(raised, hasLength(1), reason: 'the refusal, now settled');
+      expect(reportedOnBell(container), isEmpty);
     });
 
     testWidgets('a refused removal', (tester) async {
@@ -1786,7 +1903,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expectSaidIn(tester, sheet(), explainError(en, refusal));
-      expect(raised, isEmpty);
+      expect(raised.map(shellMessageText), [explainError(en, refusal)]);
     });
 
     testWidgets('a refused pin, and one that took', (tester) async {
@@ -1817,7 +1934,8 @@ void main() {
             .value,
         isTrue,
       );
-      expect(raised, isEmpty);
+      expect(raised, hasLength(1), reason: 'the refusal, now settled');
+      expect(reportedOnBell(container), isEmpty);
     });
 
     const held = ArtRoleInfo(
@@ -1872,7 +1990,9 @@ void main() {
           replace: true,
         ));
         expectSaidIn(tester, sheet(), said);
-        expect(raised, isEmpty);
+        expect(raised.map(shellMessageText), [
+          if (outcome == 'unanswered') said,
+        ]);
       });
     }
 
@@ -1894,7 +2014,7 @@ void main() {
 
       expect(repo.refreshEntityArtworkCalls.single.replace, isFalse);
       expectSaidIn(tester, sheet(), explainError(en, unreachable));
-      expect(raised, isEmpty);
+      expect(raised.map(shellMessageText), [explainError(en, unreachable)]);
     });
 
     for (final scale in [1.0, 2.0]) {
@@ -1946,7 +2066,9 @@ void main() {
       repo.entityArtworkGate!.complete();
       await tester.pumpAndSettle();
 
-      expect(reportedOnBell(container), [explainError(en, refusal)]);
+      expect(reportedOnBell(container), [
+        '${explainError(en, refusal)}\nThe Prancing Pony Hour',
+      ]);
     });
   });
 
@@ -2015,7 +2137,9 @@ void main() {
       repo.putSubscriptionSettingsGate!.complete();
       await tester.pumpAndSettle();
 
-      expect(reportedOnBell(container), [explainRefusal(en, refusal)]);
+      expect(reportedOnBell(container), [
+        '${explainRefusal(en, refusal)}\nThe Prancing Pony Hour',
+      ]);
     });
   });
 
@@ -2057,6 +2181,59 @@ void main() {
 
     expect(repo.fetchEpisodeCalls, <String>[remotePid, failedPid]);
     expect(shellMessageText(raisedMessage(tester)), '2 queued for download');
+  });
+
+  testWidgets('a batch fetch refused in part names what it left out, until '
+      'each is fetched', (tester) async {
+    const others = [
+      'tr-01JZX5N8QW3F4V9T2B7KDEP0003',
+      'tr-01JZX5N8QW3F4V9T2B7KDEP0004',
+    ];
+    final repo = _RefusedFetches(others.toSet())
+      ..sessionState = testListenerSession()
+      ..addSubscription(testShow(showPid))
+      ..episodesByShow[showPid] = <EpisodeSummary>[
+        testEpisode(remotePid, title: 'One', downloaded: false),
+        testEpisode(others[0], title: 'Two', downloaded: false),
+        testEpisode(others[1], title: 'Three', downloaded: false),
+      ];
+    final container = await _pump(tester, repo);
+    await container.read(authControllerProvider.future);
+    Finder row(String pid) =>
+        find.bySemanticsIdentifier(SemanticsIds.episode(pid));
+    await tester.longPress(row(remotePid));
+    await tester.pumpAndSettle();
+    for (final pid in others) {
+      await tester.tap(row(pid));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.selectionDownload),
+    );
+    await tester.pumpAndSettle();
+
+    final kept = bellRows(container).single;
+    expect(kept.text, startsWith('1 queued. '));
+    expect(kept.detailOf(AppLocalizationsEn()), '${kept.text}\nTwo\nThree');
+    expect(container.read(unseenNotificationsProvider), 1);
+
+    // By its own verb, which the batch's row is settled from.
+    repo.refused.clear();
+    for (final (index, pid) in others.indexed) {
+      final screen = tester.element(find.byType(ShowScreen));
+      await EpisodeActions(
+        ref: screen as WidgetRef,
+        showPid: showPid,
+      ).fetch(screen, testEpisode(pid, downloaded: false));
+      await tester.pumpAndSettle();
+      expect(
+        [
+          for (final row in bellRows(container))
+            row.detailOf(AppLocalizationsEn()),
+        ],
+        [if (index == 0) '${kept.text}\nThree'],
+      );
+    }
   });
 
   testWidgets('a batch fetch answered once the show was left is confirmed '
@@ -2126,7 +2303,13 @@ void main() {
 
       final raised = shellMessageText(container.read(shellMessagesProvider));
       expect(raised, said ?? startsWith('1 marked played'));
-      expect(reportedOnBell(container), reported ? [raised] : isEmpty);
+      expect(bellWords(container), reported ? [raised] : isEmpty);
+      if (reported) {
+        expect(
+          bellRows(container).single.detailOf(AppLocalizationsEn()),
+          '$raised\nRemote Episode',
+        );
+      }
     });
   }
 

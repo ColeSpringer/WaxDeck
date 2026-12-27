@@ -26,10 +26,12 @@ class SubscriptionSettingsSheet extends ConsumerStatefulWidget {
   const SubscriptionSettingsSheet({
     super.key,
     required this.pid,
+    this.title,
     required this.initial,
   });
 
   final String pid;
+  final String? title;
   final SubscriptionSettings initial;
 
   @override
@@ -229,6 +231,7 @@ class _SubscriptionSettingsSheetState
         : _autoDownload;
     final repository = ref.read(repositoryProvider);
     final controller = ref.read(podcastDetailProvider(widget.pid).notifier);
+    final subject = 'settings:${widget.pid}';
     try {
       // A read that fails writes nothing, and is said as a failed save is.
       final stored =
@@ -263,6 +266,11 @@ class _SubscriptionSettingsSheetState
         skipOutroSeconds: _changed(skipOutro, opened.skipOutroSeconds),
       );
       await controller.saveSettings(settings);
+      asked.settled(ShellChannel.podcasts, subject);
+      // The player's own switch for it.
+      if (boost != null) {
+        asked.settled(ShellChannel.spokenEffects, widget.pid);
+      }
       // Only while this sheet is still there: a save outlives a sheet
       // somebody swiped away, and popping then takes the show screen
       // underneath with it.
@@ -276,6 +284,8 @@ class _SubscriptionSettingsSheetState
         location: WaxRoute.show(widget.pid),
         inline: (refusal) => setState(() => _refusal = refusal),
         channel: ShellChannel.podcasts,
+        subject: subject,
+        name: widget.title,
       );
     } finally {
       if (mounted) setState(() => _busy = false);

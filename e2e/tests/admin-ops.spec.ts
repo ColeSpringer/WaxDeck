@@ -733,7 +733,7 @@ test('a delete the filesystem refuses is said and audited as refused', async ({ 
           .toBe(0);
         continue;
       }
-      await expect(app.books.text("The server cannot write to that library's folder")).toBeVisible({
+      await expect(app.books.problem("The server cannot write to that library's folder")).toBeVisible({
         timeout: T.nav,
       });
       break;

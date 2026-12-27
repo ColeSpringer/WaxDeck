@@ -181,15 +181,9 @@
   "@podcastFetchingToServer": {
     "description": "Snackbar after asking the server to hold one episode's bytes."
   },
-  "podcastFileUnreadable": "Could not read that file: {reason}",
+  "podcastFileUnreadable": "Could not read that file. Choose it again, or another one.",
   "@podcastFileUnreadable": {
-    "description": "Snackbar when the picked OPML could not be read off the device. {reason} is the platform's own diagnostic and stays in English.",
-    "placeholders": {
-      "reason": {
-        "type": "String",
-        "example": "PathAccessException"
-      }
-    }
+    "description": "Said when the picked OPML could not be read off the device."
   },
   "podcastFilterActiveHelp": "New arrivals only. Nothing already fetched is removed.",
   "@podcastFilterActiveHelp": {
@@ -482,22 +476,14 @@
       }
     }
   },
-  "podcastOpmlNotAddedDetails": "Details",
-  "@podcastOpmlNotAddedDetails": {
-    "description": "Action on the snackbar after an OPML import with failures, opening the list of each feed that was not added and why."
-  },
   "podcastOpmlNotAddedMixed": "{count, plural, =1{1 feed could not be added.} other{{count} feeds could not be added, for different reasons.}}",
   "@podcastOpmlNotAddedMixed": {
-    "description": "Snackbar after an OPML import where feeds did not subscribe for more than one reason, counting them; its Details action lists each feed with its reason.",
+    "description": "Snackbar after an OPML import where feeds did not subscribe for more than one reason, counting them. The Notifications screen lists each feed with its reason.",
     "placeholders": {
       "count": {
         "type": "int"
       }
     }
-  },
-  "podcastOpmlNotAddedTitle": "Feeds not added",
-  "@podcastOpmlNotAddedTitle": {
-    "description": "Title of the dialog listing each feed an OPML import could not add, with its reason, which can be copied."
   },
   "podcastOpmlPickerLabel": "OPML",
   "@podcastOpmlPickerLabel": {

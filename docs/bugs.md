@@ -16,8 +16,6 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [12-23-26] Cover art archive (and other sources) can stall out on a approved track and the track keeps its youtube cover art. Do we have/need a way to re-acquire the cover art from the approved album? In general im not sure we have a good system to deal with timeouts or slow/unresponsive connections to our sources.
 
-[12-23-26] Some notications errors are not kept anywhere. I got a long error and didn't read it right away. I assumed it would show in the notification bell or side bar but it was in neither. i never interacted with a pop up that might have cleared it.
-
 [12-23-26] If you approve a track in the reveiw queue and then you undo a decision using the pop up the track doesn't go back to the review queue or gives any indication of what did or should have happened.
 
 [12-23-26] In the review queue, when a track doesn't come back with a candidate and you try the "Search again" button after changing some of the information nothing happens. That might be fine but there is no feedback that anything occured.

@@ -2,10 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../providers.dart';
 import '../queue/queue_drag.dart';
 import '../queue/queue_state.dart';
+import '../shell/routes.dart';
 import '../shell/shell_messages.dart';
 import 'music_controllers.dart';
 
@@ -27,11 +29,11 @@ void playAlbum(
 
 /// Plays album [pid] from its cover alone: the tracks are read the way a
 /// queue drop reads an album. [label] is the name the card showed, which the
-/// queue carries; the first tag stands in.
+/// queue carries.
 Future<void> playAlbumPid(
   WidgetRef ref,
   String pid, {
-  String? label,
+  required String label,
   bool shuffle = false,
 }) async {
   // Read before the await: the card may be gone when the tracks land,
@@ -39,35 +41,43 @@ Future<void> playAlbumPid(
   final repository = ref.read(repositoryProvider);
   final playback = ref.read(nowPlayingProvider.notifier);
   final messenger = ref.read(shellMessengerProvider);
+  void failed(String Function(AppLocalizations l10n) why, {String? name}) =>
+      messenger.problemLocalized(
+        why,
+        about: NotificationKind.library,
+        location: WaxRoute.musicBucket(MusicDimension.albums, pid),
+        channel: ShellChannel.playback,
+        subject: pid,
+        name: name,
+      );
   try {
     final tracks = await bucketItems(
       repository,
       facet: MusicDimension.albums.wireName,
       facetKey: musicFacetKey(MusicDimension.albums, pid),
     );
-    _playAlbum(
+    final plays = _playAlbum(
       playback,
       pid: pid,
-      title: label ?? tracks.firstOrNull?.album ?? '',
+      title: label,
       tracks: tracks,
       shuffle: shuffle,
     );
+    if (!plays) failed((l10n) => l10n.playerNothingToPlay(label));
   } on WaxDeckApiException catch (error) {
-    messenger.answerLocalized((l10n) => explainError(l10n, error));
+    failed((l10n) => explainError(l10n, error), name: label);
   }
 }
 
-void _playAlbum(
+/// Whether [tracks] play, which none do not.
+bool _playAlbum(
   NowPlayingController playback, {
   required String pid,
   required String title,
   required List<ItemSummary> tracks,
   required bool shuffle,
-}) {
-  if (tracks.isEmpty) return;
-  playback.play(
-    tracks,
-    shuffle: shuffle,
-    source: QueueSource(kind: QueueSourceKind.album, label: title, pid: pid),
-  );
-}
+}) => playback.play(
+  tracks,
+  shuffle: shuffle,
+  source: QueueSource(kind: QueueSourceKind.album, label: title, pid: pid),
+);

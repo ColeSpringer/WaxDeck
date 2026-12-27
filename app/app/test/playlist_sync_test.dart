@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/playlists/playlist_screen.dart';
 import 'package:waxdeck/src/playlists/playlist_sync_controller.dart';
@@ -12,6 +13,7 @@ import 'package:waxdeck/src/uploads/file_picker_port.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'left_page.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'sheet_notes.dart';
@@ -43,7 +45,10 @@ final _bound = PlaylistSource(
 
 ProviderContainer _container(FakeRepository repo) => appContainer(
   repo: repo,
-  extra: [filePickerProvider.overrideWithValue(null)],
+  extra: [
+    filePickerProvider.overrideWithValue(null),
+    signedInAccountProvider.overrideWith((ref) => 'us-1'),
+  ],
 );
 
 /// The screen of the playlist [pid] over [container], settled.
@@ -73,6 +78,31 @@ Future<void> _openSheet(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a playlist no longer synced has no failed sync on the bell', (
+    tester,
+  ) async {
+    final repo = FakeRepository(
+      sessionState: const SessionState(authenticated: true, user: _admin),
+    );
+    final pl = await _manualPlaylist(repo);
+    repo.playlistSources[pl.pid] = _bound;
+    final container = _container(repo);
+    await _pump(tester, pl.pid, container);
+    keepProblems(container, ShellChannel.playlistSync, [
+      '${SemanticsIds.playlistSyncSave}:${pl.pid}',
+      '${SemanticsIds.playlistSyncNow}:${pl.pid}',
+      '${SemanticsIds.playlistSyncPreview}:${pl.pid}',
+      'past-cap:${pl.pid}',
+    ]);
+    await _openSheet(tester);
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.playlistSyncUnbind),
+    );
+    await tester.pumpAndSettle();
+    expect(repo.unbindPlaylistSourceCalls, [pl.pid]);
+    expect(bellRows(container), isEmpty);
+  });
+
   testWidgets('the sync entry is offered on an owned manual playlist only', (
     tester,
   ) async {
@@ -124,7 +154,9 @@ void main() {
         body: Builder(
           builder: (context) => WaxButton(
             label: 'open',
-            onPressed: () => unawaited(showPlaylistSyncSheet(context, 'pl-1')),
+            onPressed: () => unawaited(
+              showPlaylistSyncSheet(context, 'pl-1', name: 'Morning'),
+            ),
           ),
         ),
       ),
@@ -217,7 +249,8 @@ void main() {
         sessionState: const SessionState(authenticated: true, user: _admin),
       )..statedVideoCount = count;
       final pl = await _manualPlaylist(repo);
-      await _pump(tester, pl.pid, _container(repo));
+      final container = _container(repo);
+      await _pump(tester, pl.pid, container);
       await _openSheet(tester);
       await tester.enterText(
         find.bySemanticsIdentifier(SemanticsIds.playlistSyncUrl),
@@ -245,6 +278,11 @@ void main() {
         find.text(warning),
         warned ? findsOneWidget : findsNothing,
         reason: '$count videos, $mode',
+      );
+      // It holds of every sync, so it outlives the sheet.
+      expect(
+        reportedOnBell(container),
+        warned ? ['$warning\nRoad Trip: Sync from source'] : isEmpty,
       );
       expectSaidIn(tester, find.byType(BottomSheet), 'Sync settings saved');
     }

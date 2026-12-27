@@ -48,5 +48,12 @@ export abstract class Surface {
   toast(actionId: string): Locator {
     return this.control(actionId).locator('xpath=..');
   }
+
+  /// A problem the shell says, by its sentence. Its bar always carries a
+  /// close button, so it is a node with a child whatever else it offers:
+  /// named, with no text, as a [toast] is.
+  problem(words: string | RegExp): Locator {
+    return this.ctx.page.getByLabel(words).first();
+  }
 }
 

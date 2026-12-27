@@ -259,6 +259,7 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
       // Nothing if the dialog was dismissed mid-request, or is on its way
       // out: popping would take the screen underneath. The list exists
       // either way.
+      from.settled(ShellChannel.playlists, playlistCreateSubject(name));
       final here = from.route?.isCurrent ?? false;
       from.closeFinished();
       if (here) router.go(WaxRoute.playlist(created.pid));
@@ -271,6 +272,8 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
         inline: (refusal) => setState(() => _error = refusal),
         about: NotificationKind.playlists,
         channel: ShellChannel.playlists,
+        subject: playlistCreateSubject(name),
+        name: name,
       );
     } finally {
       if (mounted) setState(() => _busy = false);

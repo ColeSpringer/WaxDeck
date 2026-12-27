@@ -92,6 +92,17 @@ class _ShareIntakeGateState extends ConsumerState<ShareIntakeGate>
         ], foldered: false) ??
         MediaType.music;
     final libraryPid = await _sharedTarget(ref, kind);
+    // Measured here rather than inside the upload, so a refusal can be told
+    // against the allowance as a picked file's is, and names its file. Null
+    // for one that cannot be read, which its own upload then says.
+    final sizes = [
+      for (final f in files)
+        await localFileLength(f.path)
+            .then<int?>((size) => size, onError: (Object _) => null),
+    ];
+    final subjects = [
+      for (final (i, f) in files.indexed) uploadSubject(f.name, size: sizes[i]),
+    ];
     String? batchId;
     if (files.length > 1) {
       try {
@@ -102,25 +113,27 @@ class _ShareIntakeGateState extends ConsumerState<ShareIntakeGate>
         );
         batchId = batch.id;
       } on WaxDeckApiException catch (e) {
-        messenger.report(
+        messenger.problem(
           explainError(l10n, e),
           about: NotificationKind.uploads,
+          channel: ShellChannel.uploads,
+          subject: subjects.first,
+          alsoSubjects: subjects.skip(1).toList(),
+          names: {for (final (i, f) in files.indexed) subjects[i]: f.name},
         );
         return;
       }
     }
     await untilUploadsListed(container.read(uploadsProvider.future));
     final failures = UploadFailures(messenger, l10n);
-    for (final file in files) {
-      // Measured here rather than inside the upload, so a refusal can
-      // be told against the allowance as a picked file's is.
-      int? size;
+    final uploaded = <String>[];
+    for (final (i, file) in files.indexed) {
+      final size = sizes[i];
       try {
-        size = await localFileLength(file.path);
         // Path-backed: the platform side already staged the share to
         // an app-private file, and the upload streams it from disk so
         // an audiobook-sized share never sits whole in memory.
-        await container
+        final sent = await container
             .read(uploadsProvider.notifier)
             .uploadFromPath(
               fileName: file.name,
@@ -131,6 +144,10 @@ class _ShareIntakeGateState extends ConsumerState<ShareIntakeGate>
               sizeBytes: size,
               through: repository,
             );
+        if (sent) {
+          uploaded.add(file.name);
+          messenger.withdraw(ShellChannel.uploads, subjects[i]);
+        }
       } on WaxDeckApiException catch (e) {
         failures.add(
           file.name,
@@ -140,16 +157,24 @@ class _ShareIntakeGateState extends ConsumerState<ShareIntakeGate>
             sizeBytes: size,
             quota: container.read(uploadsProvider).value?.quota,
           ),
+          size: size,
         );
+      } catch (_) {
+        // The staged copy is gone or was cut short. The files after it go on.
+        failures.add(file.name, l10n.uploadsFileUnreadable, size: size);
       }
     }
+    failures.done();
     if (batchId != null) {
       try {
         await repository.completeUploadBatch(batchId);
       } on WaxDeckApiException catch (e) {
-        messenger.report(
+        messenger.problem(
           explainError(l10n, e),
           about: NotificationKind.uploads,
+          channel: ShellChannel.uploads,
+          subject: 'batch:$batchId',
+          name: uploaded.isEmpty ? null : uploaded.join('\n'),
         );
       }
       container.invalidate(uploadsProvider);

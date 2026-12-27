@@ -697,12 +697,10 @@ void main() {
         await tester.pump();
         await _save(tester);
 
-        expect(
-          raised.map(shellMessageText).single,
-          merged
-              ? contains(en.metadataWriteBackWarning)
-              : en.metadataWriteBackWarning,
-        );
+        expect(raised.map(shellMessageText), [
+          if (merged) en.musicAlbumEditorSaved,
+          en.metadataWriteBackWarning,
+        ]);
       },
     );
   }

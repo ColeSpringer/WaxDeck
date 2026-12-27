@@ -9,6 +9,7 @@ import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'auth_controller.dart';
 import 'credential_autofill.dart';
 import 'own_join_request.dart';
@@ -145,6 +146,8 @@ class _JoinFormState extends ConsumerState<JoinForm> {
           ofName ? _nameRefused = refusal : _error = refusal;
         }),
         about: null,
+        channel: ShellChannel.signIn,
+        subject: 'join',
       );
       if (!mounted) return;
       if (reason == 'invite-unknown') widget.onUnknownInvite?.call();

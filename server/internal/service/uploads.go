@@ -1228,11 +1228,14 @@ type heldFile struct {
 // enter the library keeps its staged bytes and session, whatever did
 // import is settled and persisted on the entry, and the returned error
 // carries the import's own reason - so the caller leaves the decision
-// unmade and it can be retried once the cause is fixed. uc is the
-// person deciding, nil for an import nobody decides; a refusal names
-// the item holding a place only to someone who may see it.
-func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.ReviewEntry, payload *reviewPayload) ([]string, error) {
-	var warnings, failures, unwritable []string
+// unmade and it can be retried once the cause is fixed. A refusal names
+// the item holding a place only to a decider who may see it, and to none
+// for an import nobody decides. What the files that landed said stays on
+// the entry for the next try.
+func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, entry *wdb.ReviewEntry, payload *reviewPayload) ([]decisionWarning, error) {
+	uc := readers.decider
+	var warnings []decisionWarning
+	var failures, unwritable []string
 	// A part held only with its book says nothing of its own: it waits
 	// for a part refused on its own, whose words say what to fix.
 	var heldWithBook []string
@@ -1263,7 +1266,8 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 	// short: its staged copies have moved, so an entry that forgot them
 	// could never be retried.
 	record := context.WithoutCancel(ctx)
-	fail := func(err error) ([]string, error) {
+	fail := func(err error) ([]decisionWarning, error) {
+		payload.LandedWarnings = addKept(payload.LandedWarnings, warnings)
 		l.persistDecideProgress(record, entry, payload)
 		l.settleImportedUploads(record, entry, imported)
 		return warnings, err
@@ -1368,7 +1372,7 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 		doc := &payload.Tracks[h.doc]
 		doc.Held = true
 		imported[doc.Path] = importedFile{pid: string(h.holder), essence: h.essence, joined: true}
-		warnings = append(warnings, filepath.Base(doc.Path)+": already in the library; nothing was added")
+		warnings = append(warnings, everyones(heldWords(filepath.Base(doc.Path))))
 	}
 	if res.Plan.Importable() > 0 {
 		if book != nil {
@@ -1442,7 +1446,7 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 			imported[doc.Path] = importedFile{joined: true}
 			out, err := l.landedItem(ctx, a, f, owned)
 			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("%s: imported but not yet resolvable: %v", name, err))
+				warnings = append(warnings, l.errorWarning(readers, name+": imported but not yet resolvable: ", err))
 				continue
 			}
 			doc.PID, doc.Joined, doc.Revived = out.pid, out.joined, f.Verdict == scan.VerdictRevived
@@ -1450,20 +1454,20 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 			if out.joined {
 				switch {
 				case doc.Revived:
-					warnings = append(warnings, revivedWords(name))
+					warnings = append(warnings, noted(revivedWords(name)))
 				case kind == model.KindBook && a.Alternate && !l.copiesItsPart(ctx, a, f.Verdict, model.PID(out.pid)):
 					// Another encoding of a book's part, whichever codec.
-					warnings = append(warnings, l.encodingWords(ctx, uc, name, f.Verdict, a.Position, model.PID(out.pid)))
+					warnings = append(warnings, noted(l.encodingWords(ctx, uc, name, f.Verdict, a.Position, model.PID(out.pid))))
 				case kind == model.KindBook && !a.Alternate && f.Verdict == scan.VerdictJoined:
 					// A part of its own, added to a book the library held.
 					title, at := l.bookPlaceWords(ctx, uc, a.Position, model.PID(out.pid))
 					if at == "" {
-						warnings = append(warnings, name+": added to "+title)
+						warnings = append(warnings, noted(name+": added to "+title))
 					} else {
-						warnings = append(warnings, name+": added to "+title+" as "+at)
+						warnings = append(warnings, noted(name+": added to "+title+" as "+at))
 					}
 				default:
-					warnings = append(warnings, name+": already in the library; added to the item that holds it, which keeps its details")
+					warnings = append(warnings, noted(name+": already in the library; added to the item that holds it, which keeps its details"))
 				}
 				continue
 			}
@@ -1492,6 +1496,7 @@ func (l *Ingest) importEntryFiles(ctx context.Context, uc *UserCtx, entry *wdb.R
 		return fail(&Error{Kind: KindConflict, Msg: failuresMessage(words)})
 	}
 	// The caller records the decision, which a stop can cut short too.
+	payload.LandedWarnings = addKept(payload.LandedWarnings, warnings)
 	l.landArt(record, entry, payload, true)
 	l.settleImportedUploads(record, entry, imported)
 	return warnings, nil
@@ -1557,7 +1562,7 @@ func (l *Ingest) storeLanded(ctx context.Context, entry *wdb.ReviewEntry, payloa
 	if fresh, err := l.db.ReviewEntryByID(ctx, entry.ID); err == nil {
 		var fp reviewPayload
 		if json.Unmarshal([]byte(fresh.Payload), &fp) == nil {
-			fp.Tracks = payload.Tracks
+			fp.Tracks, fp.LandedWarnings = payload.Tracks, payload.LandedWarnings
 			stored = fp
 		}
 		row = fresh

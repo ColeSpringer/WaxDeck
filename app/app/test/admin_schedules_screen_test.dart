@@ -115,10 +115,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repo.putScheduleCalls.single.kind, 'scan');
-    expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      'invalid cron expression',
-    );
+    expect(find.text('invalid cron expression'), findsOneWidget);
+    expect(container.read(shellMessagesProvider), isNull);
     // The stored schedule is untouched.
     expect(repo.schedules['scan']!.cron, '0 3 * * *');
   });

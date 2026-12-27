@@ -17,11 +17,15 @@ class EntityStarRatingRow extends ConsumerWidget {
   const EntityStarRatingRow({
     super.key,
     required this.pid,
+    required this.title,
     required this.label,
   });
 
   /// The entity's API pid (`ar-...` or `al-...`).
   final String pid;
+
+  /// What the entity is called, for a change that was refused.
+  final String title;
 
   /// What the controls act on, for the accessibility labels and
   /// tooltips: "album", "artist".
@@ -38,10 +42,21 @@ class EntityStarRatingRow extends ConsumerWidget {
       rating: playState?.rating,
       enabled: playState != null,
       onStar: (starred) => unawaited(
-        sayRefusedRating(context, () => notifier.setStarred(starred)),
+        sayRefusedRating(
+          context,
+          () => notifier.setStarred(starred),
+          subject: starOf(pid),
+          name: l10n.bellNameOf(title, l10n.playerStar),
+        ),
       ),
-      onRate: (rating) =>
-          unawaited(sayRefusedRating(context, () => notifier.rate(rating))),
+      onRate: (rating) => unawaited(
+        sayRefusedRating(
+          context,
+          () => notifier.rate(rating),
+          subject: ratingOf(pid),
+          name: l10n.bellNameOf(title, l10n.playerRating),
+        ),
+      ),
       idPrefix: 'entity-',
       starLabel: (starred) =>
           starred ? l10n.playerUnstarThis(label) : l10n.playerStarThis(label),

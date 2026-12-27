@@ -434,7 +434,7 @@ mixin FakeAdmin on FakeRepositoryState implements AdminApi {
     // The server validates the cron expression; five fields, like it does.
     if (cron.trim().split(RegExp(r'\s+')).length != 5) {
       throw const WaxDeckApiException(
-        code: 'validation',
+        code: 'invalid-request',
         message: 'invalid cron expression',
         statusCode: 400,
       );

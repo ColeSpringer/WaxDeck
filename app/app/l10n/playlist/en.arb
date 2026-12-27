@@ -75,15 +75,9 @@
   "@playlistCoverReset": {
     "description": "Snackbar after dropping an uploaded playlist cover."
   },
-  "playlistCoverUnreadable": "Could not read that image: {reason}",
+  "playlistCoverUnreadable": "Could not read that image. Choose it again, or another one.",
   "@playlistCoverUnreadable": {
-    "description": "Snackbar when the picked cover could not be read off the device. {reason} is the platform's own diagnostic and stays in English.",
-    "placeholders": {
-      "reason": {
-        "type": "String",
-        "example": "PathAccessException"
-      }
-    }
+    "description": "Said when the picked cover could not be read off the device."
   },
   "playlistCreateAction": "Create",
   "@playlistCreateAction": {

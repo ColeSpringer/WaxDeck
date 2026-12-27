@@ -75,3 +75,16 @@ func TestFlattenedAnswersCarryTheirBase(t *testing.T) {
 	wantSuperset(t, "created library", libraryDTO(lib), libraryCreatedJSON(lib))
 	wantSuperset(t, "library media change", libraryDTO(lib), libraryMediaChangedJSON(lib))
 }
+
+// A review entry's answer carries what its decision could not do and why
+// its match was not applied, and neither where there is nothing to say.
+func TestAReviewDetailCarriesItsWarnings(t *testing.T) {
+	said := []string{"a.flac: tags not written: permission denied"}
+	out := reviewDetailJSON(service.ReviewDetailDTO{Warnings: said, ApplyFailed: "the disk is full"})
+	if out.Warnings == nil || !reflect.DeepEqual(*out.Warnings, said) || out.ApplyFailed == nil || *out.ApplyFailed != "the disk is full" {
+		t.Errorf("detail = %v, %v; want both", out.Warnings, out.ApplyFailed)
+	}
+	if out := reviewDetailJSON(service.ReviewDetailDTO{}); out.Warnings != nil || out.ApplyFailed != nil {
+		t.Errorf("empty detail = %v, %v; want neither", out.Warnings, out.ApplyFailed)
+	}
+}

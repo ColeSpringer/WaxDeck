@@ -51,13 +51,16 @@ class _SharesScreenState extends ConsumerState<SharesScreen> with PagedScroll {
       from.messenger.answer(
         l10n.sharingLinkRevoked,
         channel: ShellChannel.shares,
+        subject: share.pid,
       );
     } on WaxDeckApiException catch (e) {
-      from.say(
+      from.failed(
         explainError(l10n, e),
         about: NotificationKind.settings,
         location: WaxRoute.shares,
         channel: ShellChannel.shares,
+        subject: share.pid,
+        name: share.targetTitle,
       );
     }
   }

@@ -1328,7 +1328,10 @@ void main() {
         await tester.pumpAndSettle();
         final said = shellMessageText(container.read(shellMessagesProvider));
         if (delivered) expect(said, 'Test delivered');
-        expect(reportedOnBell(container), delivered ? isEmpty : [said]);
+        expect(
+          reportedOnBell(container),
+          delivered ? isEmpty : ['$said\nTablet: Send test'],
+        );
       });
     }
 

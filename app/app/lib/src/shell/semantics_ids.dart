@@ -478,6 +478,7 @@ abstract final class SemanticsIds {
   static const String homeReviewPending = 'home-review-pending';
   static const String homeReviewPendingOpen = 'home-review-pending-open';
   static const String homeScreen = 'home-screen';
+  static String notificationCopy(Object id) => 'notification-copy-$id';
   static String notificationDelete(Object id) => 'notification-delete-$id';
   static String notificationRow(Object kind, Object target) =>
       'notification-row-$kind-$target';

@@ -730,7 +730,7 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
                   position: _position,
                 )
               : null,
-          titleTrailing: ItemStarRatingRow(pid: _item.pid),
+          titleTrailing: ItemStarRatingRow(pid: _item.pid, title: _item.title),
           // The chapter bar needs a session to seek within; without
           // one the plain cluster stands in, which is the same bar with
           // its handle inert. Not a spinner and not nothing: the scale
@@ -934,6 +934,7 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
           _PlayerMenuAction.share => showShareLinkDialog(
             context,
             pid: _item.pid,
+            title: _item.title,
             positionMs: _item.mediaType == MediaType.podcast
                 ? _positionMs
                 : null,
@@ -941,6 +942,7 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
           _PlayerMenuAction.delete => confirmDeleteItem(
             context,
             pid: _item.pid,
+            title: _item.title,
             onDeleted: () => leaveWith(router),
           ),
           _PlayerMenuAction.markPlayed => EpisodeActions(

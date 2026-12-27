@@ -821,7 +821,7 @@ func TestAStalledDeclinedEntryIsNotImportedLater(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.Ingest.importStalled(ctx, &entry)
+	svc.Ingest.importStalled(ctx, &entry, "")
 	svc.Ingest.importDeclinedEntry(ctx, id)
 	if e, err := svc.db.ReviewEntryByID(ctx, id); err != nil || e.Status != reviewPending {
 		t.Fatalf("entry = %+v (%v), want it still pending for a person", e, err)
@@ -862,6 +862,9 @@ func TestADeclinedEntryStrandedByARestartCountsAfterStartup(t *testing.T) {
 	e, err := svc.db.ReviewEntryByID(ctx, stranded)
 	if err != nil || e.Status != reviewPending {
 		t.Fatalf("entry = %+v (%v), want it pending for a person", e, err)
+	}
+	if got, want := detailOf(t, ctx, svc, admin, stranded).ApplyFailed, "the server stopped before it was imported"; got != want {
+		t.Errorf("the entry says %q, want %q", got, want)
 	}
 }
 

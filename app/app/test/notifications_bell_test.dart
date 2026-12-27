@@ -569,6 +569,67 @@ void main() {
       handle.dispose();
     });
 
+    void problem(ShellMessenger messenger, String text, {String? line}) =>
+        messenger.problem(
+          text,
+          about: NotificationKind.library,
+          channel: ShellChannel.metadata,
+          subject: text,
+          details: <String>[?line],
+        );
+
+    for (final (what, text, line) in <(String, String, String?)>[
+      ('of over 160 characters', 'Not tagged: ${'a.flac ' * 24}'.trim(), null),
+      ('of over three lines', 'a: no\nb: no\nc: no\nd: no', null),
+      ('with lines of its own', '1 was not tagged', 'a.flac'),
+    ]) {
+      testWidgets('a problem $what is not read by the peek, and opens the '
+          'Notifications screen', (tester) async {
+        final (container, messenger, router) = await signedIn(tester);
+        problem(messenger, text, line: line);
+        problem(messenger, 'Not saved');
+        await tester.pumpAndSettle();
+        final id = container
+            .read(notificationsViewProvider)
+            .rows
+            .last
+            .semanticsId;
+        await openBell(tester);
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(notificationRowsProvider).single.semanticsId,
+          id,
+          reason: 'the short one was drawn whole',
+        );
+
+        await openBell(tester);
+        await tester.tap(_byId(id));
+        await tester.pumpAndSettle();
+        expect(_location(router), WaxRoute.notifications);
+        expect(container.read(unseenNotificationsProvider), 0);
+      });
+    }
+
+    testWidgets('a problem the peek reads is drawn whole, and opens its '
+        'page', (tester) async {
+      final (container, messenger, router) = await signedIn(tester);
+      final text = 'Not tagged: ${'a.flac ' * 20}'.trim();
+      problem(messenger, text);
+      await tester.pumpAndSettle();
+      final id = handles(container, NotificationKind.library).single;
+      await openBell(tester);
+      expect(
+        tester
+            .renderObject<RenderParagraph>(find.text('Library: $text'))
+            .didExceedMaxLines,
+        isFalse,
+      );
+      await tester.tap(_byId(id));
+      await tester.pumpAndSettle();
+      expect(_location(router), WaxRoute.music);
+    });
+
     testWidgets('opens where it leads, the row that was tapped', (
       tester,
     ) async {

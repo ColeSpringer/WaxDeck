@@ -329,7 +329,8 @@ void main() {
       (null, 'waxdeck-elsewhere.zip imported. Stage its restore.'),
       (
         WaxDeckApiException(code: 'conflict', message: 'busy'),
-        'Something else changed this first. Take another look and try again.',
+        'Something else changed this first. Take another look and try again.\n'
+            'waxdeck-elsewhere.zip',
       ),
     ]) {
       final sent = Completer<void>();

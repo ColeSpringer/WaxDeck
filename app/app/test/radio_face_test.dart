@@ -228,7 +228,7 @@ void main() {
       said,
     );
     final row = container.read(localNotificationsProvider).single;
-    expect(row.words!(AppLocalizationsEn()), said);
+    expect(row.text, said);
     expect(row.kind, NotificationKind.radio);
   });
 

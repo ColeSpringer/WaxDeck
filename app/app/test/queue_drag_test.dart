@@ -360,7 +360,11 @@ void main() {
     final container = await _pump(
       tester,
       FakeRepository(items: _queued),
-      QueueDrop(label: 'Gullwing', resolve: () => gate.future),
+      QueueDrop(
+        label: 'Gullwing',
+        subject: 'album:al-gullwing',
+        resolve: () => gate.future,
+      ),
     );
     final queue = container.read(queueControllerProvider.notifier);
     queue.playNow(
@@ -407,7 +411,11 @@ void main() {
     final container = await _pump(
       tester,
       FakeRepository(items: _queued),
-      QueueDrop(label: 'Gullwing', resolve: () => gate.future),
+      QueueDrop(
+        label: 'Gullwing',
+        subject: 'album:al-gullwing',
+        resolve: () => gate.future,
+      ),
     );
     container.read(queueControllerProvider.notifier).playNow(
       ['tr-9'],

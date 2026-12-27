@@ -13,6 +13,7 @@ import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
+import '../shell/shell_messages.dart';
 import 'share_card_export.dart';
 
 /// The platform's way of keeping a finished card.
@@ -240,14 +241,25 @@ class _ShareCardSheetState extends ConsumerState<_ShareCardSheet>
     final exporter = ref.read(shareCardExporterProvider);
     void show(String text, {required bool failed}) =>
         setState(() => _note = (text: text, failed: failed));
-    void kept(String text) => asked.stillThere
-        ? show(text, failed: false)
-        : asked.messenger.answer(text);
+    void kept(String text) {
+      asked.settled(ShellChannel.shareCards, format.name);
+      asked.stillThere
+          ? show(text, failed: false)
+          : asked.messenger.answer(
+              text,
+              channel: ShellChannel.shareCards,
+              subject: format.name,
+            );
+    }
+
     void notKept(String text) => asked.refused(
       text,
       about: NotificationKind.library,
       location: asked.location,
       inline: (text) => show(text, failed: true),
+      channel: ShellChannel.shareCards,
+      subject: format.name,
+      name: l10n.bellNameOf(l10n.statsCardTitle, format.labelOf(l10n)),
     );
     setState(() => _note = null);
     return runAs(format, () async {

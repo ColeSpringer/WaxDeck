@@ -152,6 +152,7 @@ Future<void> showSeriesMergeSheet(
                                     l10n: l10n,
                                     survivor: row,
                                     loser: loser,
+                                    loserName: book.series,
                                   ),
                                 );
                               },
@@ -194,6 +195,7 @@ Future<void> _merge({
   required AppLocalizations l10n,
   required BookSeries survivor,
   required String loser,
+  required String? loserName,
 }) async {
   final writes = container.read(catalogWritesProvider);
   try {
@@ -204,19 +206,25 @@ Future<void> _merge({
           survivorPid: survivor.pid,
           loserPids: <String>[loser],
         );
+    // The same two folded the other way round, which cannot be done now.
+    asked.settled(ShellChannel.seriesMerge, survivor.pid);
     // The series reads, and each book that names its series.
     writes.landed();
     asked.say(
       l10n.bookSeriesMergeDone(survivor.name),
       about: NotificationKind.library,
       location: WaxRoute.bookSeries(survivor.pid),
+      channel: ShellChannel.seriesMerge,
+      subject: loser,
     );
   } on WaxDeckApiException catch (e) {
-    asked.say(
+    asked.failed(
       explainRefusal(l10n, e),
       about: NotificationKind.library,
       location: asked.location,
       channel: ShellChannel.seriesMerge,
+      subject: loser,
+      name: loserName,
     );
   }
 }

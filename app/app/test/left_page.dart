@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
@@ -65,5 +66,26 @@ List<WaxNotification> bellRows(ProviderContainer container) =>
     container.read(localNotificationsProvider);
 
 List<String> bellWords(ProviderContainer container) => [
-  for (final row in bellRows(container)) row.words!(AppLocalizationsEn()),
+  for (final row in bellRows(container))
+    // A problem keeps the words it was raised in.
+    row.text ?? row.words!(AppLocalizationsEn()),
 ];
+
+/// Keeps a failure of each of [subjects] on the bell, one row each, for a
+/// test of what takes them back.
+void keepProblems(
+  ProviderContainer container,
+  ShellChannel channel,
+  List<String> subjects,
+) {
+  for (final subject in subjects) {
+    container
+        .read(shellMessengerProvider)
+        .problem(
+          '${channel.name} $subject',
+          about: NotificationKind.library,
+          channel: channel,
+          subject: subject,
+        );
+  }
+}

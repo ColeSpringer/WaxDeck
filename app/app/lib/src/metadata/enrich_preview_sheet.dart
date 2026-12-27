@@ -66,6 +66,15 @@ class _EnrichPreviewSheet extends StatelessWidget {
                         for (final field in preview.fields)
                           _FieldRow(field: field),
                       ],
+                      if (preview.warnings.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: WaxSpace.s12),
+                        WaxProse(
+                          l10n.metadataEnrichFailed(
+                            preview.warnings.join(', '),
+                          ),
+                          style: WaxType.caption.copyWith(color: colors.error),
+                        ),
+                      ],
                       if (preview.skipped.isNotEmpty) ...<Widget>[
                         const SizedBox(height: WaxSpace.s12),
                         WaxProse(

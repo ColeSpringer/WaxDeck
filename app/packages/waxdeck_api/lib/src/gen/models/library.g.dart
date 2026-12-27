@@ -273,6 +273,7 @@ class DeleteItemsResult {
     required this.mode,
     this.entries = const [],
     this.warnings = const [],
+    this.notes = const [],
     this.trashed = 0,
     this.deleted = 0,
     this.failed = 0,
@@ -290,14 +291,18 @@ class DeleteItemsResult {
   /// Per-item breakdown.
   final List<DeletePlanEntry> entries;
 
-  /// What the deletion did beside removing files, in sentences: a copy that
-  /// took a deleted file's place, and a file it could not remove, which is not
+  /// Each file the deletion could not remove, a sentence each, which is not
   /// counted in `entries`: one that stayed, one a `permanent` deletion removed
   /// from the disk though the catalog still lists it, or one that went to the
   /// trash though the catalog could not record it, which the catalog finishes
   /// when it next opens. A whole-item delete names each under its item's name.
-  /// Absent when there is nothing to say.
+  /// Absent when every file went.
   final List<String> warnings;
+
+  /// Each copy that took a deleted file's place, a sentence each, which keeps
+  /// the item in the library. A whole-item delete names each under its item's
+  /// name. Nothing in it wants attention.
+  final List<String> notes;
 
   /// Files moved to the trash. Absent from a plan.
   final int trashed;

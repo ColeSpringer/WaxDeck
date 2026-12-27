@@ -39,6 +39,7 @@
   "organizeMoved": "Movidos",
   "organizeNoManagedEmptyMessage": "Organizar solo funciona en bibliotecas gestionadas.",
   "organizeNoManagedTitle": "Ninguna biblioteca gestionada",
+  "organizeNotMoved": "{count, plural, =1{1 archivo no se pudo mover} other{{count} archivos no se pudieron mover}}",
   "organizeNothingTitle": "Todo está ya en su sitio",
   "organizeOwnProfiles": "El perfil de cada biblioteca",
   "organizePlannedMoves": "{count, plural, =1{1 movimiento previsto} other{{count} movimientos previstos}}",

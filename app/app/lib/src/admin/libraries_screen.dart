@@ -185,7 +185,10 @@ class _LibraryTable extends ConsumerWidget {
                       repository.setLibraryFolderFallback(library.pid, on),
                   afterSave: (messenger, on) {
                     if (!on) return;
-                    messenger.answer(l10n.adminLibraryFolderFallbackRescan);
+                    messenger.answer(
+                      l10n.adminLibraryFolderFallbackRescan,
+                      channel: ShellChannel.libraries,
+                    );
                   },
                 ),
         ),
@@ -343,12 +346,19 @@ class _LibraryMenu extends ConsumerWidget {
     if (!confirmed) return;
     try {
       await container.read(repositoryProvider).reconcileLibrary(library.pid);
-      asked.messenger.answer(l10n.adminLibraryReconciling(library.name));
+      asked.messenger.answer(
+        l10n.adminLibraryReconciling(library.name),
+        channel: ShellChannel.libraries,
+        subject: 'reconcile:${library.pid}',
+      );
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainError(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.libraries,
+        subject: 'reconcile:${library.pid}',
+        name: l10n.bellNameOf(library.name, l10n.adminLibraryReconcile),
       );
     }
     container
@@ -375,12 +385,20 @@ class _LibraryMenu extends ConsumerWidget {
     if (!confirmed) return;
     try {
       await container.read(repositoryProvider).removeLibrary(library.pid);
-      asked.messenger.answer(l10n.adminLibraryRemoving(library.name));
+      asked.settledAllOf(library.pid);
+      asked.messenger.answer(
+        l10n.adminLibraryRemoving(library.name),
+        channel: ShellChannel.libraries,
+        subject: 'remove:${library.pid}',
+      );
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainError(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.libraries,
+        subject: 'remove:${library.pid}',
+        name: l10n.bellNameOf(library.name, l10n.adminLibraryRemove),
       );
     }
     // A refusal for a running job proves the job list stale too.
@@ -463,12 +481,17 @@ class _MediaChoice extends ConsumerWidget {
             : books
             ? l10n.adminLibraryMediaScanWaits(library.name)
             : l10n.adminLibraryMediaScanWaitsReread(library.name),
+        channel: ShellChannel.libraries,
+        subject: 'media:${library.pid}',
       );
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainRefusal(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.libraries,
+        subject: 'media:${library.pid}',
+        name: l10n.adminLibraryMediaChoiceLabel(library.name),
       );
     }
   }
@@ -513,11 +536,15 @@ class _MatchingChoice extends ConsumerWidget {
       await ref
           .read(libraryMatchingProvider(library.pid).notifier)
           .setMode(mode);
+      asked.settled(ShellChannel.libraries, 'matching:${library.pid}');
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainError(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.libraries,
+        subject: 'matching:${library.pid}',
+        name: l10n.adminLibraryMatchingLabel(library.name),
       );
     }
   }
@@ -558,14 +585,18 @@ class _ProfileChoice extends ConsumerWidget {
       await container
           .read(repositoryProvider)
           .setLibraryProfile(library.pid, name);
+      asked.settled(ShellChannel.libraries, 'profile:${library.pid}');
       container
         ..invalidate(libraryCountsProvider)
         ..invalidate(librariesProvider);
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainError(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.libraries,
+        subject: 'profile:${library.pid}',
+        name: l10n.adminLibraryProfileLabel(library.name),
       );
     }
   }
@@ -628,13 +659,17 @@ class _LibraryFlagSwitchState extends ConsumerState<_LibraryFlagSwitch> {
       await widget.save(container.read(repositoryProvider), on);
     } on WaxDeckApiException catch (error) {
       if (mounted) setState(() => _set = null);
-      asked.say(
+      asked.failed(
         explainError(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.libraries,
+        subject: widget.semanticsId,
+        name: widget.label,
       );
       return;
     }
+    asked.settled(ShellChannel.libraries, widget.semanticsId);
     afterSave?.call(asked.messenger, on);
     container
       ..invalidate(libraryCountsProvider)
@@ -685,16 +720,23 @@ class _RescanButton extends ConsumerWidget {
             ..invalidate(adminJobsProvider)
             ..invalidate(librariesProvider)
             ..invalidate(libraryCountsProvider);
-          asked.messenger.answer(l10n.adminLibraryScanning);
+          asked.messenger.answer(
+            l10n.adminLibraryScanning,
+            channel: ShellChannel.catalogScan,
+            subject: 'scan',
+          );
         } on WaxDeckApiException catch (error) {
           // A job already running proves the job list stale too.
           if (error.code == 'conflict') container.invalidate(adminJobsProvider);
-          asked.say(
+          asked.failed(
             error.code == 'conflict'
                 ? l10n.adminScanBusy
                 : explainError(l10n, error),
             about: NotificationKind.administration,
             location: asked.location,
+            channel: ShellChannel.catalogScan,
+            subject: 'scan',
+            name: l10n.adminScanLibrary,
           );
         }
       },
@@ -774,6 +816,13 @@ class _AddLibraryFormState extends ConsumerState<_AddLibraryForm> {
   bool _absent = false;
   bool _busy = false;
 
+  /// What was wrong with each field, until it is typed in again.
+  String? _nameRefused;
+  String? _pathRefused;
+
+  /// Where a library of each name was last tried.
+  final _tried = <String, String>{};
+
   /// What the last create said about streaming, kept on screen until the
   /// next one. A snackbar would carry it for four seconds, and this is a
   /// sentence about a thing that is now permanently half-working.
@@ -793,12 +842,26 @@ class _AddLibraryFormState extends ConsumerState<_AddLibraryForm> {
     final name = _name.text.trim();
     final path = _path.text.trim();
     if (name.isEmpty || path.isEmpty) {
-      asked.messenger.answer(l10n.adminLibraryNamePathRequired);
+      setState(() {
+        final required = l10n.adminLibraryNamePathRequired;
+        _nameRefused = name.isEmpty ? required : null;
+        _pathRefused = name.isEmpty ? null : required;
+      });
       return;
     }
-    setState(() => _busy = true);
+    final container = ProviderScope.containerOf(context, listen: false);
+    setState(() {
+      _busy = true;
+      _nameRefused = _pathRefused = null;
+    });
+    final subject = 'add:$path';
+    // The same library tried somewhere else: this answer replaces that one's.
+    if (_tried[name] case final before? when before != path) {
+      asked.settled(ShellChannel.libraries, 'add:$before');
+    }
+    _tried[name] = path;
     try {
-      final created = await ref
+      final created = await container
           .read(repositoryProvider)
           .createLibrary(
             name: name,
@@ -807,9 +870,7 @@ class _AddLibraryFormState extends ConsumerState<_AddLibraryForm> {
             managed: _managed,
             allowAbsent: _absent,
           );
-      // The form may have gone while the create was in flight.
-      if (!mounted) return;
-      ref
+      container
         ..invalidate(librariesProvider)
         ..invalidate(libraryCountsProvider)
         // Organize counts the managed libraries it can lay out.
@@ -821,26 +882,51 @@ class _AddLibraryFormState extends ConsumerState<_AddLibraryForm> {
         // is already running, and takes the server's refusal as the
         // answer with nothing left to refresh it.
         ..invalidate(adminJobsProvider);
-      _name.clear();
-      _path.clear();
-      setState(() {
-        _media = 'mixed';
-        _managed = false;
-        _absent = false;
-        _warning = created.streamingWarning;
-      });
+      final warning = created.streamingWarning;
+      // The form may have gone while the create was in flight.
+      if (mounted) {
+        _name.clear();
+        _path.clear();
+        setState(() {
+          _media = 'mixed';
+          _managed = false;
+          _absent = false;
+          _warning = warning;
+        });
+      }
+      final said = created.scanStarted == false
+          ? l10n.adminLibraryCreatedNoScan(name)
+          : l10n.adminLibraryCreated(name);
+      if (warning != null) {
+        asked
+          ..settled(ShellChannel.libraries, subject)
+          ..failed(
+            '$said\n$warning',
+            about: NotificationKind.administration,
+            channel: ShellChannel.libraries,
+            subject: 'streaming:${created.pid}',
+            location: asked.location,
+          );
+        return;
+      }
       asked.messenger.answer(
-        created.scanStarted == false
-            ? l10n.adminLibraryCreatedNoScan(name)
-            : l10n.adminLibraryCreated(name),
+        said,
+        channel: ShellChannel.libraries,
+        subject: subject,
       );
     } on WaxDeckApiException catch (error) {
       // The path somebody just typed: the server names the root that
       // already covers it, which a translated conflict cannot.
-      asked.say(
+      asked.refused(
         explainRefusal(l10n, error),
+        inline: refusesInput(error, clashes: true)
+            ? (refusal) => setState(() => _pathRefused = refusal)
+            : null,
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.libraries,
+        subject: subject,
+        name: l10n.bellNameOf(name, l10n.adminLibraryCreate),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -874,6 +960,8 @@ class _AddLibraryFormState extends ConsumerState<_AddLibraryForm> {
                 label: l10n.adminLibraryNameLabel,
                 hint: l10n.adminLibraryNameHint,
                 controller: _name,
+                errorText: _nameRefused,
+                onChanged: (_) => setState(() => _nameRefused = null),
                 semanticsId: SemanticsIds.libraryName,
               ),
               const SizedBox(height: WaxSpace.s12),
@@ -881,6 +969,8 @@ class _AddLibraryFormState extends ConsumerState<_AddLibraryForm> {
                 label: l10n.adminLibraryPathLabel,
                 hint: l10n.adminLibraryPathHint,
                 controller: _path,
+                errorText: _pathRefused,
+                onChanged: (_) => setState(() => _pathRefused = null),
                 semanticsId: SemanticsIds.libraryPath,
               ),
               const SizedBox(height: WaxSpace.s16),

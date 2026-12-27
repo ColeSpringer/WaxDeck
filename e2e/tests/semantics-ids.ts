@@ -460,6 +460,7 @@ export const SemanticsIds = {
   homeReviewPending: 'home-review-pending',
   homeReviewPendingOpen: 'home-review-pending-open',
   homeScreen: 'home-screen',
+  notificationCopy: (id: string | number) => `notification-copy-${id}`,
   notificationDelete: (id: string | number) => `notification-delete-${id}`,
   notificationRow: (kind: string | number, target: string | number) => `notification-row-${kind}-${target}`,
   notificationRowPlain: (kind: string | number) => `notification-row-${kind}-none`,
@@ -1274,6 +1275,7 @@ export const SemanticsIdPrefixes = {
   // home: Home and the shelf component it shares with the music hub, plus the notifications bell, its full-page screen, and the account control in the top app bar.
   homeMix: 'home-mix-',
   homeMixMore: 'home-mix-more-',
+  notificationCopy: 'notification-copy-',
   notificationDelete: 'notification-delete-',
   notificationRow: 'notification-row-',
   notificationRowPlain: 'notification-row-',

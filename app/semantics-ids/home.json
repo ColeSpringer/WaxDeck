@@ -9,6 +9,7 @@
     "homeReviewPending": "home-review-pending",
     "homeReviewPendingOpen": "home-review-pending-open",
     "homeScreen": "home-screen",
+    "notificationCopy": "notification-copy-{id}",
     "notificationDelete": "notification-delete-{id}",
     "notificationRow": "notification-row-{kind}-{target}",
     "notificationRowPlain": "notification-row-{kind}-none",

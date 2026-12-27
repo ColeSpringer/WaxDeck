@@ -260,7 +260,11 @@ class _Header extends ConsumerWidget {
         ),
       ],
       trailing: <Widget>[
-        EntityStarRatingRow(pid: pid, label: l10n.libraryKindArtist),
+        EntityStarRatingRow(
+          pid: pid,
+          title: name,
+          label: l10n.libraryKindArtist,
+        ),
       ],
       overflow: WaxMenuButton<String>(
         semanticsId: SemanticsIds.entityOverflow,

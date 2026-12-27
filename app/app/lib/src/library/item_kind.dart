@@ -8,6 +8,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../connect/queue_gateway.dart';
 import '../l10n/l10n.dart';
 import '../metadata/metadata_controller.dart';
+import '../metadata/tags_owed.dart';
 import '../music/music_controllers.dart';
 import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
@@ -20,6 +21,7 @@ import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 
 /// How often the dialog asks after a running kind change, and how many
@@ -38,6 +40,8 @@ const kindChangeMaxItems = 500;
 /// than one change may name (an album's, the one caller naming several)
 /// are refused here rather than sent in part.
 ///
+/// [titles] names the [pids], for what is said of a change that failed.
+///
 /// [pages] are locations that go with the items once the change is done
 /// (an album's screen and its editor, every track of it changed): no
 /// page of them is shown again, as none of an item's old kind is.
@@ -45,6 +49,7 @@ Future<void> confirmSetKind(
   BuildContext context, {
   required List<String> pids,
   required String to,
+  Map<String, String> titles = const <String, String>{},
   List<String> pages = const <String>[],
 }) async {
   final l10n = context.l10n;
@@ -61,13 +66,21 @@ Future<void> confirmSetKind(
     builder: (_) => _SetKindDialog(pids: pids, to: to),
   );
   if (outcome == null) return;
+  // Named without the prefix, which the change itself moves.
+  final subjects = [for (final pid in pids) 'kind:${ulidOf(pid)}'];
+  String owedBy(String pid) => tagsOwedOf(ulidOf(pid), 'kind');
+  void failed(String text, String? location) => asked.failed(
+    text,
+    about: NotificationKind.library,
+    location: location,
+    channel: ShellChannel.itemKind,
+    subject: subjects.first,
+    alsoSubjects: subjects.skip(1).toList(),
+    names: {for (final (i, pid) in pids.indexed) subjects[i]: ?titles[pid]},
+  );
   final error = outcome.error;
   if (error != null) {
-    asked.say(
-      explainRefusal(l10n, error),
-      about: NotificationKind.library,
-      location: asked.location,
-    );
+    failed(explainRefusal(l10n, error), asked.location);
     return;
   }
   final job = outcome.job!;
@@ -92,10 +105,9 @@ Future<void> confirmSetKind(
       _forgetOldPages(router, gone);
       reread();
       final why = job.error?.trim() ?? '';
-      asked.say(
+      failed(
         why.isEmpty ? l10n.libraryKindFailed : l10n.libraryKindFailedWhy(why),
-        about: NotificationKind.library,
-        location: _leadsTo(asked, pids, gone),
+        _leadsTo(asked, pids, gone),
       );
       return;
     default:
@@ -115,6 +127,9 @@ Future<void> confirmSetKind(
       }
       return;
   }
+  for (final subject in subjects) {
+    asked.settled(ShellChannel.itemKind, subject);
+  }
   final result = job.result ?? const <String, Object?>{};
   if (_unchanged(result)) {
     // Every item named already had the kind (a view drawn before another
@@ -127,19 +142,45 @@ Future<void> confirmSetKind(
     );
     return;
   }
-  final failures = result['writeBackFailures'];
-  final tagsFailed = failures is List && failures.isNotEmpty;
   final stopped = await _letGoOfFolded(container, result);
   _forgetConverted(container, result);
   final joinedUnseen = _joinedUnseen(result);
   // [here] is whether the page of what it became opens under the message,
   // which one of them names ("Play from here").
   List<String> notes({required bool here}) => <String>[
-    if (tagsFailed) l10n.metadataWriteBackWarning,
     if (stopped)
       here ? l10n.libraryKindStoppedPlaying : l10n.libraryKindStoppedElsewhere,
     if (joinedUnseen) l10n.libraryKindJoinedUnseen,
   ];
+  // The files that kept their old tags, a message after the good news, until
+  // a change of their kind is written.
+  void oweTags(String? location) {
+    final unwritten = _unwritten(result);
+    final changed = _converted(result);
+    if (unwritten.isEmpty) {
+      if (outcome.writeBack) {
+        asked.settledAll(ShellChannel.tagsOwed, [
+          for (final pid in [...pids, ...changed]) owedBy(pid),
+        ]);
+      }
+      return;
+    }
+    final owing = changed.isEmpty ? [pids.first] : changed;
+    sayTagsOwed(
+      asked,
+      l10n,
+      subject: owedBy(owing.first),
+      alsoSubjects: [for (final pid in owing.skip(1)) owedBy(pid)],
+      names: {
+        for (final MapEntry(:key, :value) in titles.entries)
+          if (owing.any((pid) => ulidOf(pid) == ulidOf(key)))
+            owedBy(key): value,
+      },
+      failures: unwritten,
+      location: location,
+    );
+  }
+
   // Where to go is read before the listings are dropped, so the screen
   // still showing the old kind does not refetch it and draw its error
   // while the destination loads.
@@ -157,6 +198,7 @@ Future<void> confirmSetKind(
   if (on) {
     final said = notes(here: true);
     if (said.isNotEmpty) messenger.answer(said.join('\n'));
+    oweTags(destination);
     router.go(destination);
   } else if (destination != null) {
     // Elsewhere by now: offered there, not forced on them.
@@ -170,6 +212,7 @@ Future<void> confirmSetKind(
       about: NotificationKind.library,
       open: () => unawaited(router.pushInShell<void>(destination)),
     );
+    oweTags(destination);
   } else {
     final said = notes(here: false);
     if (said.isNotEmpty) {
@@ -179,6 +222,7 @@ Future<void> confirmSetKind(
         location: _leadsTo(asked, pids, old),
       );
     }
+    oweTags(_leadsTo(asked, pids, old));
   }
   // After the move, so the visit it leaves goes with the rest.
   _forgetOldPages(router, old);
@@ -192,6 +236,27 @@ String? _leadsTo(AskedFrom asked, List<String> pids, List<String> gone) {
       ? WaxRoute.hubOf(pids.first)
       : from;
 }
+
+/// What [result] says became the kind asked for, by its new pid.
+List<String> _converted(Map<String, Object?> result) => switch (result) {
+  {'converted': final List<Object?> converted} =>
+    converted.whereType<String>().toList(),
+  _ => const <String>[],
+};
+
+/// The files [result] says kept their old tags.
+List<WriteBackFailure> _unwritten(Map<String, Object?> result) =>
+    <WriteBackFailure>[
+      if (result['writeBackFailures'] case final List<Object?> failures)
+        for (final failure in failures)
+          if (failure is Map)
+            WriteBackFailure(
+              filePid: '${failure['filePid'] ?? ''}',
+              path: failure['path'] as String?,
+              key: failure['key'] as String?,
+              reason: '${failure['reason'] ?? ''}',
+            ),
+    ];
 
 /// The pages that show what [result] says changed as it no longer is:
 /// each converted item's under the kind it was, and each folded-away
@@ -351,10 +416,13 @@ bool _joinedUnseen(Map<String, Object?> result) => switch (result['absorbed']) {
 /// What the dialog came back with: the job as it last read, or the
 /// refusal that kept it from starting.
 class _KindOutcome {
-  const _KindOutcome({this.job, this.error});
+  const _KindOutcome({this.job, this.error, this.writeBack = false});
 
   final Job? job;
   final WaxDeckApiException? error;
+
+  /// Whether the job was to write the tags too.
+  final bool writeBack;
 }
 
 class _SetKindDialog extends ConsumerStatefulWidget {
@@ -419,7 +487,7 @@ class _SetKindDialogState extends ConsumerState<_SetKindDialog> {
     }
     // Whoever asked takes it from the outcome. With the dialog gone the
     // open reads still follow what the job did.
-    if (!close(_KindOutcome(job: job))) writes.landed();
+    if (!close(_KindOutcome(job: job, writeBack: _writeBack))) writes.landed();
   }
 
   @override

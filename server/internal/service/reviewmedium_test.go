@@ -83,7 +83,7 @@ func TestAMusicEntryDecidedAsAnAudiobookLandsOneBook(t *testing.T) {
 	dir := t.TempDir()
 	id := pendingUnitIn(t, ctx, svc, uc, "music", "Ann Author/Unit Book",
 		chapterPart(t, dir, "medium-1", "Chapter One"), chapterPart(t, dir, "medium-2", "Chapter Two"))
-	dto, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", nil)
+	dto, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestAMusicEntryDecidedAsAnAudiobookLandsOneBook(t *testing.T) {
 	if got := entryMedium(t, ctx, svc, id); got != "audiobook" {
 		t.Errorf("stored entry medium = %q, want audiobook", got)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 	if it := landedBook(t, ctx, svc, id); it.Kind != model.KindBook || it.Title != "Unit Book" {
 		t.Errorf("landed = %s %q, want the book %q", it.Kind, it.Title, "Unit Book")
 	}
@@ -116,11 +116,11 @@ func TestAnAudiobookDecisionRetriedWithNoMediumFinishesOneBook(t *testing.T) {
 	}
 	partLanded(t, ctx, svc, id)
 	svc.Ingest.applyImportHook = nil
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 	if it := landedBook(t, ctx, svc, id); it.Kind != model.KindBook || it.Title != "Unit Book" {
 		t.Errorf("landed = %s %q, want the book %q", it.Kind, it.Title, "Unit Book")
 	}

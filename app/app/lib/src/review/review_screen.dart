@@ -497,7 +497,14 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     // the newest key's answer is the bar, and nothing older comes back.
     void refuse(String text) => ref
         .read(shellMessengerProvider)
-        .answer(text, channel: ShellChannel.review, interrupts: true);
+        .problem(
+          entrySaid(l10n, entry.title, text),
+          about: NotificationKind.reviewQueue,
+          location: WaxRoute.reviewEntry(entry.id),
+          channel: ShellChannel.review,
+          subject: entry.id,
+          interrupts: true,
+        );
     // The candidates it would approve belong to the search being
     // replaced. A skip or an unofficial release takes none of them.
     if (action == 'approve' && entry.identifying) {
@@ -558,6 +565,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
       final asked = _asked();
       final container = ProviderScope.containerOf(context, listen: false);
       final open = widget.openEntryId == entryId;
+      // Read before the decision, which takes the row.
+      final title =
+          _entries.where((entry) => entry.id == entryId).firstOrNull?.title ??
+          (open ? ref.read(reviewEntryProvider(entryId)).value?.title : null);
       try {
         final decided = await ref
             .read(reviewQueueProvider.notifier)
@@ -583,7 +594,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
         showRefusal(
           asked,
           l10n,
-          explainRefusal(l10n, e),
+          entrySaid(l10n, title, explainRefusal(l10n, e)),
           about: NotificationKind.reviewQueue,
           location: WaxRoute.reviewEntry(entryId),
           refused: {entryId: e.code},
@@ -591,6 +602,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
           retry: (_) => _send(entryId, action, args, mediaType),
           channel: ShellChannel.review,
           subject: entryId,
+          problem: true,
           interrupts: true,
         );
       }
@@ -638,8 +650,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     return null;
   }
 
-  /// How many of the server's warnings one bulk snackbar spells out.
-  static const _bulkWarningLines = 3;
+  /// What a load of more rows is about.
+  static const _listing = 'review';
 
   /// The in-flight key of a bulk [action], apart from every entry id.
   static String _bulkWork(String action) => 'bulk-$action';
@@ -678,9 +690,16 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     }
     // Every entry it sends, or none: one whose own decision is out holds
     // the whole bulk back rather than going twice.
-    return ref.read(pendingActionsProvider.notifier).runAll([
-      for (final id in ids) PendingAction.reviewEntry(id),
-    ], () => _sendClaimed(action, ids, held, toPane));
+    return ref.read(pendingActionsProvider.notifier).runAll(
+      [for (final id in ids) PendingAction.reviewEntry(id)],
+      () => _sendClaimed(
+        action,
+        ids,
+        held,
+        holds.keys.where(chosen.contains),
+        toPane,
+      ),
+    );
   }
 
   /// The queue as where a decision is asked from: beside it the pane goes
@@ -688,78 +707,111 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
   AskedFrom _asked() => AskedFrom.of(context, within: WaxRoute.review);
 
   /// Sends [ids] and says how it went, [held] counting the entries held
-  /// back, by the reason each is, [toPane] those held for their pane.
+  /// back, by the reason each is, [heldIds] those entries, [toPane] the ones
+  /// held for their pane. What took is good news, and what was refused,
+  /// held back or warned of is one problem after it, on another channel so
+  /// that neither cuts the other's bar.
   Future<void> _sendClaimed(
     String action,
     List<String> ids,
     Map<_BulkHold, int> held,
+    Iterable<String> heldIds,
     Set<String> toPane,
   ) async {
     final l10n = context.l10n;
     final asked = _asked();
     final shown = widget.openEntryId;
+    // Read before the rows go: each line said of an entry names it.
+    final titles = {for (final entry in _entries) entry.id: entry.title};
+    String of(String id, String said) => entrySaid(l10n, titles[id], said);
     try {
       final outcomes = ids.isEmpty
           ? const <ReviewBulkOutcome>[]
           : await ref
                 .read(reviewQueueProvider.notifier)
                 .decideBulk(ids, action);
-      final failed = [
+      // Worded as the single decide words them.
+      final failed = {
         for (final o in outcomes)
-          if (!o.ok) o,
-      ];
-      // Worded as the single decide words them, and said where the
-      // failures say one thing: the one entry that failed, or a busy
-      // catalog behind all of them. Several reasons leave the count.
-      final reasons = <String>{
-        for (final o in failed)
-          explainRefusal(
-            l10n,
-            WaxDeckApiException(
-              code: o.code ?? '',
-              message: o.error ?? '',
-              params: o.params,
+          if (!o.ok)
+            o: explainRefusal(
+              l10n,
+              WaxDeckApiException(
+                code: o.code ?? '',
+                message: o.error ?? '',
+                params: o.params,
+              ),
             ),
-          ),
-      }..remove('');
-      final warnings = [for (final o in outcomes) ...o.warnings];
+      };
+      final warnings = outcomes.fold(0, (sum, o) => sum + o.warnings.length);
       final took = {
         for (final o in outcomes)
           if (o.ok) o.entryId,
       };
       // Decided at last, so what was said of an earlier try is settled.
       for (final id in took) {
-        asked.messenger.withdraw(ShellChannel.review, id);
+        settleReviewEntry(asked, id);
       }
-      showRefusal(
-        asked,
-        l10n,
-        [
-          if (outcomes.isNotEmpty)
-            failed.isEmpty
-                ? l10n.reviewDecidedCount(outcomes.length)
-                : l10n.reviewDecidedSomeFailed(
-                    outcomes.length - failed.length,
-                    failed.length,
+      if (took.isNotEmpty) {
+        asked.say(
+          reviewDecidedText(l10n, took.length, [
+            for (final o in outcomes)
+              for (final note in o.notes) of(o.entryId, note),
+          ]),
+          about: NotificationKind.reviewQueue,
+          channel: ShellChannel.review,
+          subject: took.first,
+        );
+      }
+      final short = <String>{
+        for (final o in outcomes)
+          if (!o.ok || o.warnings.isNotEmpty) o.entryId,
+        ...heldIds,
+      };
+      if (short.isNotEmpty) {
+        final reasons = {...failed.values}..remove('');
+        showRefusal(
+          asked,
+          l10n,
+          [
+            if (failed.isNotEmpty) l10n.reviewBulkFailed(failed.length),
+            // Said where the failures say one thing: the one entry that
+            // failed, or a busy catalog behind all of them.
+            if (reasons.length == 1) reasons.single,
+            for (final hold in _BulkHold.values)
+              if (held[hold] case final count?)
+                switch (hold) {
+                  _BulkHold.identifying => l10n.reviewBulkHeldIdentifying(
+                    count,
                   ),
-          if (reasons.length == 1) reasons.single,
-          for (final hold in _BulkHold.values)
-            if (held[hold] case final count?)
-              switch (hold) {
-                _BulkHold.identifying => l10n.reviewBulkHeldIdentifying(count),
-                _BulkHold.duplicates => l10n.reviewBulkHeldDuplicates(count),
-                _BulkHold.medium => l10n.reviewBulkHeldMedium(count),
-                _BulkHold.noCandidate => l10n.reviewBulkHeldNoCandidate(count),
-              },
-          ...warnings.take(_bulkWarningLines),
-          if (warnings.length > _bulkWarningLines)
-            l10n.reviewBulkMoreWarnings(warnings.length - _bulkWarningLines),
-        ].join('\n'),
-        about: NotificationKind.reviewQueue,
-        refused: {for (final o in failed) o.entryId: o.code},
-        mounted: () => mounted,
-        retry: (again) => _decideBulk(action, again),
-      );
+                  _BulkHold.duplicates => l10n.reviewBulkHeldDuplicates(count),
+                  _BulkHold.medium => l10n.reviewBulkHeldMedium(count),
+                  _BulkHold.noCandidate => l10n.reviewBulkHeldNoCandidate(
+                    count,
+                  ),
+                },
+            if (warnings > 0) l10n.reviewBulkShort(warnings),
+          ].join('\n'),
+          names: {
+            for (final id in heldIds) id: titles[id] ?? l10n.reviewUntitled,
+            for (final o in outcomes)
+              if (failed[o] case final reason?)
+                o.entryId: of(o.entryId, reason)
+              else if (o.warnings.isNotEmpty)
+                o.entryId: [
+                  for (final warning in o.warnings) of(o.entryId, warning),
+                ].join('\n'),
+          },
+          about: NotificationKind.reviewQueue,
+          channel: ShellChannel.reviewBulk,
+          subject: short.first,
+          alsoSubjects: short.skip(1).toList(),
+          problem: true,
+          refused: {for (final o in failed.keys) o.entryId: o.code},
+          mounted: () => mounted,
+          retry: (again) => _decideBulk(action, again),
+        );
+      }
       // The pane leaves an entry the bulk took, for one it did not: the
       // one it shows now, which may not be the one it showed at the send.
       // With this screen gone, the one it showed is what is left of it.
@@ -777,7 +829,14 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
       _forPane.addAll(toPane);
       _release({...took, ...toPane});
     } on WaxDeckApiException catch (e) {
-      asked.say(explainError(l10n, e), about: NotificationKind.reviewQueue);
+      asked.failed(
+        explainError(l10n, e),
+        about: NotificationKind.reviewQueue,
+        channel: ShellChannel.reviewBulk,
+        subject: ids.first,
+        alsoSubjects: ids.skip(1).toList(),
+        names: {for (final id in ids) id: titles[id] ?? l10n.reviewUntitled},
+      );
     }
   }
 
@@ -1097,8 +1156,17 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     ref.listen(reviewQueueProvider, (prev, next) {
       final failedNow = next.value?.loadError ?? false;
       final failedBefore = prev?.value?.loadError ?? false;
+      final messenger = ref.read(shellMessengerProvider);
       if (failedNow && !failedBefore) {
-        ref.read(shellMessengerProvider).answer(l10n.reviewLoadMoreFailed);
+        messenger.problem(
+          l10n.reviewLoadMoreFailed,
+          about: NotificationKind.reviewQueue,
+          channel: ShellChannel.listing,
+          subject: _listing,
+        );
+      } else if ((prev?.value?.loadingMore ?? false) &&
+          !(next.value?.loadingMore ?? true)) {
+        messenger.withdraw(ShellChannel.listing, _listing);
       }
     });
     final page = AppShortcuts(
@@ -1519,10 +1587,13 @@ class _MatchingModeMenu extends ConsumerWidget {
         for (final library in libraries) ..._libraryRows(ref, l10n, library),
       ],
       onSelected: (choice) => choice.$2 == _singlesAction
-          ? _toggleSingles(context, ref, choice.$1)
-          : _set(context, ref, choice.$1, choice.$2),
+          ? _toggleSingles(context, ref, _called(libraries, choice.$1))
+          : _set(context, ref, _called(libraries, choice.$1), choice.$2),
     );
   }
+
+  static LibraryInfo _called(List<LibraryInfo> libraries, String pid) =>
+      libraries.firstWhere((library) => library.pid == pid);
 
   /// One library's rows: the three modes, then the singles toggle.
   /// Rows disable until the stored value is here - every write is a
@@ -1557,47 +1628,63 @@ class _MatchingModeMenu extends ConsumerWidget {
     ];
   }
 
-  /// Says a setting the server refused, on the queue or on the bell.
-  static void _sayRefused(AskedFrom asked, String refusal) => asked.say(
-    refusal,
-    about: NotificationKind.reviewQueue,
-    location: WaxRoute.review,
-  );
+  /// Sends [write], one of a library's matching settings, the one [setting]
+  /// names, which its row calls [name].
+  static Future<void> _save(
+    BuildContext context,
+    String setting,
+    String name,
+    Future<void> Function() write,
+  ) async {
+    final l10n = context.l10n;
+    final asked = AskedFrom.of(context, within: WaxRoute.review);
+    try {
+      await write();
+      asked.settled(ShellChannel.libraries, setting);
+    } on WaxDeckApiException catch (e) {
+      asked.failed(
+        explainError(l10n, e),
+        about: NotificationKind.reviewQueue,
+        location: WaxRoute.review,
+        channel: ShellChannel.libraries,
+        subject: setting,
+        name: name,
+      );
+    }
+  }
 
   Future<void> _set(
     BuildContext context,
     WidgetRef ref,
-    String libraryPid,
+    LibraryInfo library,
     String mode,
-  ) async {
-    final l10n = context.l10n;
-    final asked = AskedFrom.of(context, within: WaxRoute.review);
-    try {
-      await ref
-          .read(libraryMatchingProvider(libraryPid).notifier)
-          .setMode(mode);
-    } on WaxDeckApiException catch (e) {
-      _sayRefused(asked, explainError(l10n, e));
-    }
-  }
+  ) => _save(
+    context,
+    'matching:${library.pid}',
+    context.l10n.adminLibraryMatchingLabel(library.name),
+    () => ref.read(libraryMatchingProvider(library.pid).notifier).setMode(mode),
+  );
 
   Future<void> _toggleSingles(
     BuildContext context,
     WidgetRef ref,
-    String libraryPid,
-  ) async {
+    LibraryInfo library,
+  ) {
     final l10n = context.l10n;
-    final asked = AskedFrom.of(context, within: WaxRoute.review);
     final on =
-        ref.read(libraryMatchingProvider(libraryPid)).value?.singlesAutoApply ??
+        ref
+            .read(libraryMatchingProvider(library.pid))
+            .value
+            ?.singlesAutoApply ??
         false;
-    try {
-      await ref
-          .read(libraryMatchingProvider(libraryPid).notifier)
-          .setSinglesAutoApply(!on);
-    } on WaxDeckApiException catch (e) {
-      _sayRefused(asked, explainError(l10n, e));
-    }
+    return _save(
+      context,
+      'matching-singles:${library.pid}',
+      l10n.reviewMatchingRow(library.name, l10n.reviewMatchingSingles),
+      () => ref
+          .read(libraryMatchingProvider(library.pid).notifier)
+          .setSinglesAutoApply(!on),
+    );
   }
 }
 

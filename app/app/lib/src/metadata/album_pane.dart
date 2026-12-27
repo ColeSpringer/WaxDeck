@@ -17,12 +17,15 @@ import '../shell/async_box_face.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
+import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'artwork_manager.dart';
+import 'edit_refused.dart';
 import 'field_source_chip.dart';
 import 'item_provenance.dart';
 import 'rename_section.dart';
 import 'strips_owed.dart';
+import 'tags_owed.dart';
 
 /// The fields whose values key a release. Editing any of them moves the
 /// members to a new release identity, and where they land depends on
@@ -279,6 +282,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
             // a barcode.
             ArtworkManager(
               pid: widget.pid,
+              title: album.title,
               // Read off the identity the pane already has: a release
               // resolves a cover whenever anything answered for it, its
               // own or a member track's.
@@ -397,21 +401,25 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
     });
     final asked = AskedFrom.of(context);
     final l10n = context.l10n;
-    // A sheet hides the bar the page under it draws, so it says its own.
-    final inSheet = asked.overPage
-        ? (String text) => setState(() => _note = (text: text, failed: true))
-        : null;
+    void note(String text, {bool failed = true}) =>
+        setState(() => _note = (text: text, failed: failed));
     final follow = widget.follow();
     // The answer outlives this pane when the visitor leaves meanwhile; the
     // page Back lands on may draw the same release.
     final writes = ref.read(catalogWritesProvider);
+    final title = ref.read(albumDetailProvider(widget.pid)).value?.title;
     final owed = StripsOwed.of(
       context,
       entityType: 'album',
       pid: widget.pid,
+      title: title,
       writeBack: _writeBack,
       lock: _lock,
+      edits: changed,
     );
+    final writeBack = _writeBack;
+    final pid = widget.pid;
+    final subject = 'save:$pid';
     try {
       final result = await ref
           .read(repositoryProvider)
@@ -444,9 +452,31 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
       // The release's own reads are among those this sweeps, and so are
       // the survivor's where the edit merged it away.
       writes.landed();
-      // What is owed on a cleared ID points at the files already.
-      final unwritten =
-          result.writeBackFailures.isNotEmpty && result.stripsOwed == null;
+      asked.settled(ShellChannel.metadata, subject);
+      if (result.mergedInto != null) settleMerged(asked, pid);
+      // Keeps what the files of [now] still owe, and says whether they do:
+      // in the sheet too, which hides the bar of the page under it.
+      bool owes(String now) {
+        // What is left to do on a save that landed, so no failure.
+        final inSheet = asked.overPage
+            ? (String words) => note(words, failed: false)
+            : null;
+        if (owed.say(result, inline: inSheet)) return true;
+        final failures = result.writeBackFailures;
+        if (failures.isEmpty && !writeBack) return false;
+        if (failures.isNotEmpty && asked.overPage && asked.stillThere) {
+          note(l10n.metadataWriteBackWarning);
+        }
+        return sayWriteBack(
+          asked,
+          l10n,
+          parts: tagsOwedOfAll(now, changed.keys),
+          failures: failures,
+          titleOf: (_) => title,
+          location: WaxRoute.metadata(now),
+        );
+      }
+
       // An mbid clear is the one entity edit that can re-key the album
       // onto a heuristic twin, which deletes this pid. The workbench
       // follows, exactly as for a merging rename, and whether or not
@@ -458,44 +488,24 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
                 .merged(
                   survivor,
                   said: (l10n) => l10n.musicAlbumRewriteMerged,
-                  also: <String Function(AppLocalizations)>[
-                    if (unwritten) (l10n) => l10n.metadataWriteBackWarning,
-                  ],
                   folded: result.folded,
                 )
-                .then((on) => owed.say(result, followed: on)),
+                .then((_) => owes(survivor)),
           );
         } else {
           asked.say(
-            <String>[
-              l10n.musicAlbumRewriteMerged,
-              if (unwritten) l10n.metadataWriteBackWarning,
-            ].join('\n'),
+            l10n.musicAlbumRewriteMerged,
             about: NotificationKind.library,
             location: WaxRoute.metadata(survivor),
           );
-          owed.say(result);
+          owes(survivor);
         }
         return;
       }
       unawaited(follow?.folded(result.folded));
-      // What is left to do on a save that landed, so no failure.
-      final owedInSheet = asked.overPage
-          ? (String words) =>
-                setState(() => _note = (text: words, failed: false))
-          : null;
-      if (owed.say(result, inline: owedInSheet)) return;
-      if (result.writeBackFailures.isNotEmpty) {
-        asked.refused(
-          l10n.metadataWriteBackWarning,
-          about: NotificationKind.library,
-          location: WaxRoute.metadata(widget.pid),
-          inline: inSheet,
-        );
-      } else if (asked.overPage && asked.stillThere) {
-        setState(
-          () => _note = (text: l10n.musicAlbumEditorSaved, failed: false),
-        );
+      if (owes(pid)) return;
+      if (asked.overPage && asked.stillThere) {
+        note(l10n.musicAlbumEditorSaved, failed: false);
       } else {
         asked.messenger.answer(l10n.musicAlbumEditorSaved);
       }
@@ -503,13 +513,18 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
       // A locked field keeps the server's sentence, which names the
       // field, and gains the half the server cannot know: the switch on
       // this page that overrides it.
-      asked.refused(
+      sayEditRefused(
+        asked,
         e.code == 'field-locked'
             ? '${e.message}. ${l10n.metadataFieldLockedHint}'
             : explainRefusal(l10n, e),
-        about: NotificationKind.library,
-        location: WaxRoute.metadata(widget.pid),
-        inline: inSheet,
+        e,
+        location: WaxRoute.metadata(pid),
+        inline: asked.left ? null : note,
+        subject: subject,
+        name: title == null ? null : l10n.bellNameOf(title, l10n.commonSave),
+        // An ID cleared together with other fields.
+        clashes: true,
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -530,6 +545,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
     final owed =
         ref.watch(albumCurationProvider(widget.pid)).value?.namesOwed ?? 0;
     return EntityRenameSection(
+      title: ref.watch(albumDetailProvider(widget.pid)).value?.title,
       entityType: 'album',
       pid: widget.pid,
       fields: albumRewriteFields,

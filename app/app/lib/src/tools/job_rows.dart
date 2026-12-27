@@ -357,12 +357,15 @@ class JobRow extends ConsumerWidget {
     if (confirmed != true) return;
     try {
       await jobs.cancel(job.pid);
+      asked.settled(ShellChannel.tasks, 'cancel:${job.pid}');
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.tasks,
         location: asked.location,
         channel: ShellChannel.tasks,
+        subject: 'cancel:${job.pid}',
+        name: l10n.toolsCancelTask(_jobTitle(l10n, job)),
       );
     }
   }
@@ -372,12 +375,15 @@ class JobRow extends ConsumerWidget {
     final l10n = context.l10n;
     try {
       await ref.read(adminJobsProvider.notifier).dismiss(job.pid);
+      settleTask(asked, job.pid);
     } on WaxDeckApiException catch (e) {
-      asked.say(
+      asked.failed(
         explainError(l10n, e),
         about: NotificationKind.tasks,
         location: asked.location,
         channel: ShellChannel.tasks,
+        subject: 'dismiss:${job.pid}',
+        name: l10n.toolsDismissTask(_jobTitle(l10n, job)),
       );
     }
   }
@@ -510,3 +516,8 @@ class JobRow extends ConsumerWidget {
     );
   }
 }
+
+/// Settles what was said of the task or job [id], off its list now.
+void settleTask(AskedFrom asked, String id) => asked
+  ..settled(ShellChannel.tasks, 'dismiss:$id')
+  ..settled(ShellChannel.tasks, 'cancel:$id');

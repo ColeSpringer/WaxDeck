@@ -192,10 +192,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repo.libraries, isEmpty);
-    expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      contains('name and an absolute path are required'),
-    );
+    expect(find.text('A name and an absolute path are required'), findsOne);
+    expect(container.read(shellMessagesProvider), isNull);
   });
 
   // The library exists but streaming from it does not, and the create is
@@ -1185,10 +1183,8 @@ void main() {
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.librarySubmit));
     await tester.pumpAndSettle();
 
-    expect(
-      shellMessageText(container.read(shellMessagesProvider)),
-      'the library path must be absolute',
-    );
+    expect(find.text('the library path must be absolute'), findsOneWidget);
+    expect(container.read(shellMessagesProvider), isNull);
     expect(find.text('shelf'), findsOneWidget);
     expect(find.text('relative/path'), findsOneWidget);
   });

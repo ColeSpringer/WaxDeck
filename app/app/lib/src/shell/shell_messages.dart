@@ -10,44 +10,75 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../l10n/off_tree.dart';
 import '../notifications/notifications_controller.dart';
+import 'router.dart';
+import 'routes.dart';
 
 /// The runs of messages the shell coalesces, one per feature that raises
 /// them in bursts. Named here so a run cannot be mistyped into queueing,
 /// and apart from the semantics identifiers an offer coalesces by.
 enum ShellChannel {
+  artwork,
+  backups,
   bookPosition,
   bookSettings,
   bookTools,
   bookmarks,
+  catalogScan,
   defects,
   devices,
   downloads,
+  enrichment,
   episodes,
+  folds,
   gapless,
+  genres,
+  health,
   instantMix,
+  integrations,
   itemDelete,
   itemDetach,
+  itemKind,
+  libraries,
   listing,
   markOlder,
+  metadata,
+  migration,
   mixes,
+  notifications,
+  notifyTargets,
   opml,
+  organize,
+  people,
   pins,
+  playback,
+  playlistSync,
   playlists,
   podcasts,
+  queue,
   queueRestore,
   radio,
   rating,
   remote,
   review,
+  reviewBulk,
+  reviewWarnings,
+  schedules,
   scrobbling,
   seriesMerge,
+  serverSettings,
+  settings,
+  shareCards,
   shares,
+  signIn,
   similarTracks,
   skippedUnplayable,
   spokenEffects,
   startRetry,
+  tagsOwed,
   tasks,
+  trash,
   uploads,
 }
 
@@ -67,7 +98,12 @@ class ShellMessage {
     this.persist = false,
     this.clearsBar = true,
     this.interrupts = false,
-  });
+    this.problem = false,
+    this.details = const <String>[],
+    this.onDetails,
+    this.onClosed,
+    Set<String> alsoSubjects = const <String>{},
+  }) : _unsettled = <Object>{?subject, ...alsoSubjects};
 
   /// The words, as a function of the locale drawing them. A message
   /// whose text was fixed where it was raised is one of these too, over
@@ -117,6 +153,24 @@ class ShellMessage {
   /// and a report's row keeps apart from another's of its run.
   final Object? subject;
 
+  /// What it is about that nothing has settled yet: [subject], and for a
+  /// failure of several things said once the rest of them. It is taken back
+  /// with the last.
+  final Set<Object> _unsettled;
+
+  /// Whether it is a failure, which is up longer and draws a close button.
+  final bool problem;
+
+  /// The lines a [problem]'s row has and its bar offers Details for.
+  final List<String> details;
+
+  /// Opens a [problem]'s row, for one with no action of its own whose bar
+  /// does not say it all.
+  final VoidCallback? onDetails;
+
+  /// Told as a [problem]'s bar is closed by hand.
+  final VoidCallback? onClosed;
+
   /// The account whose session raised it, as its [ShellMessenger] was
   /// taken; null for a page outside a session.
   final String? _account;
@@ -148,17 +202,20 @@ final shellMessagesProvider = NotifierProvider<ShellMessages, ShellMessage?>(
 
 /// The shell's transient-message channel, for the session it is taken in.
 ///
-/// Every message is one of two things, and the call says which:
+/// Every message is one of three things, and the call says which:
 ///
-///  * an [answer] to a tap just made on the screen in front of the
-///    listener (saved, added to the queue, a refusal), gone once read;
-///  * a [report] of something they did not just do (a playback fault, a
-///    setting that could not be saved offline, a result that came after
-///    its screen was left or covered), which also leaves a row on the
-///    notifications bell for as long as the app is open.
+///  * a [problem], a failure or a warning, which leaves a row on the
+///    notifications bell until it is read;
+///  * an [answer], good news of a tap just made on the screen in front of
+///    the listener (saved, added to the queue), gone once read;
+///  * a [report], good news they did not just ask for (a result that came
+///    after its screen was left or covered), which leaves a row on the bell
+///    for as long as the app is open.
 ///
-/// An outcome that takes long enough for the visitor to have walked away
-/// is whichever it turns out to be as it lands: `AskedFrom.say`.
+/// Good news that takes long enough for the visitor to have walked away is
+/// whichever it turns out to be as it lands: `AskedFrom.say`. The one
+/// refusal that is none of these is of what was just typed, shown beside
+/// its field: `AskedFrom.refused`.
 ///
 /// A message belongs to the session it is raised in, which is the account
 /// signed in as its messenger is taken, or none on a page outside a
@@ -238,13 +295,13 @@ class ShellMessenger {
 
   void _answer(ShellMessage message) {
     if (message case ShellMessage(:final channel?, :final subject?)) {
-      _bell?.withdrawReport(channel, subject);
+      _bell?.withdrawReports(channel, <Object>{subject});
     }
     _messages._raise(message);
   }
 
-  /// Reports something the listener did not just do: drawn as an [answer]
-  /// is, and kept on the bell as a row [about] a surface.
+  /// Reports good news the listener did not just ask for: drawn as an
+  /// [answer] is, and kept on the bell as a row [about] a surface.
   ///
   /// The row leads to that surface, or to [location] where the news is
   /// better met there. [open] is for a result only this session holds (a
@@ -272,7 +329,7 @@ class ShellMessenger {
     details: details,
     location: location,
     open: open,
-    actionLabelOf: actionLabel == null ? null : (_) => actionLabel,
+    actionLabel: actionLabel,
     onAction: onAction,
     actionSemanticsId: actionSemanticsId,
     channel: channel,
@@ -310,38 +367,66 @@ class ShellMessenger {
     List<String> details = const <String>[],
     required String? location,
     required VoidCallback? open,
-    required String Function(AppLocalizations l10n)? actionLabelOf,
+    String? actionLabel,
+    String Function(AppLocalizations l10n)? actionLabelOf,
     required VoidCallback? onAction,
     required String? actionSemanticsId,
     required ShellChannel? channel,
     required Object? subject,
+    Set<String>? failed,
+    String? worded,
+    String? name,
+    Map<String, String> names = const <String, String>{},
+    bool nameOnBar = false,
+    bool actionReads = false,
     bool persist = false,
     bool interrupts = false,
   }) {
     final own = onAction != null;
     final act = onAction ?? open;
     final bell = _bell;
-    final row = bell?.recordReport(
-      build,
-      about: about,
-      details: details,
-      location: location,
-      open: open,
-      run: ShellMessage._runOf(channel, actionSemanticsId),
-      subject: subject,
-    );
+    final row = failed == null
+        ? bell?.recordReport(
+            build,
+            about: about,
+            details: details,
+            location: location,
+            open: open,
+            run: ShellMessage._runOf(channel, actionSemanticsId),
+            subject: subject,
+          )
+        : bell?.recordProblem(
+            worded ?? build(_container.read(offTreeL10nProvider)),
+            about: about,
+            channel: channel!,
+            subjects: failed,
+            names: <String, String>{'$subject': ?name, ...names},
+            details: details,
+            location: location,
+            open: open,
+          );
+    final problem = failed != null && row != null;
+    void read() {
+      if (row != null) bell?.markRead(row);
+    }
+
     _messages._raise(
       ShellMessage._(
         _account,
-        build,
+        nameOnBar && name != null
+            ? (l10n) => l10n.shellBarNamed(name, build(l10n))
+            : build,
+        actionLabel: own || open == null ? actionLabel : null,
         actionLabelOf: own || open == null
             ? actionLabelOf
             : (l10n) => l10n.commonOpen,
-        onAction: act == null || row == null
-            ? act
+        onAction: act == null
+            ? null
             : () {
-                // Before it runs, which may raise the run's next.
-                bell?.markRead(row);
+                // Before it runs, which may raise the run's next. A problem's
+                // own action is no reading of it unless it says so: a retry
+                // says how it went, and may be of a part alone.
+                if (!problem || !own || actionReads) read();
                 act();
               },
         actionSemanticsId: actionSemanticsId,
@@ -349,9 +434,116 @@ class ShellMessenger {
         persist: persist,
         interrupts: interrupts,
         subject: subject,
+        alsoSubjects: failed ?? const <String>{},
+        problem: problem,
+        details: problem
+            ? <String>[...names.values, ...details]
+            : const <String>[],
+        onDetails: !problem || act != null
+            ? null
+            : () {
+                read();
+                _container.read(routerProvider).go(WaxRoute.notifications);
+              },
+        onClosed: problem ? read : null,
       ),
     );
   }
+
+  /// Reports a failure or a warning: drawn as an [answer] is, and kept on
+  /// the bell with its whole text until it is read there or its bar is
+  /// closed by hand, wherever the listener is and whatever they asked for.
+  /// Taking its [onAction] leaves it unread, unless [actionReads]: for one
+  /// that leads to where it is dealt with, as pressing the row does. Outside a
+  /// session, which has no bell, it is an answer.
+  ///
+  /// [subject] is what of the [channel]'s failed, as a retry would name it:
+  /// a success naming the two (an [answer], a [report] or a [withdraw])
+  /// takes the row away, and another failure of it takes the row's place.
+  /// A failure of several things said once names the rest in
+  /// [alsoSubjects], and its row goes once each is settled. The same words
+  /// of another thing are counted on one row. [details], the row's alone,
+  /// [location], [open] and the action are a [report]'s, and with no action
+  /// the bar offers its Details where it does not say it all.
+  ///
+  /// A [text] that does not say what it is about brings [subject]'s [name],
+  /// as a person knows it, or for several things a line for each in [names],
+  /// by subject: what it is, and why where that differs. The row draws the
+  /// lines of what is still open, and drops each as that is settled. The bar
+  /// leaves them to it, unless [nameOnBar] puts the [name] before the text,
+  /// for a page that does not make plain what it is about.
+  void problem(
+    String text, {
+    required NotificationKind about,
+    required ShellChannel channel,
+    required String subject,
+    List<String> alsoSubjects = const <String>[],
+    String? name,
+    Map<String, String> names = const <String, String>{},
+    bool nameOnBar = false,
+    List<String> details = const <String>[],
+    String? location,
+    VoidCallback? open,
+    String? actionLabel,
+    VoidCallback? onAction,
+    String? actionSemanticsId,
+    bool actionReads = false,
+    bool persist = false,
+    bool interrupts = false,
+  }) => _report(
+    (_) => text,
+    about: about,
+    failed: <String>{subject, ...alsoSubjects},
+    name: name,
+    names: names,
+    nameOnBar: nameOnBar,
+    worded: text,
+    details: details,
+    location: location,
+    open: open,
+    actionLabel: actionLabel,
+    onAction: onAction,
+    actionSemanticsId: actionSemanticsId,
+    actionReads: actionReads,
+    channel: channel,
+    persist: persist,
+    interrupts: interrupts,
+    subject: subject,
+  );
+
+  /// A [problem] whose bar is worded where it is drawn, for a caller with no
+  /// `BuildContext`. Its row keeps the words it was raised in.
+  void problemLocalized(
+    String Function(AppLocalizations l10n) build, {
+    required NotificationKind about,
+    required ShellChannel channel,
+    required String subject,
+    List<String> alsoSubjects = const <String>[],
+    String? name,
+    Map<String, String> names = const <String, String>{},
+    bool nameOnBar = false,
+    List<String> details = const <String>[],
+    String? location,
+    VoidCallback? open,
+    String Function(AppLocalizations l10n)? actionLabelOf,
+    VoidCallback? onAction,
+    String? actionSemanticsId,
+  }) => _report(
+    build,
+    about: about,
+    failed: <String>{subject, ...alsoSubjects},
+    name: name,
+    names: names,
+    nameOnBar: nameOnBar,
+    details: details,
+    location: location,
+    open: open,
+    actionLabelOf: actionLabelOf,
+    onAction: onAction,
+    actionSemanticsId: actionSemanticsId,
+    channel: channel,
+    subject: subject,
+  );
 
   /// The bell's rows of this device, while the session this was taken in
   /// lasts; null outside one and once it has ended.
@@ -361,13 +553,35 @@ class ShellMessenger {
       : null;
 
   /// Takes back the message on [channel] about [subject], as its own
-  /// action takes it: off the bar, or out of the queue, and a report's row
-  /// off the bell with it. For an offer answered somewhere else than on
-  /// its bar. Like a message, it belongs to the session this was taken in,
-  /// and reaches no other.
-  void withdraw(ShellChannel channel, Object subject) {
-    _bell?.withdrawReport(channel, subject);
-    _withdrawn.send((channel: channel, subject: subject, account: _account));
+  /// action takes it: off the bar, or out of the queue, and its row off the
+  /// bell with it. For an offer answered somewhere else than on its bar,
+  /// and for a success that says nothing of its own. One about several
+  /// things goes with the last. Like a message, it belongs to the session
+  /// this was taken in, and reaches no other.
+  void withdraw(ShellChannel channel, Object subject) =>
+      withdrawAll(channel, <Object>{subject});
+
+  /// [withdraw] of each of [subjects] at once.
+  void withdrawAll(ShellChannel channel, Set<Object> subjects) {
+    if (subjects.isEmpty) return;
+    _bell?.withdrawReports(channel, subjects);
+    _withdrawn.send((channel: channel, subjects: subjects, account: _account));
+  }
+
+  /// [withdraw] for every failure about [thing] the bell holds, whatever of
+  /// it failed: a subject that is it, or has it among its parts, on any
+  /// channel or on those of [on]. For a thing taken away, after which none of
+  /// them can be done again, and for work that did all of them at once.
+  void withdrawAllOf(String thing, {List<ShellChannel>? on}) {
+    final channels = on ?? ShellChannel.values;
+    final taken = _bell?.withdrawAllOf(thing, channels);
+    taken?.forEach(
+      (channel, subjects) => _withdrawn.send((
+        channel: channel,
+        subjects: subjects,
+        account: _account,
+      )),
+    );
   }
 }
 
@@ -382,9 +596,13 @@ final shellMessengerProvider = Provider<ShellMessenger>(
   ),
 );
 
-/// A message taken back, by its channel and subject, by the session of
+/// What is taken back, by its channel and subjects, by the session of
 /// [account] (see [ShellMessage._account]).
-typedef _Withdrawal = ({ShellChannel channel, Object subject, String? account});
+typedef _Withdrawal = ({
+  ShellChannel channel,
+  Set<Object> subjects,
+  String? account,
+});
 
 /// The last message taken back, until a host has heard it.
 class _Withdrawn extends Notifier<_Withdrawal?> {
@@ -447,27 +665,27 @@ class _Bar {
     required this.time,
     this.label,
     this.onAction,
+    this.actionWhenCut = false,
   });
 
   final ShellMessage message;
   final String text;
 
   /// How long it is up on its own once it is in, or null while it waits
-  /// for its action.
-  final Duration? time;
+  /// for its action. Told again as [actionWhenCut] draws one.
+  Duration? time;
   final String? label;
   final VoidCallback? onAction;
 
-  /// Whether it is up past the usual time, for its action: a message
-  /// waiting behind it takes its place once it has had the usual time.
+  /// Whether its action is drawn only where its text is cut short.
+  final bool actionWhenCut;
+
+  /// Whether it is up for longer than others have to wait for: a message
+  /// waiting behind it takes its place once it has been up that long.
   bool get outstays {
     final time = this.time;
-    return time == null || time > _ShellMessageHostState._barTime;
+    return time == null || time > _ShellMessageHostState._leastTimeOf(message);
   }
-
-  /// Whether its time stands still while it is pointed at or worked in:
-  /// an offer given longer to reach its action, which still leaves.
-  bool get heldWhileAttended => time != null && outstays;
 
   /// Whether its action has run or been taken off: the bar is still up
   /// while it leaves, and takes no press then.
@@ -568,11 +786,11 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// The message on the bar, while one is.
   ShellMessage? _showing;
 
-  /// Whether that bar is up past the usual time, for its action. The next
-  /// message then takes its place once it has been up for the usual time.
-  bool _showingOutstays = false;
+  /// Whether the next message takes that bar's place before its time is out
+  /// (see [_Bar.outstays]).
+  bool get _showingOutstays => _bar?.outstays ?? false;
 
-  /// Running while a waiting bar has not been up for the usual time.
+  /// Running until that bar has been up for as long as others wait for it.
   _Countdown? _held;
   bool _yieldPending = false;
 
@@ -589,11 +807,9 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   final _attended = <_AttendedState>{};
 
   /// Whether somebody points at the bar on screen or works in it, which
-  /// holds the time of a bar that waits for that
-  /// (see [_Bar.heldWhileAttended]).
+  /// holds its time.
   bool get _attending =>
-      (_bar?.heldWhileAttended ?? false) &&
-      _attended.any((copy) => copy.widget.bar == _bar);
+      _bar != null && _attended.any((copy) => copy.widget.bar == _bar);
 
   /// Whether the bar's time stands still.
   bool get _still => _covered || _attending;
@@ -647,7 +863,22 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// Whether a measure waits on the frame being drawn.
   var _watching = false;
 
+  /// How long a bar is up at least, and a problem's.
   static const _barTime = Duration(seconds: 4);
+  static const _problemTime = Duration(seconds: 8);
+
+  /// The longest a bar is up for its length alone, and the length the least
+  /// time is enough to read. A second more reads [_charactersASecond].
+  static const _longestTime = Duration(seconds: 20);
+  static const _shortText = 60;
+  static const _charactersASecond = 15;
+
+  /// How long [message] is up before another takes its place.
+  static Duration _leastTimeOf(ShellMessage message) =>
+      message.problem ? _problemTime : _barTime;
+
+  /// How much of a problem a bar draws. Its row has the rest.
+  static const _problemLines = 6;
 
   /// An offer's time where a screen reader cannot be told apart: Material's
   /// longest for a bar with an action, so a reader can reach it.
@@ -776,13 +1007,22 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
       if (taken == null || _inner.isNotEmpty) return;
       ref.read(_withdrawnProvider.notifier).send(null);
       if (!_owns(taken.account)) return;
-      bool about(ShellMessage? message) =>
-          message?.channel == taken.channel &&
-          message?.subject == taken.subject;
+      bool about(ShellMessage message) {
+        final open = message._unsettled;
+        if (message.channel != taken.channel ||
+            !open.any(taken.subjects.contains)) {
+          return false;
+        }
+        open.removeAll(taken.subjects);
+        return open.isEmpty;
+      }
+
       _waiting.removeWhere(about);
-      if (_bar case final bar? when about(bar.message)) bar.answered = true;
+      final bar = _bar;
+      if (bar == null || !about(bar.message)) return;
+      bar.answered = true;
       // Off the way an answered one goes.
-      if (about(_showing) && !_cut && !_leaving) {
+      if (bar.message == _showing && !_cut && !_leaving) {
         _leaving = true;
         _hide();
       }
@@ -850,7 +1090,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   }
 
   /// Gives the bar on screen to the message waiting behind it, once the
-  /// bar has been up for the usual time and nobody points at it or works
+  /// bar has been up for its least time and nobody points at it or works
   /// in it. A queue emptied meanwhile (taken back, or gone stale under a
   /// cover) leaves the bar its own time.
   void _yieldIfDue() {
@@ -1058,7 +1298,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
       final acts =
           message.onAction != null &&
           message.actionLabelIn(context.l10n) != null;
-      return covered > _barTime && !acts;
+      return !acts && covered > _readingTimeOf(message);
     }
 
     _waiting.removeWhere(stale);
@@ -1086,7 +1326,6 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     _airing?.cancel();
     _airing = null;
     _showing = null;
-    _showingOutstays = false;
     _leaving = false;
     _cut = false;
     if (_waiting.isEmpty) {
@@ -1094,8 +1333,11 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
       return;
     }
     final next = _waiting.removeAt(0);
-    final action = next.onAction;
-    final label = next.actionLabelIn(context.l10n);
+    final own = next.actionLabelIn(context.l10n);
+    final action = own == null ? next.onDetails : next.onAction;
+    final label = own ?? context.l10n.shellBarDetails;
+    // The text a bar cuts short is known once it is laid out.
+    final whenCut = own == null && action != null && next.details.isEmpty;
     // Above the screen's bottom bar as measured now, and after it while it
     // is up (see _follow).
     _place(_clearance(next));
@@ -1103,9 +1345,10 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     bar = _Bar(
       next,
       text: next.resolve(context.l10n),
-      time: _timeOf(next, acts: action != null && label != null),
+      time: _timeOf(next, acts: action != null && !whenCut),
       label: label,
-      onAction: action == null || label == null
+      actionWhenCut: whenCut,
+      onAction: action == null
           ? null
           : () {
               if (bar.answered) return;
@@ -1117,14 +1360,11 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     );
     final gone = _present(bar);
     _showing = next;
-    _showingOutstays = bar.outstays;
     // Whatever already waits takes its place once it has had its time.
     _yieldPending = _waiting.isNotEmpty;
-    if (bar.outstays) {
-      _held = _Countdown(_barTime, () {
-        if (mounted) _yieldIfDue();
-      }, paused: _still);
-    }
+    _held = _Countdown(_leastTimeOf(next), () {
+      if (mounted) _yieldIfDue();
+    }, paused: _still);
     _checkCover();
     // Again once the frame that draws it is laid out.
     _watch();
@@ -1139,14 +1379,26 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// its own: null while it waits for its action. The one place a
   /// message's time is decided.
   Duration? _timeOf(ShellMessage message, {required bool acts}) {
-    if (!acts) return _barTime;
+    final reading = _readingTimeOf(message);
+    if (!acts) return reading;
     // An offer made to wait waits, and one read aloud needs the time to
     // reach its button.
     if (message.persist || WaxScreenReader.of(context)) return null;
     // Where a reader cannot be told apart, every offer has a reader's
     // time to reach its button, and still leaves.
-    if (WaxScreenReader.heldForAutomation) return _offerTime;
-    return _barTime;
+    return WaxScreenReader.heldForAutomation && reading < _offerTime
+        ? _offerTime
+        : reading;
+  }
+
+  /// The time it takes to read [message], within the least and the longest.
+  Duration _readingTimeOf(ShellMessage message) {
+    final over = message.resolve(context.l10n).length - _shortText;
+    final seconds = (_barTime.inSeconds + over ~/ _charactersASecond).clamp(
+      _leastTimeOf(message).inSeconds,
+      _longestTime.inSeconds,
+    );
+    return Duration(seconds: seconds);
   }
 
   /// Draws [bar], on its way in, and answers once it has gone.
@@ -1155,18 +1407,33 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     setState(() {
       _bar = bar;
       // One bar for every page that draws it, each its own element.
-      final drawn = WaxMessageBar(
-        message: bar.text,
-        actionLabel: bar.onAction == null ? null : bar.label,
-        onAction: bar.onAction,
-        actionSemanticsId: bar.message.actionSemanticsId,
-        onClose: bar.time == null ? _hide : null,
-        onDismiss: _remove,
-        animation: _motion,
+      final problem = bar.message.problem;
+      final closed = bar.message.onClosed;
+      _drawn = _Attended(
+        host: this,
+        bar: bar,
+        child: WaxMessageBar(
+          message: bar.text,
+          maxLines: problem ? _problemLines : null,
+          actionLabel: bar.onAction == null ? null : bar.label,
+          onAction: bar.onAction,
+          actionSemanticsId: bar.message.actionSemanticsId,
+          onCut: bar.actionWhenCut
+              ? () => bar.time = _timeOf(bar.message, acts: true)
+              : null,
+          onClose: problem || bar.time == null
+              ? () {
+                  closed?.call();
+                  _hide();
+                }
+              : null,
+          onDismiss: () {
+            closed?.call();
+            _remove();
+          },
+          animation: _motion,
+        ),
       );
-      _drawn = bar.heldWhileAttended
-          ? _Attended(host: this, bar: bar, child: drawn)
-          : drawn;
     });
     _shownChanged();
     unawaited(_motion.forward(from: 0));
@@ -1228,9 +1495,10 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   }
 }
 
-/// A copy of a bar whose time stands still while it is attended to: it
+/// A copy of a bar, whose time stands still while it is attended to: it
 /// tells its host while the pointer is over the bar or focus is inside
-/// it, so the bar stays for somebody reaching for its action.
+/// it, so the bar stays for somebody reading it or reaching for its
+/// action.
 class _Attended extends StatefulWidget {
   const _Attended({required this.host, required this.bar, required this.child});
 

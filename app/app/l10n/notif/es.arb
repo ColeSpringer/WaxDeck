@@ -9,6 +9,8 @@
   "notifBackupFailedTitle": "Copia de seguridad fallida o incompleta",
   "notifCatalogResetHelp": "La actualización reconstruyó el catálogo. Añade de nuevo las bibliotecas creadas desde la consola.",
   "notifCatalogResetTitle": "Catálogo recreado",
+  "notifDownloadIncompleteHelp": "Una descarga por URL terminó sin algunos de sus vídeos",
+  "notifDownloadIncompleteTitle": "Descarga terminada sin algunos vídeos",
   "notifEpisodeArrivedHelp": "Un programa al que estás suscrito ha publicado un episodio nuevo",
   "notifEpisodeArrivedRowTitle": "{count, plural, =1{Episodio nuevo} other{{count} novedades de episodios}}",
   "notifEpisodeArrivedTitle": "Episodio nuevo",

@@ -151,7 +151,8 @@ void main() {
       Builder(
         builder: (context) => WaxButton(
           label: 'Share it',
-          onPressed: () => showShareLinkDialog(context, pid: _episodePid),
+          onPressed: () =>
+              showShareLinkDialog(context, pid: _episodePid, title: 'So What'),
         ),
       ),
       container: container,
@@ -188,7 +189,8 @@ void main() {
       Builder(
         builder: (context) => WaxButton(
           label: 'Share it',
-          onPressed: () => showShareLinkDialog(context, pid: _trackPid),
+          onPressed: () =>
+              showShareLinkDialog(context, pid: _trackPid, title: 'So What'),
         ),
       ),
       container: container,
@@ -229,7 +231,11 @@ void main() {
             MaterialPageRoute<void>(
               builder: (context) => WaxButton(
                 label: 'Share it',
-                onPressed: () => showShareLinkDialog(context, pid: _trackPid),
+                onPressed: () => showShareLinkDialog(
+                  context,
+                  pid: _trackPid,
+                  title: 'So What',
+                ),
               ),
             ),
           ),

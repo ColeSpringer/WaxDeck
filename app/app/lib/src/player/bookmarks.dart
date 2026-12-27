@@ -287,13 +287,16 @@ class _BookmarkSheetState extends ConsumerState<_BookmarkSheet> {
 
   /// Says a refused write: in the sheet while it is up, on the bell once
   /// it is not.
-  void _refused(AskedFrom asked, String refusal) => asked.refused(
-    refusal,
-    about: NotificationKind.library,
-    location: WaxRoute.book(_pid),
-    inline: (refusal) => setState(() => _refusal = refusal),
-    channel: ShellChannel.bookmarks,
-  );
+  void _refused(AskedFrom asked, String subject, String refusal) =>
+      asked.refused(
+        refusal,
+        about: NotificationKind.library,
+        location: WaxRoute.book(_pid),
+        inline: (refusal) => setState(() => _refusal = refusal),
+        channel: ShellChannel.bookmarks,
+        subject: subject,
+        name: widget.session.item.title,
+      );
 
   /// Adds a mark where the book stands right now.
   ///
@@ -310,6 +313,7 @@ class _BookmarkSheetState extends ConsumerState<_BookmarkSheet> {
     });
     final asked = AskedFrom.of(context);
     final note = _note.text.trim();
+    final subject = 'add:$_pid';
     try {
       await ref
           .read(bookmarksProvider(_pid).notifier)
@@ -317,14 +321,15 @@ class _BookmarkSheetState extends ConsumerState<_BookmarkSheet> {
             widget.session.displayPosition.inMilliseconds,
             note: note.isEmpty ? null : note,
           );
+      asked.settled(ShellChannel.bookmarks, subject);
       // The sheet can be dismissed while the mark is in flight, and the
       // controller goes with it: clearing a disposed one throws where
       // the field is simply no longer there to clear.
       if (mounted) _note.clear();
     } on BookmarksFullException {
-      _refused(asked, l10n.playerBookmarksFull);
+      _refused(asked, subject, l10n.playerBookmarksFull);
     } on WaxDeckApiException catch (e) {
-      _refused(asked, explainRefusal(l10n, e));
+      _refused(asked, subject, explainRefusal(l10n, e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -334,10 +339,12 @@ class _BookmarkSheetState extends ConsumerState<_BookmarkSheet> {
     setState(() => _refusal = null);
     final asked = AskedFrom.of(context);
     final l10n = context.l10n;
+    final subject = 'remove:$id';
     try {
       await ref.read(bookmarksProvider(_pid).notifier).remove(id);
+      asked.settled(ShellChannel.bookmarks, subject);
     } on WaxDeckApiException catch (e) {
-      _refused(asked, explainRefusal(l10n, e));
+      _refused(asked, subject, explainRefusal(l10n, e));
     }
   }
 

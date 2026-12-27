@@ -10,6 +10,7 @@ import '../settings/settings_registry.dart';
 import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import '../tools/tool_tasks_provider.dart';
 
 /// A catalog check's counts and when they were read.
@@ -98,6 +99,8 @@ class CatalogCheckSection extends ConsumerWidget {
       actionLabel: l10n.commonOpenTasks,
       actionSemanticsId: SemanticsIds.openTasks,
       onAction: () => router.go(WaxRoute.tasks),
+      channel: ShellChannel.health,
+      subject: 'catalog-repair',
     );
     try {
       await check.repair();
@@ -106,10 +109,16 @@ class CatalogCheckSection extends ConsumerWidget {
       if (e.code == 'conflict') {
         followInTasks(l10n.healthCatalogRepairRunning);
       } else {
-        asked.say(
+        asked.failed(
           explainError(l10n, e),
           about: NotificationKind.health,
           location: asked.location,
+          channel: ShellChannel.health,
+          subject: 'catalog-repair',
+          name: l10n.bellNameOf(
+            l10n.healthCatalogTitle,
+            l10n.healthCatalogRepair,
+          ),
         );
       }
     }

@@ -1,4 +1,5 @@
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -145,6 +146,41 @@ void main() {
     expect(find.text('Backup finished'), findsNothing);
   });
 
+  testWidgets('a download that skipped videos names each of them, and leads '
+      'to Tasks', (tester) async {
+    final container = await _pump(tester);
+    final repo = container.read(repositoryProvider) as FakeRepository;
+    final router = _router(tester);
+    final body = <String>[
+      'Live sets: 12 videos were skipped.',
+      for (var i = 1; i <= 12; i++) 'Video $i: This video is private.',
+    ].join('\n');
+    repo.inbox = <ServerNotification>[
+      ServerNotification(
+        id: 'nf-1',
+        event: 'download-incomplete',
+        title: 'Server title',
+        body: body,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    ];
+    container.invalidate(notificationsProvider);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Download finished without some videos'), findsOneWidget);
+    final drawn = tester.renderObject<RenderParagraph>(
+      find.textContaining('Live sets: 12 videos were skipped.'),
+    );
+    expect(drawn.didExceedMaxLines, isFalse);
+    expect(drawn.text.toPlainText(), contains(body));
+    await tester.tap(
+      _byId(SemanticsIds.notificationRow('download-incomplete', 'nf-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(_location(router), WaxRoute.tasks);
+  });
+
   testWidgets('Clear asks first, and empties the list when answered', (
     tester,
   ) async {
@@ -186,10 +222,10 @@ void main() {
     await _pump(tester);
 
     expect(find.text('Nothing to report'), findsOneWidget);
-    // Said out loud, because the two halves keep different promises: the
-    // inbox survives a relaunch and reaches the other device, and this
-    // device's own transfers do not.
-    expect(find.textContaining('only while the app is open'), findsOneWidget);
+    // Said out loud, because the halves keep different promises: the inbox
+    // reaches the other device, this device's problems outlive a relaunch
+    // here, and its other news does not.
+    expect(find.textContaining('for 30 days or until deleted'), findsOneWidget);
   });
 
   group('a report', () {
@@ -282,6 +318,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('a.flac failed'), findsNothing);
       expect(find.textContaining('b.flac failed'), findsOneWidget);
+    });
+
+    testWidgets('of a problem copies its whole text, and good news offers no '
+        'copy', (tester) async {
+      final copied = <Object?>[];
+      final messages = tester.binding.defaultBinaryMessenger;
+      messages.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map<Object?, Object?>)['text']);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messages.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final (container, messenger) = await signedIn(tester);
+      messenger.report('Your mix is ready', about: NotificationKind.library);
+      for (var said = 0; said < 2; said++) {
+        messenger.problem(
+          '2 files were not deleted',
+          about: NotificationKind.library,
+          channel: ShellChannel.itemDelete,
+          subject: 'al-1',
+          details: const <String>['a.flac: In use', 'b.flac: In use'],
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Copy text'), findsOneWidget);
+      final id = rows(container).first.rowId!;
+      await tester.tap(_byId(SemanticsIds.notificationCopy(id)));
+      await tester.pumpAndSettle();
+      expect(copied, <String>[
+        '2 files were not deleted\na.flac: In use\nb.flac: In use',
+      ]);
+      expect(rows(container), hasLength(2), reason: 'the row stays');
     });
 
     testWidgets('opens what it holds, else where it leads', (tester) async {

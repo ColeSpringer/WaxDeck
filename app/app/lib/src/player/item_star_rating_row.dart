@@ -14,9 +14,17 @@ import 'star_rating_row.dart';
 /// Resume. Both edit the same state through the same optimistic
 /// controller.
 class ItemStarRatingRow extends ConsumerWidget {
-  const ItemStarRatingRow({required this.pid, this.idPrefix = '', super.key});
+  const ItemStarRatingRow({
+    required this.pid,
+    required this.title,
+    this.idPrefix = '',
+    super.key,
+  });
 
   final String pid;
+
+  /// What the item is called, for a change that was refused.
+  final String title;
 
   /// Prefix on the keys and identifiers, so two rows on one screen stay
   /// separately addressable. Empty is the player's, which the e2e suite
@@ -34,10 +42,21 @@ class ItemStarRatingRow extends ConsumerWidget {
       rating: playState?.rating,
       enabled: playState != null,
       onStar: (starred) => unawaited(
-        sayRefusedRating(context, () => notifier.setStarred(starred)),
+        sayRefusedRating(
+          context,
+          () => notifier.setStarred(starred),
+          subject: starOf(pid),
+          name: l10n.bellNameOf(title, l10n.playerStar),
+        ),
       ),
-      onRate: (rating) =>
-          unawaited(sayRefusedRating(context, () => notifier.rate(rating))),
+      onRate: (rating) => unawaited(
+        sayRefusedRating(
+          context,
+          () => notifier.rate(rating),
+          subject: ratingOf(pid),
+          name: l10n.bellNameOf(title, l10n.playerRating),
+        ),
+      ),
       idPrefix: idPrefix,
       starLabel: (starred) => starred ? l10n.playerUnstar : l10n.playerStar,
       ratingLabel: l10n.playerStarRating,

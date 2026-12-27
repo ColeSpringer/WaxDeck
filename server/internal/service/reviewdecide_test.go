@@ -585,10 +585,10 @@ func TestARefusalForAFileTheCatalogCannotImportNamesNoStagingPath(t *testing.T) 
 // rather than as the base name of nothing.
 func TestAWriteBackWarningWithoutAFileNamesNone(t *testing.T) {
 	l := bareLibrary(&core{})
-	if got := l.Ingest.writeBackWarning(waxbin.WriteBackFailure{Reason: "no backing files present to write"}); got != "tags not written: no backing files present to write" {
+	if got := l.Ingest.writeBackWarning(nil, waxbin.WriteBackFailure{Reason: "no backing files present to write"}); got != "tags not written: no backing files present to write" {
 		t.Fatalf("warning = %q", got)
 	}
-	if got := l.Ingest.writeBackWarning(waxbin.WriteBackFailure{Path: "/srv/music/a.flac", Reason: "meta.Writer.Apply: permission denied"}); got != "a.flac: tags not written: permission denied" {
+	if got := l.Ingest.writeBackWarning(nil, waxbin.WriteBackFailure{Path: "/srv/music/a.flac", Reason: "meta.Writer.Apply: permission denied"}); got != "a.flac: tags not written: permission denied" {
 		t.Fatalf("warning = %q", got)
 	}
 }
@@ -789,12 +789,12 @@ func TestADiscardAfterAPartialLandingKeepsWhatLanded(t *testing.T) {
 		t.Fatalf("the staged half's bytes are gone: %v", err)
 	}
 
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "discard", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "discard", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "1 of the files already entered the library") {
-		t.Fatalf("discard warnings = %q, want the landed file counted", warnings)
+	if len(said.Warnings) != 1 || !strings.Contains(said.Warnings[0], "1 of the files already entered the library") {
+		t.Fatalf("discard warnings = %q, want the landed file counted", said.Warnings)
 	}
 	if status, _ := decidedEntry(t, ctx, svc, id); status != reviewDiscarded {
 		t.Errorf("entry = %s, want discarded", status)
@@ -824,12 +824,12 @@ func TestAnUnofficialMarkNamesTheFilesItLeftAlone(t *testing.T) {
 		t.Fatal("the first attempt stood, want it stopped by the failing move")
 	}
 	svc.Ingest.applyImportHook = nil
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "unofficial", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(warnings, func(w string) bool { return strings.HasPrefix(w, "held.flac:") }) {
-		t.Fatalf("warnings = %q, want the held file named", warnings)
+	if !slices.ContainsFunc(said.Warnings, func(w string) bool { return strings.HasPrefix(w, "held.flac:") }) {
+		t.Fatalf("warnings = %q, want the held file named", said.Warnings)
 	}
 }
 
@@ -892,12 +892,10 @@ func bookPart(t *testing.T, dir, name, title, part string) string {
 // wantPartsOfOneBook fails unless every file of a decided book entry
 // landed on one item the entry made, none of them joined to something
 // the library held, each session carrying it.
-func wantPartsOfOneBook(t *testing.T, ctx context.Context, svc *Library, id string, warnings []string) {
+func wantPartsOfOneBook(t *testing.T, ctx context.Context, svc *Library, id string, said DecisionWords) {
 	t.Helper()
-	for _, w := range warnings {
-		if strings.Contains(w, "already in the library") {
-			t.Errorf("warning %q: the book's own part read as something the library held", w)
-		}
+	if len(said.Notes) > 0 || hasWarning(said.Warnings, "already in the library") {
+		t.Errorf("the decision said %+v: the book's own part read as something the library held", said)
 	}
 	_, p := decidedEntry(t, ctx, svc, id)
 	for _, doc := range p.Tracks {
@@ -926,11 +924,11 @@ func TestABooksLaterPartsAreItsOwnNotJoined(t *testing.T) {
 	id := pendingUnitOf(t, ctx, svc, uc, "audiobook",
 		bookPart(t, dir, "part-1", "Chapter One", "1"), bookPart(t, dir, "part-2", "Chapter Two", "2"),
 		bookPart(t, dir, "part-3", "Chapter Three", "3"))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 }
 
 // A book refused for one part says why that part was refused, whichever
@@ -1000,7 +998,7 @@ func TestADecideAStopCutsShortKeepsWhatLanded(t *testing.T) {
 			return rep, err
 		}
 		// The caller's record of the decision is what the stop cuts short.
-		svc.Ingest.importEntryFiles(decide, uc, &entry, &payload)
+		svc.Ingest.importEntryFiles(decide, decisionReaders{decider: uc, uploader: uc, one: true}, &entry, &payload)
 		svc.Ingest.applyImportHook = nil
 
 		_, kept := decidedEntry(t, ctx, svc, id)
@@ -1013,11 +1011,11 @@ func TestADecideAStopCutsShortKeepsWhatLanded(t *testing.T) {
 		if recorded != landing {
 			t.Fatalf("%d of 3 landing: the entry records %d landed, want them all", landing, recorded)
 		}
-		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+		_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 		if err != nil {
 			t.Fatalf("%d of 3 landing: the retry = %v", landing, err)
 		}
-		wantPartsOfOneBook(t, ctx, svc, id, warnings)
+		wantPartsOfOneBook(t, ctx, svc, id, said)
 	}
 }
 
@@ -1085,7 +1083,7 @@ func TestDownloadedTracksEachKeepTheirAddress(t *testing.T) {
 		applies++
 		return svc.lib.ApplyImport(ctx, plan)
 	}
-	if _, err := svc.Ingest.importEntryFiles(ctx, uc, &entry, &payload); err != nil {
+	if _, err := svc.Ingest.importEntryFiles(ctx, decisionReaders{decider: uc, uploader: uc, one: true}, &entry, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if applies != 1 {
@@ -1133,7 +1131,7 @@ func TestARedownloadedSongRecordsItsAddressOnTheItemItBringsBack(t *testing.T) {
 	entry, payload := downloadedEntry(t, ctx, svc, uc, "re-lost", map[string]string{
 		unitTrack(t, t.TempDir(), "lost", "Lost Song", "1"): url,
 	})
-	if _, err := svc.Ingest.importEntryFiles(ctx, uc, &entry, &payload); err != nil {
+	if _, err := svc.Ingest.importEntryFiles(ctx, decisionReaders{decider: uc, uploader: uc, one: true}, &entry, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if got := payload.Tracks[0].PID; got != string(standing) {
@@ -1168,11 +1166,11 @@ func TestABookWithNoAlbumLandsAsOneBookNamedFromItsFolder(t *testing.T) {
 	dir := t.TempDir()
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		chapterPart(t, dir, "chapter-1", "Chapter One"), chapterPart(t, dir, "chapter-2", "Chapter Two"))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 	_, p := decidedEntry(t, ctx, svc, id)
 	it, err := svc.lib.Get(ctx, model.PID(p.Tracks[0].PID))
 	if err != nil {
@@ -1202,7 +1200,7 @@ func TestABooksLaterPartsLandAfterThePartsItHolds(t *testing.T) {
 			later := pendingUnitIn(t, ctx, svc, uc, "audiobook", folder,
 				chapterPartOf(t, dir, "chapter-03", "Chapter 03", 4*time.Second),
 				chapterPartOf(t, dir, "chapter-04", "Chapter 04", 5*time.Second))
-			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", nil)
+			_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", nil)
 			if err != nil {
 				t.Fatalf("deciding the later parts: %v", err)
 			}
@@ -1211,8 +1209,8 @@ func TestABooksLaterPartsLandAfterThePartsItHolds(t *testing.T) {
 				t.Fatalf("the later parts landed on %s, want the book %s", got, book.PID)
 			}
 			want := []string{`chapter-03.flac: added to "` + book.Title + `" as part 3`, `chapter-04.flac: added to "` + book.Title + `" as part 4`}
-			if !slices.Equal(warnings, want) {
-				t.Errorf("warnings = %q, want %q", warnings, want)
+			if !slices.Equal(said.Notes, want) {
+				t.Errorf("notes = %q, want %q", said.Notes, want)
 			}
 			wantCatalogPlaces(t, ctx, svc, first, map[string]int{"Chapter 01": 1, "Chapter 02": 2, "Chapter 03": 3, "Chapter 04": 4})
 		})
@@ -1233,14 +1231,14 @@ func TestABooksLaterEpilogueTakesNoPartNumber(t *testing.T) {
 	later := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		chapterPartOf(t, dir, "chapter-03", "Chapter 03", 4*time.Second),
 		chapterPartOf(t, dir, "epilogue", "Epilogue", 5*time.Second))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, later, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatalf("deciding the later parts: %v", err)
 	}
 	book := landedBook(t, ctx, svc, first)
 	want := []string{`chapter-03.flac: added to "` + book.Title + `" as part 3`, `epilogue.flac: added to "` + book.Title + `"`}
-	if !slices.Equal(warnings, want) {
-		t.Errorf("warnings = %q, want %q", warnings, want)
+	if !slices.Equal(said.Notes, want) {
+		t.Errorf("notes = %q, want %q", said.Notes, want)
 	}
 	refs, err := svc.lib.ItemFiles(ctx, book.PID)
 	if err != nil {
@@ -1282,14 +1280,14 @@ func TestABookSentAgainInAnotherEncodingPairsEachPart(t *testing.T) {
 			paths = append(paths, got[0])
 		}
 		id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
-		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+		_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 		if err != nil {
 			t.Fatalf("deciding the %s parts: %v", codec, err)
 		}
-		return id, warnings
+		return id, said.Notes
 	}
 	first, _ := send(fixtures.CodecVorbis)
-	again, warnings := send(fixtures.CodecFLAC)
+	again, notes := send(fixtures.CodecFLAC)
 
 	book := landedBook(t, ctx, svc, first).PID
 	if got := landedBook(t, ctx, svc, again).PID; got != book {
@@ -1319,7 +1317,7 @@ func TestABookSentAgainInAnotherEncodingPairsEachPart(t *testing.T) {
 			t.Errorf("place %d holds %v, want one part and its other encoding", place, files)
 		}
 	}
-	wantWarnings(t, warnings, "plays", 1, 2, 3)
+	wantNotes(t, notes, "plays", 1, 2, 3)
 }
 
 // unitChapters are a book's three chapters in the order their names
@@ -1332,7 +1330,7 @@ var unitChapters = []struct {
 // sendBookMP3s uploads the first n of unitChapters as one audiobook at
 // bitrate, each part tagged with extra and, when numbered, its own
 // TRACKNUMBER, decides it as-is and answers the entry with the decide's
-// warnings.
+// notes, and it has no warnings.
 func sendBookMP3s(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, n, bitrate int, numbered bool) (string, []string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -1345,11 +1343,14 @@ func sendBookMP3s(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, 
 		paths = append(paths, bookMP3(t, dir, c.name, c.title, c.length, bitrate, extra))
 	}
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatalf("deciding the %d kb/s parts: %v", bitrate/1000, err)
 	}
-	return id, warnings
+	if len(said.Warnings) > 0 {
+		t.Errorf("warnings = %q, want none: each part landed", said.Warnings)
+	}
+	return id, said.Notes
 }
 
 // bookRates reads a book's files by place, each as "plays" or
@@ -1383,18 +1384,18 @@ func wantRates(t *testing.T, ctx context.Context, svc *Library, book model.PID, 
 	}
 }
 
-// wantWarnings checks one warning per file, each naming its part of the
+// wantNotes checks one note per file, each naming its part of the
 // book and saying what it does there.
-func wantWarnings(t *testing.T, warnings []string, says string, parts ...int) {
+func wantNotes(t *testing.T, notes []string, says string, parts ...int) {
 	t.Helper()
-	if len(warnings) != len(parts) {
-		t.Fatalf("warnings = %q, want one for each of parts %v", warnings, parts)
+	if len(notes) != len(parts) {
+		t.Fatalf("notes = %q, want one for each of parts %v", notes, parts)
 	}
 	for i, part := range parts {
 		name := fmt.Sprintf("part %d of \"Unit Book\"", part)
-		if !strings.Contains(warnings[i], name) || !strings.Contains(warnings[i], says) ||
-			!strings.Contains(warnings[i], "book's details") || strings.Contains(warnings[i], ";") {
-			t.Errorf("warning %q, want it to name %s, say %q and point at the book's details", warnings[i], name, says)
+		if !strings.Contains(notes[i], name) || !strings.Contains(notes[i], says) ||
+			!strings.Contains(notes[i], "book's details") || strings.Contains(notes[i], ";") {
+			t.Errorf("note %q, want it to name %s, say %q and point at the book's details", notes[i], name, says)
 		}
 	}
 }
@@ -1405,14 +1406,14 @@ func wantWarnings(t *testing.T, warnings []string, says string, parts ...int) {
 func TestABookSentAgainInItsCodecAtAnotherRatePairsEachPart(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 64000, false)
-	again, warnings := sendBookMP3s(t, ctx, svc, uc, 3, 128000, false)
+	again, notes := sendBookMP3s(t, ctx, svc, uc, 3, 128000, false)
 	book := landedBook(t, ctx, svc, first).PID
 	if got := landedBook(t, ctx, svc, again).PID; got != book {
 		t.Fatalf("the 128 kb/s parts landed on %s, want the book %s", got, book)
 	}
 	wantRates(t, ctx, svc, book, map[int][]string{
 		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128", "alternate 64"}})
-	wantWarnings(t, warnings, "plays", 1, 2, 3)
+	wantNotes(t, notes, "plays", 1, 2, 3)
 }
 
 // A better download that brings the part the old one lacked pairs the
@@ -1420,19 +1421,19 @@ func TestABookSentAgainInItsCodecAtAnotherRatePairsEachPart(t *testing.T) {
 func TestABookSentAgainWithAPartItLackedPairsAndAddsIt(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	first, _ := sendBookMP3s(t, ctx, svc, uc, 2, 64000, false)
-	again, warnings := sendBookMP3s(t, ctx, svc, uc, 3, 128000, false)
+	again, notes := sendBookMP3s(t, ctx, svc, uc, 3, 128000, false)
 	book := landedBook(t, ctx, svc, first).PID
 	if got := landedBook(t, ctx, svc, again).PID; got != book {
 		t.Fatalf("the 128 kb/s parts landed on %s, want the book %s", got, book)
 	}
 	wantRates(t, ctx, svc, book, map[int][]string{
 		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128"}})
-	if len(warnings) != 3 {
-		t.Fatalf("warnings = %q, want one for each part", warnings)
+	if len(notes) != 3 {
+		t.Fatalf("notes = %q, want one for each part", notes)
 	}
-	wantWarnings(t, warnings[:2], "plays", 1, 2)
-	if want := `jetty.mp3: added to "Unit Book" as part 3`; warnings[2] != want {
-		t.Errorf("the new part's warning = %q, want %q", warnings[2], want)
+	wantNotes(t, notes[:2], "plays", 1, 2)
+	if want := `jetty.mp3: added to "Unit Book" as part 3`; notes[2] != want {
+		t.Errorf("the new part's note = %q, want %q", notes[2], want)
 	}
 }
 
@@ -1470,10 +1471,10 @@ func TestABooksFirstPartsSentAgainNameTheBooksCount(t *testing.T) {
 func TestABookSentAgainAtALowerRateKeepsItsPartsPlaying(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 128000, false)
-	_, warnings := sendBookMP3s(t, ctx, svc, uc, 3, 64000, false)
+	_, notes := sendBookMP3s(t, ctx, svc, uc, 3, 64000, false)
 	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{
 		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128", "alternate 64"}})
-	wantWarnings(t, warnings, "kept beside", 1, 2, 3)
+	wantNotes(t, notes, "kept beside", 1, 2, 3)
 }
 
 // A book cut at fixed times runs every part as long, so new chapters
@@ -1517,34 +1518,37 @@ func TestRatesApartAtAReEncodesStepsOnly(t *testing.T) {
 func TestANumberedBookSentAgainInItsCodecPairsEachPart(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	first, _ := sendBookMP3s(t, ctx, svc, uc, 3, 64000, true)
-	again, warnings := sendBookMP3s(t, ctx, svc, uc, 3, 128000, true)
+	again, notes := sendBookMP3s(t, ctx, svc, uc, 3, 128000, true)
 	book := landedBook(t, ctx, svc, first).PID
 	if got := landedBook(t, ctx, svc, again).PID; got != book {
 		t.Fatalf("the 128 kb/s parts landed on %s, want the book %s", got, book)
 	}
 	wantRates(t, ctx, svc, book, map[int][]string{
 		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128", "alternate 64"}})
-	wantWarnings(t, warnings, "plays", 1, 2, 3)
+	wantNotes(t, notes, "plays", 1, 2, 3)
 }
 
-// oneFileBookPlays is the warning for a one-file book's file sent again
+// oneFileBookPlays is the note for a one-file book's file sent again
 // at a better bit rate, which names the book, titled by its one file,
 // and no part.
 const oneFileBookPlays = `harbour.mp3: plays as "The Harbour", and the file it was sent again for stays beside it as another encoding, which can be deleted from the book's details`
 
 // resendOneFileBook sends a one-file book's chapter again at 128 kb/s,
 // tagged with extra, decides it as-is and answers the decide's
-// warnings.
+// notes, and it has no warnings.
 func resendOneFileBook(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, extra map[string]string) []string {
 	t.Helper()
 	c := unitChapters[0]
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		bookMP3(t, t.TempDir(), c.name, c.title, c.length, 128000, extra))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatalf("deciding the 128 kb/s file: %v", err)
 	}
-	return warnings
+	if len(said.Warnings) > 0 {
+		t.Errorf("warnings = %q, want none: the file landed", said.Warnings)
+	}
+	return said.Notes
 }
 
 // A one-file MP3 book with no track number, as a single M4B or MP3
@@ -1553,10 +1557,10 @@ func resendOneFileBook(t *testing.T, ctx context.Context, svc *Library, uc *User
 func TestAOneFileBookSentAgainInItsCodecPairs(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	first, _ := sendBookMP3s(t, ctx, svc, uc, 1, 64000, false)
-	warnings := resendOneFileBook(t, ctx, svc, uc, nil)
+	notes := resendOneFileBook(t, ctx, svc, uc, nil)
 	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{0: {"plays 128", "alternate 64"}})
-	if len(warnings) != 1 || warnings[0] != oneFileBookPlays {
-		t.Errorf("warnings = %q, want %q", warnings, oneFileBookPlays)
+	if len(notes) != 1 || notes[0] != oneFileBookPlays {
+		t.Errorf("notes = %q, want %q", notes, oneFileBookPlays)
 	}
 }
 
@@ -1566,10 +1570,10 @@ func TestAOneFileBookSentAgainInItsCodecPairs(t *testing.T) {
 func TestAOneFileBookSentAgainAsItsOnlyPartOfOnePairs(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	first, _ := sendBookMP3s(t, ctx, svc, uc, 1, 64000, false)
-	warnings := resendOneFileBook(t, ctx, svc, uc, map[string]string{"TRACKNUMBER": "1", "TRACKTOTAL": "1"})
+	notes := resendOneFileBook(t, ctx, svc, uc, map[string]string{"TRACKNUMBER": "1", "TRACKTOTAL": "1"})
 	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{0: {"plays 128", "alternate 64"}})
-	if len(warnings) != 1 || warnings[0] != oneFileBookPlays {
-		t.Errorf("warnings = %q, want %q", warnings, oneFileBookPlays)
+	if len(notes) != 1 || notes[0] != oneFileBookPlays {
+		t.Errorf("notes = %q, want %q", notes, oneFileBookPlays)
 	}
 }
 
@@ -1645,13 +1649,13 @@ func TestANumberedBookAtNamesOfItsOwnSentAgainPairsEachPart(t *testing.T) {
 	numberedBookAtNamesOfItsOwn(t, dir)
 	scanLibraries(t, ctx, svc)
 	_, book, _ := parseAPIPID(itemPIDByTitle(t, ctx, svc, uc, "Unit Book"))
-	again, warnings := sendBookMP3s(t, ctx, svc, uc, 3, 128000, true)
+	again, notes := sendBookMP3s(t, ctx, svc, uc, 3, 128000, true)
 	if got := landedBook(t, ctx, svc, again).PID; got != book {
 		t.Fatalf("the 128 kb/s parts landed on %s, want the book %s", got, book)
 	}
 	wantRates(t, ctx, svc, book, map[int][]string{
 		1: {"plays 128", "alternate 64"}, 2: {"plays 128", "alternate 64"}, 3: {"plays 128", "alternate 64"}})
-	wantWarnings(t, warnings, "plays", 1, 2, 3)
+	wantNotes(t, notes, "plays", 1, 2, 3)
 }
 
 // Another encode of a numbered book at its own rate, running as long and
@@ -1685,7 +1689,7 @@ func TestABookSentAgainWithItsOwnAudioIsACopyOfEachPart(t *testing.T) {
 		paths = append(paths, bookMP3(t, dir, c.name, c.title, c.length, 64000, map[string]string{"GENRE": "Audiobook"}))
 	}
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book", paths...)
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1696,27 +1700,27 @@ func TestABookSentAgainWithItsOwnAudioIsACopyOfEachPart(t *testing.T) {
 		"island.mp3: already in the library; added to the item that holds it, which keeps its details",
 		"jetty.mp3: already in the library; added to the item that holds it, which keeps its details",
 	}
-	if !slices.Equal(warnings, want) {
-		t.Errorf("warnings = %q, want %q", warnings, want)
+	if !slices.Equal(said.Notes, want) {
+		t.Errorf("notes = %q, want %q", said.Notes, want)
 	}
 }
 
 // A one-file book, whose file stands at no part number, sent again with
-// its own audio under new tags is a copy, and its warning names no part.
+// its own audio under new tags is a copy, and its note names no part.
 func TestAOneFileBookSentAgainWithItsOwnAudioNamesNoPart(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	first, _ := sendBookMP3s(t, ctx, svc, uc, 1, 64000, false)
 	c := unitChapters[0]
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		bookMP3(t, t.TempDir(), c.name, c.title, c.length, 64000, map[string]string{"GENRE": "Audiobook"}))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantRates(t, ctx, svc, landedBook(t, ctx, svc, first).PID, map[int][]string{0: {"plays 64", "alternate 64"}})
 	want := "harbour.mp3: already in the library; added to the item that holds it, which keeps its details"
-	if len(warnings) != 1 || warnings[0] != want {
-		t.Errorf("warnings = %q, want %q", warnings, want)
+	if len(said.Notes) != 1 || said.Notes[0] != want {
+		t.Errorf("notes = %q, want %q", said.Notes, want)
 	}
 }
 
@@ -1804,11 +1808,11 @@ func TestAUnitOpenedAsMusicLandsAsOneBookNamedFromItsFolder(t *testing.T) {
 	if e.Title != "Chapter One" {
 		t.Fatalf("music entry titled %q, want its first part's title", e.Title)
 	}
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 	_, p := decidedEntry(t, ctx, svc, id)
 	it, err := svc.lib.Get(ctx, model.PID(p.Tracks[0].PID))
 	if err != nil {
@@ -1861,11 +1865,11 @@ func TestATypedTitleWinsOverTheAlbumABooksPartsShare(t *testing.T) {
 	if err := svc.db.UpdateReviewEntry(ctx, e); err != nil {
 		t.Fatal(err)
 	}
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 	if it := landedBook(t, ctx, svc, id); it.Title != "Typed Book" {
 		t.Errorf("book = %q, want the typed title", it.Title)
 	}
@@ -1896,11 +1900,11 @@ func TestABookAcrossDiscFoldersIsNumberedFolderByFolder(t *testing.T) {
 				t.Fatalf("batch = %v (%v), want one entry", done.ReviewEntryIDs, err)
 			}
 			id := done.ReviewEntryIDs[0]
-			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+			_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantPartsOfOneBook(t, ctx, svc, id, warnings)
+			wantPartsOfOneBook(t, ctx, svc, id, said)
 			wantCatalogPlaces(t, ctx, svc, id, map[string]int{"Part first-01": 1, "Part first-02": 2, "Part later-01": 3})
 			if it := landedBook(t, ctx, svc, id); it.Title != "Disc Book" {
 				t.Errorf("book = %q, want %q", it.Title, "Disc Book")
@@ -1936,11 +1940,11 @@ func TestABookInPartFoldersIsNumberedFolderByFolder(t *testing.T) {
 		t.Fatalf("batch = %v (%v), want one entry", done.ReviewEntryIDs, err)
 	}
 	id := done.ReviewEntryIDs[0]
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 	wantCatalogPlaces(t, ctx, svc, id, map[string]int{"Section p1-01": 1, "Section p1-02": 2, "Section p2-01": 3,
 		"Section p2-02": 4, "Section p10-01": 5})
 	if it := landedBook(t, ctx, svc, id); it.Title != "Split Book" {
@@ -2088,11 +2092,11 @@ func TestABookInNestedPartAndDiscFoldersIsNumberedInOrder(t *testing.T) {
 		t.Run(grouping, func(t *testing.T) {
 			ctx, svc, uc := managedUploadFixture(t)
 			id := batchUnit(t, ctx, svc, uc, grouping, "audiobook", files)
-			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+			_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantPartsOfOneBook(t, ctx, svc, id, warnings)
+			wantPartsOfOneBook(t, ctx, svc, id, said)
 			wantPlaces(t, ctx, svc, id, "Piece ", order)
 		})
 	}
@@ -2112,11 +2116,11 @@ func TestMusicDecidedAsABookKeepsItsFolderOrder(t *testing.T) {
 	if got := unitOrder(t, ctx, svc, id); got != strings.Join(order, ",") {
 		t.Errorf("music order = %s, want %s", got, strings.Join(order, ","))
 	}
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 	wantPlaces(t, ctx, svc, id, "Piece ", order)
 }
 
@@ -2135,11 +2139,11 @@ func TestAStampedBookRetriedAfterItsFirstPartFinishesOneBook(t *testing.T) {
 		t.Fatalf("after the first attempt: pids %q / %q, want the first part landed alone", p.Tracks[0].PID, p.Tracks[1].PID)
 	}
 	svc.Ingest.applyImportHook = nil
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 	if it := landedBook(t, ctx, svc, id); it.Title != "Unit Book" {
 		t.Errorf("book = %q, want %q", it.Title, "Unit Book")
 	}
@@ -2174,11 +2178,11 @@ func TestAPartWhoseFileWillNotTakeAWriteLandsInItsBook(t *testing.T) {
 	dir := t.TempDir()
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Ann Author/Unit Book",
 		chapterPart(t, dir, "frag-1", "Chapter One"), fragmentedPart(t, dir, "frag-2", "Chapter Two"))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 	if it := landedBook(t, ctx, svc, id); it.Title != "Unit Book" {
 		t.Errorf("book = %q, want %q", it.Title, "Unit Book")
 	}
@@ -2259,11 +2263,11 @@ func TestTwoBooksNothingNamesStayTwoBooks(t *testing.T) {
 	}
 	books := map[model.PID]string{}
 	for _, id := range ids {
-		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+		_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantPartsOfOneBook(t, ctx, svc, id, warnings)
+		wantPartsOfOneBook(t, ctx, svc, id, said)
 		it := landedBook(t, ctx, svc, id)
 		books[it.PID] = it.Title
 		if !strings.HasPrefix(it.Title, untitledAudiobook) {
@@ -2293,11 +2297,11 @@ func TestABookFromAGenericFolderIsTitledByItsFileNames(t *testing.T) {
 	id := pendingUnitIn(t, ctx, svc, uc, "audiobook", "Downloads/MP3",
 		chapterPart(t, dir, "The Quiet Year - Part 01", "Chapter One"),
 		chapterPart(t, dir, "The Quiet Year - Part 02", "Chapter Two"))
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 	if it := landedBook(t, ctx, svc, id); it.Title != "The Quiet Year" {
 		t.Errorf("book = %q, want %q", it.Title, "The Quiet Year")
 	}
@@ -2371,11 +2375,11 @@ func TestABooksPartsCreditingANarratorAreOneBook(t *testing.T) {
 			if len(ids) != 1 {
 				t.Fatalf("the batch opened %d entries, want one", len(ids))
 			}
-			_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, ids[0], "as-is", "", "", nil)
+			_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, ids[0], "as-is", "", "", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantPartsOfOneBook(t, ctx, svc, ids[0], warnings)
+			wantPartsOfOneBook(t, ctx, svc, ids[0], said)
 			wantPlaces(t, ctx, svc, ids[0], "Section ", []string{"p1-01", "p1-02", "p2-01", "p2-02"})
 			it := landedBook(t, ctx, svc, ids[0])
 			if it.Title != "The Book" || it.Artist != "Author" {
@@ -2432,11 +2436,11 @@ func TestOneAlbumByTwoAuthorsIsTwoBooks(t *testing.T) {
 	}
 	books := map[model.PID]bool{}
 	for _, id := range ids {
-		_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+		_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantPartsOfOneBook(t, ctx, svc, id, warnings)
+		wantPartsOfOneBook(t, ctx, svc, id, said)
 		books[landedBook(t, ctx, svc, id).PID] = true
 	}
 	if len(books) != 2 {
@@ -2489,14 +2493,14 @@ func TestARetriedBookDecisionFinishesTheBookItStarted(t *testing.T) {
 		planned = append(planned, len(files))
 		return svc.lib.ImportAcquiredUnit(ctx, files, kind, meta)
 	}
-	_, warnings, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
+	_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(planned, []int{1}) {
 		t.Errorf("the retry planned %v files, want the one still staged alone", planned)
 	}
-	wantPartsOfOneBook(t, ctx, svc, id, warnings)
+	wantPartsOfOneBook(t, ctx, svc, id, said)
 }
 
 // A completion whose duplicate check could not run keeps the warning the

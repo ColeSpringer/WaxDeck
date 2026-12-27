@@ -923,7 +923,7 @@ void main() {
 
         expect(
           shellMessageText(raisedMessage(tester)!),
-          'a.flac was already imported as music',
+          'Neon Meridian: a.flac was already imported as music',
         );
         repo.reviewError = null;
         await approveDelivered(tester);
@@ -1157,7 +1157,7 @@ void main() {
     final message = raisedMessage(tester)!;
     expect(
       shellMessageText(message),
-      'a.flac: destination already exists in the library',
+      'Neon Meridian: a.flac: destination already exists in the library',
     );
     expect(message.actionLabel, isNull);
   });
@@ -1175,7 +1175,8 @@ void main() {
     final message = raisedMessage(tester)!;
     expect(
       shellMessageText(message),
-      "Another job is holding the library's files. Try again shortly.",
+      "Neon Meridian: Another job is holding the library's files. Try again "
+      'shortly.',
     );
     expect(message.actionLabel, 'Retry');
 
@@ -1964,5 +1965,101 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repo.revertedReviewEntryIds, ['rv-1']);
+  });
+
+  group('what the server could not do', () {
+    /// One line per file of a long album, each too long for a phone's line.
+    final lines = [
+      for (var i = 1; i <= 12; i++)
+        "$i - a track of the album.flac: the release's cover could not be "
+            'fetched in time; it keeps the cover it had',
+    ];
+
+    for (final (locale, heading) in const [
+      (Locale('en'), 'What this decision could not do'),
+      (Locale('es'), 'Lo que esta decisión no pudo hacer'),
+    ]) {
+      testWidgets('is on the decided entry, a line each, in $locale', (
+        tester,
+      ) async {
+        await pumpReviewEntry(
+          tester,
+          reviewRepoWith(reviewDetail(status: 'applied', warnings: lines)),
+          locale: locale,
+          size: const Size(700, 2400),
+        );
+        expect(find.text(heading), findsOneWidget);
+        for (final line in lines) {
+          expect(find.text(line), findsOneWidget);
+          expect(
+            find.ancestor(of: find.text(line), matching: find.byType(WaxProse)),
+            findsOneWidget,
+            reason: 'to be selected and copied',
+          );
+        }
+      });
+    }
+
+    for (final width in <double>[360, 700]) {
+      testWidgets('fits a pane $width wide, and scrolls to the files under '
+          'it', (tester) async {
+        final repo = reviewRepoWith(
+          reviewDetail(status: 'applied', warnings: lines, revertible: true),
+        );
+        await pumpReviewPaneAtWidth(tester, repo, width);
+        expect(tester.takeException(), isNull);
+        final first = tester.getRect(find.text(lines.first));
+        final last = tester.getRect(find.text(lines.last));
+        expect(first.left, greaterThanOrEqualTo(0));
+        expect(first.right, lessThanOrEqualTo(width));
+        expect(last.top, greaterThan(first.bottom));
+        await tester.scrollUntilVisible(
+          find.widgetWithText(SectionHeader, 'Tracks'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(
+          find.bySemanticsIdentifier(SemanticsIds.reviewRevert),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets('draws nothing where a decision did all of it', (tester) async {
+      await pumpReviewEntry(
+        tester,
+        reviewRepoWith(reviewDetail(status: 'applied')),
+      );
+      expect(find.text('What this decision could not do'), findsNothing);
+    });
+
+    for (final (locale, said) in const [
+      (
+        Locale('en'),
+        'Could not go through without review: a.flac: destination already '
+            'exists in the library',
+      ),
+      (
+        Locale('es'),
+        'No se ha podido completar sin revisión: a.flac: destination already '
+            'exists in the library',
+      ),
+    ]) {
+      testWidgets('says on the entry left waiting why nothing was applied, in '
+          '$locale', (tester) async {
+        await pumpReviewEntry(
+          tester,
+          reviewRepoWith(
+            reviewDetail(
+              applyFailed: 'a.flac: destination already exists in the library',
+            ),
+          ),
+          locale: locale,
+          size: const Size(360, 1600),
+        );
+        expect(find.text(said), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }

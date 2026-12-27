@@ -1,24 +1,27 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
+import 'package:waxdeck_data/waxdeck_data.dart' show ClientSettingKeys;
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
 import '../providers.dart';
+import '../settings/client_settings_providers.dart';
 import '../settings/notify_labels.dart';
 import '../shell/router.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart' show ShellChannel;
 
 /// What a notification is about, and where it goes.
 ///
 /// Two families under one enum. The first is this device's own: its
-/// finished transfer, and the surfaces a report is about (a message
-/// nobody had just asked for, see `ShellMessenger.report`), rows for as
-/// long as the session lasts because nothing on the server keeps them. The
-/// rest are the notification catalog's own events, which the server files
+/// finished transfer, and the surfaces a report or a problem is about (see
+/// `ShellMessenger`), which nothing on the server keeps. The rest are the notification catalog's own events, which the server files
 /// in an inbox and which word themselves from the same table the
 /// per-target checklist reads. The sync stream's review, upload and task
 /// markers refetch their surfaces and mint no row.
@@ -73,6 +76,7 @@ enum NotificationKind {
   jobFinished('job-finished', WaxIcons.success, WaxRoute.tasks),
   jobFailed('job-failed', WaxIcons.warning, WaxRoute.tasks),
   toolTaskFailed('tool-task-failed', WaxIcons.warning, WaxRoute.tasks),
+  downloadIncomplete('download-incomplete', WaxIcons.warning, WaxRoute.tasks),
   healthFixFinished('health-fix-finished', WaxIcons.success, WaxRoute.health);
 
   const NotificationKind(
@@ -124,6 +128,14 @@ enum NotificationKind {
     return null;
   }
 
+  /// The kind [token] names, one of this device's own included, or null.
+  static NotificationKind? forToken(String token) {
+    for (final kind in NotificationKind.values) {
+      if (kind.token == token) return kind;
+    }
+    return null;
+  }
+
   /// What the row's overline says: the surface, not the change.
   String labelOf(AppLocalizations l10n) => switch (this) {
     NotificationKind.playback => l10n.settingsSectionPlaybackTitle,
@@ -152,6 +164,7 @@ enum NotificationKind {
     NotificationKind.jobFinished ||
     NotificationKind.jobFailed ||
     NotificationKind.toolTaskFailed ||
+    NotificationKind.downloadIncomplete ||
     NotificationKind.tasks => l10n.bellSurfaceTasks,
     NotificationKind.healthFixFinished ||
     NotificationKind.health => l10n.bellSurfaceHealth,
@@ -200,18 +213,69 @@ enum NotificationKind {
   }
 }
 
+/// One failure a problem's row stands for: what of it is still unsettled,
+/// and how often it was said in the row's words.
+@immutable
+class ProblemSaying {
+  const ProblemSaying(
+    this.channel,
+    this.open, {
+    this.names = const <String, String>{},
+    this.count = 1,
+  });
+
+  /// The [ShellChannel], by its name, as it is stored.
+  final String channel;
+
+  /// The subjects still to be settled.
+  final Set<String> open;
+
+  /// What a person knows them by, a line each, for those the sentence does
+  /// not name. No part of what tells two failures apart.
+  final Map<String, String> names;
+
+  /// How often it was said. Once for a bulk run, however many it was about.
+  final int count;
+
+  bool sameAs(ProblemSaying other) =>
+      channel == other.channel && setEquals(open, other.open);
+
+  bool isAbout(Object run, Set<Object?> subjects) =>
+      run is ShellChannel && run.name == channel && open.any(subjects.contains);
+
+  /// This with [subjects] settled, their lines gone with them.
+  ProblemSaying _settling(Set<Object?> subjects) => ProblemSaying(
+    channel,
+    <String>{...open}..removeAll(subjects),
+    names: <String, String>{...names}
+      ..removeWhere((subject, _) => subjects.contains(subject)),
+    count: count,
+  );
+
+  /// This, said again as [older] was before it.
+  ProblemSaying _after(ProblemSaying older) => ProblemSaying(
+    channel,
+    open,
+    names: <String, String>{...older.names, ...names},
+    count: count + older.count,
+  );
+}
+
 /// One thing worth telling somebody about.
 ///
-/// Either an inbox row the server kept, which carries an [id] and
-/// survives a relaunch, or a session-local one of this device's own, which
-/// carries a [localId] and does not: a finished transfer, or a report
-/// (`ShellMessenger.report`), whose words, way in and run come with it.
+/// Either an inbox row the server kept, which carries an [id] and reaches
+/// every device, or one of this device's own, which carries a [localId]: a
+/// finished transfer or a report (`ShellMessenger.report`), kept while the
+/// app is open, or a [problem] (`ShellMessenger.problem`), which outlives
+/// it here.
 class WaxNotification {
   const WaxNotification({
     required this.at,
     this.id,
     this.localId,
     this.words,
+    this.text,
+    this.sayings = const <ProblemSaying>[],
     this.details = const <String>[],
     this.leadsTo,
     this.open,
@@ -223,20 +287,27 @@ class WaxNotification {
     this.serverBody = '',
     this.targetPid,
     this.read = false,
-    this.count = 1,
+    this._count = 1,
     this.resolved = false,
   });
 
   /// The inbox row this is, or null for a session-local one.
   final String? id;
 
-  /// Which session-local row this is, one of its own for every time
+  /// Which of this device's own rows this is, a new one for every time
   /// something was said; null for an inbox row.
   final int? localId;
 
   /// A report's sentence in the locale drawing it, null for every other
   /// row.
   final String Function(AppLocalizations l10n)? words;
+
+  /// A problem's sentence, worded as it was raised; null for every other
+  /// row.
+  final String? text;
+
+  /// The failures a problem's row stands for, each until it is settled.
+  final List<ProblemSaying> sayings;
 
   /// The lines a report has under its sentence on the Notifications screen,
   /// which neither its bar nor the bell draws: the bell opens that screen
@@ -273,8 +344,12 @@ class WaxNotification {
   /// the same id.
   final DateTime at;
 
+  final int _count;
+
   /// How many occurrences the row folds.
-  final int count;
+  int get count => problem
+      ? sayings.fold(0, (total, saying) => total + saying.count)
+      : _count;
 
   /// Whether what the row reports has been dealt with: a queue emptied, a
   /// request to join decided, the playlist or subscription it names deleted. A
@@ -286,14 +361,71 @@ class WaxNotification {
   /// surface is the whole answer.
   final String? targetPid;
 
-  /// Whether this has been dealt with: an inbox row stamped read, or a
-  /// session-local one somebody has been shown.
+  /// Whether this has been dealt with: an inbox row stamped read, or one of
+  /// this device's own somebody has been shown.
   final bool read;
+
+  /// Whether this is a failure, kept until it is read and settled.
+  bool get problem => text != null;
 
   bool get fromInbox => id != null;
 
-  /// Whether this is what a message left (see `ShellMessenger.report`).
-  bool get isReport => words != null;
+  /// Whether this is what a message left (see `ShellMessenger.report` and
+  /// `ShellMessenger.problem`).
+  bool get isReport => words != null || problem;
+
+  /// Whether [other] is a problem in the same words about the same place,
+  /// which one row says. One that holds a result is a row of its own.
+  bool saysAs(WaxNotification other) =>
+      open == null && other.open == null && _wordedAs(other);
+
+  bool _wordedAs(WaxNotification other) =>
+      problem &&
+      text == other.text &&
+      kind == other.kind &&
+      location == other.location &&
+      listEquals(details, other.details);
+
+  /// What a message said, in its own words, and how often a problem was.
+  String? _saidIn(AppLocalizations l10n) => switch (text) {
+    final text? => count > 1 ? l10n.bellRepeated(text, count) : text,
+    null => words?.call(l10n),
+  };
+
+  /// [_saidIn], and under it a problem's [openNames].
+  String? _saidAndNamedIn(AppLocalizations l10n) => switch (_saidIn(l10n)) {
+    final said? => <String>[said, ...openNames].join('\n'),
+    null => null,
+  };
+
+  /// The lines of what is still open of a problem, the last said first. Two
+  /// files of one failure can have one title, and are a line each; what was
+  /// asked of one thing twice is a line once.
+  List<String> get openNames {
+    final lines = <String>[];
+    final said = <(String, String)>{};
+    for (final saying in sayings) {
+      final own = <String>[
+        for (final subject in saying.open)
+          if (said.add((saying.channel, subject))) ?saying.names[subject],
+      ];
+      lines.addAll(own.where((line) => !lines.contains(line)).toList());
+    }
+    return lines;
+  }
+
+  /// A problem's whole text, for copying.
+  String get wholeText => <String>[?text, ...openNames, ...details].join('\n');
+
+  /// Whether the bell cuts this problem short, so that only the
+  /// Notifications screen says it whole.
+  bool cutOnBell(AppLocalizations l10n) {
+    if (!problem) return false;
+    final line = bellLineOf(l10n);
+    return details.isNotEmpty ||
+        line.length > 160 ||
+        '\n'.allMatches(line).length > 2;
+  }
 
   /// What a row that can be deleted is deleted by, and addressed by: the
   /// inbox row's id, or a report's own; null for a finished transfer,
@@ -324,12 +456,12 @@ class WaxNotification {
               resolved: resolved,
             );
 
-  /// What the bell's line says after the surface: a report's sentence, its
-  /// [details] left to the screen, the count where the row folded, the
-  /// server's detail where it did not, so two rows of one event read
-  /// differently.
+  /// What the bell's line says after the surface: a report's sentence and
+  /// what it is about, its [details] left to the screen, the count where the
+  /// row folded, the server's detail where it did not, so two rows of one
+  /// event read differently.
   String bellLineOf(AppLocalizations l10n) =>
-      words?.call(l10n) ??
+      _saidAndNamedIn(l10n) ??
       (kind == null ||
               kind!.isHint ||
               resolved ||
@@ -350,7 +482,9 @@ class WaxNotification {
   /// Empty for a row the server sent no body for, and the catalogue's
   /// help is what fills that in.
   String detailOf(AppLocalizations l10n) {
-    if (words case final words?) return [words(l10n), ...details].join('\n');
+    if (_saidAndNamedIn(l10n) case final said?) {
+      return [said, ...details].join('\n');
+    }
     // A queue that was answered says so in its heading; the body names the
     // last entry that waited in it, which would contradict "cleared".
     if (resolved && (kind?.isQueue ?? false)) return '';
@@ -363,14 +497,30 @@ class WaxNotification {
   /// event with no surface this build knows.
   String surfaceOf(AppLocalizations l10n) => kind?.labelOf(l10n) ?? event;
 
-  WaxNotification asRead() => WaxNotification(
+  WaxNotification asRead() => _copy(read: true);
+
+  /// This row as it is stored, with what only [own] knows of it: the two
+  /// are one, said last at the same moment.
+  WaxNotification? _ownedBy(WaxNotification own) =>
+      _wordedAs(own) && at.isAtSameMomentAs(own.at)
+      ? _copy(localId: own.localId, open: own.open)
+      : null;
+
+  WaxNotification _copy({
+    int? localId,
+    void Function()? open,
+    bool? read,
+    List<ProblemSaying>? sayings,
+  }) => WaxNotification(
     at: at,
     id: id,
-    localId: localId,
+    localId: localId ?? this.localId,
     words: words,
+    text: text,
+    sayings: sayings ?? this.sayings,
     details: details,
     leadsTo: leadsTo,
-    open: open,
+    open: open ?? this.open,
     run: run,
     subject: subject,
     kind: kind,
@@ -378,10 +528,34 @@ class WaxNotification {
     serverTitle: serverTitle,
     serverBody: serverBody,
     targetPid: targetPid,
-    read: true,
-    count: count,
+    read: read ?? this.read,
+    count: _count,
     resolved: resolved,
   );
+
+  /// This problem without the sayings [which] picks, null with none left.
+  WaxNotification? _without(bool Function(ProblemSaying saying) which) {
+    if (!sayings.any(which)) return this;
+    final left = <ProblemSaying>[
+      for (final saying in sayings)
+        if (!which(saying)) saying,
+    ];
+    return left.isEmpty ? null : _copy(sayings: left);
+  }
+
+  /// This row with [subjects] settled in the sayings [about] picks, null
+  /// where nothing of a problem is left open.
+  WaxNotification? _settling(
+    bool Function(ProblemSaying saying) about,
+    Set<Object?> subjects,
+  ) => !sayings.any(about)
+      ? this
+      : _copy(
+          sayings: <ProblemSaying>[
+            for (final saying in sayings)
+              about(saying) ? saying._settling(subjects) : saying,
+          ],
+        )._without((saying) => saying.open.isEmpty);
 
   /// What this row is about rather than where it sits. Two templates,
   /// because the stand-in for a missing pid is vocabulary the driver
@@ -407,20 +581,39 @@ class WaxNotification {
   }
 }
 
-/// What only this device knows, for as long as the session lasts: its own
-/// finished transfer, and what it reported that nobody had just asked for
-/// (`ShellMessenger.report`).
+/// What only this device knows: its own finished transfer, what it reported
+/// that nobody had just asked for (`ShellMessenger.report`), and what went
+/// wrong here (`ShellMessenger.problem`).
 ///
-/// Session-scoped by design and not by omission: nothing on the server
-/// describes it, and nothing a second device would want told to it. The
-/// catalog events are the durable half and live in the inbox.
+/// The first two last as long as the session, by design and not by
+/// omission: nothing on the server describes them, and nothing a second
+/// device would want told to it. A problem may be all that is left of what
+/// was lost, so it is kept on this device, filed per account, until it is
+/// settled, deleted or [problemAge] old. The catalog events are the inbox's.
 ///
 /// One row for the transfers, the latest: a sweep finishing forty
 /// downloads is one thing to say, most recently. By the same reasoning one
 /// for each run of reports about one thing, and [reportCap] at most.
-class LocalNotifications extends Notifier<List<WaxNotification>> {
-  /// How many reports are kept, the oldest going first.
+class LocalNotifications extends Notifier<List<WaxNotification>>
+    with StoredSetting<List<WaxNotification>> {
+  /// How many reports are kept, the oldest going first, and how many
+  /// problems apart from them.
   static const int reportCap = 20;
+  static const int problemCap = 50;
+
+  /// How long a problem is kept after it last happened.
+  static const Duration problemAge = Duration(days: 30);
+
+  String? _account;
+
+  @override
+  String? get settingKey => switch (_account) {
+    final account? => ClientSettingKeys.bellProblemsOf(account),
+    null => null,
+  };
+
+  @override
+  List<WaxNotification> get defaultValue => const <WaxNotification>[];
 
   /// Newest first.
   @override
@@ -431,8 +624,163 @@ class LocalNotifications extends Notifier<List<WaxNotification>> {
     // than cleared from the binder's disposal, because a disposal
     // callback may not modify another provider at all - riverpod asserts
     // on it in debug and swallows it in release.
-    ref.watch(signedInAccountProvider);
-    return const <WaxNotification>[];
+    final account = ref.watch(signedInAccountProvider);
+    if (account != _account) _early.clear();
+    _account = account;
+    return hydrate();
+  }
+
+  /// The changes made while the stored rows were still being read.
+  final _early = <List<WaxNotification> Function(List<WaxNotification> rows)>[];
+
+  /// Makes [change], which answers the list it was given where it changes
+  /// nothing, on the rows shown and on the stored ones, once they are read
+  /// if they are still to come. The two differ where another tab of the
+  /// browser has kept, read or deleted a problem since.
+  void _change(
+    List<WaxNotification> Function(List<WaxNotification> rows) change,
+  ) {
+    final shown = state;
+    final next = change(shown);
+    if (reading) {
+      _early.add(change);
+      put(next);
+      return;
+    }
+    _early.clear();
+    final stored = storedNow;
+    if (stored == null) {
+      if (!identical(next, shown)) put(next);
+      return;
+    }
+    final rows = <WaxNotification>[
+      for (final row in stored.value)
+        shown.map(row._ownedBy).nonNulls.firstOrNull ?? row,
+    ];
+    if (!identical(next, shown)) keep(next);
+    final kept = change(rows);
+    if (encode(kept) != encode(rows)) persist(kept);
+  }
+
+  /// The [WaxNotification.localId]s of the rows shown that [which] picks:
+  /// what is read or taken off is what was here to be seen, not what
+  /// another tab stored since.
+  Set<int?> _shown(bool Function(WaxNotification row) which) => <int?>{
+    for (final row in state)
+      if (which(row)) row.localId,
+  };
+
+  @override
+  List<WaxNotification> merge(
+    List<WaxNotification> mine,
+    List<WaxNotification> stored,
+  ) {
+    var rows = stored;
+    for (final change in _early) {
+      rows = change(rows);
+    }
+    _early.clear();
+    return rows;
+  }
+
+  /// The problems alone: what else is here lasts the session.
+  @override
+  String encode(List<WaxNotification> value) => jsonEncode(<Object>[
+    for (final row in value)
+      if (row.problem)
+        <String, Object?>{
+          'text': row.text,
+          'details': row.details,
+          'kind': row.kind?.token,
+          'location': row.leadsTo,
+          'at': row.at.toUtc().toIso8601String(),
+          'read': row.read,
+          'sayings': <Object>[
+            for (final saying in row.sayings)
+              <String, Object>{
+                'channel': saying.channel,
+                'subjects': saying.open.toList(),
+                'names': saying.names,
+                'count': saying.count,
+              },
+          ],
+        },
+  ]);
+
+  @override
+  List<WaxNotification>? decode(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return null;
+      return _capped(<WaxNotification>[
+        for (final row in decoded) ?_storedRow(row),
+      ]);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// One stored row, or null for one this build cannot read.
+  WaxNotification? _storedRow(Object? raw) {
+    if (raw case {
+      'text': final String text,
+      'details': final List<Object?> details,
+      'kind': final String token,
+      'location': final String? location,
+      'at': final String at,
+      'read': final bool read,
+      'sayings': final List<Object?> sayings,
+    }) {
+      final kind = NotificationKind.forToken(token);
+      final when = DateTime.tryParse(at);
+      final said = <ProblemSaying>[
+        for (final saying in sayings)
+          if (saying case {
+            'channel': final String channel,
+            'subjects': final List<Object?> subjects,
+            'count': final int count,
+          })
+            ProblemSaying(
+              channel,
+              subjects.whereType<String>().toSet(),
+              names: switch (saying['names']) {
+                final Map<String, Object?> names => <String, String>{
+                  for (final MapEntry(:key, :value) in names.entries)
+                    if (value is String) key: value,
+                },
+                _ => const <String, String>{},
+              },
+              count: count,
+            ),
+      ];
+      if (kind == null || when == null || said.isEmpty) return null;
+      return WaxNotification(
+        localId: ++_lastId,
+        kind: kind,
+        event: token,
+        text: text,
+        sayings: said,
+        details: details.whereType<String>().toList(),
+        leadsTo: location,
+        at: when.toLocal(),
+        read: read,
+      );
+    }
+    return null;
+  }
+
+  /// [rows] within what is kept, the oldest going first.
+  static List<WaxNotification> _capped(List<WaxNotification> rows) {
+    final since = DateTime.now().subtract(problemAge);
+    var reports = 0;
+    var problems = 0;
+    return <WaxNotification>[
+      for (final row in rows)
+        if (row.problem
+            ? row.at.isAfter(since) && ++problems <= problemCap
+            : !row.isReport || ++reports <= reportCap)
+          row,
+    ];
   }
 
   /// The last [WaxNotification.localId] given out.
@@ -518,8 +866,10 @@ class LocalNotifications extends Notifier<List<WaxNotification>> {
     _read((row) => shown.contains(row.localId));
   }
 
-  /// Marks one row read, for a report whose action was taken.
-  void markRead(int localId) => _read((row) => row.localId == localId);
+  /// Marks [row] read, or the one that says it since, for a message whose
+  /// result was opened or whose bar was closed by hand.
+  void markRead(WaxNotification row) =>
+      _read((r) => r.localId == row.localId || r.saysAs(row));
 
   /// Marks every row read, drawn or not: reading everything is what the
   /// reader asked for, where opening the bell only says what it managed
@@ -527,24 +877,33 @@ class LocalNotifications extends Notifier<List<WaxNotification>> {
   void markAllSeen() => _read((_) => true);
 
   void _read(bool Function(WaxNotification row) which) {
-    if (!state.any((row) => !row.read && which(row))) return;
-    state = <WaxNotification>[
-      for (final row in state)
-        if (!row.read && which(row)) row.asRead() else row,
-    ];
+    final ids = _shown(which);
+    if (ids.isEmpty) return;
+    bool due(WaxNotification row) => !row.read && ids.contains(row.localId);
+    _change(
+      (rows) => !rows.any(due)
+          ? rows
+          : <WaxNotification>[
+              for (final row in rows)
+                if (due(row)) row.asRead() else row,
+            ],
+    );
   }
 
-  void clear() => state = const <WaxNotification>[];
+  void clear() => _drop((_) => true);
 
   /// Takes [row], one of this device's own, off the list for good.
   void delete(WaxNotification row) => _drop((r) => r.localId == row.localId);
 
   void _drop(bool Function(WaxNotification row) which) {
-    if (!state.any(which)) return;
-    state = <WaxNotification>[
-      for (final row in state)
-        if (!which(row)) row,
-    ];
+    final ids = _shown(which);
+    if (ids.isEmpty) return;
+    _change(
+      (rows) => <WaxNotification>[
+        for (final row in rows)
+          if (!ids.contains(row.localId)) row,
+      ],
+    );
   }
 
   /// Drops the finished transfer [location] deals with, reads the rows a
@@ -583,31 +942,34 @@ class LocalNotifications extends Notifier<List<WaxNotification>> {
     // where you already are", and there is nothing the reader could do
     // to make it go away.
     if (_dealtWith(kind.location)) return;
-    state = <WaxNotification>[
-      WaxNotification(
-        localId: ++_lastId,
-        kind: kind,
-        event: kind.token,
-        at: at ?? DateTime.now(),
-      ),
-      for (final row in state)
-        if (row.isReport) row,
-    ];
+    final row = WaxNotification(
+      localId: ++_lastId,
+      kind: kind,
+      event: kind.token,
+      at: at ?? DateTime.now(),
+    );
+    _change(
+      (rows) => <WaxNotification>[
+        row,
+        for (final other in rows)
+          if (other.isReport) other,
+      ],
+    );
   }
 
   /// Records a message raised through `ShellMessenger.report`, which is
-  /// the one caller, and answers its [WaxNotification.localId].
+  /// the one caller, and answers its row.
   ///
   /// It takes the place of the last one of its [run] about the same
   /// [subject] that leads to the same place, unread again: a run of skipped
-  /// tracks is one row with the count it reached, and two entries refused,
-  /// or two shows that would not refresh, are two. One with no run is a row
-  /// of its own, and so is one that holds a result, which its row is the
-  /// only way back to. Raised with the place it leads to in sight it was
-  /// seen as it was said, so it is on record and badges nothing. One that
-  /// holds a result leads to something not on screen, so it badges wherever
-  /// the visitor is.
-  int recordReport(
+  /// tracks is one row with the count it reached, and two mixes are two. One
+  /// with no run is a row of its own, and so is one that holds a result,
+  /// which its row is the only way back to. As good news it settles a
+  /// problem of the same two. Raised with the place it leads to in sight it
+  /// was seen as it was said, so it is on record and badges nothing. One
+  /// that holds a result leads to something not on screen, so it badges
+  /// wherever the visitor is.
+  WaxNotification recordReport(
     String Function(AppLocalizations l10n) words, {
     required NotificationKind about,
     List<String> details = const <String>[],
@@ -616,47 +978,201 @@ class LocalNotifications extends Notifier<List<WaxNotification>> {
     Object? run,
     Object? subject,
   }) {
-    final id = ++_lastId;
-    final target = location ?? about.location;
-    bool replaced(WaxNotification row) =>
+    final row = WaxNotification(
+      localId: ++_lastId,
+      kind: about,
+      event: about.token,
+      words: words,
+      details: details,
+      leadsTo: location,
+      open: open,
+      run: run,
+      subject: subject,
+      at: DateTime.now(),
+      read:
+          open == null && _dealtWith(location ?? about.location) && pageInSight,
+    );
+    bool replaced(WaxNotification other) =>
+        !other.problem &&
         run != null &&
         open == null &&
-        row.open == null &&
-        row.run == run &&
-        row.subject == subject &&
-        row.location == target;
-    var reports = 1;
-    state = <WaxNotification>[
-      WaxNotification(
-        localId: id,
-        kind: about,
-        event: about.token,
-        words: words,
-        details: details,
-        leadsTo: location,
-        open: open,
-        run: run,
-        subject: subject,
-        at: DateTime.now(),
-        read: open == null && _dealtWith(target) && pageInSight,
-      ),
-      for (final row in state)
-        if (!row.isReport || !replaced(row) && ++reports <= reportCap) row,
-    ];
-    return id;
+        other.open == null &&
+        other.run == run &&
+        other.subject == subject &&
+        other.location == row.location;
+    _change(
+      (rows) => _capped(<WaxNotification>[
+        row,
+        for (final other in _settle(rows, run, {subject}))
+          if (!replaced(other)) other,
+      ]),
+    );
+    return row;
   }
 
-  /// Takes the report on [run] about [subject] off the list, as its bar is
-  /// taken back: an offline start that made itself once the server was
-  /// back is no news.
-  void withdrawReport(Object run, Object subject) =>
-      _drop((row) => row.isReport && row.run == run && row.subject == subject);
+  /// Records a failure raised through `ShellMessenger.problem`, which is the
+  /// one caller, and answers its row: unread, whatever is in sight, and on
+  /// top.
+  ///
+  /// The same words about the same place are one row with a count, which
+  /// stands for each failure they were said of until that is settled: two
+  /// settings refused in one outage read alike and are saved one at a time.
+  /// Each of [subjects] is known by its line in [names], which is no part of
+  /// that. Other words take the place of what was said on the same [channel]
+  /// about the same [subjects], all of them. One that holds a result does
+  /// neither, its row being the only way back to it.
+  WaxNotification recordProblem(
+    String text, {
+    required NotificationKind about,
+    required ShellChannel channel,
+    required Set<String> subjects,
+    Map<String, String> names = const <String, String>{},
+    List<String> details = const <String>[],
+    String? location,
+    void Function()? open,
+  }) {
+    final said = ProblemSaying(channel.name, subjects, names: names);
+    final row = WaxNotification(
+      localId: ++_lastId,
+      kind: about,
+      event: about.token,
+      text: text,
+      sayings: <ProblemSaying>[said],
+      details: details,
+      leadsTo: location,
+      open: open,
+      at: DateTime.now(),
+    );
+    _change((rows) {
+      var sayings = row.sayings;
+      final others = <WaxNotification>[];
+      for (final other in rows) {
+        if (other.saysAs(row)) {
+          sayings = _joined(sayings, other.sayings);
+        } else if (open != null || other.open != null) {
+          others.add(other);
+        } else if (other.problem) {
+          if (other._without((s) => s.sameAs(said)) case final left?) {
+            others.add(left);
+          }
+        } else if (other.run != channel ||
+            !setEquals(<Object?>{other.subject}, subjects)) {
+          others.add(other);
+        }
+      }
+      return _capped(<WaxNotification>[row._copy(sayings: sayings), ...others]);
+    });
+    return row;
+  }
+
+  /// [sayings] and [others], those of just the same things counted together.
+  static List<ProblemSaying> _joined(
+    List<ProblemSaying> sayings,
+    List<ProblemSaying> others,
+  ) => <ProblemSaying>[
+    for (final saying in sayings)
+      others
+          .where(saying.sameAs)
+          .fold(saying, (total, other) => total._after(other)),
+    for (final other in others)
+      if (!sayings.any(other.sameAs)) other,
+  ];
+
+  /// Takes what was said on [run] about [subjects] off the list, as its bar
+  /// is taken back or good news comes of it: an offline start that made
+  /// itself once the server was back is no news.
+  void withdrawReports(Object run, Set<Object> subjects) => _change((rows) {
+    final left = _settle(rows, run, subjects);
+    bool about(WaxNotification row) =>
+        !row.problem &&
+        row.isReport &&
+        row.run == run &&
+        subjects.contains(row.subject);
+    return left.any(about)
+        ? <WaxNotification>[
+            for (final row in left)
+              if (!about(row)) row,
+          ]
+        : left;
+  });
+
+  /// Settles every problem about [thing] on [channels], those another tab
+  /// has kept since included, and answers what of it was shown here.
+  Map<ShellChannel, Set<String>> withdrawAllOf(
+    String thing,
+    List<ShellChannel> channels,
+  ) {
+    Map<ShellChannel, Set<String>> about(List<WaxNotification> rows) =>
+        <ShellChannel, Set<String>>{
+          for (final channel in channels)
+            if (_openAbout(rows, channel, thing) case final open
+                when open.isNotEmpty)
+              channel: open,
+        };
+    final shown = about(state);
+    _change((rows) {
+      var left = rows;
+      about(rows)
+          .forEach((channel, open) => left = _settle(left, channel, open));
+      return left;
+    });
+    return shown;
+  }
+
+  /// The open subjects of [rows] on [channel] that are [thing], or have it
+  /// among their parts.
+  static Set<String> _openAbout(
+    List<WaxNotification> rows,
+    ShellChannel channel,
+    String thing,
+  ) => <String>{
+    for (final row in rows)
+      for (final saying in row.sayings)
+        if (saying.channel == channel.name)
+          for (final subject in saying.open)
+            if (subject.split(':').contains(thing) ||
+                // A control's own identifier, which joins them otherwise.
+                subject.endsWith('-$thing'))
+              subject,
+  };
+
+  /// [rows] with [subjects] on [run] settled in every problem said of them.
+  static List<WaxNotification> _settle(
+    List<WaxNotification> rows,
+    Object? run,
+    Set<Object?> subjects,
+  ) {
+    bool about(ProblemSaying saying) =>
+        run != null && saying.isAbout(run, subjects);
+    if (!rows.any((row) => row.sayings.any(about))) return rows;
+    return <WaxNotification>[
+      for (final row in rows) ?row._settling(about, subjects),
+    ];
+  }
 }
 
 final localNotificationsProvider =
     NotifierProvider<LocalNotifications, List<WaxNotification>>(
       LocalNotifications.new,
     );
+
+/// What the bell leaves behind when [account]'s session ends: nothing, as
+/// `forgetSearchesOnSignOut` leaves of what it searched for. Never throws.
+Future<void> forgetProblemsOnSignOut(Ref ref, String account) async {
+  // Through the container: the rows watch the signed-in account, so a read
+  // through the auth controller's own ref is a cycle to Riverpod.
+  final container = ref.container;
+  if (container.exists(localNotificationsProvider)) {
+    await container.read(localNotificationsProvider.notifier).clearStored();
+  }
+  try {
+    await container
+        .read(clientSettingsStoreProvider)
+        .remove(ClientSettingKeys.bellProblemsOf(account));
+  } on Object catch (error) {
+    debugPrint('bell: the problems did not clear: $error');
+  }
+}
 
 /// The account's inbox, as one read of it left it.
 class InboxState {

@@ -9,6 +9,7 @@ import '../shell/async_box_face.dart';
 import '../shell/pending_actions.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 
@@ -32,12 +33,20 @@ class TrashScreen extends ConsumerWidget {
       () async {
         try {
           await restoring.restore(entry.id);
-          asked.messenger.answer(l10n.adminTrashRestored(entry.name));
+          asked.settled(ShellChannel.trash, 'purge:${entry.id}');
+          asked.messenger.answer(
+            l10n.adminTrashRestored(entry.name),
+            channel: ShellChannel.trash,
+            subject: 'restore:${entry.id}',
+          );
         } on WaxDeckApiException catch (error) {
-          asked.say(
+          asked.failed(
             explainError(l10n, error),
             about: NotificationKind.administration,
             location: asked.location,
+            channel: ShellChannel.trash,
+            subject: 'restore:${entry.id}',
+            name: l10n.adminTrashRestoreAction(entry.name),
           );
         }
       },
@@ -77,14 +86,20 @@ class TrashScreen extends ConsumerWidget {
     if (confirmed != true) return;
     try {
       final reclaimed = await ref.read(trashProvider.notifier).purge(entry.id);
+      asked.settled(ShellChannel.trash, 'restore:${entry.id}');
       asked.messenger.answer(
         l10n.adminTrashPurged(entry.name, l10n.formatBytes(reclaimed)),
+        channel: ShellChannel.trash,
+        subject: 'purge:${entry.id}',
       );
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainError(l10n, error),
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.trash,
+        subject: 'purge:${entry.id}',
+        name: l10n.adminTrashPurgeRowAction(entry.name),
       );
     }
   }
@@ -111,24 +126,45 @@ class TrashScreen extends ConsumerWidget {
       PendingAction.trashEmpty,
       () async {
         try {
+          final listed =
+              container.read(trashProvider).value?.entries ??
+              const <TrashEntry>[];
           final result = await container.read(trashProvider.notifier).empty();
           final size = l10n.formatBytes(result.reclaimedBytes);
+          if (result.skippedReadOnly > 0) {
+            asked.failed(
+              l10n.adminTrashEmptiedKept(
+                result.purged,
+                size,
+                result.skippedReadOnly,
+              ),
+              about: NotificationKind.administration,
+              location: WaxRoute.trash,
+              channel: ShellChannel.trash,
+              subject: 'empty',
+            );
+            return;
+          }
+          for (final entry in listed) {
+            asked
+              ..settled(ShellChannel.trash, 'restore:${entry.id}')
+              ..settled(ShellChannel.trash, 'purge:${entry.id}');
+          }
           asked.say(
-            result.skippedReadOnly > 0
-                ? l10n.adminTrashEmptiedKept(
-                    result.purged,
-                    size,
-                    result.skippedReadOnly,
-                  )
-                : l10n.adminTrashEmptied(result.purged, size),
+            l10n.adminTrashEmptied(result.purged, size),
             about: NotificationKind.administration,
             location: WaxRoute.trash,
+            channel: ShellChannel.trash,
+            subject: 'empty',
           );
         } on WaxDeckApiException catch (error) {
-          asked.say(
+          asked.failed(
             explainError(l10n, error),
             about: NotificationKind.administration,
             location: WaxRoute.trash,
+            channel: ShellChannel.trash,
+            subject: 'empty',
+            name: l10n.adminTrashEmptyAction,
           );
         }
       },
@@ -322,12 +358,17 @@ class _ArtworkCacheCard extends ConsumerWidget {
         ),
         about: NotificationKind.administration,
         location: WaxRoute.trash,
+        channel: ShellChannel.trash,
+        subject: 'artwork-cache',
       );
     } on WaxDeckApiException catch (error) {
-      asked.say(
+      asked.failed(
         explainError(l10n, error),
         about: NotificationKind.administration,
         location: WaxRoute.trash,
+        channel: ShellChannel.trash,
+        subject: 'artwork-cache',
+        name: l10n.adminThumbsTitle,
       );
     }
   }

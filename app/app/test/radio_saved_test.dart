@@ -681,7 +681,9 @@ void main() {
       repo.reidentifyGate!.complete();
       await tester.pumpAndSettle();
 
-      expect(reportedOnBell(container), [explainError(en, refusal)]);
+      expect(reportedOnBell(container), [
+        '${explainError(en, refusal)}\nIdentify as "Coastal FM overnight"',
+      ]);
     });
   });
 

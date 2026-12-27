@@ -47,7 +47,7 @@ const (
 
 func discordColorFor(event string) int {
 	switch event {
-	case "backup-failed", "catalog-reset", "feed-disabled", "subscription-failed":
+	case "backup-failed", "catalog-reset", "download-incomplete", "feed-disabled", "subscription-failed":
 		return discordRed
 	case "backup-completed", "episode-downloaded", "import-completed", "invite-used", "playlist-synced":
 		return discordGreen

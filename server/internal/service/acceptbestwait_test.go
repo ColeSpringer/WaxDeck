@@ -68,6 +68,19 @@ func waitingBest(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, b
 	t.Helper()
 	busy.Store(true)
 	busyCatalog(svc, busy)
+	id := sendForBest(t, ctx, svc, uc)
+	waitFor(t, func() bool {
+		svc.Ingest.DrainMatchQueue(ctx)
+		status, p := decidedEntry(t, ctx, svc, id)
+		return status == reviewPending && p.WaitingApply == "rel-obvious" && p.WaitingForCatalog
+	}, "the accept-best apply should wait for the busy catalog")
+	return id
+}
+
+// sendForBest uploads "Quiet Wire" asking to take its best match, and
+// answers its entry.
+func sendForBest(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx) string {
+	t.Helper()
 	paths, err := fixtures.Generate(t.TempDir(), fixtures.Spec{
 		Name: "quiet", Codec: fixtures.CodecMP3, Duration: 3 * time.Second,
 		Tags: map[string]string{"TITLE": "Quiet Wire", "ARTIST": "Hold Steady State"},
@@ -97,13 +110,7 @@ func waitingBest(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, b
 	if err != nil || row.ReviewEntryID == "" {
 		t.Fatalf("upload = %+v, %v; want it linked to an entry", row, err)
 	}
-	id := row.ReviewEntryID
-	waitFor(t, func() bool {
-		svc.Ingest.DrainMatchQueue(ctx)
-		status, p := decidedEntry(t, ctx, svc, id)
-		return status == reviewPending && p.WaitingApply == "rel-obvious" && p.WaitingForCatalog
-	}, "the accept-best apply should wait for the busy catalog")
-	return id
+	return row.ReviewEntryID
 }
 
 // retryNow frees the catalog and takes the entry's wait up at once, then

@@ -36,7 +36,7 @@ void main() {
   final catalog = _specCatalog();
 
   test('the spec still names the whole catalog', () {
-    expect(catalog, hasLength(17));
+    expect(catalog, hasLength(18));
   });
 
   for (final MapEntry(key: locale, value: l10n) in <String, AppLocalizations>{

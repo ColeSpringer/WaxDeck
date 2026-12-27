@@ -9,6 +9,8 @@ import '../artwork/artwork_palette.dart';
 import '../artwork/artwork_providers.dart';
 import '../connect/remote_session.dart';
 import '../l10n/off_tree.dart';
+import '../notifications/notifications_controller.dart'
+    show forgetProblemsOnSignOut;
 import '../providers.dart';
 import '../queue/queue_persistence.dart';
 import '../radio/radio_controller.dart';
@@ -1187,6 +1189,9 @@ class AuthController extends AsyncNotifier<SessionState> {
     // account is not known they stay filed under it, and no other
     // account reads them.
     if (account != null) await forgetSearchesOnSignOut(ref, account);
+    // What went wrong for it here too. Last of the two, so a failure that
+    // lands while the rest is dropped goes with it.
+    if (account != null) await forgetProblemsOnSignOut(ref, account);
     // A session on another endpoint stays playing - stepping away from a
     // cast has never silenced the room and signing out is no different -
     // but this client stops controlling it, so the next account does not

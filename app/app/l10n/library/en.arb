@@ -218,6 +218,20 @@
       }
     }
   },
+  "libraryDeleteStayed": "{name}: {why}",
+  "@libraryDeleteStayed": {
+    "description": "On the Notifications screen, under a deletion that left files behind: an item that kept one, and the server's words for why.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Hell Shell"
+      },
+      "why": {
+        "type": "String",
+        "example": "permission denied"
+      }
+    }
+  },
   "libraryDeleteTitle": "Delete files?",
   "@libraryDeleteTitle": {
     "description": "Title of the dialog confirming that an item's files are deleted."

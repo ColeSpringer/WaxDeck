@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/music/album_play.dart';
 import 'package:waxdeck/src/artwork/artwork_providers.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/books/book_bucket_screen.dart';
@@ -31,6 +32,7 @@ import 'package:waxdeck/src/sync/catalog_writes.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'left_page.dart';
 import 'app_host.dart';
 import 'entity_header_bar.dart';
 import 'fakes.dart';
@@ -349,6 +351,47 @@ Future<void> _expectRefreshKeepsRows(
 }
 
 void main() {
+  testWidgets('an album play refused from a card is settled by a row on its '
+      'page', (tester) async {
+    tester.view.physicalSize = const Size(900, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = FakeRepository(sessionState: _adminSession)
+      ..facetItems['album 1'] = <ItemSummary>[_track('Bellwether', track: 1)];
+    final container = await openPushed(
+      tester,
+      const AlbumScreen(pid: 'al-1'),
+      repo,
+    );
+    keepProblems(container, ShellChannel.playback, ['al-1']);
+    await tester.tap(find.text('Bellwether'));
+    await frames(tester);
+    expect(container.read(queueControllerProvider).isNotEmpty, isTrue);
+    expect(bellRows(container), isEmpty);
+    await _stop(tester, container);
+  });
+
+  testWidgets('an album whose tracks are all gone says so from its card', (
+    tester,
+  ) async {
+    final repo = FakeRepository(sessionState: _adminSession)
+      ..facetItems['album 1'] = const <ItemSummary>[];
+    final container = await openPushed(
+      tester,
+      Consumer(
+        builder: (context, ref, _) => WaxButton(
+          label: 'play',
+          onPressed: () =>
+              unawaited(playAlbumPid(ref, 'al-1', label: 'Gullwing')),
+        ),
+      ),
+      repo,
+    );
+    await tester.tap(find.text('play'));
+    await tester.pumpAndSettle();
+    expect(bellWords(container), ['There is nothing to play in Gullwing.']);
+  });
+
   group('the album screen', () {
     testWidgets('a refresh redraws the tracks it already has', (tester) async {
       final repository = FakeRepository()

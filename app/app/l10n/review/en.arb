@@ -53,6 +53,16 @@
   "@reviewAnswerSuggestedFromSource": {
     "description": "Detail line of the answer row that files an entry under the artist and title read out of the title of the page it was downloaded from."
   },
+  "reviewApplyFailed": "Could not go through without review: {reason}",
+  "@reviewApplyFailed": {
+    "description": "Notice on an entry left waiting because what it was to do without review, apply its match or import as delivered, could not be done. {reason} is the server's own sentence, in English.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "a.flac: destination already exists in the library"
+      }
+    }
+  },
   "reviewApproveIdentifying": "Identifying: approve once the candidate lookup has finished",
   "@reviewApproveIdentifying": {
     "description": "Snackbar when the a key on a queue row asks to approve an entry whose candidate lookup is still running: the candidates it would approve belong to the search being replaced, so nothing is sent. Worded as the Identifying line the row shows."
@@ -64,6 +74,16 @@
   "reviewApproveNotForAudiobook": "An audiobook cannot be matched to a release. Open it to import it as delivered.",
   "@reviewApproveNotForAudiobook": {
     "description": "Snackbar when the a key on a queue row would approve the entry's best candidate release while the entry is to be imported as an audiobook: a MusicBrainz release is music, so such an entry is approved on its own screen, as delivered."
+  },
+  "reviewBulkFailed": "{count, plural, =1{1 entry could not be decided} other{{count} entries could not be decided}}",
+  "@reviewBulkFailed": {
+    "description": "First line of what a bulk decision could not do: how many entries refused it. The reason follows where they share one.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
   },
   "reviewBulkHeldDuplicates": "{count, plural, =1{1 entry holds duplicates, so open it to decide} other{{count} entries hold duplicates, so open each to decide}}",
   "@reviewBulkHeldDuplicates": {
@@ -101,12 +121,13 @@
       }
     }
   },
-  "reviewBulkMoreWarnings": "{count, plural, =1{and 1 more warning} other{and {count} more warnings}}",
-  "@reviewBulkMoreWarnings": {
-    "description": "Last line of a bulk decision's snackbar when more of the server's warnings came back than it shows. {count} is how many were left out.",
+  "reviewBulkShort": "{count, plural, =1{1 thing could not be done} other{{count} things could not be done}}",
+  "@reviewBulkShort": {
+    "description": "Line of what a bulk decision could not do: how many of the server's warnings came back on entries it did decide, listed under it on the Notifications screen.",
     "placeholders": {
       "count": {
-        "type": "int"
+        "type": "int",
+        "example": "7"
       }
     }
   },
@@ -230,17 +251,17 @@
       }
     }
   },
-  "reviewDecidedSomeFailed": "{count, plural, =1{Decided 1 entry, {failed} failed} other{Decided {count} entries, {failed} failed}}",
-  "@reviewDecidedSomeFailed": {
-    "description": "Snackbar after a bulk decision some entries refused. {count} is how many took it and {failed} how many did not.",
+  "reviewDecidedShort": "{count, plural, =1{{title}: decided, but 1 thing could not be done} other{{title}: decided, but {count} things could not be done}}",
+  "@reviewDecidedShort": {
+    "description": "What a decision that stood could not do, when the server warned of several things: they are listed under it on the Notifications screen. {title} is the entry's.",
     "placeholders": {
       "count": {
         "type": "int",
-        "example": "6"
+        "example": "3"
       },
-      "failed": {
-        "type": "int",
-        "example": "2"
+      "title": {
+        "type": "String",
+        "example": "Hell Shell"
       }
     }
   },
@@ -253,6 +274,10 @@
         "example": "applied"
       }
     }
+  },
+  "reviewDecisionWarnings": "What this decision could not do",
+  "@reviewDecisionWarnings": {
+    "description": "Heading on a decided entry over the server's sentences about what the decision could not do, a line each (a file whose tags were not written, a cover that stayed as it was)."
   },
   "reviewDiffCurrent": "Current",
   "@reviewDiffCurrent": {
@@ -388,6 +413,20 @@
   "reviewEntryLoadError": "Could not load the entry",
   "@reviewEntryLoadError": {
     "description": "Title of the error state when one review entry would not load."
+  },
+  "reviewEntrySaid": "{entry}: {said}",
+  "@reviewEntrySaid": {
+    "description": "One line of a bulk decision's outcome: the entry's title, then the server's sentence about it.",
+    "placeholders": {
+      "entry": {
+        "type": "String",
+        "example": "Hell Shell"
+      },
+      "said": {
+        "type": "String",
+        "example": "a.flac: the cover could not be fetched"
+      }
+    }
   },
   "reviewEntryTitle": "Review entry",
   "@reviewEntryTitle": {

@@ -15,6 +15,7 @@ import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'nsp_gap_copy.dart';
 import 'playlist_create.dart';
+import 'playlist_sync_sheet.dart';
 import 'playlists_controller.dart';
 import 'rule_chip_row.dart';
 import 'rule_vocabulary.dart';
@@ -273,6 +274,8 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
     // binding somebody asked for should not depend on the dialog still
     // being up.
     final repository = ref.read(repositoryProvider);
+    // By what was pasted where it has no name, so two such imports are two.
+    final subject = _subject(name.isEmpty ? '${payload.hashCode}' : name);
     try {
       // The portable source carries refs, not export text.
       String? exportedName;
@@ -329,19 +332,61 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
         );
       }
 
-      if (here) {
-        await report();
-      } else {
-        from.messenger.report(
-          l10n.playlistImportReady(result.resolved, result.requested),
+      final location = switch (result.playlistPid) {
+        final pid? => WaxRoute.playlist(pid),
+        null => null,
+      };
+      // Kept beside the report, which takes what is still owed with it as
+      // it closes.
+      if (result.playlistPid case final pid? when binding?.refused ?? false) {
+        from.failed(
+          binding!.lineOf(l10n),
           about: NotificationKind.playlists,
-          open: () => unawaited(report()),
-          channel: ShellChannel.playlists,
+          location: location,
+          channel: ShellChannel.playlistSync,
+          subject: playlistSyncSubject(pid),
+          name: result.name,
         );
       }
+      final words = l10n.playlistImportReady(result.resolved, result.requested);
+      // It landed, so what is said from here is of the playlist it made.
+      final made = switch (result.playlistPid) {
+        final pid? => _subject(pid),
+        null => subject,
+      };
+      from.settled(ShellChannel.playlists, subject);
+      if (result.missing.isNotEmpty || result.playlistPid == null) {
+        from.failed(
+          words,
+          about: NotificationKind.playlists,
+          details: <String>[
+            for (final miss in result.missing) _missingLine(l10n, miss),
+          ],
+          location: location,
+          open: here ? null : () => unawaited(report()),
+          channel: ShellChannel.playlists,
+          subject: made,
+          name: result.name,
+        );
+      } else if (!here) {
+        from.messenger.report(
+          words,
+          about: NotificationKind.playlists,
+          location: location,
+          open: () => unawaited(report()),
+          channel: ShellChannel.playlists,
+          subject: made,
+        );
+      }
+      if (here) await report();
     } on WaxDeckApiException catch (e) {
       // What was pasted is what was refused, so the server's own words.
-      _refused(from, explainRefusal(l10n, e));
+      _refused(
+        from,
+        subject,
+        name.isEmpty ? null : name,
+        explainRefusal(l10n, e),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -349,12 +394,19 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
 
   /// Shows an import's refusal in the dialog while it is still there,
   /// and in the shell once it was dismissed while the import was out.
-  void _refused(AskedFrom from, String refusal) => from.refused(
-    refusal,
-    inline: (refusal) => setState(() => _error = refusal),
-    about: NotificationKind.playlists,
-    channel: ShellChannel.playlists,
-  );
+  void _refused(AskedFrom from, String subject, String? name, String refusal) =>
+      from.refused(
+        refusal,
+        inline: (refusal) => setState(() => _error = refusal),
+        about: NotificationKind.playlists,
+        channel: ShellChannel.playlists,
+        subject: subject,
+        name: name,
+      );
+
+  /// What a message about an import is about: [of] is the name it was given
+  /// or what was pasted, and once it landed the playlist it made.
+  static String _subject(String of) => 'import:$of';
 
   /// Asks what importing the pasted NSP document would lose, and shows
   /// it before anything is imported.
@@ -411,6 +463,8 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
     });
     final from = AskedFrom.of(context);
     final router = GoRouter.of(context);
+    final title = name.isEmpty ? '$named' : name;
+    final subject = _subject(title);
     try {
       final created = await ref
           .read(playlistsProvider.notifier)
@@ -422,11 +476,12 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
       // Nothing if the dialog was dismissed mid-request, or is on its way
       // out: popping would take the screen underneath. The playlist
       // exists either way.
+      from.settled(ShellChannel.playlists, subject);
       final here = from.route?.isCurrent ?? false;
       from.closeFinished();
       if (here) router.go(WaxRoute.playlist(created.pid));
     } on WaxDeckApiException catch (e) {
-      _refused(from, explainRefusal(l10n, e));
+      _refused(from, subject, title, explainRefusal(l10n, e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -483,6 +538,11 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
       _error = null;
     });
     final from = AskedFrom.of(context);
+    final subject = _subject(name);
+    final unmatched = <String>[
+      for (final line in _m3uPreview!.lines)
+        if (line.outcome == M3uLineOutcome.unmatched) line.path,
+    ];
     try {
       final result = await ref
           .read(playlistsProvider.notifier)
@@ -491,20 +551,31 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
       // dialog somebody dismissed, and popping then takes the screen
       // underneath with it.
       from.closeFinished();
-      from.say(
-        result.unmatched == 0
-            ? l10n.playlistImportedAll(result.playlist.name, result.matched)
-            : l10n.playlistImportedPartial(
-                result.playlist.name,
-                result.matched,
-                result.unmatched,
-              ),
-        about: NotificationKind.playlists,
-        location: WaxRoute.playlist(result.playlist.pid),
-        channel: ShellChannel.playlists,
-      );
+      final location = WaxRoute.playlist(result.playlist.pid);
+      if (result.unmatched == 0) {
+        from.say(
+          l10n.playlistImportedAll(result.playlist.name, result.matched),
+          about: NotificationKind.playlists,
+          location: location,
+          channel: ShellChannel.playlists,
+          subject: subject,
+        );
+      } else {
+        from.failed(
+          l10n.playlistImportedPartial(
+            result.playlist.name,
+            result.matched,
+            result.unmatched,
+          ),
+          about: NotificationKind.playlists,
+          details: unmatched,
+          location: location,
+          channel: ShellChannel.playlists,
+          subject: subject,
+        );
+      }
     } on WaxDeckApiException catch (e) {
-      _refused(from, explainRefusal(l10n, e));
+      _refused(from, subject, name, explainRefusal(l10n, e));
     } finally {
       running.release(content);
       if (mounted) {
@@ -940,6 +1011,12 @@ class _BindOutcome {
       : l10n.playlistImportBound;
 }
 
+/// An export's entry with no library match, as a line.
+String _missingLine(AppLocalizations l10n, PlaylistImportMiss miss) =>
+    miss.artist == null
+    ? miss.title
+    : l10n.playlistImportMissingRow(miss.artist!, miss.title);
+
 /// The import report: what was created, how much resolved, whether it
 /// stayed matched to the export, and the entries with no library match.
 class _ImportReportDialog extends StatelessWidget {
@@ -1009,12 +1086,7 @@ class _ImportReportDialog extends StatelessWidget {
                               vertical: WaxSpace.s4,
                             ),
                             child: Text(
-                              miss.artist == null
-                                  ? miss.title
-                                  : l10n.playlistImportMissingRow(
-                                      miss.artist!,
-                                      miss.title,
-                                    ),
+                              _missingLine(l10n, miss),
                               style: WaxType.bodySmall.copyWith(
                                 color: colors.textSecondary,
                               ),

@@ -160,7 +160,9 @@ class _PlaylistGrid extends ConsumerWidget {
               width: grid.width,
               // Gone to: a playlist is a link, declared under here.
               onTap: () => context.go(WaxRoute.playlist(playlist.pid)),
-              onPlay: () => unawaited(playPlaylistPid(ref, playlist.pid)),
+              onPlay: () => unawaited(
+                playPlaylistPid(ref, playlist.pid, name: playlist.name),
+              ),
               onMore: () =>
                   unawaited(showPlaylistMenuSheet(context, ref, playlist)),
               moreSemanticsId: SemanticsIds.playlistMore(playlist.pid),

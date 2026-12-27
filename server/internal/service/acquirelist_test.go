@@ -414,6 +414,72 @@ func TestAListGoesOnPastWhatTheSourceWillNotDeliver(t *testing.T) {
 	}
 }
 
+// A download that finished without some of its videos tells whoever
+// started it which, once however often a start finds its end unfinished.
+// One that brought them all tells nobody.
+func TestAFinishedDownloadNamesTheVideosItSkipped(t *testing.T) {
+	t.Parallel()
+	src := newMix(t, "one", "two", "three")
+	src.fails["two"] = verdict(waxtap.ErrVideoUnavailable)
+	src.out["one"] = waxtap.ErrMembersOnly
+	ctx, svc, uc := mixFixture(t, src)
+	id := acquireMix(t, ctx, svc, uc, "music", "", nil)
+	wantLeftOut(t, ctx, svc, id, 0, "one", "two")
+	for pass := 0; pass <= 2; pass++ {
+		rows := inboxOf(t, ctx, svc, uc, "download-incomplete")
+		if len(rows) != 1 || rows[0].TargetPID != id || !rows[0].ReadAt.IsZero() {
+			t.Fatalf("after %d starts: notices %+v, want the one unread, for the download", pass, rows)
+		}
+		if want := "URL download finished without 2 videos: The Mix"; rows[0].Title != want {
+			t.Errorf("title = %q, want %q", rows[0].Title, want)
+		}
+		if want := "URL download of The Mix finished without 2 videos: one; two"; rows[0].Body != want {
+			t.Errorf("body = %q, want %q", rows[0].Body, want)
+		}
+		unfinishRunEnd(t, ctx, svc, id)
+		if err := svc.Tools.finishToolTaskSettles(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rows := inboxOf(t, ctx, svc, uc, "tool-task-failed"); len(rows) != 0 {
+		t.Errorf("failure notices %+v, want none: the download finished", rows)
+	}
+
+	src.set(func() { clear(src.fails); clear(src.out) })
+	whole := acquireMix(t, ctx, svc, uc, "music", "", nil)
+	if state, sum := summaryOf(t, ctx, svc, whole); state != taskStateDone || len(sum.Skipped) != 0 {
+		t.Fatalf("the second download = %s, skipped %v; want it whole", state, sum.Skipped)
+	}
+	if rows := inboxOf(t, ctx, svc, uc, "download-incomplete"); len(rows) != 1 {
+		t.Errorf("notices after a whole download %+v, want none added", rows)
+	}
+}
+
+// A list that skipped hundreds of videos names as many as a push message
+// carries, and counts the rest.
+func TestADownloadsNoticeBoundsTheVideosItNames(t *testing.T) {
+	t.Parallel()
+	ids := make([]string, 200)
+	out := map[string]error{}
+	for i := range ids {
+		ids[i] = fmt.Sprintf("Skipped video %03d of a very long playlist", i)
+		out[ids[i]] = waxtap.ErrMembersOnly
+	}
+	src := newMix(t, "one")
+	src.list, src.out = append(src.list, ids...), out
+	ctx, svc, uc := mixFixture(t, src)
+	acquireMix(t, ctx, svc, uc, "music", "", nil)
+	rows := inboxOf(t, ctx, svc, uc, "download-incomplete")
+	if len(rows) != 1 {
+		t.Fatalf("notices %+v, want one", rows)
+	}
+	body := rows[0].Body
+	named := strings.Count(body, "Skipped video")
+	if len(body) > 1024 || named < 10 || !strings.HasSuffix(body, fmt.Sprintf("; and %d more", 200-named)) || !strings.Contains(body, "without 200 videos") {
+		t.Errorf("body of %d bytes names %d: %q; want it within a push message, the rest counted", len(body), named, body)
+	}
+}
+
 // A sign-in wall is what a bot check answers as well as a warning about one
 // video's content, so at the listing it is no verdict: the video is asked
 // for. Met by one video among others that download it is that video's own,

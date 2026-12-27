@@ -219,9 +219,12 @@ Future<void> acquireFromUrl(
   // The playlist last asked for: its name, for the message while the
   // download has no title of its own yet, and whether it goes on syncing.
   AcquisitionPlaylistCopy? copy;
+  // The link last asked for, which a refusal said outside the dialog is of.
+  var link = initialUrl ?? '';
   Future<ToolTask> send(AcquireRequest request) async {
     _rememberUploadTarget(container, request.libraryPid);
     copy = request.playlistCopy;
+    link = request.url;
     final task = await container
         .read(repositoryProvider)
         .createAcquisition(
@@ -247,6 +250,8 @@ Future<void> acquireFromUrl(
       // It runs in the background and lands in review rather than the
       // library, so the message says where to look.
       _queuedMessage(l10n, task, copy),
+      channel: ShellChannel.uploads,
+      subject: 'link:$link',
       actionLabel: playlist == null
           ? l10n.uploadsAcquireTasks
           : l10n.uploadsAcquirePlaylistOpen,
@@ -258,6 +263,14 @@ Future<void> acquireFromUrl(
       ),
     );
   }
+
+  void refused(String refusal) => messenger.problem(
+    refusal,
+    about: NotificationKind.uploads,
+    channel: ShellChannel.uploads,
+    subject: 'link:$link',
+    name: link,
+  );
 
   Future<AcquisitionProbe> probe(String url, bool? playlist) => container
       .read(repositoryProvider)
@@ -279,14 +292,13 @@ Future<void> acquireFromUrl(
       // place left to say it.
       onUnseen: (outcome) => switch (outcome) {
         final ToolTask task => queued(task),
-        final WaxDeckApiException error => messenger.report(
+        final WaxDeckApiException error => refused(
           _explainQueueRefusal(l10n, error),
-          about: NotificationKind.uploads,
         ),
         _ => null,
       },
-      // The dialog is still up and in front: an answer, not a report.
-      onOutdated: (error) => messenger.answer(explainRefusal(l10n, error)),
+      // The dialog's field holds another link by now.
+      onOutdated: (error) => refused(explainRefusal(l10n, error)),
     ),
   );
   if (task != null) queued(task);
@@ -382,6 +394,10 @@ Future<void> pickAndUpload(
     unsupported: 0,
     drm: usable.length - files.length,
     nothingKept: files.isEmpty,
+    names: [
+      for (final f in usable)
+        if (formats.refuses(f.name)) f.name,
+    ],
   );
 }
 
@@ -391,19 +407,35 @@ Future<void> pickAndUpload(
 /// nothing at all, which otherwise just looks broken. Ordinary album
 /// cruft - the cover image, the rip log, the cue sheet - is expected to
 /// be left behind, and announcing it on every folder would teach people
-/// to ignore the report that matters.
+/// to ignore the report that matters. [names] are the files' where the
+/// pick gave them. Nothing uploads such a file later, so the subject is
+/// the files left out, or how many there were: those again are counted on
+/// their row, and others are a row of their own.
 void reportSkippedFiles(
   ShellMessenger messenger,
   AppLocalizations l10n, {
   required int unsupported,
   required int drm,
   required bool nothingKept,
+  List<String> names = const <String>[],
 }) {
-  if (drm > 0) {
-    messenger.answer(l10n.uploadsSkippedDrm(drm));
-  } else if (nothingKept && unsupported > 0) {
-    messenger.answer(l10n.uploadsSkippedUnsupported(unsupported));
-  }
+  String of(int count) => names.isEmpty ? '$count' : names.join('/');
+  final (said, subject) = drm > 0
+      ? (l10n.uploadsSkippedDrm(drm), 'skipped-drm:${of(drm)}')
+      : nothingKept && unsupported > 0
+      ? (
+          l10n.uploadsSkippedUnsupported(unsupported),
+          'skipped-unsupported:${of(unsupported)}',
+        )
+      : (null, '');
+  if (said == null) return;
+  messenger.problem(
+    said,
+    about: NotificationKind.uploads,
+    details: names,
+    channel: ShellChannel.uploads,
+    subject: subject,
+  );
 }
 
 /// Why a file was not uploaded, worded the same whichever way it came
@@ -435,35 +467,59 @@ String explainUploadRefusal(
   return explainRefusal(l10n, error);
 }
 
-/// The files one upload could not send, reported as they fail and wherever
-/// the uploader is by then: the first with its reason, and from the second
-/// on how many there are, each named under that on the bell's row. One bar
-/// and one row to an upload, and another upload's row is its own.
+/// What an upload of one file is about: the file under the folder it was
+/// picked in, which a later pick of it names again, and its size, as many
+/// an album has an `01.mp3`. [size] is null for a file that could not be
+/// measured.
+String uploadSubject(String name, {required int? size, String dir = ''}) =>
+    'file:${size ?? ''}:${dir.isEmpty ? name : '$dir/$name'}';
+
+/// The files one upload could not send, kept as they fail and wherever the
+/// uploader is by then: the first with its reason, and from the second on
+/// how many there are, each named under that. One bar and one row to an
+/// upload, which goes once each of its files was uploaded after all.
 class UploadFailures {
   UploadFailures(this._messenger, this._l10n);
 
-  /// How many files the row names before it counts the rest.
-  static const _named = 10;
+  /// From this many failures on, a run says how many there are each time
+  /// they double, and at its end: each says every file again.
+  static const _eachUpTo = 10;
 
   final ShellMessenger _messenger;
   final AppLocalizations _l10n;
   final _failed = <String>[];
 
-  /// Reports that [name] was not uploaded, for [reason].
-  void add(String name, String reason) {
-    _failed.add(_l10n.uploadsFileFailed(name, reason));
+  /// The line of each of [_failed] by what it is about, which is what the row
+  /// says now is of.
+  final _names = <String, String>{};
+  var _said = 0;
+
+  /// Keeps that [name] was not uploaded, for [reason].
+  void add(String name, String reason, {required int? size, String dir = ''}) {
+    final line = _l10n.uploadsFileFailed(name, reason);
+    _failed.add(line);
+    _names[uploadSubject(name, size: size, dir: dir)] = line;
     final count = _failed.length;
-    _messenger.report(
-      count == 1 ? _failed.single : _l10n.uploadsRunFailed(count),
-      details: count == 1
-          ? const <String>[]
-          : <String>[
-              ..._failed.take(_named),
-              if (count > _named) _l10n.uploadsRunMore(count - _named),
-            ],
+    if (count <= _eachUpTo || count >= _said * 2) _say();
+  }
+
+  /// The run ended: says what [add] left unsaid.
+  void done() {
+    if (_said < _failed.length) _say();
+  }
+
+  void _say() {
+    // This run's own row, which named fewer.
+    _messenger.withdrawAll(ShellChannel.uploads, _names.keys.toSet());
+    _said = _failed.length;
+    final several = _said > 1;
+    _messenger.problem(
+      several ? _l10n.uploadsRunFailed(_said) : _failed.single,
+      names: several ? Map.of(_names) : const <String, String>{},
       about: NotificationKind.uploads,
       channel: ShellChannel.uploads,
-      subject: this,
+      subject: _names.keys.first,
+      alsoSubjects: _names.keys.skip(1).toList(),
     );
   }
 }
@@ -491,9 +547,15 @@ Future<void> pickFolderAndUpload(
     // provider that errored mid-walk. Said out loud: swallowed, the
     // folder tile just does nothing, and this caller is the surface's
     // only chance to word it.
-    messenger.answer(l10n.uploadsPickFolderFailed);
+    messenger.problem(
+      l10n.uploadsPickFolderFailed,
+      about: NotificationKind.uploads,
+      channel: ShellChannel.uploads,
+      subject: 'pick-folder',
+    );
     return;
   }
+  messenger.withdraw(ShellChannel.uploads, 'pick-folder');
   if (pick.files.isEmpty) {
     reportSkippedFiles(
       messenger,
@@ -550,11 +612,16 @@ Future<void> uploadPickedFiles(
   final nonEmpty = files.where((f) => f.size > 0).toList();
   final sending = nonEmpty.length;
   if (sending == 0) {
+    final failures = UploadFailures(messenger, l10n);
     for (final file in files) {
-      messenger.answer(
-        l10n.uploadsFileFailed(file.name, l10n.uploadsFileEmpty),
+      failures.add(
+        file.name,
+        l10n.uploadsFileEmpty,
+        size: file.size,
+        dir: file.relativeDir,
       );
     }
+    failures.done();
     return;
   }
   final (seed, targets, remembered) = await _dialogSeeds(ref);
@@ -608,16 +675,32 @@ Future<void> uploadPickedFiles(
       );
       batchId = batch.id;
     } on WaxDeckApiException catch (e) {
-      asked.say(explainError(l10n, e), about: NotificationKind.uploads);
+      final subjects = [
+        for (final f in nonEmpty)
+          uploadSubject(f.name, size: f.size, dir: f.relativeDir),
+      ];
+      asked.failed(
+        explainError(l10n, e),
+        about: NotificationKind.uploads,
+        channel: ShellChannel.uploads,
+        subject: subjects.first,
+        alsoSubjects: subjects.skip(1).toList(),
+        names: {for (final (i, f) in nonEmpty.indexed) subjects[i]: f.name},
+      );
       return;
     }
   }
   await untilUploadsListed(container.read(uploadsProvider.future));
   final failures = UploadFailures(messenger, l10n);
-  var uploaded = 0;
+  final uploaded = <String>[];
   for (final file in files) {
     if (file.size == 0) {
-      failures.add(file.name, l10n.uploadsFileEmpty);
+      failures.add(
+        file.name,
+        l10n.uploadsFileEmpty,
+        size: file.size,
+        dir: file.relativeDir,
+      );
       continue;
     }
     try {
@@ -634,7 +717,13 @@ Future<void> uploadPickedFiles(
             // The account that picked them: a swap stops the run.
             through: repository,
           );
-      if (accepted) uploaded++;
+      if (accepted) {
+        uploaded.add(file.name);
+        messenger.withdraw(
+          ShellChannel.uploads,
+          uploadSubject(file.name, size: file.size, dir: file.relativeDir),
+        );
+      }
     } on WaxDeckApiException catch (e) {
       failures.add(
         file.name,
@@ -644,15 +733,23 @@ Future<void> uploadPickedFiles(
           sizeBytes: file.size,
           quota: container.read(uploadsProvider).value?.quota,
         ),
+        size: file.size,
+        dir: file.relativeDir,
       );
     } catch (_) {
       // The source stopped answering (a file moved or shrank between
       // pick and transfer). Named per file and the loop continues:
       // this failure sinking the siblings and the finalize would keep
       // everything that did arrive out of review.
-      failures.add(file.name, l10n.uploadsFileUnreadable);
+      failures.add(
+        file.name,
+        l10n.uploadsFileUnreadable,
+        size: file.size,
+        dir: file.relativeDir,
+      );
     }
   }
+  failures.done();
   var finalized = true;
   if (batchId != null) {
     try {
@@ -662,7 +759,13 @@ Future<void> uploadPickedFiles(
       // finalize would send somebody to a review queue holding none of
       // their files. News of its own, beside the files that failed.
       finalized = false;
-      messenger.report(explainError(l10n, e), about: NotificationKind.uploads);
+      messenger.problem(
+        explainError(l10n, e),
+        about: NotificationKind.uploads,
+        channel: ShellChannel.uploads,
+        subject: 'batch:$batchId',
+        name: uploaded.isEmpty ? null : uploaded.join('\n'),
+      );
     }
     // Finalization filled the members' review entries; refresh the
     // rows.
@@ -676,11 +779,11 @@ Future<void> uploadPickedFiles(
   // resolves the default itself - announcing review on a guess would
   // tell an opted-out account its files are waiting where the server
   // already shelved them.
-  if (finalized && uploaded > 0 && (choice.identify ?? false)) {
+  if (finalized && uploaded.isNotEmpty && (choice.identify ?? false)) {
     // An answer wherever they are by then: the server files what becomes
     // of it in the inbox, and a row here would count the upload twice.
     messenger.answer(
-      l10n.uploadsIdentifying(uploaded),
+      l10n.uploadsIdentifying(uploaded.length),
       actionLabel: l10n.commonOpenReview,
       actionSemanticsId: SemanticsIds.uploadIdentifyingReview,
       onAction: () => router.go(WaxRoute.review),

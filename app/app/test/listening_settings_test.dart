@@ -137,9 +137,47 @@ void main() {
     gate.complete();
     await tester.pumpAndSettle();
 
-    expect(reportedOnBell(container), ['The server did not answer in time.']);
+    expect(reportedOnBell(container), [
+      'The server did not answer in time.\nInclude me in server-wide stats',
+    ]);
     expect(container.read(notificationsViewProvider).rows.single.location, at);
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('a setting refused, then saved, leaves nothing on the bell', (
+    tester,
+  ) async {
+    final repo = _signedInRepo()
+      ..putPrefsError = const WaxDeckApiException(
+        code: 'transport-timeout',
+        message: 'no answer',
+      );
+    final container = await pumpWholeApp(
+      tester,
+      container: appContainer(repo: repo),
+    );
+    container
+        .read(routerProvider)
+        .go(WaxRoute.settingsSection(SettingsSection.account));
+    await tester.pumpAndSettle();
+    await _show(tester, const Key(SemanticsIds.sharedStatsSwitch));
+    final toggle = find.descendant(
+      of: find.byKey(const Key(SemanticsIds.sharedStatsSwitch)),
+      matching: find.byType(WaxSwitch),
+    );
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(reportedOnBell(container), [
+      'The server did not answer in time.\nInclude me in server-wide stats',
+    ]);
+    expect(container.read(unseenNotificationsProvider), 1);
+
+    repo.putPrefsError = null;
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(repo.prefs.sharedStatsOptOut, isTrue);
+    expect(reportedOnBell(container), isEmpty);
+    await tester.pump(const Duration(seconds: 10));
   });
 
   testWidgets('the timezone editor saves and shows the stored zone', (

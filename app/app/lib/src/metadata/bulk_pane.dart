@@ -13,11 +13,14 @@ import '../shell/async_box_face.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
+import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
+import 'edit_refused.dart';
 import 'field_source_chip.dart';
 import 'metadata_controller.dart';
 import 'metadata_form.dart';
 import 'rename_section.dart';
+import 'tags_owed.dart';
 
 /// What the bulk form opens on: the music field vocabulary and the
 /// checked tracks' current metadata, read together so every row can say
@@ -121,7 +124,8 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
   var _busy = false;
   List<WriteBackFailure> _writeBackFailures = const [];
 
-  /// What the last save came to, said here while this pane is in a sheet.
+  /// What the last save came to, said here while this pane is in a sheet,
+  /// and why one was refused wherever it is.
   SheetLine? _note;
 
   /// The dirtiness last reported, so the callback fires on the edges.
@@ -480,13 +484,20 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     final writes = ref.read(catalogWritesProvider);
     final albumPid = widget.albumPid;
     final seedKey = _seedKey;
+    final pids = widget.pids;
+    final writeBack = _writeBack;
+    final subject = 'bulk:$albumPid';
+    final items =
+        ref.read(_bulkSeedProvider(seedKey)).value?.items ??
+        const <ItemMetadata>[];
+    final album = _common(items, 'album') ?? '';
     try {
       final result = await ref
           .read(repositoryProvider)
           .bulkEditMetadata(
-            itemPids: widget.pids,
+            itemPids: pids,
             fields: staged,
-            writeBack: _writeBack,
+            writeBack: writeBack,
             skipLocked: _policy == BulkLockedPolicy.skip,
             force: _policy == BulkLockedPolicy.force,
           );
@@ -495,9 +506,9 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
         _reportDirty();
         setState(() => _writeBackFailures = result.writeBackFailures);
       }
-      // All three parts of the answer: what took the edit, what was
-      // skipped for locks, and (as the banner beside Save) which files
-      // kept their old tags.
+      asked.settled(ShellChannel.metadata, subject);
+      // Both parts of the answer: what took the edit and what was skipped
+      // for locks.
       final parts = <String>[
         l10n.metadataBulkEdited(result.edited.length),
         if (result.skipped.isNotEmpty)
@@ -513,18 +524,9 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
         ),
         _ => null,
       };
-      // The banner beside Save says which files kept their old tags, so
-      // it is said here only where this form will not be there to: gone,
-      // left, or beside a list its tracks are about to leave.
-      final unshown =
-          result.writeBackFailures.isNotEmpty &&
-          (!asked.stillThere ||
-              asked.left ||
-              (moved != null && !asked.overPage));
       final said = <String>[
         parts.join(', '),
         if (moved != null) l10n.metadataBulkRegrouped,
-        if (unshown) l10n.metadataWriteBackWarning,
       ].join('\n');
       final offer = door != null ? l10n.metadataBulkOpenNewAlbum : null;
       if (asked.overPage && asked.stillThere) {
@@ -543,6 +545,27 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
           onAction: door,
         );
       }
+      // Of every track sent: the answer names the files, not whose they are.
+      final failures = result.writeBackFailures;
+      if (failures.isNotEmpty || writeBack) {
+        final edited = failures.isNotEmpty && result.edited.isEmpty
+            ? pids
+            : result.edited;
+        // Which track a file is of is known where every one failed. Else the
+        // files are named alone, and no track that took it.
+        final files = {for (final failure in failures) failure.filePid};
+        final titles = files.length < edited.length
+            ? const <String, String?>{}
+            : {for (final item in items) item.pid: item.fields['title']};
+        sayWriteBack(
+          asked,
+          l10n,
+          titleOf: (pid) => titles[pid],
+          parts: [for (final pid in edited) ...tagsOwedOfAll(pid, staged.keys)],
+          failures: failures,
+          location: _editorOf(moved ?? albumPid),
+        );
+      }
       // The edited rows changed under every read that holds them, and
       // under this form's own seed.
       writes.landed();
@@ -550,15 +573,19 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     } on WaxDeckApiException catch (e) {
       // A locked refusal gains the half the server cannot know: the
       // choice on this form that gets past it.
-      asked.refused(
+      sayEditRefused(
+        asked,
         e.code == 'field-locked'
             ? '${e.message}. ${l10n.metadataBulkLockedHint}'
             : explainRefusal(l10n, e),
-        about: NotificationKind.library,
+        e,
         location: _editorOf(albumPid),
-        inline: asked.overPage
-            ? (refusal) => setState(() => _note = (text: refusal, failed: true))
-            : null,
+        inline: asked.left
+            ? null
+            : (refusal) =>
+                  setState(() => _note = (text: refusal, failed: true)),
+        subject: subject,
+        name: album.isEmpty ? null : l10n.bellNameOf(album, l10n.commonSave),
       );
     } finally {
       if (mounted) setState(() => _busy = false);

@@ -7,6 +7,7 @@ import '../notifications/notifications_controller.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'admin_console.dart';
 import 'admin_providers.dart';
 
@@ -81,6 +82,9 @@ class _ScheduleCardState extends ConsumerState<_ScheduleCard> {
   late bool _enabled = widget.schedule.enabled;
   bool _busy = false;
 
+  /// What the server said of the cron, until it is typed in again.
+  String? _cronRefused;
+
   /// Takes a server-side change that this card did not make.
   ///
   /// The card is keyed by kind, so its State outlives a refetch: the
@@ -131,27 +135,35 @@ class _ScheduleCardState extends ConsumerState<_ScheduleCard> {
 
   Future<void> _save() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _cronRefused = null;
+    });
+    final kind = widget.schedule.kind;
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
     try {
       await ref
           .read(schedulesProvider.notifier)
-          .save(
-            widget.schedule.kind,
-            cron: _cron.text.trim(),
-            enabled: _enabled,
-          );
+          .save(kind, cron: _cron.text.trim(), enabled: _enabled);
       asked.messenger.answer(
-        l10n.adminScheduleSaved(label(l10n, widget.schedule.kind)),
+        l10n.adminScheduleSaved(label(l10n, kind)),
+        channel: ShellChannel.schedules,
+        subject: kind,
       );
     } on WaxDeckApiException catch (error) {
       // The cron expression somebody just typed: the server says which
       // of its five fields it could not read.
-      asked.say(
+      asked.refused(
         explainRefusal(l10n, error),
+        inline: refusesInput(error)
+            ? (refusal) => setState(() => _cronRefused = refusal)
+            : null,
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.schedules,
+        subject: kind,
+        name: label(l10n, kind),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -218,6 +230,8 @@ class _ScheduleCardState extends ConsumerState<_ScheduleCard> {
                     label: l10n.adminScheduleCronLabel,
                     hint: l10n.adminScheduleCronHint,
                     controller: _cron,
+                    errorText: _cronRefused,
+                    onChanged: (_) => setState(() => _cronRefused = null),
                     semanticsId: SemanticsIds.scheduleCron(kind),
                   ),
                 ),

@@ -120,7 +120,9 @@ void main() {
       );
     await mountApp(
       tester,
-      const Scaffold(body: ItemStarRatingRow(pid: pid)),
+      const Scaffold(
+        body: ItemStarRatingRow(pid: pid, title: 'So What'),
+      ),
       container: appContainer(repo: repo),
       routed: false,
     );

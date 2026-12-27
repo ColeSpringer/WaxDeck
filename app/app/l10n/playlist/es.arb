@@ -15,7 +15,7 @@
   "playlistCopiedPortable": "Lista portátil copiada",
   "playlistCoverImage": "Imagen de portada",
   "playlistCoverReset": "Se ha vuelto a la portada hecha con los miembros",
-  "playlistCoverUnreadable": "No se ha podido leer esa imagen: {reason}",
+  "playlistCoverUnreadable": "No se ha podido leer esa imagen. Vuelve a elegirla o elige otra.",
   "playlistCreateAction": "Crear",
   "playlistCreateNext": "Siguiente",
   "playlistDelete": "Eliminar",

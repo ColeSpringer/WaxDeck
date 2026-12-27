@@ -2588,17 +2588,22 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
   );
 
   @override
-  Future<void> clearItemAcquisition(
+  Future<MetadataEditResult> clearItemAcquisition(
     String pid, {
     bool writeBack = false,
     bool lock = true,
     bool force = false,
   }) => _guard(() async {
-    await _clearItemAcquisition(
+    final response = await _clearItemAcquisition(
       pid,
       writeBack: writeBack,
       lock: lock,
       force: force,
+    );
+    return _decode(
+      response,
+      'clearItemAcquisition',
+      (v, at) => decodeMetadataEditResult(wireObject(v, at), _wire),
     );
   });
 

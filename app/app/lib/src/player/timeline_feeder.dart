@@ -95,6 +95,7 @@ class TimelineFeeder {
     required this.standing,
     this.onStatus,
     this.onRefusal,
+    this.onRendered,
     this.onReshaped,
     this.remintDelay = const Duration(milliseconds: 750),
     this.measuringDelay = const Duration(seconds: 3),
@@ -140,6 +141,9 @@ class TimelineFeeder {
   /// partway through, where playback stopped. Told as it happens, not
   /// per track, so the listener hears it once.
   final void Function(String code, {required bool midStream})? onRefusal;
+
+  /// The server made a rendering, so what [onRefusal] told of is over.
+  final void Function()? onRendered;
 
   /// A rendering that passes out of the item playing as is now wanted is here,
   /// and that is to go on in it from where it stands, which [slotFor] then
@@ -916,6 +920,7 @@ class TimelineFeeder {
         return null;
       }
       _say(null);
+      onRendered?.call();
       return _Minted(
         _mediaFrom(tl),
         <String>[for (final e in run) e.queueId],

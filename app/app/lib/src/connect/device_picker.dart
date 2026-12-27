@@ -6,6 +6,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/now_playing_slot.dart';
 import '../providers.dart';
 import '../shell/routes.dart';
@@ -13,6 +14,7 @@ import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'cast_preflight.dart';
 import 'connect_providers.dart';
+import 'remote_refusal.dart';
 import 'remote_session.dart';
 
 /// Where playback can go, and how to stop sending it somewhere else.
@@ -416,6 +418,9 @@ class _DevicePickerSheet extends ConsumerWidget {
     final sessionId = _here
         ? connect.mirrorSessionId
         : ref.read(remoteSessionProvider)?.id;
+    final leaving = _here
+        ? null
+        : ref.read(remoteSessionProvider)?.session.endpointId;
     // Read before the sheet closes and before anything is stopped: it is
     // what the create sends, and by the time the call answers this
     // device has already let the queue go.
@@ -449,7 +454,7 @@ class _DevicePickerSheet extends ConsumerWidget {
         if (pids == null || pids.isEmpty) {
           // Said plainly rather than minted as an API failure: nothing
           // was refused, because nothing was ever sent.
-          messenger.answer(l10n.devicesNothingToSend, channel: _channel);
+          _explain(messenger, endpoint, l10n.devicesNothingToSend);
           return;
         }
         started = await repository.createPlaybackSession(
@@ -473,9 +478,15 @@ class _DevicePickerSheet extends ConsumerWidget {
       // The bar follows the sound: a session on another endpoint is what
       // it now shows, and the transport on it is routed there.
       remoteController.adopt(started);
-      messenger.answer(l10n.devicesPlayingOn(endpoint.name));
+      settleRemote(messenger, endpoint.id);
+      if (leaving != null) settleRemote(messenger, leaving);
+      messenger.answer(
+        l10n.devicesPlayingOn(endpoint.name),
+        channel: _channel,
+        subject: endpoint.id,
+      );
     } on WaxDeckApiException catch (e) {
-      _explain(l10n, messenger, e);
+      _explain(messenger, endpoint, explainError(l10n, e));
     }
   }
 
@@ -537,17 +548,22 @@ class _DevicePickerSheet extends ConsumerWidget {
       ),
     );
     if (choice == null) return;
-    try {
-      switch (choice) {
-        case _LeaveChoice.leave:
-          controller.release();
-        case _LeaveChoice.stop:
-          await controller.stopThere();
-        case _LeaveChoice.transfer:
-          await controller.transferHere();
-      }
-    } on WaxDeckApiException catch (e) {
-      _explain(l10n, messenger, e);
+    Future<void> tell(RemoteVerb verb, Future<void> work) => sayRefusedCommand(
+      messenger,
+      l10n,
+      remote.session.endpointId,
+      name,
+      verb,
+      work,
+    );
+    switch (choice) {
+      case _LeaveChoice.leave:
+        controller.release();
+        settleRemote(messenger, remote.session.endpointId);
+      case _LeaveChoice.stop:
+        await tell(RemoteVerb.stop, controller.stopThere());
+      case _LeaveChoice.transfer:
+        await tell(RemoteVerb.here, controller.transferHere());
     }
   }
 
@@ -560,13 +576,19 @@ class _DevicePickerSheet extends ConsumerWidget {
   /// is the one being read.
   static const _channel = ShellChannel.devices;
 
+  /// Says why nothing went to [endpoint].
   static void _explain(
-    AppLocalizations l10n,
     ShellMessenger messenger,
-    WaxDeckApiException error,
-  ) {
-    messenger.answer(explainError(l10n, error), channel: _channel);
-  }
+    PlayerEndpoint endpoint,
+    String why,
+  ) => messenger.problem(
+    why,
+    about: NotificationKind.playback,
+    channel: _channel,
+    subject: endpoint.id,
+    name: endpoint.name,
+    nameOnBar: true,
+  );
 }
 
 /// The choices for stepping away from a remote session.

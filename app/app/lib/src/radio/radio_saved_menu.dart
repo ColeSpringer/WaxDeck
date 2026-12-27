@@ -13,6 +13,7 @@ import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
+import '../shell/shell_messages.dart';
 import '../uploads/add_to_library.dart';
 
 /// The ways off a saved-radio row into getting the song: hand it to
@@ -148,6 +149,8 @@ class _RadioSavedIdentifySheetState
     final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     final song = widget.song;
+    // Apart from what the entry's own decisions name it by.
+    final subject = 'identify:${entry.id}';
     try {
       // Both halves or neither, the list's own rule: half a parsed pair
       // would search for the word "null". The announced line is the
@@ -165,6 +168,7 @@ class _RadioSavedIdentifySheetState
               title: song.title,
             );
       }
+      asked.settled(ShellChannel.review, subject);
       // Onto the entry itself, where the candidates the search finds
       // land and the decision is made; the sheet closes on the way.
       if (await stillOnTop(router, (page) => page == from)) {
@@ -178,6 +182,9 @@ class _RadioSavedIdentifySheetState
         about: NotificationKind.reviewQueue,
         location: WaxRoute.reviewEntry(entry.id),
         inline: (refusal) => setState(() => _refusal = refusal),
+        channel: ShellChannel.review,
+        subject: subject,
+        name: l10n.radioSavedIdentifyTitle(song.title ?? song.nowPlaying),
       );
       if (mounted) setState(() => _busy = false);
     }

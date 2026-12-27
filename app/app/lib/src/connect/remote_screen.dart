@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
@@ -11,6 +10,7 @@ import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'device_picker.dart';
+import 'remote_refusal.dart';
 import 'remote_session.dart';
 
 /// The full surface for one session playing somewhere else.
@@ -134,8 +134,13 @@ class _Remote extends ConsumerWidget {
                       label: l10n.playerPrevious,
                       size: 24,
                       semanticsId: SemanticsIds.remotePrevious,
-                      onPressed: () =>
-                          unawaited(_report(context, controller.previous())),
+                      onPressed: () => unawaited(
+                        _report(
+                          context,
+                          RemoteVerb.previous,
+                          controller.previous(),
+                        ),
+                      ),
                     ),
                     WaxIconButton(
                       glyph: session.playing ? WaxIcons.pause : WaxIcons.play,
@@ -145,16 +150,22 @@ class _Remote extends ConsumerWidget {
                       size: 40,
                       active: true,
                       semanticsId: SemanticsIds.remoteToggle,
-                      onPressed: () =>
-                          unawaited(_report(context, controller.toggle())),
+                      onPressed: () => unawaited(
+                        _report(
+                          context,
+                          RemoteVerb.toggle,
+                          controller.toggle(),
+                        ),
+                      ),
                     ),
                     WaxIconButton(
                       glyph: WaxIcons.next,
                       label: l10n.playerNext,
                       size: 24,
                       semanticsId: SemanticsIds.remoteNext,
-                      onPressed: () =>
-                          unawaited(_report(context, controller.next())),
+                      onPressed: () => unawaited(
+                        _report(context, RemoteVerb.next, controller.next()),
+                      ),
                     ),
                   ],
                 ),
@@ -200,6 +211,10 @@ class _Remote extends ConsumerWidget {
                   semanticsId: SemanticsIds.remoteLeave,
                   onPressed: () {
                     controller.release();
+                    settleRemote(
+                      ShellMessenger.of(context),
+                      remote.session.endpointId,
+                    );
                     context.leave();
                   },
                 ),
@@ -226,7 +241,7 @@ class _Remote extends ConsumerWidget {
   ) async {
     final router = GoRouter.of(context);
     final from = pageOnTop(router);
-    if (await _report(context, controller.transferHere()) &&
+    if (await _report(context, RemoteVerb.here, controller.transferHere()) &&
         await stillOnTop(router, (page) => page == from)) {
       unawaited(router.leave());
     }
@@ -238,7 +253,7 @@ class _Remote extends ConsumerWidget {
   ) async {
     final router = GoRouter.of(context);
     final from = pageOnTop(router);
-    if (await _report(context, controller.stopThere()) &&
+    if (await _report(context, RemoteVerb.stop, controller.stopThere()) &&
         await stillOnTop(router, (page) => page == from)) {
       unawaited(router.leave());
     }
@@ -247,17 +262,18 @@ class _Remote extends ConsumerWidget {
   /// Runs [work], saying why it did nothing when it fails. True when it
   /// succeeded, so a caller can leave the screen only if there is nothing
   /// left to say on it.
-  Future<bool> _report(BuildContext context, Future<void> work) async {
-    final messenger = ShellMessenger.of(context);
-    final l10n = context.l10n;
-    try {
-      await work;
-      return true;
-    } on WaxDeckApiException catch (e) {
-      messenger.answer(explainRefusal(l10n, e), channel: ShellChannel.remote);
-      return false;
-    }
-  }
+  Future<bool> _report(
+    BuildContext context,
+    RemoteVerb verb,
+    Future<void> work,
+  ) => sayRefusedCommand(
+    ShellMessenger.of(context),
+    context.l10n,
+    remote.session.endpointId,
+    remote.endpointNameIn(context.l10n),
+    verb,
+    work,
+  );
 }
 
 /// The seek bar, in its own leaf so the extrapolated position does not

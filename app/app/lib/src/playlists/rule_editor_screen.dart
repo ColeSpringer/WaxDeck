@@ -359,6 +359,10 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
     // and the editor, done with, is never shown again.
     final from = pageIn(context);
     final args = GoRouterState.of(context).extra;
+    final subject = switch (widget.editing) {
+      final editing? => 'rule:${editing.pid}',
+      null => playlistCreateSubject(widget.createName!),
+    };
     // Saved, Save stays off: on web the pop lands later, and a press
     // before then would save again; done with elsewhere, it never comes
     // back to be pressed.
@@ -379,12 +383,14 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
               rule: rule,
             );
         leaving = true;
+        asked.settled(ShellChannel.playlists, subject);
         await _leave(router, from, args, created);
       } else {
         final next = await ref
             .read(playlistDetailProvider(editing.pid).notifier)
             .replaceRule(rule);
         leaving = true;
+        asked.settled(ShellChannel.playlists, subject);
         await _leave(router, from, args, next);
       }
     } on WaxDeckApiException catch (e) {
@@ -392,7 +398,7 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
       // names the field or the shape it would not take.
       // The editor's own location leads to the playlist anyway, opened
       // without the list it edits.
-      asked.say(
+      asked.failed(
         explainRefusal(l10n, e),
         about: NotificationKind.playlists,
         location: switch (widget.editing) {
@@ -400,6 +406,11 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
           null => WaxRoute.playlists,
         },
         channel: ShellChannel.playlists,
+        subject: subject,
+        name: switch (widget.editing) {
+          final editing? => l10n.playlistRuleEditorTitle(editing.name),
+          null => widget.createName,
+        },
       );
     } finally {
       if (mounted && !leaving) setState(() => _busy = false);

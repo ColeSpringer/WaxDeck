@@ -14,9 +14,9 @@ import (
 // it is the entry's own item again and the decision writes it; where they
 // may not, it joins it and keeps its details.
 
-// revivedWarning is how a decision names a file that brought back an
+// revivedNote is how a decision names a file that brought back an
 // item it leaves as it was.
-const revivedWarning = "brought back an item whose file was gone, which this decision leaves as it was"
+const revivedNote = "brought back an item whose file was gone, which this decision leaves as it was"
 
 // revivedFields are the fields a returning item is compared on.
 var revivedFields = []string{"title", "artist", "album", "album_artist", "year", "track_no"}
@@ -64,13 +64,8 @@ func deleteItem(t *testing.T, h *harness, pid, mode string) {
 // held.
 func wantNoJoin(t *testing.T, res ReviewDecideResult) {
 	t.Helper()
-	if res.Warnings == nil {
-		return
-	}
-	for _, w := range *res.Warnings {
-		if strings.Contains(w, "already in the library") || strings.Contains(w, "brought back") {
-			t.Errorf("decision warning %q, want the file to land as the entry's own", w)
-		}
+	if res.Notes != nil || res.Warnings != nil && strings.Contains(strings.Join(*res.Warnings, "\n"), "already in the library") {
+		t.Errorf("decision notes = %v, warnings = %v; want the file to land as the entry's own", res.Notes, res.Warnings)
 	}
 }
 
@@ -177,7 +172,7 @@ func TestADeletedDownloadFetchedAgainFilesItUnofficial(t *testing.T) {
 }
 
 // An upload that brings back another account's item, deleted since,
-// joins it: the uploader's approval leaves it as it was, the warning says
+// joins it: the uploader's approval leaves it as it was, a note says
 // the file brought it back, and the uploader gains no right over it.
 func TestAnUploadBringingBackAnotherAccountsItemJoinsIt(t *testing.T) {
 	t.Parallel()
@@ -192,15 +187,11 @@ func TestAnUploadBringingBackAnotherAccountsItemJoinsIt(t *testing.T) {
 	again := uploadFile(t, h, bob, path, "music", "")
 	drainMatches(t, h)
 	res := decideAs(t, h, bob, *again.ReviewEntryId, map[string]any{"action": "approve", "candidateMbid": "rel-obvious"})
-	warnings := []string{}
-	if res.Warnings != nil {
-		warnings = *res.Warnings
+	if res.Notes == nil || len(*res.Notes) != 1 || !strings.Contains((*res.Notes)[0], revivedNote) {
+		t.Errorf("decide notes = %v, want the file named once as bringing back an item left as it was", res.Notes)
 	}
-	if !slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, revivedWarning) }) {
-		t.Errorf("decide warnings = %q, want the file named as bringing back an item left as it was", warnings)
-	}
-	if slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, "already in the library") }) {
-		t.Errorf("decide warnings = %q, want none saying the file was already in the library", warnings)
+	if res.Warnings == nil || len(*res.Warnings) != 1 || !strings.HasSuffix((*res.Warnings)[0], ": brought back an item whose file was gone; its metadata was left alone") {
+		t.Errorf("decide warnings = %v, want the item the release was not written to named once", res.Warnings)
 	}
 	md := h.itemMeta(t, pid)
 	if md.Fields["album"] != returned.Fields["album"] || md.Fields["title"] != "Quiet Wire" || len(md.LockedFields) > 0 {
@@ -377,8 +368,8 @@ func TestAnOlderEntryKeepsAnItemALaterOneOnlyJoined(t *testing.T) {
 	deleteItem(t, h, pid, "trash")
 	theirs := acquireOneAs(t, h, bob, map[string]any{"url": livinURL, "mediaType": "music"})
 	res := decideAs(t, h, bob, theirs, map[string]any{"action": "approve", "candidateMbid": "rel-stillmatic"})
-	if res.Warnings == nil || !slices.ContainsFunc(*res.Warnings, func(w string) bool { return strings.Contains(w, revivedWarning) }) {
-		t.Fatalf("the uploader's approval warnings = %v, want the file to join the item it brought back", res.Warnings)
+	if res.Notes == nil || !slices.ContainsFunc(*res.Notes, func(w string) bool { return strings.Contains(w, revivedNote) }) {
+		t.Fatalf("the uploader's approval notes = %v, want the file to join the item it brought back", res.Notes)
 	}
 	if md := h.itemMeta(t, pid); md.Fields["title"] != returned.Fields["title"] || md.Fields["album"] != returned.Fields["album"] {
 		t.Fatalf("item after the uploader's approval = %q on %q, want it as it returned", md.Fields["title"], md.Fields["album"])

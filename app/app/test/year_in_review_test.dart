@@ -575,7 +575,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(reportedOnBell(container), [
-        AppLocalizationsEn().statsCardExportFailed,
+        '${AppLocalizationsEn().statsCardExportFailed}\nShare cards: Square',
       ]);
     });
   });

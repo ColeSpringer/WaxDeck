@@ -70,6 +70,12 @@ abstract final class ClientSettingKeys {
   /// met, never adopted: whose searches it held is not known.
   static const unkeyedRecentSearches = 'waxdeck.search.recent';
 
+  /// The problems one account's bell keeps on this device, as a JSON
+  /// list. Filed per account and dropped as it signs out, as
+  /// [recentSearchesOf] is.
+  static String bellProblemsOf(String account) =>
+      'waxdeck.bell.problems.$account';
+
   /// When the most recently declined resume offer stopped, as an ISO
   /// instant. A watermark rather than an id: the history is newest
   /// first, so declining an offer declines everything at or before it -

@@ -175,6 +175,7 @@ func TestNotificationLinks(t *testing.T) {
 		{"episode-downloaded", "ep-1", "https://wax.example.com/episodes/ep-1"},
 		{"playlist-synced", "pl-1", "https://wax.example.com/playlists/pl-1"},
 		{"tool-task-failed", "tk-1", "https://wax.example.com/tasks"},
+		{"download-incomplete", "tk-1", "https://wax.example.com/tasks"},
 		{notifyTestEvent, "", ""},
 		{"invented-by-a-newer-server", "", ""},
 	} {
@@ -350,7 +351,7 @@ func TestAStallStillDeliversWhenItsEntryCannotBeReadAgain(t *testing.T) {
 	if _, err := svc.db.Writer().ExecContext(ctx, `DELETE FROM review_entries WHERE id = ?`, id); err != nil {
 		t.Fatal(err)
 	}
-	svc.Ingest.importStalled(ctx, &held)
+	svc.Ingest.importStalled(ctx, &held, "")
 	if n := takeQueuedNotifies(t, ctx, svc); n != 1 {
 		t.Fatalf("queued %d deliveries, want one", n)
 	}

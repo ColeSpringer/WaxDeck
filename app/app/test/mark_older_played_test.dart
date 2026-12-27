@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/l10n/explain_error.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
@@ -14,6 +15,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'left_page.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'player_host.dart';
@@ -59,6 +61,18 @@ Future<ProviderContainer> _open(
 }
 
 void main() {
+  testWidgets('an episode that could not be marked is settled by the run that '
+      'marks it', (tester) async {
+    final container = await _open(tester, _repo(episodes: 2));
+    keepProblems(container, ShellChannel.episodes, [
+      'played:tr-ep0',
+      'played:tr-ep1',
+    ]);
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.markOlderConfirm));
+    await tester.pumpAndSettle();
+    expect(bellRows(container), isEmpty);
+  });
+
   testWidgets('an episode of the backlog that is playing keeps its mark', (
     tester,
   ) async {
@@ -180,7 +194,8 @@ void main() {
           ? en.podcastBacklogReadError(why)
           : en.podcastMarkOlderStopped(0, why);
       expectSaidIn(tester, find.byType(MarkOlderPlayedDialog), said);
-      expect(raisedMessage(tester), isNull);
+      // A run cut short still owes the rest once the dialog has closed.
+      expect(shellMessageText(raisedMessage(tester)), read ? isNull : said);
 
       // Cleared as the next try starts.
       repo

@@ -108,6 +108,7 @@ Future<void> playMixCard(
   final asked = AskedFrom.of(context);
   final l10n = context.l10n;
   final title = card.titleOf(l10n);
+  final subject = card.seedPid ?? 'mix:${card.genre ?? card.name}';
   final playback = ref.read(nowPlayingProvider.notifier);
   try {
     final mix = await ref
@@ -119,11 +120,12 @@ Future<void> playMixCard(
           size: instantMixSize,
         );
     if (mix.items.isEmpty) {
-      asked.say(
+      asked.failed(
         l10n.homeMixEmpty(title),
         about: NotificationKind.library,
         location: WaxRoute.home,
         channel: ShellChannel.mixes,
+        subject: subject,
       );
       return;
     }
@@ -152,6 +154,7 @@ Future<void> playMixCard(
     void open() =>
         unawaited(router.pushInShell<void>(WaxRoute.tracks, extra: list));
     if (await stillShowing(router, from)) {
+      asked.settled(ShellChannel.mixes, subject);
       open();
     } else {
       asked.messenger.report(
@@ -159,14 +162,17 @@ Future<void> playMixCard(
         about: NotificationKind.library,
         open: open,
         channel: ShellChannel.mixes,
+        subject: subject,
       );
     }
   } on WaxDeckApiException catch (e) {
-    asked.say(
+    asked.failed(
       explainError(l10n, e),
       about: NotificationKind.library,
       location: WaxRoute.home,
       channel: ShellChannel.mixes,
+      subject: subject,
+      name: title,
     );
   }
 }

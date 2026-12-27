@@ -336,6 +336,15 @@
   "@playerNothingPlaying": {
     "description": "Heading of every idle playback surface: the player, car mode, the visualizer, and the lyrics panel."
   },
+  "playerNothingToPlay": "There is nothing to play in {name}.",
+  "@playerNothingToPlay": {
+    "description": "Problem after pressing play on a playlist, album or show that holds nothing, such as a playlist whose tracks are all in the trash.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "playerOfferQueued": "{count, plural, =1{1 queued item} other{{count} queued items}}",
   "@playerOfferQueued": {
     "description": "A count of queued items, said by two offers on the deck. A queue offered for resuming shows it as its name when its first item has not resolved, so the count is all there is to say. An entry queued under a station, which never played, shows it as the line under its title, or alone when the entry has no name yet.",
@@ -387,6 +396,10 @@
   "playerQueue": "Queue",
   "@playerQueue": {
     "description": "Opens the queue of what plays next, and titles the panel and screen that show it."
+  },
+  "playerRating": "Rating",
+  "@playerRating": {
+    "description": "What of an item was being changed when its star rating did not reach the server, in a line under that problem: Kind of Blue: Rating."
   },
   "playerRatingFailed": "Could not save that change",
   "@playerRatingFailed": {

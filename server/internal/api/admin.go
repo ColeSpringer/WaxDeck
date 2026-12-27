@@ -551,6 +551,9 @@ func deleteResultJSON(res service.DeleteItemsResultDTO) DeleteItemsResult {
 	if len(res.Warnings) > 0 {
 		out.Warnings = &res.Warnings
 	}
+	if len(res.Notes) > 0 {
+		out.Notes = &res.Notes
+	}
 	if res.Applied {
 		out.Trashed, out.Deleted, out.Failed = new(res.Trashed), new(res.Deleted), new(res.Failed)
 		out.DirsPruned, out.ReclaimedBytes = new(res.DirsPruned), new(res.ReclaimedBytes)

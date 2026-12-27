@@ -64,6 +64,8 @@ var notifyEventCatalog = []NotifyEvent{
 		Description: "A library job you started failed."},
 	{Name: "tool-task-failed", Scope: NotifyScopeUser,
 		Description: "A book merge or split, a CUE split, a URL download, a playlist sync or a file restore you started failed, or a merge or split stopped after its runs kept ending with the server."},
+	{Name: "download-incomplete", Scope: NotifyScopeUser,
+		Description: "A URL download you started finished without some of its videos."},
 	{Name: "health-fix-finished", Scope: NotifyScopeUser,
 		Description: "A health fix you started finished."},
 }
@@ -776,7 +778,7 @@ func (l *Integrations) notificationLink(event, targetPID string) string {
 		} else {
 			path = "/playlists/" + targetPID
 		}
-	case "job-finished", "job-failed", "tool-task-failed":
+	case "job-finished", "job-failed", "tool-task-failed", "download-incomplete":
 		path = "/tasks"
 	case "health-fix-finished":
 		path = "/admin/health"

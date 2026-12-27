@@ -96,7 +96,7 @@ class ItemFactsSheet extends ConsumerWidget {
                         // and so does a book, whose parts are files.
                         if (value.copies > 0 ||
                             mediaType == MediaType.audiobook)
-                          _ItemFiles(pid: pid),
+                          _ItemFiles(pid: pid, title: value.title),
                       ],
                     ),
                     AsyncValue(hasError: true) => Padding(
@@ -272,9 +272,10 @@ class _Rows extends StatelessWidget {
 /// does not report, and the rows above already describe the item's own
 /// file.
 class _ItemFiles extends ConsumerWidget {
-  const _ItemFiles({required this.pid});
+  const _ItemFiles({required this.pid, required this.title});
 
   final String pid;
+  final String title;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -316,6 +317,7 @@ class _ItemFiles extends ConsumerWidget {
                 onPressed: () => confirmDeleteItem(
                   context,
                   pid: pid,
+                  title: title,
                   filePids: encodings.take(_maxFilesPerDelete).toList(),
                 ),
               ),
@@ -324,6 +326,7 @@ class _ItemFiles extends ConsumerWidget {
             _FileRow(
               key: ValueKey(file.filePid),
               pid: pid,
+              title: title,
               file: file,
               canDelete: canDelete && (file.isCopy || partsDeletable),
             ),
@@ -350,11 +353,13 @@ class _FileRow extends StatelessWidget {
   const _FileRow({
     super.key,
     required this.pid,
+    required this.title,
     required this.file,
     required this.canDelete,
   });
 
   final String pid;
+  final String title;
   final ItemFile file;
   final bool canDelete;
 
@@ -458,6 +463,7 @@ class _FileRow extends StatelessWidget {
                 onPressed: () => confirmDeleteItem(
                   context,
                   pid: pid,
+                  title: title,
                   filePids: [file.filePid],
                 ),
               ),

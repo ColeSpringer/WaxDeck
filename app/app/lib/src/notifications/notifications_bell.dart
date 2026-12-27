@@ -35,8 +35,10 @@ class NotificationsBell extends ConsumerWidget {
       // This build's rows, as news may land while the menu opens; through
       // the container, as the menu can be read after a rebuild has retired
       // this element and its `ref`.
-      onShown: () =>
-          container.read(localNotificationsProvider.notifier).markSeen(rows),
+      // A problem cut short here is read once it is opened.
+      onShown: () => container
+          .read(localNotificationsProvider.notifier)
+          .markSeen(rows.where((row) => !row.cutOnBell(l10n))),
       items: <WaxMenuItem<_Pick>>[
         for (final row in rows)
           WaxMenuItem<_Pick>(
@@ -45,8 +47,12 @@ class NotificationsBell extends ConsumerWidget {
             // where it leads, which two rows can share.
             value: (row: row),
             label: l10n.bellRow(row.surfaceOf(l10n), row.bellLineOf(l10n)),
-            // A report can name several files. The screen has it all.
-            labelMaxLines: row.isReport ? 3 : null,
+            // A report can name several files. The screen has it all. A
+            // problem that reads as shown is shown whole.
+            labelMaxLines:
+                row.isReport && !(row.problem && !row.cutOnBell(l10n))
+                ? 3
+                : null,
             glyph: row.glyph,
             // A resolved row has nowhere left to go.
             enabled: !row.resolved,

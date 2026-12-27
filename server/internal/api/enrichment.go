@@ -134,17 +134,18 @@ func (s *Server) EnrichItem(ctx context.Context, req EnrichItemRequestObject) (E
 		}
 		wants = append(wants, string(w))
 	}
-	applied, skipped, err := s.svc.Enrichment.EnrichItemFor(ctx, uc, string(req.Pid), wants, enrichProposalDTO(req.Body.Proposal))
+	done, err := s.svc.Enrichment.EnrichItemFor(ctx, uc, string(req.Pid), wants, enrichProposalDTO(req.Body.Proposal))
 	if err != nil {
 		return nil, err
 	}
-	if applied == nil {
-		applied = []string{}
+	out := EnrichItemResult{Applied: append([]string{}, done.Applied...), Skipped: append([]string{}, done.Skipped...)}
+	if len(done.Warnings) > 0 {
+		out.Warnings = &done.Warnings
 	}
-	if skipped == nil {
-		skipped = []string{}
+	if fs := s.writeBackFailuresJSON(ctx, uc, done.Failures); len(fs) > 0 {
+		out.WriteBackFailures = &fs
 	}
-	return EnrichItem200JSONResponse(EnrichItemResult{Applied: applied, Skipped: skipped}), nil
+	return EnrichItem200JSONResponse(out), nil
 }
 
 func (s *Server) PreviewEnrichItem(ctx context.Context, req PreviewEnrichItemRequestObject) (PreviewEnrichItemResponseObject, error) {
@@ -172,6 +173,9 @@ func (s *Server) PreviewEnrichItem(ctx context.Context, req PreviewEnrichItemReq
 	}
 	if out.Skipped == nil {
 		out.Skipped = []string{}
+	}
+	if len(preview.Warnings) > 0 {
+		out.Warnings = &preview.Warnings
 	}
 	for _, f := range preview.Fields {
 		out.Fields = append(out.Fields, s.enrichFieldProposalJSON(f))

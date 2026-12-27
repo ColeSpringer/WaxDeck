@@ -3,13 +3,17 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../notifications/notifications_controller.dart';
 import '../player/play_progress.dart';
 import '../player/session_registry.dart';
 import '../providers.dart';
+import '../shell/asked_from.dart';
 import '../shell/navigation_history.dart';
+import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
+import 'episode_actions.dart';
 import 'podcast_shelves.dart';
 import 'podcasts_controller.dart';
 
@@ -46,9 +50,10 @@ enum MarkOlderPreset {
 /// per episode, which is why this is a dialog with a progress bar rather
 /// than a menu item that appears to do nothing for a minute.
 class MarkOlderPlayedDialog extends ConsumerStatefulWidget {
-  const MarkOlderPlayedDialog({super.key, required this.pid});
+  const MarkOlderPlayedDialog({super.key, required this.pid, this.title});
 
   final String pid;
+  final String? title;
 
   @override
   ConsumerState<MarkOlderPlayedDialog> createState() =>
@@ -142,7 +147,7 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
     // `ref` is dead the moment this State is disposed; the container is
     // not.
     final container = ProviderScope.containerOf(context, listen: false);
-    final messenger = container.read(shellMessengerProvider);
+    final asked = AskedFrom.of(context);
     final repository = container.read(repositoryProvider);
     final playing = container.read(currentSessionRegistryProvider);
     var done = 0;
@@ -174,9 +179,13 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
           for (final episode in episodes.sublist(at, end))
             _checkpoint(l10n, repository, playing, episode),
         ]);
-        for (final outcome in outcomes) {
+        for (final (i, outcome) in outcomes.indexed) {
           if (outcome == null) {
             done++;
+            asked.settled(
+              ShellChannel.episodes,
+              EpisodeActions.playedOf(episodes[at + i].pid),
+            );
           } else {
             failure ??= outcome;
           }
@@ -217,19 +226,30 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
     // set yet.
     if (_cancelled || !mounted || !(route?.isActive ?? false)) return;
     if (failure case final why?) {
+      final stopped = l10n.podcastMarkOlderStopped(done, why);
       setState(() {
         _running = false;
-        _stopped = l10n.podcastMarkOlderStopped(done, why);
+        _stopped = stopped;
       });
+      // Kept too: closed, the dialog takes what is still owed with it.
+      asked.failed(
+        stopped,
+        about: NotificationKind.podcasts,
+        location: WaxRoute.show(widget.pid),
+        channel: ShellChannel.markOlder,
+        subject: widget.pid,
+        name: widget.title,
+      );
       return;
     }
     closeFinished(route);
-    messenger.answer(
+    asked.messenger.answer(
       <String>[
         l10n.podcastMarkedPlayedTotal(done),
         if (undated > 0) l10n.podcastMarkOlderUndated(undated),
       ].join('\n'),
       channel: ShellChannel.markOlder,
+      subject: widget.pid,
     );
   }
 

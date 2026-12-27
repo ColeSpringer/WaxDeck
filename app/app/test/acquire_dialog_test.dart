@@ -384,7 +384,9 @@ void main() {
         gate.complete();
         await tester.pumpAndSettle();
         expect(message(container), l10n.errorSourceLive);
-        expect(reportedOnBell(container), isEmpty, reason: 'nobody left');
+        expect(reportedOnBell(container), [
+          '${l10n.errorSourceLive}\n$_video',
+        ], reason: 'its field holds another link');
         expect(fieldError(tester), isNull);
         expect(_url(), findsOne);
         expect(tester.widget<WaxButton>(_submit()).busy, isFalse);

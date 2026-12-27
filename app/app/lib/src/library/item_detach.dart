@@ -6,6 +6,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../metadata/tags_owed.dart';
 import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
@@ -39,6 +40,7 @@ const _healthRule = 'write-unsynced';
 Future<void> confirmDetachItem(
   BuildContext context, {
   required String pid,
+  String? title,
 }) async {
   final l10n = context.l10n;
   // Taken now: the sheet this came from is gone when the answer arrives.
@@ -86,6 +88,9 @@ Future<void> confirmDetachItem(
     ),
   );
   if (!(confirmed ?? false)) return;
+  // What its file still owes is apart from a detach that was refused, so a
+  // write that fails leaves both said.
+  final owes = tagsOwedOf(pid, 'release');
   Future<void> detach({required bool strip, bool repeat = false}) async {
     // The repeat is asked for on the first one's bar, wherever that is.
     final from = repeat ? asked.again() : asked;
@@ -99,69 +104,75 @@ Future<void> confirmDetachItem(
       writes.landed();
       final owed = result.stripsOwed != null;
       final stuck = owed && result.readOnly;
-      final text = <String>[
-        if (stuck)
-          l10n.libraryMenuDetachedReadOnly(l10n.healthWriteUnsynced)
-        else if (owed)
-          l10n.libraryMenuDetachedStripsOwed
-        else
-          l10n.libraryMenuDetached,
-        if (result.writeBackFailures.isNotEmpty) l10n.metadataWriteBackWarning,
-      ].join('\n');
+      from.settled(ShellChannel.itemDetach, pid);
+      final text = stuck
+          ? l10n.libraryMenuDetachedReadOnly(l10n.healthWriteUnsynced)
+          : owed
+          ? l10n.libraryMenuDetachedStripsOwed
+          : l10n.libraryMenuDetached;
+      if (!owed && result.writeBackFailures.isEmpty) {
+        from.messenger.answer(
+          text,
+          channel: ShellChannel.tagsOwed,
+          subject: owes,
+        );
+        return;
+      }
       // The file still names the release, so a rescan of it puts the track
       // back. Without write-back the strip is one tap away, or the health
       // rule when the file cannot be written. With it the write was refused
-      // or failed, and the warning says so.
-      if (stuck && !strip && !container.read(isAdminProvider)) {
-        // Health is an administrator's page, so an uploader gets the
-        // message alone.
-        from.say(
+      // or failed, and the lines under it say so.
+      final admin = container.read(isAdminProvider);
+      final rule = WaxRoute.healthRule(_healthRule);
+      final offersWrite = owed && !strip && !stuck;
+      // Health is an administrator's page, so an uploader gets the message
+      // alone.
+      final offersHealth = stuck && !strip && admin;
+      from.failed(
+        <String>[
           text,
-          about: NotificationKind.library,
-          location: from.location,
-          persist: true,
-        );
-      } else if (stuck && !strip) {
-        from.say(
-          text,
-          about: NotificationKind.library,
-          location: WaxRoute.healthRule(_healthRule),
-          actionLabel: l10n.commonOpen,
-          onAction: () => router.go(WaxRoute.healthRule(_healthRule)),
-          actionSemanticsId: SemanticsIds.itemMenuDetachOpen,
-          persist: true,
-        );
-      } else if (owed && !strip) {
-        from.say(
-          text,
-          about: NotificationKind.library,
-          // The row has no Write to files: the rule that lists the file has
-          // a fix, for who may open it.
-          location: container.read(isAdminProvider)
-              ? WaxRoute.healthRule(_healthRule)
-              : from.location,
-          actionLabel: l10n.libraryMenuDetachWrite,
-          onAction: () => unawaited(detach(strip: true, repeat: true)),
-          actionSemanticsId: SemanticsIds.itemMenuDetachWrite,
-          persist: true,
-        );
-      } else if (owed || result.writeBackFailures.isNotEmpty) {
-        from.say(
-          text,
-          about: NotificationKind.library,
-          location: from.location,
-        );
-      } else {
-        from.messenger.answer(text);
-      }
+          if (result.writeBackFailures.isNotEmpty)
+            l10n.metadataWriteBackWarning,
+        ].join('\n'),
+        about: NotificationKind.library,
+        // The row has no Write to files: the rule that lists the file has
+        // a fix, for who may open it.
+        location: owed && !strip && admin ? rule : from.location,
+        details: [
+          for (final failure in result.writeBackFailures)
+            writeBackLine(l10n, failure),
+        ],
+        channel: ShellChannel.tagsOwed,
+        subject: owes,
+        name: title,
+        actionLabel: offersWrite
+            ? l10n.libraryMenuDetachWrite
+            : offersHealth
+            ? l10n.commonOpen
+            : null,
+        onAction: offersWrite
+            ? () => unawaited(detach(strip: true, repeat: true))
+            : offersHealth
+            ? () => router.go(rule)
+            : null,
+        actionReads: offersHealth && !offersWrite,
+        actionSemanticsId: offersWrite
+            ? SemanticsIds.itemMenuDetachWrite
+            : offersHealth
+            ? SemanticsIds.itemMenuDetachOpen
+            : null,
+        persist: owed && !strip,
+      );
     } on WaxDeckApiException catch (e) {
       // The first call's refusals name the case, so they keep the
       // server's words. The repeat is a fixed request: the table's.
-      from.say(
+      from.failed(
         repeat ? explainError(l10n, e) : explainRefusal(l10n, e),
         about: NotificationKind.library,
         location: from.location,
         channel: ShellChannel.itemDetach,
+        subject: pid,
+        name: title,
       );
     }
   }

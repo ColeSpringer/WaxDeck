@@ -49,12 +49,19 @@ class ScrobblingSection extends ConsumerWidget {
           try {
             final authUrl = await scrobblers.startLastfmConnect();
             await opener.open(authUrl);
-            asked.messenger.answer(l10n.settingsScrobblerApprove);
+            asked.messenger.answer(
+              l10n.settingsScrobblerApprove,
+              channel: ShellChannel.scrobbling,
+              subject: 'lastfm',
+            );
           } on WaxDeckApiException catch (e) {
-            asked.say(
+            asked.failed(
               explainError(l10n, e),
               about: NotificationKind.settings,
               location: asked.location,
+              channel: ShellChannel.scrobbling,
+              subject: 'lastfm',
+              name: _label(slot.service),
             );
           }
         },
@@ -81,11 +88,18 @@ class ScrobblingSection extends ConsumerWidget {
       () async {
         try {
           await scrobblers.disconnect(slot.service);
+          asked.settled(_scrobbling, 'disconnect:${slot.service}');
         } on WaxDeckApiException catch (e) {
-          asked.say(
+          asked.failed(
             explainError(l10n, e),
             about: NotificationKind.settings,
             location: asked.location,
+            channel: ShellChannel.scrobbling,
+            subject: 'disconnect:${slot.service}',
+            name: l10n.bellNameOf(
+              _label(slot.service),
+              l10n.settingsScrobblerDisconnect,
+            ),
           );
         }
       },
@@ -260,7 +274,9 @@ class _ListenBrainzDialogState extends ConsumerState<_ListenBrainzDialog> {
       await ref
           .read(scrobblersProvider.notifier)
           .connectListenBrainz(token, apiUrl: apiUrl.isEmpty ? null : apiUrl);
-      from.closeFinished();
+      from
+        ..settled(_scrobbling, 'listenbrainz')
+        ..closeFinished();
     } on WaxDeckApiException catch (e) {
       // The server's own sentence rather than the code's: this is a
       // refusal of the token that was just typed, and the translation
@@ -274,6 +290,8 @@ class _ListenBrainzDialogState extends ConsumerState<_ListenBrainzDialog> {
         about: NotificationKind.settings,
         location: from.location,
         channel: _scrobbling,
+        subject: 'listenbrainz',
+        name: 'ListenBrainz',
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -376,7 +394,9 @@ class _LastfmCredentialsDialogState
                 apiKey: clear ? '' : _apiKeyController.text.trim(),
                 secret: clear ? '' : _secretController.text.trim(),
               );
-          from.closeFinished();
+          from
+            ..settled(_scrobbling, 'lastfm-app')
+            ..closeFinished();
         } on WaxDeckApiException catch (e) {
           // The server's own sentence, for the same reason the ListenBrainz
           // dialog keeps one: this refuses the pair that was just typed, and
@@ -387,6 +407,8 @@ class _LastfmCredentialsDialogState
             about: NotificationKind.settings,
             location: from.location,
             channel: _scrobbling,
+            subject: 'lastfm-app',
+            name: l10n.settingsLastfmCredentialsTitle,
           );
         }
       },
@@ -612,6 +634,7 @@ class AppPasswordsSection extends ConsumerWidget {
       final created = await ref
           .read(appPasswordsProvider.notifier)
           .create(label);
+      from.settled(ShellChannel.integrations, 'create:$label');
       // Shown once, so wherever the visitor is by now, never dropped
       // with a page they left meanwhile.
       await from.showDialogOnScreen<void>(
@@ -647,10 +670,16 @@ class AppPasswordsSection extends ConsumerWidget {
         ),
       );
     } on WaxDeckApiException catch (e) {
-      from.say(
+      from.failed(
         explainError(l10n, e),
         about: NotificationKind.settings,
         location: from.location,
+        channel: ShellChannel.integrations,
+        subject: 'create:$label',
+        name: l10n.bellNameOf(
+          label.isEmpty ? l10n.settingsAppPasswordUnlabeled : label,
+          l10n.settingsAppPasswordNewSpoken,
+        ),
       );
     }
   }
@@ -698,11 +727,15 @@ class AppPasswordsSection extends ConsumerWidget {
     await pending.run(PendingAction.appPasswordRevoke(ap.id), () async {
       try {
         await revoking.revoke(ap.id);
+        asked.settled(ShellChannel.integrations, 'revoke:${ap.id}');
       } on WaxDeckApiException catch (e) {
-        asked.say(
+        asked.failed(
           explainError(l10n, e),
           about: NotificationKind.settings,
           location: asked.location,
+          channel: ShellChannel.integrations,
+          subject: 'revoke:${ap.id}',
+          name: l10n.settingsAppPasswordRevoke(_nameOf(l10n, ap)),
         );
       }
     });
@@ -945,6 +978,10 @@ Map<String, List<_ConfigField>> _kindFields(
     _ConfigField('endpoint', l10n.settingsNotifyEndpointUrl),
   ],
 };
+
+/// What [target] is called: its label, else its kind.
+String _targetName(NotificationTarget target) =>
+    target.label?.isNotEmpty ?? false ? target.label! : _kindLabel(target.kind);
 
 /// Service names, which are the same in every language.
 String _kindLabel(String kind) => switch (kind) {
@@ -1211,8 +1248,12 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
       });
       return;
     }
+    final label = _labelController.text.trim();
+    // A new one by what it is, so another that lands says nothing of it.
+    final subject =
+        widget.existing?.pid ??
+        'new:${widget.serverScope ? 'server' : 'mine'}:$_kind:$label';
     try {
-      final label = _labelController.text.trim();
       await widget.onSave(
         pid: widget.existing?.pid,
         kind: _kind,
@@ -1222,7 +1263,9 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
         muted: _muted,
         minIntervalSeconds: interval,
       );
-      from.closeFinished();
+      from
+        ..settled(ShellChannel.notifyTargets, subject)
+        ..closeFinished();
     } on WaxDeckApiException catch (e) {
       // In the dialog, or in the shell once it was dismissed while the
       // save was out.
@@ -1232,6 +1275,12 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
         inline: (refusal) => setState(() => _error = refusal),
         about: NotificationKind.settings,
         location: from.location,
+        channel: ShellChannel.notifyTargets,
+        subject: subject,
+        name: switch (widget.existing) {
+          final target? => _targetName(target),
+          null => l10n.settingsNotifyTargetAddSpoken,
+        },
       );
     }
   }
@@ -1400,15 +1449,23 @@ class _TargetList extends ConsumerWidget {
     await ref.read(pendingActionsProvider.notifier).run(
       PendingAction.notifyTest(target.pid),
       () async {
+        final subject = 'test:${target.pid}';
         try {
           await controller.sendTest(target.pid);
-          asked.messenger.answer(l10n.settingsNotifyTestQueued);
+          asked.messenger.answer(
+            l10n.settingsNotifyTestQueued,
+            channel: ShellChannel.notifyTargets,
+          );
           final outcome = await controller.awaitTest(target);
           if (outcome.delivered ?? false) {
-            asked.messenger.answer(l10n.settingsNotifyTestDelivered);
+            asked.messenger.answer(
+              l10n.settingsNotifyTestDelivered,
+              channel: ShellChannel.notifyTargets,
+              subject: subject,
+            );
             return;
           }
-          asked.say(
+          asked.failed(
             switch (outcome) {
               (delivered: false, :final reason) =>
                 l10n.settingsNotifyTestFailed(reason ?? ''),
@@ -1416,23 +1473,29 @@ class _TargetList extends ConsumerWidget {
             },
             about: NotificationKind.settings,
             location: asked.location,
+            channel: ShellChannel.notifyTargets,
+            subject: subject,
+            name: l10n.bellNameOf(
+              _targetName(target),
+              l10n.settingsNotifySendTest,
+            ),
           );
         } on WaxDeckApiException catch (e) {
-          asked.say(
+          asked.failed(
             explainError(l10n, e),
             about: NotificationKind.settings,
             location: asked.location,
+            channel: ShellChannel.notifyTargets,
+            subject: subject,
+            name: l10n.bellNameOf(
+              _targetName(target),
+              l10n.settingsNotifySendTest,
+            ),
           );
         }
       },
     );
   }
-
-  /// What [target] is called: its label, else its kind.
-  static String _nameOf(NotificationTarget target) =>
-      target.label?.isNotEmpty ?? false
-      ? target.label!
-      : _kindLabel(target.kind);
 
   /// Removes [target] once confirmed, as every destructive row here asks
   /// first, the button busy meanwhile and a failure said, not dropped.
@@ -1448,7 +1511,9 @@ class _TargetList extends ConsumerWidget {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(l10n.settingsNotifyTargetRemoveTitle),
-        content: WaxProse(l10n.settingsNotifyTargetRemoveBody(_nameOf(target))),
+        content: WaxProse(
+          l10n.settingsNotifyTargetRemoveBody(_targetName(target)),
+        ),
         actions: <Widget>[
           WaxButton(
             label: l10n.commonCancel,
@@ -1468,11 +1533,20 @@ class _TargetList extends ConsumerWidget {
     await pending.run(PendingAction.notifyTargetRemove(target.pid), () async {
       try {
         await controller.remove(target.pid);
+        for (final verb in const ['remove:', 'test:', '']) {
+          asked.settled(ShellChannel.notifyTargets, '$verb${target.pid}');
+        }
       } on WaxDeckApiException catch (e) {
-        asked.say(
+        asked.failed(
           explainError(l10n, e),
           about: NotificationKind.settings,
           location: asked.location,
+          channel: ShellChannel.notifyTargets,
+          subject: 'remove:${target.pid}',
+          name: l10n.bellNameOf(
+            _targetName(target),
+            l10n.settingsNotifyTargetRemove,
+          ),
         );
       }
     });
@@ -1526,7 +1600,7 @@ class _TargetList extends ConsumerWidget {
                           glyph: target.lastError != null
                               ? WaxIcons.warning
                               : _kindIcon(target.kind),
-                          title: _nameOf(target),
+                          title: _targetName(target),
                           subtitle: [
                             target.muted
                                 ? '${_kindLabel(target.kind)} - '

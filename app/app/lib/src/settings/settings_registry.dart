@@ -3,6 +3,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart' show WaxGlyph, WaxIcons;
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../music/music_controllers.dart' show MusicDimension;
 import '../shell/semantics_ids.dart';
 
 /// Whether the signed-in account administers this server.
@@ -540,6 +541,31 @@ List<SettingEntry> settingsEntries(AppLocalizations l10n) => <SettingEntry>[
     adminOnly: true,
   ),
 ];
+
+/// What the setting saved as [setting] is called where nothing around it
+/// says: its row's title, or what holds a field that no settings row sets
+/// (see `PrefsController`). Null for one with no name here.
+String? settingNameOf(
+  AppLocalizations l10n,
+  String setting,
+) => switch (setting) {
+  'crossfade' => l10n.settingsCrossfadeLengthTitle,
+  'shared-stats' => l10n.settingsSharedStatsSwitchTitle,
+  'pinned' => l10n.bellNameOf(l10n.homeTitle, l10n.homePinnedTitle),
+  'radioFavorites' => l10n.bellNameOf(l10n.radioTitle, l10n.radioPinnedTitle),
+  'radioScrobbleMutedStations' => l10n.settingsRadioScrobblingTitle,
+  _ =>
+    // The five orders are one entry there, and are titled by their list
+    // alone on their rows.
+    MusicDimension.values
+            .where((d) => setting == 'browse-sort-${d.segment}')
+            .map((d) => l10n.settingsBrowseOrderChoiceLabel(d.titleOf(l10n)))
+            .firstOrNull ??
+        settingsEntries(l10n)
+            .where((entry) => entry.id == setting)
+            .firstOrNull
+            ?.title,
+};
 
 /// Settings matching [query], best match first.
 ///

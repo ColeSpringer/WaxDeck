@@ -429,7 +429,7 @@ func TestASuggestionKeepsALockedHandEdit(t *testing.T) {
 	}
 
 	edit(map[string]string{"artist": "Nas", "title": "Hand Title"}, model.LockOn)
-	warnings := svc.Ingest.writeSuggested(ctx, &e, &p, uc)
+	warnings := saidWords(svc.Ingest.writeSuggested(ctx, &e, &p, decisionReaders{decider: uc, one: true})).Warnings
 	if it := item(); it.Title != "Hand Title" || it.Artist != "Nas" {
 		t.Errorf("item = %q by %q, want the locked hand edit kept", it.Title, it.Artist)
 	}
@@ -439,7 +439,7 @@ func TestASuggestionKeepsALockedHandEdit(t *testing.T) {
 
 	// A lock on the title keeps only the title: the artist is its own edit.
 	edit(map[string]string{"artist": "Hand Artist"}, model.LockOff)
-	warnings = svc.Ingest.writeSuggested(ctx, &e, &p, uc)
+	warnings = saidWords(svc.Ingest.writeSuggested(ctx, &e, &p, decisionReaders{decider: uc, one: true})).Warnings
 	if it := item(); it.Title != "Hand Title" || it.Artist != "Nas" {
 		t.Errorf("item = %q by %q, want the locked title kept and the suggested artist written", it.Title, it.Artist)
 	}
@@ -448,7 +448,7 @@ func TestASuggestionKeepsALockedHandEdit(t *testing.T) {
 	}
 
 	edit(map[string]string{"title": "Hand Title"}, model.LockOff)
-	if warnings := svc.Ingest.writeSuggested(ctx, &e, &p, uc); len(warnings) != 0 {
+	if warnings := saidWords(svc.Ingest.writeSuggested(ctx, &e, &p, decisionReaders{decider: uc, one: true})).Warnings; len(warnings) != 0 {
 		t.Errorf("warnings = %q, want none: the locked artist already reads Nas", warnings)
 	}
 	if it := item(); it.Title != "How Ya Livin'" || it.Artist != "Nas" {
@@ -500,7 +500,7 @@ func TestASuggestionKeepsEveryCreditedArtist(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Suggested = &reviewOverride{Artist: "artist b", Title: "Song"}
-	if w := svc.Ingest.writeSuggested(ctx, &e, &p, uc); len(w) != 0 {
+	if w := saidWords(svc.Ingest.writeSuggested(ctx, &e, &p, decisionReaders{decider: uc, one: true})).Warnings; len(w) != 0 {
 		t.Errorf("warnings = %q, want none", w)
 	}
 	if it := item(); it.Artist != "Artist A, Artist B" || it.Title != "Song" {
@@ -513,7 +513,7 @@ func TestASuggestionKeepsEveryCreditedArtist(t *testing.T) {
 	}
 	before := item().Artist
 	p.Suggested = &reviewOverride{Artist: "Artist D", Title: "Song"}
-	if w := svc.Ingest.writeSuggested(ctx, &e, &p, uc); len(w) != 0 {
+	if w := saidWords(svc.Ingest.writeSuggested(ctx, &e, &p, decisionReaders{decider: uc, one: true})).Warnings; len(w) != 0 {
 		t.Errorf("warnings = %q, want none", w)
 	}
 	if it := item(); it.Artist != before {
@@ -535,7 +535,7 @@ func TestASuggestionKeepsEveryCreditedArtist(t *testing.T) {
 
 	// An artist the track does not credit is the channel's, and is replaced.
 	p.Suggested = &reviewOverride{Artist: "Someone Else", Title: "Song"}
-	svc.Ingest.writeSuggested(ctx, &e, &p, uc)
+	svc.Ingest.writeSuggested(ctx, &e, &p, decisionReaders{decider: uc, one: true})
 	if it := item(); it.Artist != "Someone Else" {
 		t.Errorf("uncredited: artist = %q, want the suggestion written", it.Artist)
 	}

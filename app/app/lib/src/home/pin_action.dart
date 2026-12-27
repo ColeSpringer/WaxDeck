@@ -48,14 +48,17 @@ Future<void> togglePinCaptured({
   final wasPinned = pinned.contains(pid);
   final refusal = await pinned.toggle(pid);
   if (refusal != null) {
-    asked.say(
+    asked.failed(
       pinRefusalMessage(l10n, refusal),
       about: NotificationKind.library,
       location: asked.location,
       channel: ShellChannel.pins,
+      subject: pid,
+      name: label,
     );
     return;
   }
+  asked.settled(ShellChannel.pins, pid);
   // Confirmed only on the way off, and only where the caller named what
   // it was: unpinning from the shelf makes a card vanish, which is a
   // change worth a word, while pinning puts one there and speaks for

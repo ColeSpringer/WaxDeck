@@ -266,17 +266,18 @@ class PushRegistrationList {
 /// rises to the top of the listing under the same `id`, and marks it unread,
 /// except an `import-completed` for the account that submitted the upload or
 /// acquisition, which arrives read and folds without changing the row's read
-/// state (an unread row stays unread). `review-ready`'s `count` is recomputed
-/// from the account's review queue as it changes, and `join-requested`'s from
-/// the requests that wait; a fall leaves the read state and `updatedAt` as they
-/// are, and the row resolves when the count reaches zero. Deleting a playlist
-/// or a podcast subscription resolves the rows that name it. A resolve also
-/// marks an unread row read, so a resolved row never counts toward
-/// `unreadCount`. A resolved row stays as history until it is deleted, and a
-/// later occurrence starts a new row. The `notification` sync marker fires for
-/// the account when a row is added, folds, is recounted (a `review-ready` or
-/// `join-requested` count moving either way) or resolves; marking rows read and
-/// deleting them fire nothing.
+/// state (an unread row stays unread). An `import-completed` whose import could
+/// not do everything adds an unread row of its own, and the entry's `warnings`
+/// say what. `review-ready`'s `count` is recomputed from the account's review
+/// queue as it changes, and `join-requested`'s from the requests that wait; a
+/// fall leaves the read state and `updatedAt` as they are, and the row resolves
+/// when the count reaches zero. Deleting a playlist or a podcast subscription
+/// resolves the rows that name it. A resolve also marks an unread row read, so
+/// a resolved row never counts toward `unreadCount`. A resolved row stays as
+/// history until it is deleted, and a later occurrence starts a new row. The
+/// `notification` sync marker fires for the account when a row is added, folds,
+/// is recounted (a `review-ready` or `join-requested` count moving either way)
+/// or resolves; marking rows read and deleting them fire nothing.
 class ServerNotification {
   const ServerNotification({
     required this.id,
@@ -309,11 +310,11 @@ class ServerNotification {
   /// (`rv-`) for `import-completed`, the catalog job (`jb-`) for `job-finished`
   /// and `job-failed`, the tool task (`tk-`) for `tool-task-failed` (a book
   /// merge or split, a CUE split, a URL download, a playlist sync or a file
-  /// restore), the job or the tool task that ran the fix for
-  /// `health-fix-finished`, and the new account (`us-`) for `invite-used`.
-  /// Absent for other events that are about the server rather than an item, for
-  /// `review-ready` and `join-requested`, which count a whole queue, for
-  /// `subscription-failed`, whose feed never became a show, and for
+  /// restore) and for `download-incomplete`, the job or the tool task that ran
+  /// the fix for `health-fix-finished`, and the new account (`us-`) for
+  /// `invite-used`. Absent for other events that are about the server rather
+  /// than an item, for `review-ready` and `join-requested`, which count a whole
+  /// queue, for `subscription-failed`, whose feed never became a show, and for
   /// `gpodder-device-removed`.
   final String? targetPid;
 

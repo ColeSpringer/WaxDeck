@@ -14,6 +14,7 @@ import '../settings/integrations_controller.dart';
 import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import '../tools/tool_tasks_provider.dart';
 import '../uploads/file_picker_port.dart';
 import 'admin_console.dart';
@@ -108,6 +109,9 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
   var _progress = true;
   var _busy = false;
 
+  /// What the server said of the form as it was last sent.
+  String? _refusal;
+
   @override
   void initState() {
     super.initState();
@@ -149,6 +153,8 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
     final staged = _source.usesExport
         ? ref.read(stagedExportProvider).held?.export
         : null;
+    final subject = 'start:${_source.wireName}';
+    setState(() => _refusal = null);
     try {
       await ref
           .read(repositoryProvider)
@@ -198,13 +204,21 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
         actionLabel: l10n.adminOpenTasks,
         actionSemanticsId: SemanticsIds.adminAction('migrate-tasks'),
         onAction: () => router.go(WaxRoute.tasks),
+        channel: ShellChannel.migration,
+        subject: subject,
       );
     } on WaxDeckApiException catch (e) {
       // The address and credentials somebody just typed.
-      asked.say(
+      asked.refused(
         explainRefusal(l10n, e),
+        inline: refusesInput(e)
+            ? (refusal) => setState(() => _refusal = refusal)
+            : null,
         about: NotificationKind.administration,
         location: asked.location,
+        channel: ShellChannel.migration,
+        subject: subject,
+        name: _source.labelOf(l10n),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -313,10 +327,13 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
     );
     final openRead = file?.openRead;
     if (file == null || openRead == null || !mounted) return;
-    void failed(String text) => asked.say(
+    void failed(String text) => asked.failed(
       text,
       about: NotificationKind.administration,
       location: asked.location,
+      channel: ShellChannel.migration,
+      subject: 'export',
+      name: file.name,
     );
     final uploads = container.read(stagedExportProvider.notifier)..began();
     try {
@@ -329,6 +346,7 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
       // Another account by now: nothing of this one's is theirs to see,
       // and the server's sweep takes the upload.
       if (container.read(signedInAccountProvider) != account) return;
+      asked.settled(ShellChannel.migration, 'export');
       final replaced = uploads.hold((export: staged, name: file.name));
       // The one this replaces is nobody's any more: hand it back rather
       // than leaving a household's listening history on the server for
@@ -347,6 +365,8 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
           l10n.adminMigrateExportReady(file.name),
           about: NotificationKind.administration,
           location: WaxRoute.migrate,
+          channel: ShellChannel.migration,
+          subject: 'export',
         );
       }
     } on WaxDeckApiException catch (e) {
@@ -400,6 +420,7 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
                       semanticsId: SemanticsIds.migrateSource,
                       onChanged: (selected) => setState(() {
                         _source = selected;
+                        _refusal = null;
                         // The credentials go with the source they
                         // were typed for. The controllers outlive
                         // the change, and Jellyfin draws both a
@@ -541,6 +562,16 @@ class _MigrateScreenState extends ConsumerState<MigrateScreen> {
                     ),
                   ),
                   const SizedBox(height: WaxSpace.s16),
+                  if (_refusal case final refusal?)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: WaxSpace.s16),
+                      child: WaxProse(
+                        refusal,
+                        style: WaxType.caption.copyWith(
+                          color: WaxColors.of(context).error,
+                        ),
+                      ),
+                    ),
                   WaxButton(
                     semanticsId: SemanticsIds.migrateSubmit,
                     label: l10n.adminMigrateSubmit,

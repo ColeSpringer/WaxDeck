@@ -15,6 +15,7 @@ import 'catalog_refresh_audit.dart';
 import 'catalog_refresh_cases.dart';
 import 'destination_push_audit.dart';
 import 'extension_tear_off_audit.dart';
+import 'kept_problems_audit.dart';
 import 'page_messages_audit.dart';
 import 'theme_landing_audit.dart';
 
@@ -35,6 +36,8 @@ void main() {
   catalogRefreshCases(shared);
   destinationPushAudit(shared);
   extensionTearOffAudit(shared);
+  keptProblemsAudit(shared);
+  keptProblemsCases(shared);
   pageMessagesAudit(shared);
   themeLandingAudit(shared);
 }

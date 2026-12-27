@@ -284,14 +284,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(seconds: 6));
+      await tester.pump(const Duration(seconds: 9));
       // On the page, which is all the menu's barrier covers.
       await tester.tapAt(const Offset(600, 700));
       await tester.pumpAndSettle();
 
       final said = AppLocalizationsEn().errorFeedUnreachable;
       expect(find.text(said), findsNothing, reason: 'the bar went unread');
-      expect(reportedOnBell(container), <String>[said]);
+      expect(reportedOnBell(container), <String>[
+        '$said\nThe Prancing Pony Hour',
+      ]);
       expect(container.read(unseenNotificationsProvider), 1);
     });
 
@@ -385,6 +387,406 @@ void main() {
       messenger.report('Skipped again', about: NotificationKind.playback);
       expect(container.read(unseenNotificationsProvider), 1);
       await tester.pump(const Duration(seconds: 10));
+    });
+  });
+
+  group('a problem', () {
+    Finder byId(String id) => find.bySemanticsIdentifier(id);
+
+    /// Longer than a bar draws, in any page it is drawn on.
+    final long = List.filled(60, 'the cover could not be fetched').join(', ');
+
+    Future<(ProviderContainer, ShellMessenger)> pump(
+      WidgetTester tester,
+    ) async {
+      final container = _signedInContainer();
+      await pumpWholeApp(tester, container: container);
+      return (container, container.read(shellMessengerProvider));
+    }
+
+    void raise(
+      ShellMessenger messenger,
+      String text, {
+      String subject = 'one',
+      List<String> details = const <String>[],
+      String? actionLabel,
+      VoidCallback? onAction,
+    }) => messenger.problem(
+      text,
+      about: NotificationKind.library,
+      channel: ShellChannel.metadata,
+      subject: subject,
+      details: details,
+      actionLabel: actionLabel,
+      onAction: onAction,
+    );
+
+    /// Waits [seconds], and out the fade of a bar whose time that was: a
+    /// lone pump finds it still fading.
+    Future<void> wait(WidgetTester tester, int seconds) async {
+      await tester.pump(Duration(seconds: seconds));
+      await tester.pumpAndSettle();
+    }
+
+    int unread(ProviderContainer container) =>
+        container.read(unseenNotificationsProvider);
+
+    testWidgets('whose bar timed out is unread on the bell', (tester) async {
+      final (container, messenger) = await pump(tester);
+      raise(messenger, 'Not saved');
+      await tester.pumpAndSettle();
+      await wait(tester, 7);
+      expect(find.text('Not saved'), findsOneWidget, reason: 'up 8 s');
+      await wait(tester, 1);
+      expect(find.text('Not saved'), findsNothing);
+      expect(reportedOnBell(container), ['Not saved']);
+      expect(unread(container), 1);
+    });
+
+    testWidgets('a long message stays longer, and hovering holds it', (
+      tester,
+    ) async {
+      final (_, messenger) = await pump(tester);
+      // 60 characters and six times 15 more.
+      final said = 'a' * 150;
+      messenger.answer(said);
+      await tester.pumpAndSettle();
+      await wait(tester, 9);
+      expect(find.text(said), findsOneWidget);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(find.text(said)));
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      await wait(tester, 30);
+      expect(find.text(said), findsOneWidget);
+
+      await mouse.moveTo(Offset.zero);
+      await wait(tester, 1);
+      expect(find.text(said), findsNothing);
+    });
+
+    testWidgets('a short message is held by the pointer too, and none is up '
+        'past twenty seconds on its own', (tester) async {
+      final (_, messenger) = await pump(tester);
+      messenger.answer('Saved');
+      await tester.pumpAndSettle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(find.text('Saved')));
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      await wait(tester, 30);
+      expect(find.text('Saved'), findsOneWidget);
+      await mouse.moveTo(Offset.zero);
+      await wait(tester, 4);
+      expect(find.text('Saved'), findsNothing);
+
+      raise(messenger, long);
+      await tester.pumpAndSettle();
+      await wait(tester, 19);
+      expect(find.text(long), findsOneWidget);
+      await wait(tester, 1);
+      expect(find.text(long), findsNothing);
+    });
+
+    testWidgets('gives way to a waiting message after 8 s, and a long answer '
+        'after 4', (tester) async {
+      final (container, messenger) = await pump(tester);
+      raise(messenger, long);
+      await tester.pump();
+      messenger.answer('a' * 200);
+      await wait(tester, 7);
+      expect(find.text(long), findsOneWidget);
+      await wait(tester, 1);
+      expect(find.text(long), findsNothing);
+      expect(find.text('a' * 200), findsOneWidget);
+      expect(unread(container), 1);
+
+      messenger.answer('Saved');
+      await wait(tester, 4);
+      expect(find.text('a' * 200), findsNothing);
+      expect(find.text('Saved'), findsOneWidget);
+      await wait(tester, 5);
+    });
+
+    testWidgets('kept up for a screen reader gives way after 8 s, and one '
+        'pointed at stays', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final (_, messenger) = await pump(tester);
+      raise(messenger, 'Not saved', actionLabel: 'Retry', onAction: () {});
+      await tester.pumpAndSettle();
+      await wait(tester, 30);
+      expect(find.text('Not saved'), findsOneWidget);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(
+        location: tester.getCenter(find.text('Not saved')),
+      );
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      messenger.answer('Saved');
+      await wait(tester, 10);
+      expect(find.text('Not saved'), findsOneWidget);
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(find.text('Saved'), findsOneWidget);
+
+      await wait(tester, 5);
+      raise(messenger, 'Not merged', actionLabel: 'Retry', onAction: () {});
+      await tester.pump();
+      messenger.answer('Saved');
+      await wait(tester, 7);
+      expect(find.text('Not merged'), findsOneWidget);
+      await wait(tester, 1);
+      expect(find.text('Not merged'), findsNothing);
+      await wait(tester, 5);
+    });
+
+    testWidgets('cut short under a screen reader waits for its Details, and a '
+        'short one leaves', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final (_, messenger) = await pump(tester);
+      raise(messenger, 'Not saved');
+      await tester.pumpAndSettle();
+      await wait(tester, 8);
+      expect(find.text('Not saved'), findsNothing);
+
+      raise(messenger, long);
+      await tester.pumpAndSettle();
+      await wait(tester, 30);
+      expect(find.text('Details'), findsOneWidget);
+      messenger.answer('Saved');
+      await tester.pumpAndSettle();
+      expect(find.text('Saved'), findsOneWidget);
+      await wait(tester, 5);
+    });
+
+    for (final (how, close) in <(String, Future<void> Function(WidgetTester))>[
+      (
+        'by its button',
+        (tester) => tester.tap(
+          find.descendant(
+            of: find.byType(WaxMessageBar).first,
+            matching: find.byType(WaxIconButton),
+          ),
+        ),
+      ),
+      (
+        'by a swipe',
+        (tester) => tester.drag(find.text('Not saved'), const Offset(0, 300)),
+      ),
+      (
+        "by a screen reader's dismiss",
+        (tester) async => tester
+            .widget<Semantics>(
+              find
+                  .descendant(
+                    of: find.byType(WaxMessageBar).first,
+                    matching: find.byWidgetPredicate(
+                      (w) => w is Semantics && w.properties.onDismiss != null,
+                    ),
+                  )
+                  .first,
+            )
+            .properties
+            .onDismiss!(),
+      ),
+    ]) {
+      testWidgets('closed by hand, $how, marks its row read', (tester) async {
+        final (container, messenger) = await pump(tester);
+        raise(messenger, 'Not merged', subject: 'two');
+        await tester.pumpAndSettle();
+        // Cut for the next of its channel, it is still to be read.
+        raise(messenger, 'Not saved');
+        await tester.pumpAndSettle();
+        expect(unread(container), 2);
+        await close(tester);
+        await tester.pumpAndSettle();
+        expect(find.text('Not saved'), findsNothing);
+        expect(reportedOnBell(container), ['Not saved', 'Not merged']);
+        expect(
+          container
+              .read(notificationRowsProvider)
+              .single
+              .detailOf(AppLocalizationsEn()),
+          'Not merged',
+        );
+      });
+    }
+
+    testWidgets('is still to be read once its action is taken, and read as '
+        'the result it holds is opened', (tester) async {
+      final (container, messenger) = await pump(tester);
+      var retried = 0;
+      raise(
+        messenger,
+        'Not saved',
+        actionLabel: 'Retry',
+        onAction: () => retried++,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(retried, 1);
+      expect(unread(container), 1);
+
+      messenger.problem(
+        'Some lines matched nothing',
+        about: NotificationKind.playlists,
+        channel: ShellChannel.playlists,
+        subject: 'import',
+        open: () => retried++,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(retried, 2);
+      expect(
+        [
+          for (final row in container.read(localNotificationsProvider))
+            (row.text, row.read),
+        ],
+        [('Some lines matched nothing', true), ('Not saved', false)],
+      );
+    });
+
+    testWidgets('is read by an action that leads to where it is dealt with', (
+      tester,
+    ) async {
+      final (container, messenger) = await pump(tester);
+      var led = 0;
+      messenger.problem(
+        '3 files still name the old ID',
+        about: NotificationKind.health,
+        channel: ShellChannel.tagsOwed,
+        subject: 'strips:al-1',
+        actionLabel: 'Open',
+        onAction: () => led++,
+        actionReads: true,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(led, 1);
+      expect(unread(container), 0);
+    });
+
+    testWidgets('too long for its bar offers Details, which opens the '
+        'Notifications screen', (tester) async {
+      final (container, messenger) = await pump(tester);
+      raise(messenger, 'Not saved');
+      await tester.pumpAndSettle();
+      expect(find.text('Details'), findsNothing);
+
+      raise(messenger, long);
+      await tester.pumpAndSettle();
+      final drawn = tester.renderObject<RenderParagraph>(find.text(long));
+      expect((drawn.maxLines, drawn.didExceedMaxLines), (6, true));
+      await tester.tap(find.text('Details'));
+      await tester.pumpAndSettle();
+      expect(byId(SemanticsIds.notificationsScreen), findsOneWidget);
+      expect(container.read(notificationRowsProvider), isEmpty);
+    });
+
+    testWidgets('with lines under it offers Details, and one with an action '
+        'of its own keeps that', (tester) async {
+      final (_, messenger) = await pump(tester);
+      raise(messenger, '2 were not deleted', details: ['a.flac', 'b.flac']);
+      await tester.pumpAndSettle();
+      expect(find.text('Details'), findsOneWidget);
+
+      raise(messenger, long, actionLabel: 'Retry', onAction: () {});
+      await tester.pumpAndSettle();
+      expect(find.text('Details'), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(tester.renderObject<RenderParagraph>(find.text(long)).maxLines, 6);
+      await wait(tester, 20);
+    });
+
+    testWidgets('says its sentence and leaves the name to its row, but for '
+        'one its page does not show', (tester) async {
+      final (container, messenger) = await pump(tester);
+      void refused(String subject, String name, {bool nameOnBar = false}) =>
+          messenger.problem(
+            'That device is not connected.',
+            about: NotificationKind.playback,
+            channel: ShellChannel.remote,
+            subject: subject,
+            name: name,
+            nameOnBar: nameOnBar,
+          );
+      refused('den', 'Den');
+      await tester.pumpAndSettle();
+      expect(find.text('That device is not connected.'), findsOneWidget);
+      expect(find.text('Details'), findsNothing);
+
+      refused('kitchen', 'Kitchen', nameOnBar: true);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Kitchen: That device is not connected.'),
+        findsOneWidget,
+      );
+      expect(reportedOnBell(container), [
+        'That device is not connected. (2 times)\nKitchen\nDen',
+      ]);
+      await wait(tester, 10);
+    });
+
+    testWidgets('with a line for each thing it is about offers '
+        'Details', (tester) async {
+      final (_, messenger) = await pump(tester);
+      messenger.problem(
+        '1 feed could not be added.',
+        about: NotificationKind.podcasts,
+        channel: ShellChannel.opml,
+        subject: 'https://a.example/feed',
+        names: const {'https://a.example/feed': 'Alpha: No answer'},
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Details'), findsOneWidget);
+      await wait(tester, 10);
+    });
+
+    testWidgets('raised over the player it is about is unread', (tester) async {
+      final (container, messenger) = await pump(tester);
+      unawaited(container.read(routerProvider).push(WaxRoute.nowPlaying));
+      await tester.pumpAndSettle();
+      messenger.problem(
+        'Could not start',
+        about: NotificationKind.playback,
+        channel: ShellChannel.playback,
+        subject: _track,
+      );
+      await tester.pumpAndSettle();
+      expect(unread(container), 1);
+      await wait(tester, 10);
+    });
+
+    testWidgets('about several things leaves the bar once each is settled', (
+      tester,
+    ) async {
+      final (_, messenger) = await pump(tester);
+      messenger.problem(
+        '2 were refused',
+        about: NotificationKind.reviewQueue,
+        channel: ShellChannel.reviewBulk,
+        subject: 'rv-1',
+        alsoSubjects: const <String>['rv-2'],
+      );
+      await tester.pumpAndSettle();
+      messenger.withdraw(ShellChannel.reviewBulk, 'rv-1');
+      await tester.pumpAndSettle();
+      expect(find.text('2 were refused'), findsOneWidget);
+      messenger.withdraw(ShellChannel.reviewBulk, 'rv-2');
+      await tester.pumpAndSettle();
+      expect(find.text('2 were refused'), findsNothing);
     });
   });
 

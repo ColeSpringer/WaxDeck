@@ -592,8 +592,9 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
   /// Files an applied delete tries and leaves where they were.
   int deleteItemsFailed = 0;
 
-  /// What an applied [deleteLibraryItems] says beside removing files.
-  List<String> deleteItemsWarnings = const [];
+  /// What an applied [deleteLibraryItems] says of files that did not go,
+  /// and of copies that took a deleted file's place.
+  List<String> deleteItemsWarnings = const [], deleteItemsNotes = const [];
 
   /// The folders a [deleteLibraryItems] empties and removes.
   List<DeleteFolder> deleteItemsFolders = const [];
@@ -630,6 +631,7 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
       dryRun,
       entries,
       dryRun ? const [] : deleteItemsWarnings,
+      dryRun ? const [] : deleteItemsNotes,
     );
   }
 
@@ -640,6 +642,7 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
     bool dryRun,
     List<DeletePlanEntry> entries,
     List<String> warnings,
+    List<String> notes,
   ) {
     final went = dryRun
         ? 0
@@ -650,6 +653,7 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
       entries: entries,
       folders: deleteItemsFolders,
       warnings: warnings,
+      notes: notes,
       trashed: mode == 'permanent' ? 0 : went,
       deleted: mode == 'permanent' ? went : 0,
       failed: dryRun ? 0 : deleteItemsFailed,
@@ -712,14 +716,20 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
           if (!filePids.contains(f.filePid)) f,
       ];
     }
-    return _deleteResult(mode ?? 'trash', dryRun, [
-      DeletePlanEntry(
-        pid: pid,
-        files: going.length,
-        bytes: going.fold(0, (sum, f) => sum + (f.sizeBytes ?? 0)),
-        fileList: going,
-        itemSurvives: files.any((f) => !filePids.contains(f.filePid)),
-      ),
-    ], const []);
+    return _deleteResult(
+      mode ?? 'trash',
+      dryRun,
+      [
+        DeletePlanEntry(
+          pid: pid,
+          files: going.length,
+          bytes: going.fold(0, (sum, f) => sum + (f.sizeBytes ?? 0)),
+          fileList: going,
+          itemSurvives: files.any((f) => !filePids.contains(f.filePid)),
+        ),
+      ],
+      const [],
+      const [],
+    );
   }
 }

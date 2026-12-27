@@ -156,6 +156,7 @@ class ReviewBulkOutcome {
     this.error,
     this.params,
     this.warnings = const [],
+    this.notes = const [],
   });
 
   /// The entry.
@@ -182,6 +183,9 @@ class ReviewBulkOutcome {
   /// What the single-entry decide reports under `warnings`, when `ok` is true:
   /// the decision stood, with these problems.
   final List<String> warnings;
+
+  /// What the single-entry decide reports under `notes`, when `ok` is true.
+  final List<String> notes;
 }
 
 /// Per-entry outcomes of a bulk decision.
@@ -292,13 +296,24 @@ class ReviewCandidate {
 
 /// The outcome of a single-entry decision.
 class ReviewDecideResult {
-  const ReviewDecideResult({required this.entry, this.warnings = const []});
+  const ReviewDecideResult({
+    required this.entry,
+    this.warnings = const [],
+    this.notes = const [],
+  });
 
   final ReviewEntry entry;
 
-  /// Non-fatal problems (per-file write-back failures, roles without a tag
-  /// form). The decision itself stood.
+  /// What the decision could not do (a file whose tags were not written, one
+  /// the library held already, so nothing was added), a sentence each. The
+  /// decision itself stood.
   final List<String> warnings;
+
+  /// What became of a file that landed as intended but not as an item of its
+  /// own, a sentence each: added to a book as a part, kept as another file of
+  /// an item the library holds, or bringing back an item whose file was gone.
+  /// Nothing in it wants attention.
+  final List<String> notes;
 }
 
 /// A decision for one review entry.
@@ -532,6 +547,8 @@ class ReviewEntryDetail extends ReviewEntry {
     this.tracks = const [],
     this.candidates = const [],
     this.uploadedByName,
+    this.warnings = const [],
+    this.applyFailed,
     this.identifyDeclined = false,
     this.acceptBestWithheld,
     this.mediumFixed = false,
@@ -557,6 +574,20 @@ class ReviewEntryDetail extends ReviewEntry {
   /// absent once it is deleted. Readable by whoever may read the entry: its
   /// submitter and administrators.
   final String? uploadedByName;
+
+  /// What the decision that stands could not do, a sentence each (a file whose
+  /// tags were not written, a cover that stayed as it was): what
+  /// `ReviewDecideResult` answered as `warnings` when it was made, and an
+  /// auto-apply's, which answered nobody. A sentence the entry's submitter may
+  /// not read is left out, whoever reads the entry. Empty while the entry is
+  /// pending and once the decision is reverted.
+  final List<String> warnings;
+
+  /// Why what this entry was to do without review could not be done, in the
+  /// server's words: apply its match, or import a submission that declined
+  /// identification. Present only on the `pending` entry that left waiting; a
+  /// new search and a decision clear it.
+  final String? applyFailed;
 
   /// The submission asked not to be identified, so the entry never entered the
   /// match queue. Absent means it did. What it tells a reader is why

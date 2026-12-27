@@ -85,7 +85,7 @@ test('originals play while the streaming engine is away', async ({ app }) => {
     for (const mint of mints) {
       expect(mint.url, 'every mint while away is the direct url').toMatch(/^\/media\/download\?/);
     }
-    await expect(app.player.text(/Skipped/)).toHaveCount(0);
+    await expect(app.player.problem(/Skipped/)).toHaveCount(0);
   } finally {
     process.kill(sidecar, 'SIGCONT');
   }

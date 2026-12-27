@@ -2,11 +2,15 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/music/album_play.dart';
+import 'package:waxdeck/src/music/music_controllers.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/playlists/playlist_play.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_refiller.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
@@ -57,7 +61,7 @@ void main() {
     final container = playbackContainer(repo: repo, engine: FakeEngine());
     final ref = await _ref(tester, container);
 
-    await playAlbumPid(ref, _album);
+    await playAlbumPid(ref, _album, label: 'Salt Harbour');
     await tester.pumpAndSettle();
 
     expect(repo.facetDrills.last, ('album', _album.substring(3)));
@@ -85,7 +89,7 @@ void main() {
     final container = playbackContainer(repo: repo, engine: FakeEngine());
     final ref = await _ref(tester, container);
 
-    await playAlbumPid(ref, _album);
+    await playAlbumPid(ref, _album, label: 'Salt Harbour');
     await tester.pumpAndSettle();
 
     final queue = container.read(queueControllerProvider);
@@ -117,9 +121,42 @@ void main() {
     final container = playbackContainer(repo: repo, engine: FakeEngine());
     final ref = await _ref(tester, container);
 
-    await playAlbumPid(ref, _album);
+    await playAlbumPid(ref, _album, label: 'Salt Harbour');
     await tester.pumpAndSettle();
     expect(container.read(queueControllerProvider).isEmpty, isTrue);
+  });
+
+  testWidgets('an album that could not be read is on the bell until it '
+      'plays', (tester) async {
+    final repo = FakeRepository()
+      ..facetItems['album ${_album.substring(3)}'] = <ItemSummary>[
+        _track('tr-01JZX5N8QW3F4V9T2B7KDTRACK1', 1),
+      ]
+      ..listError = const WaxDeckApiException(
+        code: 'unavailable',
+        message: 'the server is restarting',
+        statusCode: 503,
+      );
+    final container = playbackContainer(
+      repo: repo,
+      engine: FakeEngine(),
+      extra: [signedInAccountProvider.overrideWith((ref) => 'us-1')],
+    );
+    final ref = await _ref(tester, container);
+
+    // Twice, which one row says.
+    await playAlbumPid(ref, _album, label: 'Salt Harbour');
+    await playAlbumPid(ref, _album, label: 'Salt Harbour');
+    await tester.pumpAndSettle();
+    final row = container.read(localNotificationsProvider).single;
+    expect(row.count, 2);
+    expect(row.location, WaxRoute.musicBucket(MusicDimension.albums, _album));
+    expect(container.read(unseenNotificationsProvider), 1);
+
+    repo.listError = null;
+    await playAlbumPid(ref, _album, label: 'Salt Harbour');
+    await tester.pumpAndSettle();
+    expect(container.read(localNotificationsProvider), isEmpty);
   });
 
   testWidgets('a playlist plays its members as the playlist, shuffled too', (

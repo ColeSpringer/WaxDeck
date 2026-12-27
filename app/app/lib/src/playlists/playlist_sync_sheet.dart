@@ -19,17 +19,26 @@ import 'playlist_sync_controller.dart';
 /// The synced-playlist settings sheet: bind a manual playlist to a
 /// source URL, pick the mode and interval, dry-run what a sync would
 /// do, run one now, or stop syncing.
-Future<void> showPlaylistSyncSheet(BuildContext context, String pid) =>
-    showWaxSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => _PlaylistSyncSheet(pid: pid),
-    );
+Future<void> showPlaylistSyncSheet(
+  BuildContext context,
+  String pid, {
+  required String name,
+}) => showWaxSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  builder: (_) => _PlaylistSyncSheet(pid: pid, name: name),
+);
+
+/// What a message about keeping playlist [pid] in step with its source is
+/// about.
+String playlistSyncSubject(String pid) =>
+    '${SemanticsIds.playlistSyncSave}:$pid';
 
 class _PlaylistSyncSheet extends ConsumerStatefulWidget {
-  const _PlaylistSyncSheet({required this.pid});
+  const _PlaylistSyncSheet({required this.pid, required this.name});
 
   final String pid;
+  final String name;
 
   @override
   ConsumerState<_PlaylistSyncSheet> createState() => _PlaylistSyncSheetState();
@@ -145,6 +154,9 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
   }) {
     final from = AskedFrom.of(context);
     final l10n = context.l10n;
+    final subject = by == SemanticsIds.playlistSyncSave
+        ? playlistSyncSubject(widget.pid)
+        : '$by:${widget.pid}';
     // In the sheet while it is still there: swiped away it is mounted
     // until it has gone, with nobody to read it.
     void refused(String message) => from.refused(
@@ -152,12 +164,16 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
       inline: (message) => setState(() => _refusal = message),
       about: NotificationKind.playlists,
       location: WaxRoute.playlist(widget.pid),
+      channel: ShellChannel.playlistSync,
+      subject: subject,
+      name: l10n.bellNameOf(widget.name, l10n.playlistSyncSheetTitle),
     );
 
     return runAs(by, () async {
       setState(() => _refusal = _warning = _done = null);
       try {
         await action();
+        from.settled(ShellChannel.playlistSync, subject);
       } on FormatException catch (e) {
         // A pasted export the parser could not read. Its own sentence,
         // for the same reason a server refusal keeps the server's: the
@@ -204,38 +220,46 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
     return (url: null, source: _source.wire, payload: payload, refs: null);
   }
 
-  Future<void> _save(PlaylistSource? bound) =>
-      _run(refusal: true, by: SemanticsIds.playlistSyncSave, () async {
-        final from = AskedFrom.of(context);
-        final l10n = context.l10n;
-        final body = _body(bound, l10n);
-        final stored = await ref
-            .read(playlistSyncProvider(widget.pid).notifier)
-            .bind(
-              mode: _mode,
-              url: body.url,
-              source: body.source,
-              payload: body.payload,
-              refs: body.refs,
-              intervalHours: _live(bound) ? _intervalHours : null,
-            );
-        // What is stored now, so a second save that only moves the mode is
-        // a settings-only one: the seed never ran for a binding made here.
-        _seededUrl = _url.text;
-        _succeeded(from, l10n.playlistSyncSaved);
-        // The count the source states comes with a bind that read it.
-        if (stored.videoCount case final count? when count > _syncCap) {
-          if (mounted) {
-            setState(
-              () => _warning = l10n.playlistSyncPastCap(
-                stored.mode,
-                count,
-                _syncCap,
-              ),
-            );
-          }
-        }
-      });
+  Future<void> _save(PlaylistSource? bound) => _run(
+    refusal: true,
+    by: SemanticsIds.playlistSyncSave,
+    () async {
+      final from = AskedFrom.of(context);
+      final l10n = context.l10n;
+      final body = _body(bound, l10n);
+      final stored = await ref
+          .read(playlistSyncProvider(widget.pid).notifier)
+          .bind(
+            mode: _mode,
+            url: body.url,
+            source: body.source,
+            payload: body.payload,
+            refs: body.refs,
+            intervalHours: _live(bound) ? _intervalHours : null,
+          );
+      // What is stored now, so a second save that only moves the mode is
+      // a settings-only one: the seed never ran for a binding made here.
+      _seededUrl = _url.text;
+      _succeeded(from, l10n.playlistSyncSaved);
+      // The count the source states comes with a bind that read it.
+      final past = 'past-cap:${widget.pid}';
+      if (stored.videoCount case final count? when count > _syncCap) {
+        final warning = l10n.playlistSyncPastCap(stored.mode, count, _syncCap);
+        if (mounted) setState(() => _warning = warning);
+        // Kept too: it holds of every sync after the sheet has closed.
+        from.failed(
+          warning,
+          about: NotificationKind.playlists,
+          location: WaxRoute.playlist(widget.pid),
+          channel: ShellChannel.playlistSync,
+          subject: past,
+          name: l10n.bellNameOf(widget.name, l10n.playlistSyncSheetTitle),
+        );
+      } else if (stored.videoCount != null) {
+        from.settled(ShellChannel.playlistSync, past);
+      }
+    },
+  );
 
   Future<void> _syncNow() =>
       _run(refusal: true, by: SemanticsIds.playlistSyncNow, () async {
@@ -252,6 +276,10 @@ class _PlaylistSyncSheetState extends ConsumerState<_PlaylistSyncSheet>
         final navigator = Navigator.of(context);
         final sheet = ModalRoute.of(context);
         await ref.read(playlistSyncProvider(widget.pid).notifier).unbind();
+        messenger.withdrawAllOf(
+          widget.pid,
+          on: const [ShellChannel.playlistSync],
+        );
         messenger.answer(l10n.playlistSyncUnbound);
         // Closes itself only while it is still the route on top: closed
         // meanwhile, the pop would take the page under it.

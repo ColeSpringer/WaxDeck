@@ -161,7 +161,7 @@ func (l *Editor) WriteBackFailuresFor(ctx context.Context, uc *UserCtx, fs []Wri
 		if f.FilePID != "" && !l.fileGranted(ctx, uc, model.PID(f.FilePID)) {
 			continue
 		}
-		f.Reason = l.Ingest.failureWords(f.Reason)
+		f.Reason = l.Ingest.failureWordsTo(uc, f.Reason)
 		if f.Path != "" {
 			f.Path = filepath.Base(f.Path)
 		}

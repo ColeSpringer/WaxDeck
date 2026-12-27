@@ -239,7 +239,7 @@ func TestAnItemFetchsPassIsNotCanceledOnItsOwn(t *testing.T) {
 	}
 	fetched := make(chan error, 1)
 	go func() {
-		_, _, err := svc.Enrichment.EnrichItemFor(ctx, admin, apiItem, []string{enrichWantLyrics}, nil)
+		_, err := svc.Enrichment.EnrichItemFor(ctx, admin, apiItem, []string{enrichWantLyrics}, nil)
 		fetched <- err
 	}()
 	defer func() {

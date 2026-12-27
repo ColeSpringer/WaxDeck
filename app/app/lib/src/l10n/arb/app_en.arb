@@ -2354,7 +2354,7 @@
   },
   "adminLibraryNamePathRequired": "A name and an absolute path are required",
   "@adminLibraryNamePathRequired": {
-    "description": "Refusal shown when the add-library form is submitted with either field empty."
+    "description": "Refusal under the first empty field when the add-library form is submitted with one."
   },
   "adminLibraryPathHint": "/srv/media/music",
   "@adminLibraryPathHint": {
@@ -3344,7 +3344,7 @@
   },
   "adminServerJoinLimitInvalid": "Enter a whole number, or 0 for no limit",
   "@adminServerJoinLimitInvalid": {
-    "description": "Said under the field for how many requests to join may wait at once when it holds no number."
+    "description": "Refusal under a server limit (requests waiting to join, transcodes at once, the default bitrate) whose field holds no whole number."
   },
   "adminServerJoinLimitLabel": "Requests waiting at most",
   "@adminServerJoinLimitLabel": {
@@ -3430,9 +3430,9 @@
   "@adminServerTaskDaysHelp": {
     "description": "Help line under the task retention field."
   },
-  "adminServerTaskDaysInvalid": "Clear finished tasks after: enter a whole number of days (0 keeps every finished task)",
+  "adminServerTaskDaysInvalid": "A whole number of days, or 0 to keep every finished task",
   "@adminServerTaskDaysInvalid": {
-    "description": "Refusal shown when the task retention field holds something that is not a whole number of days. It leads with the field's own name because one save writes two fields."
+    "description": "Refusal under the task retention field when it holds something that is not a whole number of days."
   },
   "adminServerTaskDaysLabel": "Clear finished tasks after (days)",
   "@adminServerTaskDaysLabel": {
@@ -3482,9 +3482,9 @@
   "@adminServerTrashDaysHelp": {
     "description": "Help line under the trash retention field."
   },
-  "adminServerTrashDaysInvalid": "Purge trashed files after: enter a whole number of days (0 keeps them until you empty the trash)",
+  "adminServerTrashDaysInvalid": "A whole number of days, or 0 to keep files until you empty the trash",
   "@adminServerTrashDaysInvalid": {
-    "description": "Refusal shown when the trash retention field holds something that is not a whole number of days. It leads with the field's own name because one save writes two fields."
+    "description": "Refusal under the trash retention field when it holds something that is not a whole number of days."
   },
   "adminServerTrashDaysLabel": "Purge trashed files after (days)",
   "@adminServerTrashDaysLabel": {
@@ -5304,9 +5304,9 @@
   "@autoQueuedItem": {
     "description": "Stands in for the title of a queued item that has not loaded yet, in the up-next list a lock screen or car shows."
   },
-  "bellActivityBlurb": "This device's news shows only while the app is open.",
+  "bellActivityBlurb": "Problems stay here for 30 days or until deleted.",
   "@bellActivityBlurb": {
-    "description": "Line under the activity heading on the notifications screen: what this device had to say itself (a finished download, a track it could not play, a setting that did not save) is listed only while the app is open."
+    "description": "Line under the activity heading on the notifications screen: a problem this device reported is kept across launches until it is deleted or 30 days old, and its other news (a finished download, a mix that is ready) is listed only while the app is open."
   },
   "bellActivityTitle": "Recent activity",
   "@bellActivityTitle": {
@@ -5327,6 +5327,14 @@
   "bellClearTitle": "Empty notifications",
   "@bellClearTitle": {
     "description": "Title of the confirmation before emptying the notification inbox."
+  },
+  "bellCopied": "Text copied",
+  "@bellCopied": {
+    "description": "Said once a problem's text was copied from its row on the notifications screen."
+  },
+  "bellCopy": "Copy text",
+  "@bellCopy": {
+    "description": "Copies a problem's whole text; the per-row action beside Delete on the notifications screen."
   },
   "bellDelete": "Delete",
   "@bellDelete": {
@@ -5360,6 +5368,20 @@
   "@bellMarkAllRead": {
     "description": "Stamps every unread row read, which is what clears the bell's badge without opening anything."
   },
+  "bellNameOf": "{thing}: {what}",
+  "@bellNameOf": {
+    "description": "A line under a problem on the bell and the notifications screen: the thing it is about, then what of it was asked for. The problem's own sentence stands above and says why it failed.",
+    "placeholders": {
+      "thing": {
+        "type": "String",
+        "example": "Kind of Blue"
+      },
+      "what": {
+        "type": "String",
+        "example": "Rating"
+      }
+    }
+  },
   "bellNothingNew": "Nothing new.",
   "@bellNothingNew": {
     "description": "Drawn in the open bell when nothing is waiting to be dealt with. The screen still lists what happened; this says only that none of it is outstanding."
@@ -5371,6 +5393,20 @@
   "bellReadOverline": "Read",
   "@bellReadOverline": {
     "description": "Overline on a notification row somebody has already dealt with."
+  },
+  "bellRepeated": "{text} ({count} times)",
+  "@bellRepeated": {
+    "description": "A problem that happened more than once, as one row of the bell and of the notifications screen: its sentence, then how often. Never drawn for a count of one.",
+    "placeholders": {
+      "text": {
+        "type": "String",
+        "example": "Could not reach the server."
+      },
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
   },
   "bellRow": "{surface}: {what}",
   "@bellRow": {
@@ -8645,6 +8681,20 @@
       }
     }
   },
+  "libraryDeleteStayed": "{name}: {why}",
+  "@libraryDeleteStayed": {
+    "description": "On the Notifications screen, under a deletion that left files behind: an item that kept one, and the server's words for why.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Hell Shell"
+      },
+      "why": {
+        "type": "String",
+        "example": "permission denied"
+      }
+    }
+  },
   "libraryDeleteTitle": "Delete files?",
   "@libraryDeleteTitle": {
     "description": "Title of the dialog confirming that an item's files are deleted."
@@ -9179,6 +9229,15 @@
       "fields": {
         "type": "String",
         "example": "cover, genres"
+      }
+    }
+  },
+  "metadataEnrichFailed": "Failed: {problems}",
+  "@metadataEnrichFailed": {
+    "description": "Part of the message after a metadata fetch, and a line of its preview. {problems} is the server's own comma-joined list of what went wrong and where (cover: Deezer did not answer), not translated.",
+    "placeholders": {
+      "problems": {
+        "type": "String"
       }
     }
   },
@@ -10565,6 +10624,14 @@
   "@notifCatalogResetTitle": {
     "description": "Switch label for the `catalog-reset` notification."
   },
+  "notifDownloadIncompleteHelp": "A URL download finished without some of its videos",
+  "@notifDownloadIncompleteHelp": {
+    "description": "What the download-incomplete event is about: some videos of a playlist or channel download were skipped. The row's own body names them."
+  },
+  "notifDownloadIncompleteTitle": "Download finished without some videos",
+  "@notifDownloadIncompleteTitle": {
+    "description": "Title of the download-incomplete event, in the notification settings and on its row."
+  },
   "notifEpisodeArrivedHelp": "A subscribed show published a new episode",
   "@notifEpisodeArrivedHelp": {
     "description": "What the new-episode notification is about. Not drawn in the event checklist, where the title says it; the inbox row's line when the server sends no body."
@@ -10938,6 +11005,15 @@
   "organizeNoManagedTitle": "No managed library",
   "@organizeNoManagedTitle": {
     "description": "Empty state of the organize screen when no library is managed."
+  },
+  "organizeNotMoved": "{count, plural, =1{1 file could not move} other{{count} files could not move}}",
+  "@organizeNotMoved": {
+    "description": "Second line of a finished organize or undo run's notification, under how many files it moved. The files are listed under it.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "organizeNothingTitle": "Everything is already in place",
   "@organizeNothingTitle": {
@@ -11524,6 +11600,15 @@
   "@playerNothingPlaying": {
     "description": "Heading of every idle playback surface: the player, car mode, the visualizer, and the lyrics panel."
   },
+  "playerNothingToPlay": "There is nothing to play in {name}.",
+  "@playerNothingToPlay": {
+    "description": "Problem after pressing play on a playlist, album or show that holds nothing, such as a playlist whose tracks are all in the trash.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "playerOfferQueued": "{count, plural, =1{1 queued item} other{{count} queued items}}",
   "@playerOfferQueued": {
     "description": "A count of queued items, said by two offers on the deck. A queue offered for resuming shows it as its name when its first item has not resolved, so the count is all there is to say. An entry queued under a station, which never played, shows it as the line under its title, or alone when the entry has no name yet.",
@@ -11575,6 +11660,10 @@
   "playerQueue": "Queue",
   "@playerQueue": {
     "description": "Opens the queue of what plays next, and titles the panel and screen that show it."
+  },
+  "playerRating": "Rating",
+  "@playerRating": {
+    "description": "What of an item was being changed when its star rating did not reach the server, in a line under that problem: Kind of Blue: Rating."
   },
   "playerRatingFailed": "Could not save that change",
   "@playerRatingFailed": {
@@ -11985,15 +12074,9 @@
   "@playlistCoverReset": {
     "description": "Snackbar after dropping an uploaded playlist cover."
   },
-  "playlistCoverUnreadable": "Could not read that image: {reason}",
+  "playlistCoverUnreadable": "Could not read that image. Choose it again, or another one.",
   "@playlistCoverUnreadable": {
-    "description": "Snackbar when the picked cover could not be read off the device. {reason} is the platform's own diagnostic and stays in English.",
-    "placeholders": {
-      "reason": {
-        "type": "String",
-        "example": "PathAccessException"
-      }
-    }
+    "description": "Said when the picked cover could not be read off the device."
   },
   "playlistCreateAction": "Create",
   "@playlistCreateAction": {
@@ -14153,15 +14236,9 @@
   "@podcastFetchingToServer": {
     "description": "Snackbar after asking the server to hold one episode's bytes."
   },
-  "podcastFileUnreadable": "Could not read that file: {reason}",
+  "podcastFileUnreadable": "Could not read that file. Choose it again, or another one.",
   "@podcastFileUnreadable": {
-    "description": "Snackbar when the picked OPML could not be read off the device. {reason} is the platform's own diagnostic and stays in English.",
-    "placeholders": {
-      "reason": {
-        "type": "String",
-        "example": "PathAccessException"
-      }
-    }
+    "description": "Said when the picked OPML could not be read off the device."
   },
   "podcastFilterActiveHelp": "New arrivals only. Nothing already fetched is removed.",
   "@podcastFilterActiveHelp": {
@@ -14454,22 +14531,14 @@
       }
     }
   },
-  "podcastOpmlNotAddedDetails": "Details",
-  "@podcastOpmlNotAddedDetails": {
-    "description": "Action on the snackbar after an OPML import with failures, opening the list of each feed that was not added and why."
-  },
   "podcastOpmlNotAddedMixed": "{count, plural, =1{1 feed could not be added.} other{{count} feeds could not be added, for different reasons.}}",
   "@podcastOpmlNotAddedMixed": {
-    "description": "Snackbar after an OPML import where feeds did not subscribe for more than one reason, counting them; its Details action lists each feed with its reason.",
+    "description": "Snackbar after an OPML import where feeds did not subscribe for more than one reason, counting them. The Notifications screen lists each feed with its reason.",
     "placeholders": {
       "count": {
         "type": "int"
       }
     }
-  },
-  "podcastOpmlNotAddedTitle": "Feeds not added",
-  "@podcastOpmlNotAddedTitle": {
-    "description": "Title of the dialog listing each feed an OPML import could not add, with its reason, which can be copied."
   },
   "podcastOpmlPickerLabel": "OPML",
   "@podcastOpmlPickerLabel": {
@@ -15554,6 +15623,16 @@
   "@reviewAnswerSuggestedFromSource": {
     "description": "Detail line of the answer row that files an entry under the artist and title read out of the title of the page it was downloaded from."
   },
+  "reviewApplyFailed": "Could not go through without review: {reason}",
+  "@reviewApplyFailed": {
+    "description": "Notice on an entry left waiting because what it was to do without review, apply its match or import as delivered, could not be done. {reason} is the server's own sentence, in English.",
+    "placeholders": {
+      "reason": {
+        "type": "String",
+        "example": "a.flac: destination already exists in the library"
+      }
+    }
+  },
   "reviewApproveIdentifying": "Identifying: approve once the candidate lookup has finished",
   "@reviewApproveIdentifying": {
     "description": "Snackbar when the a key on a queue row asks to approve an entry whose candidate lookup is still running: the candidates it would approve belong to the search being replaced, so nothing is sent. Worded as the Identifying line the row shows."
@@ -15565,6 +15644,16 @@
   "reviewApproveNotForAudiobook": "An audiobook cannot be matched to a release. Open it to import it as delivered.",
   "@reviewApproveNotForAudiobook": {
     "description": "Snackbar when the a key on a queue row would approve the entry's best candidate release while the entry is to be imported as an audiobook: a MusicBrainz release is music, so such an entry is approved on its own screen, as delivered."
+  },
+  "reviewBulkFailed": "{count, plural, =1{1 entry could not be decided} other{{count} entries could not be decided}}",
+  "@reviewBulkFailed": {
+    "description": "First line of what a bulk decision could not do: how many entries refused it. The reason follows where they share one.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
   },
   "reviewBulkHeldDuplicates": "{count, plural, =1{1 entry holds duplicates, so open it to decide} other{{count} entries hold duplicates, so open each to decide}}",
   "@reviewBulkHeldDuplicates": {
@@ -15602,12 +15691,13 @@
       }
     }
   },
-  "reviewBulkMoreWarnings": "{count, plural, =1{and 1 more warning} other{and {count} more warnings}}",
-  "@reviewBulkMoreWarnings": {
-    "description": "Last line of a bulk decision's snackbar when more of the server's warnings came back than it shows. {count} is how many were left out.",
+  "reviewBulkShort": "{count, plural, =1{1 thing could not be done} other{{count} things could not be done}}",
+  "@reviewBulkShort": {
+    "description": "Line of what a bulk decision could not do: how many of the server's warnings came back on entries it did decide, listed under it on the Notifications screen.",
     "placeholders": {
       "count": {
-        "type": "int"
+        "type": "int",
+        "example": "7"
       }
     }
   },
@@ -15731,17 +15821,17 @@
       }
     }
   },
-  "reviewDecidedSomeFailed": "{count, plural, =1{Decided 1 entry, {failed} failed} other{Decided {count} entries, {failed} failed}}",
-  "@reviewDecidedSomeFailed": {
-    "description": "Snackbar after a bulk decision some entries refused. {count} is how many took it and {failed} how many did not.",
+  "reviewDecidedShort": "{count, plural, =1{{title}: decided, but 1 thing could not be done} other{{title}: decided, but {count} things could not be done}}",
+  "@reviewDecidedShort": {
+    "description": "What a decision that stood could not do, when the server warned of several things: they are listed under it on the Notifications screen. {title} is the entry's.",
     "placeholders": {
       "count": {
         "type": "int",
-        "example": "6"
+        "example": "3"
       },
-      "failed": {
-        "type": "int",
-        "example": "2"
+      "title": {
+        "type": "String",
+        "example": "Hell Shell"
       }
     }
   },
@@ -15754,6 +15844,10 @@
         "example": "applied"
       }
     }
+  },
+  "reviewDecisionWarnings": "What this decision could not do",
+  "@reviewDecisionWarnings": {
+    "description": "Heading on a decided entry over the server's sentences about what the decision could not do, a line each (a file whose tags were not written, a cover that stayed as it was)."
   },
   "reviewDiffCurrent": "Current",
   "@reviewDiffCurrent": {
@@ -15889,6 +15983,20 @@
   "reviewEntryLoadError": "Could not load the entry",
   "@reviewEntryLoadError": {
     "description": "Title of the error state when one review entry would not load."
+  },
+  "reviewEntrySaid": "{entry}: {said}",
+  "@reviewEntrySaid": {
+    "description": "One line of a bulk decision's outcome: the entry's title, then the server's sentence about it.",
+    "placeholders": {
+      "entry": {
+        "type": "String",
+        "example": "Hell Shell"
+      },
+      "said": {
+        "type": "String",
+        "example": "a.flac: the cover could not be fetched"
+      }
+    }
   },
   "reviewEntryTitle": "Review entry",
   "@reviewEntryTitle": {
@@ -18087,6 +18195,22 @@
   "sharingTitle": "Share links",
   "@sharingTitle": {
     "description": "Title of the screen listing the links this account has minted."
+  },
+  "shellBarDetails": "Details",
+  "@shellBarDetails": {
+    "description": "Action on a message bar whose problem is too long for the bar: opens the notifications screen, which has the whole text."
+  },
+  "shellBarNamed": "{name}: {said}",
+  "@shellBarNamed": {
+    "description": "A message bar whose problem is about something the page it is raised on does not show: another device, what was playing. {said} is a whole sentence.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "said": {
+        "type": "String"
+      }
+    }
   },
   "shellClientOutdated": "WaxDeck was updated. Reload to get the new version.",
   "@shellClientOutdated": {
@@ -20724,6 +20848,10 @@
   "@uploadsLoadMore": {
     "description": "Fetches the next page of uploads."
   },
+  "uploadsLoadMoreFailed": "Could not load more uploads",
+  "@uploadsLoadMoreFailed": {
+    "description": "Said when the next page of the uploads list failed. The rows already loaded stay."
+  },
   "uploadsMediaBook": "Audiobook",
   "@uploadsMediaBook": {
     "description": "Medium choice on the upload dialogs."
@@ -20807,16 +20935,6 @@
       "count": {
         "type": "int",
         "example": "3"
-      }
-    }
-  },
-  "uploadsRunMore": "{count, plural, =1{and 1 more} other{and {count} more}}",
-  "@uploadsRunMore": {
-    "description": "The last line under uploadsRunFailed where more files failed than it names.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "4"
       }
     }
   },

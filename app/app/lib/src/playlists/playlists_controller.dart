@@ -120,6 +120,12 @@ class PlaylistsController extends AsyncNotifier<List<Playlist>> {
   }
 }
 
+/// What a message about adding [itemPid] to a playlist is about, and what
+/// one about making a playlist called [name] is, from whichever surface.
+String playlistAddSubject(String itemPid, String playlistPid) =>
+    'add:$itemPid:$playlistPid';
+String playlistCreateSubject(String name) => 'create:$name';
+
 final playlistsProvider =
     AsyncNotifierProvider<PlaylistsController, List<Playlist>>(
       PlaylistsController.new,

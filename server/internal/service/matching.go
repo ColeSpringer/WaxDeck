@@ -266,6 +266,16 @@ type reviewPayload struct {
 	List    string `json:"list,omitempty"`
 	ListURL string `json:"listUrl,omitempty"`
 	ListID  string `json:"listId,omitempty"`
+	// Warnings are what the decision that stands could not do, as the
+	// entry's uploader may read it; none on an entry with no decision.
+	// LandedWarnings are what the files a stopped decision landed said, on
+	// the pending entry: the next try, which passes over them, does not say
+	// it again.
+	Warnings       []string `json:"warnings,omitempty"`
+	LandedWarnings []string `json:"landedWarnings,omitempty"`
+	// ApplyFailed is why an apply without review, or a declined
+	// submission's own import, left the pending entry waiting.
+	ApplyFailed string `json:"applyFailed,omitempty"`
 }
 
 // waitDigest digests the payload apart from its wait for the catalog.
@@ -893,16 +903,32 @@ func (l *Ingest) notifyIdentified(ctx context.Context, entryID string) {
 	}
 	// Best* rather than the entry's own tags: an applied entry names what
 	// it was identified *as*, which is what landed in the library.
-	l.Integrations.EmitNotificationFor(ctx, "import-completed", "Import finished",
-		entryWhat(entry.BestArtist, entry.BestTitle, entry.TrackCount)+
-			" was identified and added to the library.", entry.ID, recipients,
-		NotifyKey("import-completed"), NotifyReadFor(entry.UploadedBy))
-	seen := map[string]bool{}
-	for _, uid := range recipients {
-		if uid == "" || seen[uid] {
-			continue
+	var payload reviewPayload
+	if err := json.Unmarshal([]byte(entry.Payload), &payload); err != nil {
+		l.log.Warn("decoding an applied entry", "entry", entry.ID, "err", err)
+	}
+	l.announceImport(ctx, &entry, recipients, entryWhat(entry.BestArtist, entry.BestTitle, entry.TrackCount)+
+		" was identified and added to the library.", len(payload.Warnings))
+}
+
+// announceImport files an import nobody decided in each recipient's one
+// row of them, read for the account that sent it in: it did what it was
+// asked. One that could not do undone things is that account's unread row
+// of its own, saying how many.
+func (l *Ingest) announceImport(ctx context.Context, entry *wdb.ReviewEntry, recipients []string, body string, undone int) {
+	recipients = distinctIDs(recipients)
+	fold := recipients
+	if undone > 0 {
+		short := " 1 thing could not be done, and its review entry says what."
+		if undone > 1 {
+			short = fmt.Sprintf(" %d things could not be done, and its review entry says what.", undone)
 		}
-		seen[uid] = true
+		l.Integrations.EmitNotificationFor(ctx, "import-completed", "Import finished", body+short, entry.ID, []string{entry.UploadedBy})
+		fold = slices.DeleteFunc(slices.Clone(recipients), func(uid string) bool { return uid == entry.UploadedBy })
+	}
+	l.Integrations.EmitNotificationFor(ctx, "import-completed", "Import finished", body, entry.ID, fold,
+		NotifyKey("import-completed"), NotifyReadFor(entry.UploadedBy))
+	for _, uid := range recipients {
 		l.emitUserEvent(ctx, uid, eventImportCompleted, entry.ID)
 	}
 }
@@ -1049,7 +1075,8 @@ func (l *Ingest) importDeclinedEntry(ctx context.Context, entryID string) {
 	// stop being actionable.
 	if l.entryHasFlaggedDuplicate(ctx, entryID) {
 		l.log.Info("a declined submission waits for review: it duplicates something", "entry", entryID)
-		l.importStalled(ctx, &entry)
+		// Its tracks carry the duplicate.
+		l.importStalled(ctx, &entry, "")
 		return
 	}
 
@@ -1059,16 +1086,14 @@ func (l *Ingest) importDeclinedEntry(ctx context.Context, entryID string) {
 	if prefix, pid, ok := parseAPIPID(entry.LibraryPID); ok && prefix == PrefixLibrary {
 		bareLib = string(pid)
 	}
+	readers := l.decisionReadersOf(ctx, nil, &entry)
 	if err := l.Settings.CheckWritable(ctx, bareLib); err != nil {
 		l.log.Info("a declined submission waits for review", "entry", entryID, "err", err)
-		l.importStalled(ctx, &entry)
+		l.importStalled(ctx, &entry, l.applyFailedWords(readers.uploader, err))
 		return
 	}
 
-	warnings, err := l.importEntryFiles(ctx, nil, &entry, &payload)
-	for _, w := range warnings {
-		l.log.Info("importing a declined submission", "entry", entryID, "warning", w)
-	}
+	warnings, err := l.importEntryFiles(ctx, readers, &entry, &payload)
 	if KindOf(err) == KindCatalogBusy {
 		// Another job holds the catalog: the import goes again when it
 		// frees, as it would have gone on arrival.
@@ -1080,18 +1105,13 @@ func (l *Ingest) importDeclinedEntry(ctx context.Context, entryID string) {
 	if err != nil {
 		l.log.Warn("a declined submission could not import; it waits for review",
 			"entry", entryID, "err", err)
-		l.importStalled(ctx, &entry)
+		l.importStalled(ctx, &entry, l.applyFailedWords(readers.uploader, err))
 		return
 	}
 	// A field edit takes no file-mutation scope, so the catalog wait the
 	// import retries on never refuses it, so nothing here waits for it.
-	single, failed := l.defaultSingleAlbum(ctx, &entry, &payload, nil)
-	for _, w := range single {
-		l.log.Info("giving a declined download its single's album", "entry", entryID, "warning", w)
-	}
-	for _, f := range failed {
-		l.log.Warn("a declined download was not given its single's album", "entry", entryID, "err", f)
-	}
+	single, failed := l.defaultSingleAlbum(ctx, &entry, &payload, readers)
+	l.keepWarnings(entryID, &payload, slices.Concat(warnings, single, failed))
 	entry.Payload = marshalJSON(payload)
 	entry.Status = reviewAsIs
 	entry.DecidedAtNS = time.Now().UnixNano()
@@ -1107,10 +1127,12 @@ func (l *Ingest) importDeclinedEntry(ctx context.Context, entryID string) {
 }
 
 // importStalled records that a declined entry's import could not land,
-// which is when it starts waiting for a person, and says so. The entry is
-// read again, since an import that failed part-way recorded what landed;
-// held, the copy the caller has, stands in when that read fails.
-func (l *Ingest) importStalled(ctx context.Context, held *wdb.ReviewEntry) {
+// which is when it starts waiting for a person, and says so. why is the
+// reason as its uploader may read it, "" where the entry shows it already.
+// The entry is read again, since an import that failed part-way recorded
+// what landed; held, the copy the caller has, stands in when that read
+// fails.
+func (l *Ingest) importStalled(ctx context.Context, held *wdb.ReviewEntry, why string) {
 	entry := *held
 	if fresh, err := l.db.ReviewEntryByID(ctx, held.ID); err != nil {
 		l.log.Warn("reading a stalled declined submission", "entry", held.ID, "err", err)
@@ -1121,7 +1143,7 @@ func (l *Ingest) importStalled(ctx context.Context, held *wdb.ReviewEntry) {
 	if err := json.Unmarshal([]byte(entry.Payload), &payload); err != nil {
 		l.log.Warn("decoding a stalled declined submission", "entry", entry.ID, "err", err)
 	} else if !payload.ImportStalled {
-		payload.ImportStalled = true
+		payload.ImportStalled, payload.ApplyFailed = true, why
 		entry.Payload = marshalJSON(payload)
 		if err := l.db.UpdateReviewEntry(ctx, entry); err != nil {
 			// Unflagged, it counts nowhere until the next start takes it up.
@@ -1161,7 +1183,7 @@ func (l *Ingest) settleStranded(ctx context.Context) {
 				acquired = append(acquired, id)
 			} else {
 				l.log.Info("a declined submission a stop left waits for review", "entry", id)
-				l.importStalled(ctx, &entry)
+				l.importStalled(ctx, &entry, "the server stopped before it was imported")
 			}
 		}
 		release()
@@ -1291,7 +1313,6 @@ func (l *Ingest) reviewReadyBody(ctx context.Context, entry *wdb.ReviewEntry) st
 // added nothing, and of those that brought back deleted items, joined or
 // taken back, which the import writes nothing to.
 func (l *Ingest) notifyImported(ctx context.Context, entry *wdb.ReviewEntry) {
-	recipients := l.reviewRecipients(ctx, entry.UploadedBy)
 	what := entryWhat(entry.Artist, entry.Title, entry.TrackCount)
 	body := what + " was added to the library with the tags it arrived with."
 	var payload reviewPayload
@@ -1331,16 +1352,7 @@ func (l *Ingest) notifyImported(ctx context.Context, entry *wdb.ReviewEntry) {
 			}
 		}
 	}
-	l.Integrations.EmitNotificationFor(ctx, "import-completed", "Import finished", body, entry.ID, recipients,
-		NotifyKey("import-completed"), NotifyReadFor(entry.UploadedBy))
-	seen := map[string]bool{}
-	for _, uid := range recipients {
-		if uid == "" || seen[uid] {
-			continue
-		}
-		seen[uid] = true
-		l.emitUserEvent(ctx, uid, eventImportCompleted, entry.ID)
-	}
+	l.announceImport(ctx, entry, l.reviewRecipients(ctx, entry.UploadedBy), body, len(payload.Warnings))
 }
 
 // filesAlready is the sentence for n of an entry's files the library
@@ -2148,12 +2160,13 @@ func (l *Ingest) autoApplyEntry(ctx context.Context, entry *wdb.ReviewEntry, pay
 // applyClaimed applies mbid to a claimed pending entry for the matcher or
 // the submission's ask. One that meets another job holding the catalog
 // waits for it, as a declined import does (importDeclinedEntry takes it
-// up again); any other failure leaves the entry for a person, its
-// evidence stored either way.
+// up again); any other failure leaves the entry for a person, saying why,
+// its evidence stored either way.
 func (l *Ingest) applyClaimed(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload, mbid string, asked bool) {
 	was := entry.AcceptedBest
 	entry.AcceptedBest = asked
-	_, err := l.applyEntry(ctx, entry, payload, mbid, nil, true)
+	readers := l.decisionReadersOf(ctx, nil, entry)
+	_, err := l.applyEntry(ctx, entry, payload, mbid, readers, true)
 	switch {
 	case KindOf(err) == KindCatalogBusy:
 		l.log.Info("auto-apply waits for the catalog", "entry", entry.ID)
@@ -2164,6 +2177,7 @@ func (l *Ingest) applyClaimed(ctx context.Context, entry *wdb.ReviewEntry, paylo
 		l.waitingForCatalog.Store(entry.ID, struct{}{})
 	case err != nil:
 		l.log.Warn("auto apply failed; leaving entry for review", "entry", entry.ID, "err", err)
+		l.noteApplyFailed(ctx, entry, readers.uploader, err)
 	}
 }
 
@@ -2181,6 +2195,9 @@ func (l *Ingest) applyWaitingEntry(ctx context.Context, entry *wdb.ReviewEntry, 
 	}
 	l.applyClaimed(ctx, entry, payload, mbid, asked)
 	l.notifyReview(ctx, entry.ID, entry.UploadedBy, entry.Origin, reviewMayJoin)
+	if entry.Status == reviewAutoApplied {
+		l.notifyIdentified(ctx, entry.ID)
+	}
 }
 
 // applyWaitStale says why a waiting apply of mbid no longer stands, ""
@@ -2246,13 +2263,13 @@ func (l *Ingest) writeBackWarnings(ctx context.Context, reader *UserCtx, res *wa
 		for _, wbe := range res.WriteBackErrors {
 			for _, f := range wbe.Failures {
 				if l.mayReadFailure(ctx, reader, f) {
-					out = append(out, l.writeBackWarning(f))
+					out = append(out, l.writeBackWarning(reader, f))
 				}
 			}
 		}
 	}
 	if err != nil {
-		out = append(out, "tags not written: "+l.failureWords(err.Error()))
+		out = append(out, "tags not written: "+l.failureWordsTo(reader, err.Error()))
 	}
 	sort.Strings(out)
 	return out
@@ -2373,8 +2390,8 @@ func creditDocs(credits []match.ArtistCredit) []reviewCreditDoc {
 
 // applyEntry applies one candidate's metadata to the unit. For import
 // entries the staged file enters the library first. Returns non-fatal
-// warnings; the entry is decided on return.
-func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload, candidateMBID string, decider *UserCtx, auto bool) ([]string, error) {
+// warnings, which the entry keeps; the entry is decided on return.
+func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload, candidateMBID string, readers decisionReaders, auto bool) ([]decisionWarning, error) {
 	var cand *reviewCandidateDoc
 	for i := range payload.Candidates {
 		if payload.Candidates[i].MBID == candidateMBID {
@@ -2386,17 +2403,17 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 		return nil, errInvalid("no such candidate on this entry")
 	}
 
-	var warnings []string
+	var warnings []decisionWarning
 	// Once the files landed, a stop records them with the medium they
 	// landed as, as a finished apply does, so a retry sees what is there.
-	stop := func(err error) ([]string, error) { return warnings, err }
+	stop := func(err error) ([]decisionWarning, error) { return warnings, err }
 	if entry.Kind == reviewKindImport {
-		w, err := l.importEntryFiles(ctx, decider, entry, payload)
+		w, err := l.importEntryFiles(ctx, readers, entry, payload)
 		warnings = append(warnings, w...)
 		if err != nil {
 			return warnings, err
 		}
-		stop = func(err error) ([]string, error) {
+		stop = func(err error) ([]decisionWarning, error) {
 			l.persistDecideProgress(ctx, entry, payload)
 			return warnings, err
 		}
@@ -2418,22 +2435,17 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 		if doc.heldBefore() {
 			// Its item was the library's before this entry: the match
 			// is for what the entry brings in.
-			// One it brought back says so once, as the import did.
-			if !doc.Revived {
-				warnings = append(warnings, filepath.Base(doc.Path)+": already in the library; its metadata was left alone")
-			} else if w := revivedWords(filepath.Base(doc.Path)); !slices.Contains(warnings, w) {
-				warnings = append(warnings, w)
-			}
+			warnings = leftAlone(warnings, doc, "its metadata was left alone")
 			continue
 		}
 		if doc.PID == "" {
-			warnings = append(warnings, fmt.Sprintf("%s: not in the library; skipped", filepath.Base(doc.Path)))
+			warnings = append(warnings, everyones(filepath.Base(doc.Path)+": not in the library; skipped"))
 			continue
 		}
 		pid := model.PID(doc.PID)
 		it, err := l.lib.Get(ctx, pid)
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("%s: %v", doc.PID, err))
+			warnings = append(warnings, l.errorWarning(readers, doc.PID+": ", err))
 			continue
 		}
 		edits := map[string]string{
@@ -2600,22 +2612,26 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 		if err != nil && (res == nil || len(res.Edited) == 0) {
 			return stop(classify(err))
 		}
-		warnings = append(warnings, l.writeBackWarnings(ctx, decider, res, err)...)
+		warnings = append(warnings, readers.words(func(reader *UserCtx) []string {
+			return l.writeBackWarnings(ctx, reader, res, err)
+		})...)
 		if len(held) > 0 {
 			catalog := opts
 			catalog.WriteBack = false
 			if _, err := l.lib.EditItemsFields(context.WithoutCancel(ctx), held, catalog); err != nil {
-				warnings = append(warnings, "recording ids not recorded: "+l.failureWords(err.Error()))
+				warnings = append(warnings, readers.word(func(reader *UserCtx) string {
+					return "recording ids not recorded: " + l.failureWordsTo(reader, err.Error())
+				}))
 			} else {
 				for _, e := range held {
-					warnings = append(warnings, filepath.Base(string(before[e.ItemPID].Path))+": "+heldRecordingWords)
+					warnings = append(warnings, everyones(filepath.Base(string(before[e.ItemPID].Path))+": "+heldRecordingWords))
 				}
 			}
 		}
 		// Before the artist ids are planned, so each artist of a
 		// collaboration is its own entity by then.
 		if len(lists) > 0 {
-			w, err := l.writeArtistLists(ctx, order, lists, opts.WriteBack, decider)
+			w, err := l.writeArtistLists(ctx, order, lists, opts.WriteBack, readers)
 			if err != nil {
 				return stop(err)
 			}
@@ -2626,11 +2642,11 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 			}
 		}
 		for _, pid := range unmark {
-			w, err := l.tagWriteBackWarnings(ctx, decider, l.setReleaseStatus(ctx, pid, false, opts.WriteBack))
+			w, err := l.tagWarnings(ctx, readers, l.setReleaseStatus(ctx, pid, false, opts.WriteBack))
 			warnings = append(warnings, w...)
 			if err != nil {
 				snapshot.dropTag(string(pid), releaseStatusKey)
-				warnings = append(warnings, filepath.Base(string(before[pid].Path))+": still marked unofficial: "+err.Error())
+				warnings = append(warnings, l.errorWarning(readers, filepath.Base(string(before[pid].Path))+": still marked unofficial: ", err))
 			}
 		}
 		// A total a new number past it cleared is the apply's doing too.
@@ -2659,13 +2675,15 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 			artCtx = withAutoApply(ctx)
 		}
 		covers, w := l.planApprovalArt(artCtx, entry.ID, cand, order, before, &snapshot)
-		warnings = append(warnings, w...)
+		for _, s := range w {
+			warnings = append(warnings, everyones(s))
+		}
 		if err := l.recordApplying(ctx, entry, snapshot); err != nil {
 			l.dropUnrecordedCovers(covers)
 			return stop(&Error{Kind: KindInternal, Err: err})
 		}
-		warnings = append(warnings, l.writeReleaseIdentity(ctx, ids, order, &snapshot, decider)...)
-		warnings = append(warnings, l.writeApprovalArt(ctx, covers, order, &snapshot, decider)...)
+		warnings = append(warnings, l.writeReleaseIdentity(ctx, ids, order, &snapshot, readers)...)
+		warnings = append(warnings, l.writeApprovalArt(ctx, covers, order, &snapshot, readers)...)
 	}
 
 	// Applied: nothing is left in progress for a retry to weigh.
@@ -2674,6 +2692,7 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 	if err != nil {
 		return stop(&Error{Kind: KindInternal, Err: err})
 	}
+	l.keepWarnings(entry.ID, payload, warnings)
 	rawPayload, err := json.Marshal(*payload)
 	if err != nil {
 		return stop(&Error{Kind: KindInternal, Err: err})
@@ -2686,8 +2705,8 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 	if auto {
 		status = reviewAutoApplied
 	}
-	if decider != nil {
-		by = decider.ID
+	if readers.decider != nil {
+		by = readers.decider.ID
 	}
 	markDecided(entry, status, by)
 	entry.BestMBID = cand.MBID
@@ -2713,7 +2732,7 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 // locked as the approval's fields are, and into the files where writeBack
 // says (a repeated ARTIST). It answers the files the write could not
 // reach.
-func (l *Ingest) writeArtistLists(ctx context.Context, order []model.PID, lists map[model.PID][]string, writeBack bool, reader *UserCtx) ([]string, error) {
+func (l *Ingest) writeArtistLists(ctx context.Context, order []model.PID, lists map[model.PID][]string, writeBack bool, readers decisionReaders) ([]decisionWarning, error) {
 	edits := make([]model.ItemCreditEdit, 0, len(lists))
 	for _, pid := range order {
 		if list, ok := lists[pid]; ok {
@@ -2727,7 +2746,9 @@ func (l *Ingest) writeArtistLists(ctx context.Context, order []model.PID, lists 
 	if err != nil {
 		return nil, classify(err)
 	}
-	return l.writeBackWarnings(ctx, reader, &waxbin.BatchEditResult{WriteBackErrors: res.WriteBackErrors}, nil), nil
+	return readers.words(func(reader *UserCtx) []string {
+		return l.writeBackWarnings(ctx, reader, &waxbin.BatchEditResult{WriteBackErrors: res.WriteBackErrors}, nil)
+	}), nil
 }
 
 // revertEntry restores the snapshot a decision took, an approval's or
@@ -2752,14 +2773,16 @@ func (l *Ingest) revertEntry(ctx context.Context, entry *wdb.ReviewEntry, decide
 	}
 	// A reverted download is unmatched again: it gets the album an
 	// unmatched one is given.
-	if acquiredMusic(entry) {
-		var payload reviewPayload
-		if err := json.Unmarshal([]byte(entry.Payload), &payload); err == nil {
-			single, failed := l.defaultSingleAlbum(ctx, entry, &payload, nil)
-			for _, w := range append(single, failed...) {
+	var payload reviewPayload
+	if err := json.Unmarshal([]byte(entry.Payload), &payload); err == nil {
+		if acquiredMusic(entry) {
+			single, failed := l.defaultSingleAlbum(ctx, entry, &payload, decisionReaders{one: true})
+			for _, w := range saidWords(append(single, failed...)).Warnings {
 				l.log.Warn("giving a reverted download its single's album", "entry", entry.ID, "warning", w)
 			}
 		}
+		payload.Warnings = nil
+		entry.Payload = marshalJSON(payload)
 	}
 	entry.Status = reviewReverted
 	entry.DecidedAtNS = time.Now().UnixNano()

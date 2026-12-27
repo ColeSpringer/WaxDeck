@@ -292,6 +292,26 @@ Finder _byId(String id) => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets('a voice boost the player could not store is settled by the '
+      'settings sheet that stores it', (tester) async {
+    final container = await openPushed(
+      tester,
+      const BookScreen(pid: bookPid),
+      _repo(),
+    );
+    keepProblems(container, ShellChannel.spokenEffects, [bookPid]);
+    await _tap(tester, SemanticsIds.bookSettingsOpen);
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const Key('book-settings-boost')),
+        matching: find.byType(WaxSwitch),
+      ),
+    );
+    await tester.pump();
+    await _tap(tester, SemanticsIds.bookSettingsSave);
+    expect(bellRows(container), isEmpty);
+  });
+
   test('a pid that is no longer a book settles at once', () async {
     final container = appContainer();
     final sub = container.listen(bookDetailProvider('bk-gone'), (_, _) {});
@@ -1254,16 +1274,12 @@ void main() {
       await answer(tester, gate);
 
       final row = bellRows(container).single;
-      expect(
-        row.words!(AppLocalizationsEn()),
-        explainError(AppLocalizationsEn(), refusal),
-      );
+      expect(row.text, explainError(AppLocalizationsEn(), refusal));
       expect(row.location, WaxRoute.book(bookPid));
     });
 
-    testWidgets('an undo tapped after the book was left is said on the bar', (
-      tester,
-    ) async {
+    testWidgets('an undo tapped after the book was left is said on the bar '
+        'and the bell', (tester) async {
       final repo = _repo()..playPositions[bookPid] = 600000;
       final container = await openPushed(
         tester,
@@ -1289,7 +1305,9 @@ void main() {
         shellMessageText(raisedMessage(tester)),
         explainError(AppLocalizationsEn(), refusal),
       );
-      expect(bellRows(container), isEmpty);
+      expect(bellWords(container), [
+        explainError(AppLocalizationsEn(), refusal),
+      ]);
     });
 
     testWidgets('undoing a book that was already played keeps its count', (
@@ -1897,7 +1915,13 @@ void main() {
                 bookCount: 4,
               ),
             ]);
-      await _pump(tester, repo);
+      final container = await openPushed(
+        tester,
+        const BookScreen(pid: bookPid),
+        repo,
+      );
+      // Refused the other way round before.
+      keepProblems(container, ShellChannel.seriesMerge, [survivor]);
 
       await openOverflow(tester);
       await _tap(tester, SemanticsIds.seriesMerge);
@@ -1911,6 +1935,7 @@ void main() {
       expect(call.entityType, 'series');
       expect(call.survivorPid, survivor);
       expect(call.loserPids, [loser]);
+      expect(bellRows(container).where((row) => row.problem), isEmpty);
     });
 
     testWidgets('someone who may edit the book turns it back into music', (
@@ -2119,7 +2144,9 @@ void main() {
       repo.putBookSettingsGate!.complete();
       await tester.pumpAndSettle();
 
-      expect(reportedOnBell(container), [explainError(en, refusal)]);
+      expect(reportedOnBell(container), [
+        '${explainError(en, refusal)}\nThere And Back Again',
+      ]);
     });
   });
 }

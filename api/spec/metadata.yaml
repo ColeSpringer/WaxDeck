@@ -986,8 +986,8 @@ paths:
       description: >
         Takes the origin row off, so the item reads the source it has
         without one: its show's type for an episode, and `local` for
-        everything else. Idempotent - an item with no row answers 204
-        the same way.
+        everything else. Idempotent - an item with no row answers the
+        same way.
 
 
         `lock` defaults **true** here, and it is what makes the clear
@@ -997,13 +997,10 @@ paths:
         stays gone with no lock holding it.
 
 
-        A write-back that fails on some files is **not** reported: the
-        catalog row is gone either way, and a 204 carries no body to
-        name them in. It is logged server-side, and the tags that
-        stayed are what a later full rescan would re-derive from - so
-        `PUT` back with `writeBack` if the clear has to be durable and
-        this one did not take. The `PUT` reports its own write-back
-        failures in `MetadataEditResult`.
+        The catalog row is gone even where a file could not be written:
+        `writeBackFailures` names those, whose tags a later full rescan
+        would re-derive the row from once nothing locks it. The same
+        call made again strips them.
       tags: [metadata]
       parameters:
         - name: writeBack
@@ -1027,8 +1024,12 @@ paths:
             type: boolean
             default: false
       responses:
-        "204":
+        "200":
           description: Cleared, or there was nothing to clear.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetadataEditResult"
         "400":
           $ref: "#/components/responses/InvalidRequest"
         "401":
@@ -1526,8 +1527,8 @@ paths:
         thumbnail (an `acquisition` cover) is written into the item's
         file too, as a review approval's cover is, so a later re-read
         of the file keeps it; where the file cannot be written the
-        cover stands in the catalog alone and `skipped` carries
-        `cover: not written to the file: ` and why.
+        cover stands in the catalog alone and `writeBackFailures`
+        names the file and why.
 
 
         With a `proposal` in the body, nothing is fetched: the call
@@ -1582,7 +1583,8 @@ paths:
         change without writing anything. The answer is a proposal:
         pass it back on `enrichItem` to commit exactly these values.
         Skipped wants carry the same reasons the blind fetch reports
-        (locked, already present, no provider, no provider hit). The
+        (locked, already present, no provider, no provider hit), and
+        `warnings` name those a failure left without an answer. The
         catalog's key-free built-ins are absent here - they cannot be
         previewed - so a want this preview reports empty may still be
         filled by them when the apply runs.
@@ -3315,7 +3317,15 @@ components:
           type: array
           description: >
             Wants nothing is proposed for, each naming why - the same
-            reasons the blind fetch reports.
+            reasons the blind fetch reports. None is a failure.
+          items:
+            type: string
+        warnings:
+          type: array
+          default: []
+          description: >
+            What went wrong while asking, each naming its want: a
+            provider that did not answer, a book that could not be read.
           items:
             type: string
 
@@ -3335,8 +3345,26 @@ components:
           type: array
           description: >
             Artifacts not stored, each naming why (locked, already
-            present, no provider hit, provider unconfigured), and a
-            cover stored in the catalog but not written into the file
-            it was meant to reach.
+            present, no provider hit, provider unconfigured). None is a
+            failure.
           items:
             type: string
+        warnings:
+          type: array
+          default: []
+          description: >
+            What went wrong, each naming its want, or its wants where it
+            cannot be told whose it was ("cover, lyrics: a source did not
+            answer"): a provider that did not answer, a value that could
+            not be stored, a catalog busy with another pass. The same
+            call made again may fill it.
+          items:
+            type: string
+        writeBackFailures:
+          type: array
+          default: []
+          description: >
+            The files a stored cover was meant to reach and did not. The
+            catalog holds it.
+          items:
+            $ref: "#/components/schemas/WriteBackFailure"

@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 // Override lives here rather than in the root library.
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/output_volume.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/radio/radio_screen.dart';
@@ -18,6 +20,7 @@ import 'package:waxdeck_data/waxdeck_data.dart';
 import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
+import 'left_page.dart';
 import 'app_host.dart';
 import 'disclosure_glyph.dart';
 import 'fakes.dart';
@@ -133,6 +136,39 @@ Future<void> _pumpHub(
 Finder _byId(String id) => find.bySemanticsIdentifier(id);
 
 void main() {
+  testWidgets('a dead station taken off the list takes what was said of it '
+      'with it', (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = _repo();
+    final container = _container(
+      repo,
+      engine: FakeEngine()..failNextLoad = true,
+    );
+    await mountApp(tester, const RadioScreen(), container: container);
+    await tester.pumpAndSettle();
+    await tester.tap(_byId(SemanticsIds.radio('rs-2')));
+    await tester.pumpAndSettle();
+    expect(bellWords(container), ['Could not tune Deck Radio']);
+    for (final pid in const ['rs-2', 'rs-1']) {
+      keepProblems(container, ShellChannel.radio, [
+        'stop:$pid',
+        'pin:$pid',
+        'scrobble:$pid',
+        'remove:$pid',
+        pid,
+      ]);
+    }
+
+    await _openStationMenu(tester, 'rs-2');
+    await tester.tap(_byId(SemanticsIds.radioDelete('rs-2')));
+    await tester.pumpAndSettle();
+    expect(repo.radioStationsByPid.keys, isNot(contains('rs-2')));
+    expect(bellWords(container), hasLength(5));
+    expect(bellWords(container), everyElement(endsWith('rs-1')));
+  });
+
   testWidgets('the grid lists every station and the dial only the pinned', (
     tester,
   ) async {
@@ -392,6 +428,20 @@ void main() {
       shellMessageText(raisedMessage(tester)),
       'Could not tune Deck Radio',
     );
+    // Kept with the hub still open, until that station is on the air: not
+    // for another's.
+    List<String> kept() => reportedOnBell(container);
+    expect(kept(), ['Could not tune Deck Radio']);
+    expect(container.read(unseenNotificationsProvider), 1);
+    await tester.tap(_byId(SemanticsIds.radio('rs-1')));
+    await tester.pumpAndSettle();
+    expect(kept(), ['Could not tune Deck Radio']);
+    await tester.tap(_byId(SemanticsIds.radio('rs-2')));
+    await tester.pumpAndSettle();
+    expect(engine.loadedUrl, contains('rs-2'));
+    expect(kept(), isEmpty);
+    await container.read(radioPlaybackProvider.notifier).stop();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('a tune overtaken before it opens leaves the newer one alone', (

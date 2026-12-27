@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -982,6 +983,51 @@ func TestEnrichmentSourcesOrderAndSwitch(t *testing.T) {
 type namedCoverProvider struct{ fakeCoverProvider }
 
 func (namedCoverProvider) DisplayName() string { return "Sleeve Notes" }
+
+// failingProvider is a source whose service is down.
+type failingProvider struct {
+	name string
+	caps enrich.Capability
+}
+
+func (f failingProvider) Name() string                    { return f.name }
+func (f failingProvider) DisplayName() string             { return strings.ToUpper(f.name) }
+func (f failingProvider) Capabilities() enrich.Capability { return f.caps }
+func (f failingProvider) Enrich(context.Context, enrich.Request) (*enrich.Candidate, error) {
+	return nil, errors.New("status 503")
+}
+
+// A source that did not answer is a warning on the want it left unmet, on
+// the preview and the fetch, and is no miss. One another source made up
+// for is nobody's concern, but a field only it might know is.
+func TestASourceThatDidNotAnswerIsAWarning(t *testing.T) {
+	t.Parallel()
+	h := newHarnessWith(t, func(c *service.Config) {
+		c.EnrichmentProviders = []enrich.Provider{
+			failingProvider{"down", enrich.CapCover | enrich.CapGenres | enrich.CapFields},
+			fakeCoverProvider{name: "livecovers", cover: &model.ArtImage{Data: tinyPNG(t)}},
+			&fakeFieldsProvider{fields: map[string]string{"bpm": "123"}},
+		}
+	})
+	pid := h.items(t, "?mediaType=music").Items[0].Pid
+	wantStatus(t, h.patchJSON(t, "/api/v1/items/"+pid+"/metadata", map[string]any{
+		"fields": map[string]string{"genre": ""}, "lock": false,
+	}), 200, "clear the genre")
+	want := map[string]any{"want": []string{"cover", "genres", "fields"}}
+	warned := []string{"genres: DOWN did not answer", "fields: DOWN did not answer"}
+
+	preview := decode[EnrichPreview](t, h.postJSON(t, "/api/v1/items/"+pid+"/enrich/preview", want))
+	if preview.Warnings == nil || !slices.Equal(*preview.Warnings, warned) || len(preview.Skipped) != 0 {
+		t.Errorf("preview warnings %v, skipped %v, want %q and nothing skipped", preview.Warnings, preview.Skipped, warned)
+	}
+	res := decode[EnrichItemResult](t, h.postJSON(t, "/api/v1/items/"+pid+"/enrich", want))
+	if res.Warnings == nil || !slices.Equal(*res.Warnings, warned) || len(res.Skipped) != 0 {
+		t.Errorf("fetch warnings %v, skipped %v, want %q and nothing skipped", res.Warnings, res.Skipped, warned)
+	}
+	if !slices.Equal(res.Applied, []string{"cover: livecovers", "fields: factdb"}) {
+		t.Errorf("applied = %v, want what the others answered", res.Applied)
+	}
+}
 
 // Everything that names a provider's id says its name beside it, a
 // custom one's as it advertises it.

@@ -63,14 +63,31 @@ bool canDeleteItems(WidgetRef ref) {
 Future<void> confirmDeleteItem(
   BuildContext context, {
   required String pid,
+  String? title,
   List<String>? filePids,
   VoidCallback? onDeleted,
 }) => _confirmDelete(
   context,
   pids: [pid],
+  titles: {pid: ?title},
   filePids: filePids,
   onDeleted: onDeleted,
 );
+
+/// What a delete of [pid] is about, or of some of its files alone.
+String _deleteOf(String pid, {required bool files}) =>
+    files ? 'files:$pid' : pid;
+
+/// How many of the server's notes an answer spells out: an album of
+/// several copies has one for each track.
+const _notesSaid = 3;
+
+/// The server's [notes] on what went well, the first few and how many more.
+List<String> notesSaid(AppLocalizations l10n, List<String> notes) => <String>[
+  ...notes.take(_notesSaid),
+  if (notes.length > _notesSaid)
+    l10n.libraryDeleteMoreFiles(notes.length - _notesSaid),
+];
 
 /// The most items one delete may name, the request's own limit.
 const itemDeleteMaxItems = 500;
@@ -78,19 +95,31 @@ const itemDeleteMaxItems = 500;
 /// [confirmDeleteItem] for several items at once: an album's tracks, or
 /// every track one file holds. [pages] are locations that go with them
 /// (an album's screen and its editor): forgotten with the items' own, and
-/// counted among them for [onDeleted].
+/// counted among them for [onDeleted]. [release] is the album they all are.
+/// [titles] names the [pids], for what is said of a delete that failed.
 Future<void> confirmDeleteItems(
   BuildContext context, {
   required List<String> pids,
+  Map<String, String> titles = const <String, String>{},
   List<String> pages = const <String>[],
+  String? release,
   VoidCallback? onDeleted,
-}) => _confirmDelete(context, pids: pids, pages: pages, onDeleted: onDeleted);
+}) => _confirmDelete(
+  context,
+  pids: pids,
+  titles: titles,
+  pages: pages,
+  release: release,
+  onDeleted: onDeleted,
+);
 
 Future<void> _confirmDelete(
   BuildContext context, {
   required List<String> pids,
+  required Map<String, String> titles,
   List<String>? filePids,
   List<String> pages = const <String>[],
+  String? release,
   VoidCallback? onDeleted,
   PageId? asked,
 }) async {
@@ -130,6 +159,32 @@ Future<void> _confirmDelete(
           mode: mode,
           dryRun: dryRun,
         );
+  // The plan names them too, the other tracks of a file among them.
+  final called = {...titles};
+  // One that did not go is about each item it was asked for, by its line in
+  // [names], else by what it is called.
+  void failed(
+    String text, {
+    Iterable<String>? of,
+    String? location,
+    Map<String, String>? names,
+    List<String> details = const <String>[],
+  }) {
+    String subjectOf(String pid) => _deleteOf(pid, files: filePids != null);
+    final about = of ?? pids;
+    final subjects = [for (final pid in about) subjectOf(pid)];
+    surface.failed(
+      text,
+      about: NotificationKind.library,
+      location: location ?? surface.location,
+      details: details,
+      channel: ShellChannel.itemDelete,
+      subject: subjects.first,
+      alsoSubjects: subjects.skip(1).toList(),
+      names: {for (final pid in about) subjectOf(pid): ?(names ?? called)[pid]},
+    );
+  }
+
   // A files delete refused for what the list no longer holds: the item's
   // file list and its copies are read again, nothing having landed.
   void rereadFiles() {
@@ -158,23 +213,13 @@ Future<void> _confirmDelete(
     // refused again, so the refusal is said as it stands.
     if (all.length == pids.length || !context.mounted) {
       if (e.isRefusal) rereadFiles();
-      surface.say(
-        explainError(l10n, e),
-        about: NotificationKind.library,
-        location: surface.location,
-        channel: ShellChannel.itemDelete,
-      );
+      failed(explainError(l10n, e));
       return;
     }
     // More than one delete may name is not offered: it would only be
     // refused after the listener agreed to it.
     if (all.length > itemDeleteMaxItems) {
-      surface.say(
-        l10n.libraryDeleteRipTooMany(itemDeleteMaxItems),
-        about: NotificationKind.library,
-        location: surface.location,
-        channel: ShellChannel.itemDelete,
-      );
+      failed(l10n.libraryDeleteRipTooMany(itemDeleteMaxItems));
       return;
     }
     final whole = await showDialog<bool>(
@@ -188,12 +233,17 @@ Future<void> _confirmDelete(
       await _confirmDelete(
         context,
         pids: all,
+        titles: titles,
         pages: pages,
+        release: release,
         onDeleted: onDeleted,
         asked: from,
       );
     }
     return;
+  }
+  for (final DeletePlanEntry(:pid, :name) in plan.entries) {
+    if (name != null) called.putIfAbsent(pid, () => name);
   }
   if (!context.mounted) return;
   final mode = await showDialog<String>(
@@ -209,30 +259,94 @@ Future<void> _confirmDelete(
     // home shelves. The server's hint is on its way too, and arrives
     // whenever the socket does; this is what makes the row leave now.
     writes.landed();
-    // What went, then how many stayed, then the server's sentences: a
-    // copy that took a deleted file's place, which keeps the item where
-    // the listing still shows it, and each file that stayed and why.
     final permanent = result.mode == 'permanent';
     final went = permanent ? result.deleted : result.trashed;
     final tried = went + result.failed;
     final gone =
         result.failed == 0 && !result.entries.any((e) => e.itemSurvives);
+    final done = permanent
+        ? l10n.libraryDeletePermanentDone(went)
+        : l10n.libraryDeleteTrashDone(went);
+    final stayed = [
+      for (final entry in result.entries)
+        if (entry.failed > 0) entry,
+    ];
+    final short = {for (final entry in stayed) entry.pid};
+    final kept = {
+      for (final entry in result.entries)
+        if (entry.itemSurvives) entry.pid,
+    };
+    for (final pid in pids) {
+      if (short.contains(pid)) continue;
+      if (!kept.contains(pid)) {
+        surface
+          ..settledAllOf(pid)
+          // Without the prefix, which a change of kind moves.
+          ..settledAllOf(
+            ulidOf(pid),
+            on: const [ShellChannel.itemKind, ShellChannel.tagsOwed],
+          );
+      }
+      surface
+        ..settled(ShellChannel.itemDelete, _deleteOf(pid, files: true))
+        ..settled(
+          ShellChannel.itemDelete,
+          _deleteOf(pid, files: filePids != null),
+        );
+    }
+    if (gone && release != null) surface.settledAllOf(release);
+    // Where nothing of them is left, their own pages are gone.
+    final location = gone ? WaxRoute.hubOf(pids.first) : surface.location;
     // Before the page is left below, for whoever is still on it.
-    surface.say(
-      [
-        permanent
-            ? l10n.libraryDeletePermanentDone(went)
-            : l10n.libraryDeleteTrashDone(went),
-        if (result.failed > 0)
-          permanent
-              ? l10n.libraryDeletePermanentPartial(result.failed, tried)
-              : l10n.libraryDeleteTrashPartial(result.failed, tried),
-        ...result.warnings,
-      ].join('\n'),
-      about: NotificationKind.library,
-      // Where nothing of them is left, their own pages are gone.
-      location: gone ? WaxRoute.hubOf(pids.first) : surface.location,
-    );
+    if (result.failed == 0 && result.warnings.isEmpty) {
+      // A copy that took a deleted file's place keeps the item where the
+      // listing still shows it.
+      surface.say(
+        <String>[done, ...notesSaid(l10n, result.notes)].join('\n'),
+        about: NotificationKind.library,
+        location: location,
+      );
+    } else {
+      // What went, then how many stayed. Under them each item those are of,
+      // with the server's sentences of its files, which begin with its name:
+      // as many as stayed, which tells two items of one name apart. Then what
+      // is of no item, and each copy that took a deleted file's place.
+      final rest = result.warnings.length > 1
+          ? [...result.warnings]
+          : <String>[];
+      final lines = <String, String>{};
+      for (final DeletePlanEntry(:pid, :name, :error, :failed) in stayed) {
+        final title = name ?? called[pid];
+        if (title == null) continue;
+        final own = rest
+            .where((warning) => warning.startsWith('$title: '))
+            .take(failed)
+            .toList();
+        own.forEach(rest.remove);
+        if (own.isNotEmpty) {
+          lines[pid] = own.join('\n');
+        } else if (!result.warnings.any((w) => w.contains(title))) {
+          // Where no sentence names it.
+          lines[pid] = error == null
+              ? title
+              : l10n.libraryDeleteStayed(title, error);
+        }
+      }
+      failed(
+        [
+          done,
+          if (result.failed > 0)
+            permanent
+                ? l10n.libraryDeletePermanentPartial(result.failed, tried)
+                : l10n.libraryDeleteTrashPartial(result.failed, tried),
+          if (result.warnings.length == 1) result.warnings.single,
+        ].join('\n'),
+        of: short.isEmpty ? null : short,
+        location: location,
+        names: short.isEmpty ? null : lines,
+        details: [...rest, ...result.notes],
+      );
+    }
     // A file that stayed, or an item a file keeps, leaves what was asked
     // for in the library, and a screen showing it with it.
     if (gone) {
@@ -271,12 +385,7 @@ Future<void> _confirmDelete(
     // the list the file was picked from may be older: a copy deleted
     // elsewhere leaves it rather than refusing every tap.
     if (e.isRefusal) rereadFiles();
-    surface.say(
-      explainError(l10n, e),
-      about: NotificationKind.library,
-      location: surface.location,
-      channel: ShellChannel.itemDelete,
-    );
+    failed(explainError(l10n, e));
   }
 }
 

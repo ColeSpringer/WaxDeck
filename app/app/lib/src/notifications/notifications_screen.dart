@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
@@ -7,6 +8,7 @@ import '../l10n/l10n.dart';
 import '../settings/integrations_sections.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/shell_messages.dart';
 import 'notifications_controller.dart';
 import 'open_notification.dart';
 
@@ -20,10 +22,10 @@ import 'open_notification.dart';
 /// one screen answer the whole question.
 ///
 /// The list is the account's own inbox, which the server keeps and
-/// prunes, merged with what this device had to say while the app was open:
-/// its finished transfer, and each report nobody had just asked for. So an
-/// inbox row survives a relaunch and reaches the other device, and this
-/// device's own do not, because there was never anything for the server to
+/// prunes, merged with what this device had to say: its finished transfer
+/// and each report nobody had just asked for, while the app is open, and
+/// each problem, which outlives a relaunch here. None of the device's own
+/// reaches another, because there was never anything for the server to
 /// keep.
 ///
 /// Read is a state here rather than a disappearance: unread rows are
@@ -39,6 +41,13 @@ class NotificationsScreen extends ConsumerWidget {
   static String? _detailOrNull(WaxNotification row, AppLocalizations l10n) {
     final detail = row.detailOf(l10n);
     return detail.isEmpty ? null : detail;
+  }
+
+  static Future<void> _copy(BuildContext context, WaxNotification row) async {
+    final copied = context.l10n.bellCopied;
+    final messenger = ShellMessenger.of(context);
+    await Clipboard.setData(ClipboardData(text: row.wholeText));
+    messenger.answer(copied, channel: ShellChannel.notifications);
   }
 
   Future<void> _confirmClear(
@@ -152,8 +161,14 @@ class NotificationsScreen extends ConsumerWidget {
                     ),
                   ].join('\n'),
                   // A report's sentence is the whole of its news, and can
-                  // name several files.
-                  subtitleMaxLines: row.isReport ? 40 : 4,
+                  // name several files, as a download's can its videos. A
+                  // problem is said nowhere else.
+                  subtitleMaxLines: row.problem
+                      ? null
+                      : row.isReport ||
+                            row.kind == NotificationKind.downloadIncomplete
+                      ? 40
+                      : 4,
                   semanticsId: row.semanticsId,
                   // Unread rows are emphasized and say so: the overline
                   // carries the state in words, because colour alone
@@ -164,15 +179,27 @@ class NotificationsScreen extends ConsumerWidget {
                   // an active row is Playing.
                   activeLabel: null,
                   trailing: switch (row.rowId) {
-                    final id? => WaxIconButton(
-                      glyph: WaxIcons.close,
-                      label: l10n.bellDelete,
-                      semanticsId: SemanticsIds.notificationDelete(id),
-                      onPressed: () => row.fromInbox
-                          ? unawaited(notifier.delete(id))
-                          : ref
-                                .read(localNotificationsProvider.notifier)
-                                .delete(row),
+                    final id? => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (row.problem)
+                          WaxIconButton(
+                            glyph: WaxIcons.share,
+                            label: l10n.bellCopy,
+                            semanticsId: SemanticsIds.notificationCopy(id),
+                            onPressed: () => unawaited(_copy(context, row)),
+                          ),
+                        WaxIconButton(
+                          glyph: WaxIcons.close,
+                          label: l10n.bellDelete,
+                          semanticsId: SemanticsIds.notificationDelete(id),
+                          onPressed: () => row.fromInbox
+                              ? unawaited(notifier.delete(id))
+                              : ref
+                                    .read(localNotificationsProvider.notifier)
+                                    .delete(row),
+                        ),
+                      ],
                     ),
                     null => const WaxIcon(WaxIcons.forward, size: 16),
                   },

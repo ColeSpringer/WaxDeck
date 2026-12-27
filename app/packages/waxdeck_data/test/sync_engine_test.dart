@@ -4112,8 +4112,10 @@ void main() {
       await engine.queuePrefsPatch({'timezone': 'Mars/Olympus'}, owner: _owner);
 
       await engine.flushOutbox();
-      await refused;
+      final refusal = await refused;
 
+      expect(refusal.owner, _owner);
+      expect(refusal.patch, {'timezone': 'Mars/Olympus'});
       expect(await engine.pendingPrefsPatch(_owner), isNull);
     });
 

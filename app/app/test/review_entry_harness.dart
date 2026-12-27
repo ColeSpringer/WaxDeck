@@ -37,6 +37,8 @@ ReviewEntryDetail reviewDetail({
   ReviewOverride? identifyOverride,
   List<ReviewCandidate>? candidates,
   List<ReviewTrack>? tracks,
+  List<String> warnings = const [],
+  String? applyFailed,
 }) => ReviewEntryDetail(
   id: 'rv-1',
   kind: 'match',
@@ -59,6 +61,8 @@ ReviewEntryDetail reviewDetail({
   filedName: filedName,
   identifyOverride: identifyOverride,
   createdAt: DateTime.utc(2026, 7, 1),
+  warnings: warnings,
+  applyFailed: applyFailed,
   candidates: candidates ?? reviewDetailCandidates,
   tracks:
       tracks ??

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
 import 'package:waxdeck/src/playlists/playlist_actions.dart';
@@ -92,7 +93,71 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('The Cardinal Waves - Neon'), findsOneWidget);
-    expect(raisedMessage(tester), isNull, reason: 'shown, not offered');
+    // Kept beside the report too, which takes the entry with no match with
+    // it as it closes.
+    expect(
+      shellMessageText(raisedMessage(tester)),
+      'Import finished: 2 of 3 entries matched',
+    );
+  });
+
+  testWidgets('imports with no name are kept apart, each under the playlist '
+      'it made', (tester) async {
+    PlaylistImportResult made(String pid, String name, {bool whole = false}) =>
+        PlaylistImportResult(
+          playlistPid: pid,
+          name: name,
+          requested: 2,
+          resolved: whole ? 2 : 1,
+          missing: [
+            if (!whole)
+              const PlaylistImportMiss(artist: 'The Bree Trio', title: 'Gone'),
+          ],
+          rungs: const ResolveRungCounts(
+            essence: 0,
+            strongId: 0,
+            fingerprint: 0,
+            descriptive: 1,
+          ),
+        );
+    final repo = FakeRepository(items: const [_track]);
+    final container = appContainer(
+      repo: repo,
+      extra: [signedInAccountProvider.overrideWith((ref) => 'us-1')],
+    );
+    await pumpApp(
+      tester,
+      const PlaylistsScreen(),
+      container: container,
+      pushed: true,
+    );
+    Future<void> import(PlaylistImportResult result, String payload) async {
+      repo.playlistImportResult = result;
+      await _openImport(tester, PlaylistImportSource.spotify);
+      await tester.enterText(
+        find.bySemanticsIdentifier(SemanticsIds.playlistImportPayload),
+        payload,
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistImportRun),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+    }
+
+    const said = 'Import finished: 1 of 2 entries matched';
+    await import(made('pl-1', 'Spotify import'), 'Track Name\nGone\n');
+    expect(reportedOnBell(container), [
+      '$said\nSpotify import\nThe Bree Trio - Gone',
+    ]);
+    await import(
+      made('pl-2', 'Another import', whole: true),
+      'Track Name\nKept\n',
+    );
+    expect(reportedOnBell(container), hasLength(1), reason: 'the first one');
+    await import(made('pl-3', 'A third'), 'Track Name\nOther\n');
+    expect(reportedOnBell(container), hasLength(2));
   });
 
   /// The text import run on [repo] with the server holding it, the
