@@ -289,7 +289,7 @@ class PlayerScaffold extends StatefulWidget {
   final String? artworkCaption;
 
   /// What the caption line draws instead where [artworkCaption] does not
-  /// fit it: the part that has to survive a narrow hero.
+  /// fit it: the part that has to survive a narrow face.
   final String? artworkCaptionFallback;
 
   /// That this face keeps the caption line whether or not it has one.
@@ -713,7 +713,7 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
                       // Nothing left to draw art in: a very short window
                       // gives its height to the controls.
                       if (extent < 96) return const SizedBox.shrink();
-                      return _hero(extent);
+                      return _hero(extent, captionWidth: constraints.maxWidth);
                     },
                   ),
                 ),
@@ -779,8 +779,10 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
   static const double _captionAllowance = 24;
 
   /// The artwork, at whatever extent the layout has for it, with its
-  /// caption under it where there is one.
-  Widget _hero(double extent) {
+  /// caption under it where there is one, as wide as the artwork or, where
+  /// the layout has more room than a short window's cover takes,
+  /// [captionWidth].
+  Widget _hero(double extent, {double captionWidth = 0}) {
     final caption = widget.artworkCaption;
     // Reserved for a caption this face may yet draw as well as for one
     // it is drawing: the alternative is a cover at full extent that
@@ -850,7 +852,7 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
           );
     if (!reserved) return hero;
     return SizedBox(
-      width: size,
+      width: math.max(size, captionWidth),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[

@@ -15784,6 +15784,12 @@ components:
             acquisition source an `acquisition` cover came from
             (`youtube`). Empty for every other source.
           example: coverartarchive
+        providerName:
+          type: string
+          description: >
+            The provider's name as a person reads it. Present whenever
+            `provider` is; an id with no name known answers itself.
+          example: Cover Art Archive
         sourceUrl:
           type: string
           description: >
@@ -15861,6 +15867,15 @@ components:
             two ways is still one. Absent when the item has no artist
             entity. For an audiobook this is its author.
           example: ar-01JZX5N8QW3F4V9T2B7KD3M9R6
+        artistKey:
+          type: string
+          description: >
+            `artist` folded as the catalog folds names to tell artists
+            apart: "Beyoncé" and "Beyonce" share a key, as "A, B" and
+            "A & B" do, and "A feat. B" has another than "A". For
+            comparing two names, never for showing. Tracks only, and
+            absent for a name of punctuation alone.
+          example: the bree trio
         albumPid:
           type: string
           description: >
@@ -15870,6 +15885,21 @@ components:
             album entity behind it. Absent when the track belongs to no
             album.
           example: al-01JZX5N8QW3F4V9T2B7KD3M9R6
+        albumArtist:
+          type: string
+          description: >
+            The album artist the track states, which its album is
+            credited to whoever guests on the track. Tracks only, and
+            absent when none is stated.
+        albumArtistPid:
+          type: string
+          description: >
+            The artist entity behind `albumArtist`, the first one where
+            it names several. Absent whenever `albumArtist` is.
+          example: ar-01JZX5N8QW3F4V9T2B7KD3M9R6
+        albumArtistKey:
+          type: string
+          description: The key of `albumArtist`, as `artistKey` is of `artist`.
         trackNumber:
           type: integer
           description: >
@@ -19011,12 +19041,16 @@ components:
     EnrichmentProvider:
       type: object
       description: One enrichment provider.
-      required: [name, capabilities, configured, builtin]
+      required: [name, displayName, capabilities, configured, builtin]
       properties:
         name:
           type: string
           description: Stable provider id.
           example: fanarttv
+        displayName:
+          type: string
+          description: Its name as a person reads it.
+          example: fanart.tv
         capabilities:
           type: array
           description: >
@@ -20984,6 +21018,33 @@ components:
         title:
           type: string
           description: The release title.
+        artist:
+          type: string
+          description: >
+            The artist the album is filed under. Where the credit names
+            several, or a guest, it is the first of them: the credit as
+            written is a track's `albumArtist`. Where no track states
+            one it can be any track's artist, so compare `artistPid`
+            with the tracks' before calling the album theirs. Absent
+            when the album is filed under nobody.
+        artistPid:
+          type: string
+          description: The artist entity behind `artist`, absent whenever it is.
+          example: ar-01JZX5N8QW3F4V9T2B7KD3M9R6
+        artistKey:
+          type: string
+          description: The key of `artist`, as `ItemSummary.artistKey` is made.
+        artistAliasKeys:
+          type: array
+          items:
+            type: string
+          description: >
+            The keys of the artist's other names: those a merge or a
+            rename kept, and those MusicBrainz lists. A track whose
+            `artistPid` is this artist's and whose `artistKey` is one of
+            them, or `artistKey` here, is by this artist alone; with any
+            other key it credits somebody beside them. Absent when there
+            are none.
         sortKey:
           type: string
           description: The collation key the catalog files this album under.
@@ -21566,6 +21627,11 @@ components:
           description: >
             The provider that supplied an `enrichment` cover, or the
             acquisition source of an `acquisition` one.
+        providerName:
+          type: string
+          description: >
+            The provider's name as a person reads it, present whenever
+            `provider` is.
         sourceUrl:
           type: string
           description: >
@@ -21748,13 +21814,21 @@ components:
     ItemMetadata:
       type: object
       description: Everything the editor shows for one item.
-      required: [pid, mediaType, fields, lockedFields, provenance, credits, customTags, unofficial, virtualTrack, hasArtwork, hasOwnArtwork, writeBackIssues]
+      required: [pid, mediaType, durationMs, fields, lockedFields, provenance, credits, customTags, unofficial, virtualTrack, hasArtwork, hasOwnArtwork, writeBackIssues]
       properties:
         pid:
           type: string
           description: The item.
         mediaType:
           $ref: "#/components/schemas/MediaType"
+        durationMs:
+          type: integer
+          format: int64
+          description: >
+            Length in milliseconds, as `ItemSummary.durationMs` counts it:
+            a book's is its parts together, a track of a CUE rip its own
+            stretch of the file. 0 when unknown.
+          example: 214000
         fields:
           type: object
           additionalProperties:
@@ -22071,6 +22145,11 @@ components:
         provider:
           type: string
           description: The enrichment provider, for enriched fields.
+        providerName:
+          type: string
+          description: >
+            The provider's name as a person reads it, present whenever
+            `provider` is.
         sourceUrl:
           type: string
           description: >
@@ -23067,14 +23146,25 @@ components:
     EntityCuration:
       type: object
       description: An entity's curated fields.
-      required: [curated]
+      required: [curated, values]
       properties:
+        values:
+          type: object
+          additionalProperties:
+            type: string
+          description: >
+            What the entity holds now, whoever set it: `mbid`, and a
+            release group's `type`. An empty value is left out. The other
+            fields are in `curated` alone, or on the album's own read.
+          example:
+            mbid: 5b11f4ce-a62d-471e-81fc-a69a8278c7da
         curated:
           type: array
           description: >
             Curated fields with provenance. A scalar field that holds a
             value and has no row has never been curated; its value is the
-            scan's own.
+            scan's own, except an artist's `mbid` and a release group's
+            `type`, which enrichment fills without a row.
           items:
             $ref: "#/components/schemas/EntityCuratedField"
         namesOwed:
@@ -23100,6 +23190,14 @@ components:
         source:
           type: string
           description: The producer, as in item provenance.
+        provider:
+          type: string
+          description: The provider that supplied an `enrichment` value.
+        providerName:
+          type: string
+          description: >
+            The provider's name as a person reads it, present whenever
+            `provider` is.
         locked:
           type: boolean
           description: Whether the field is locked.
@@ -23204,6 +23302,11 @@ components:
         provider:
           type: string
           description: The provider that supplied the value.
+        providerName:
+          type: string
+          description: >
+            The provider's name as a person reads it. Set by the preview
+            and not read back.
 
     EnrichCoverProposal:
       type: object
@@ -23213,6 +23316,11 @@ components:
         provider:
           type: string
           description: The provider that supplied the image.
+        providerName:
+          type: string
+          description: >
+            The provider's name as a person reads it. Set by the preview
+            and not read back.
         data:
           type: string
           format: byte
@@ -23258,8 +23366,8 @@ components:
         applied:
           type: array
           description: >
-            Artifacts fetched and stored, each naming its provider
-            (for example `cover: fanarttv`).
+            Artifacts fetched and stored, each naming its provider as a
+            person reads it (for example `cover: fanart.tv`).
           items:
             type: string
         skipped:

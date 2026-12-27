@@ -40,8 +40,17 @@ type ItemSummary struct {
 	DiscNo     int
 	SortKey    string
 	ArtistSort string
-	DurationMS int64
-	Virtual    bool
+	// AlbumArtist and AlbumArtistPID are a track's stated album artist,
+	// both empty when it states none: the catalog then answers the
+	// track's own artist, which is not the album's.
+	AlbumArtist    string
+	AlbumArtistPID string
+	// ArtistKey and AlbumArtistKey are the catalog's keys for the two
+	// names, a track's alone: one artist's whatever the spelling.
+	ArtistKey      string
+	AlbumArtistKey string
+	DurationMS     int64
+	Virtual        bool
 	// AdvisoryFlagged folds the episode advisory pair (the episode's
 	// own feed flag or its show's). Always false for other kinds, whose
 	// advisory lives in the ITUNESADVISORY custom tag instead.
@@ -85,8 +94,15 @@ type ItemDetail struct {
 // API: the item row carries what the file is, this carries what the
 // release is.
 type AlbumDetail struct {
-	PID             string
-	Title           string
+	PID   string
+	Title string
+	// Artist and ArtistPID are the primary artist of the album's release
+	// group, both set or neither. ArtistKey is ItemSummary's, of Artist,
+	// and ArtistAliasKeys those of the artist's other names.
+	Artist          string
+	ArtistPID       string
+	ArtistKey       string
+	ArtistAliasKeys []string
 	SortKey         string
 	MBID            string
 	Year            int

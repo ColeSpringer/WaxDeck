@@ -41,37 +41,17 @@
   "@artSlotFrontInline": {
     "description": "The front cover named inside a sentence. English lower-cases it; a language needing an article or a different case writes that here, because the sentences around it cannot know the gender of the words in this list."
   },
-  "artSourceAcquisition": "Art from {provider}",
-  "@artSourceAcquisition": {
-    "description": "Source mark under a cover that came with a download, such as a video's thumbnail. {provider} is the service's own name, a proper noun.",
-    "placeholders": {
-      "provider": {
-        "type": "String",
-        "example": "YouTube"
-      }
-    }
-  },
-  "artSourceAcquisitionUnnamed": "Art that came with a download",
+  "artSourceAcquisitionUnnamed": "Art from a download",
   "@artSourceAcquisitionUnnamed": {
-    "description": "Source mark under a cover that came with a download whose source the server did not name."
+    "description": "Source mark under a picture that came with a download whose source the server did not name."
   },
-  "artSourceBorrowedAcquisition": "Art from {provider}, for a track",
-  "@artSourceBorrowedAcquisition": {
-    "description": "Source mark under a cover a release borrowed from a member track whose picture came with a download. One sentence, like the other borrowed marks.",
-    "placeholders": {
-      "provider": {
-        "type": "String",
-        "example": "YouTube"
-      }
-    }
-  },
-  "artSourceBorrowedAcquisitionUnnamed": "Art that came with a download, for a track",
+  "artSourceBorrowedAcquisitionUnnamed": "Art from a download, for a track",
   "@artSourceBorrowedAcquisitionUnnamed": {
     "description": "The borrowed mark for a download's picture whose source went unnamed."
   },
-  "artSourceBorrowedProvider": "From {provider}, for a track",
+  "artSourceBorrowedProvider": "Art from {provider}, for a track",
   "@artSourceBorrowedProvider": {
-    "description": "Source mark under a cover a release borrowed from a member track whose picture a named metadata provider fetched. One sentence: the borrowed marks replaced a two-sentence join that read as two captions glued together.",
+    "description": "Source mark under a cover a release borrowed from a member track whose picture a named service supplied. {provider} is the service's own name, a proper noun that stays as written.",
     "placeholders": {
       "provider": {
         "type": "String",
@@ -79,7 +59,7 @@
       }
     }
   },
-  "artSourceBorrowedProviderUnnamed": "From a metadata provider, for a track",
+  "artSourceBorrowedProviderUnnamed": "Art from a metadata provider, for a track",
   "@artSourceBorrowedProviderUnnamed": {
     "description": "The borrowed provider mark for a fetched cover whose provider went unrecorded."
   },
@@ -91,29 +71,21 @@
   "@artSourceBorrowedTag": {
     "description": "Source mark under a cover a release borrowed from a member track's embedded tags - the common borrowed case: the release holds no durable cover of its own, so the resolve answered with a track's."
   },
-  "artSourceBorrowedUser": "Set by hand on a track",
+  "artSourceBorrowedUser": "Art set by hand on a track",
   "@artSourceBorrowedUser": {
     "description": "Source mark under a cover a release borrowed from a member track somebody gave a cover by hand."
   },
-  "artSourceFeed": "From the feed",
+  "artSourceFeed": "Art from the feed",
   "@artSourceFeed": {
     "description": "Source mark under a cover a podcast feed supplied, or one a radio station announced in its own stream."
   },
-  "artSourceFromFile": "From the file",
-  "@artSourceFromFile": {
-    "description": "Provenance of an artifact read out of the audio file's own tags, on the lyrics line (\"Lyrics · {source}\"). Bare on purpose: the standalone artSourceTag would call a lyric a picture behind the Lyrics prefix."
-  },
-  "artSourceGenerated": "Made by the server",
+  "artSourceGenerated": "Art made by the server",
   "@artSourceGenerated": {
     "description": "Source mark under a picture the server composed from what the catalog already holds, rather than one anybody chose. A playlist's mosaic of its members' covers is the case it exists for."
   },
-  "artSourceLyricsSidecar": "From an .lrc file",
-  "@artSourceLyricsSidecar": {
-    "description": "Provenance of lyrics that came from a companion file beside the audio. The artwork wording (a folder image) is wrong for lyrics, which arrive as an .lrc."
-  },
-  "artSourceProvider": "From {provider}",
+  "artSourceProvider": "Art from {provider}",
   "@artSourceProvider": {
-    "description": "Source mark under a cover a metadata provider supplied. {provider} is the service's own name, which is a proper noun and stays as written.",
+    "description": "Source mark under a picture a named service supplied: a metadata provider, or the site a download came from, such as YouTube. {provider} is the service's own name, a proper noun that stays as written.",
     "placeholders": {
       "provider": {
         "type": "String",
@@ -121,19 +93,19 @@
       }
     }
   },
-  "artSourceProviderUnnamed": "From a metadata provider",
+  "artSourceProviderUnnamed": "Art from a metadata provider",
   "@artSourceProviderUnnamed": {
     "description": "Source mark under a fetched cover whose provider the server did not name."
   },
-  "artSourceSidecar": "From a folder image",
+  "artSourceSidecar": "Art from a folder image",
   "@artSourceSidecar": {
     "description": "Source mark under a cover read from an image file sitting beside the audio, such as a cover.jpg."
   },
   "artSourceTag": "Art from the file",
   "@artSourceTag": {
-    "description": "Source mark under a cover read out of the audio file itself (its embedded tags). Says what the mark is about, not the mechanism: \"from the file's tags\" read as nonsense under a picture. The lyrics line, already prefixed with the artifact's name, draws the bare artSourceFromFile instead."
+    "description": "Source mark under a picture read out of the audio file itself (its embedded tags)."
   },
-  "artSourceUser": "Set by hand",
+  "artSourceUser": "Art set by hand",
   "@artSourceUser": {
     "description": "Source mark under a cover somebody chose through the curation surface."
   },

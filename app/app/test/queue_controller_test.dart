@@ -240,6 +240,19 @@ void main() {
       expect(get_().source.rolling, isFalse);
     });
 
+    test('a window ending with the list it was given does not roll', () {
+      // A source that says it has no more, played from near its end.
+      queue.playNow(_tracks(kQueueCap + 120), source: _album, startIndex: 610);
+
+      expect(pids().last, 'tr-${kQueueCap + 119}');
+      expect(get_().source.rolling, isFalse);
+
+      queue.playNow(_tracks(kQueueCap + 120), source: _album);
+
+      expect(get_().source.rolling, isTrue);
+      expect(get_().source.listedThrough, 'tr-${kQueueCap - 1}');
+    });
+
     test('the frontier is the last entry taken, not the last played', () {
       queue.playNow(_tracks(5), source: paged);
       queue.setShuffle(true);

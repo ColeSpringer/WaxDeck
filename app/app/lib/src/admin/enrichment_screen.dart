@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
-import '../artwork/art_source_label.dart';
 import '../l10n/l10n.dart';
 import '../notifications/notifications_controller.dart';
 import '../shell/asked_from.dart';
@@ -384,6 +383,7 @@ class _SourcesState extends ConsumerState<_Sources> {
           _SourceRow(
             key: ValueKey(source.name),
             name: source.name,
+            displayName: providers[source.name]?.displayName ?? source.name,
             capabilities: providers[source.name]?.capabilities ?? const [],
             builtin: providers[source.name]?.builtin ?? false,
             configured: providers[source.name]?.configured ?? true,
@@ -470,6 +470,7 @@ class _SourcesState extends ConsumerState<_Sources> {
 class _SourceRow extends StatelessWidget {
   const _SourceRow({
     required this.name,
+    required this.displayName,
     required this.capabilities,
     required this.builtin,
     required this.configured,
@@ -481,6 +482,7 @@ class _SourceRow extends StatelessWidget {
   });
 
   final String name;
+  final String displayName;
   final List<String> capabilities;
   final bool builtin;
   final bool configured;
@@ -492,7 +494,6 @@ class _SourceRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final named = provenanceProducerName(l10n, name);
     final supplies = capabilities.map((c) => _capability(l10n, c)).join(', ');
     // The MusicBrainz entry ranks only its genres: identification asks
     // MusicBrainz whatever its switch says, which its line has to say.
@@ -502,7 +503,7 @@ class _SourceRow extends StatelessWidget {
       container: true,
       explicitChildNodes: true,
       child: WaxSettingRow(
-        title: named,
+        title: displayName,
         // Independent facts: built in is built in whatever the contact
         // says, and only a switched-on one waits on it.
         help: <String>[
@@ -517,20 +518,20 @@ class _SourceRow extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             WaxSwitch(
-              label: l10n.adminEnrichmentSourceSwitch(named),
+              label: l10n.adminEnrichmentSourceSwitch(displayName),
               value: source.enabled,
               semanticsId: SemanticsIds.enrichmentSourceEnabled(name),
               onChanged: onEnabled,
             ),
             WaxIconButton(
               glyph: WaxIcons.expand,
-              label: l10n.adminEnrichmentSourceUp(named),
+              label: l10n.adminEnrichmentSourceUp(displayName),
               semanticsId: SemanticsIds.enrichmentSourceUp(name),
               onPressed: onUp,
             ),
             WaxIconButton(
               glyph: WaxIcons.collapse,
-              label: l10n.adminEnrichmentSourceDown(named),
+              label: l10n.adminEnrichmentSourceDown(displayName),
               semanticsId: SemanticsIds.enrichmentSourceDown(name),
               onPressed: onDown,
             ),

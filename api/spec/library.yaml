@@ -1495,6 +1495,33 @@ components:
         title:
           type: string
           description: The release title.
+        artist:
+          type: string
+          description: >
+            The artist the album is filed under. Where the credit names
+            several, or a guest, it is the first of them: the credit as
+            written is a track's `albumArtist`. Where no track states
+            one it can be any track's artist, so compare `artistPid`
+            with the tracks' before calling the album theirs. Absent
+            when the album is filed under nobody.
+        artistPid:
+          type: string
+          description: The artist entity behind `artist`, absent whenever it is.
+          example: ar-01JZX5N8QW3F4V9T2B7KD3M9R6
+        artistKey:
+          type: string
+          description: The key of `artist`, as `ItemSummary.artistKey` is made.
+        artistAliasKeys:
+          type: array
+          items:
+            type: string
+          description: >
+            The keys of the artist's other names: those a merge or a
+            rename kept, and those MusicBrainz lists. A track whose
+            `artistPid` is this artist's and whose `artistKey` is one of
+            them, or `artistKey` here, is by this artist alone; with any
+            other key it credits somebody beside them. Absent when there
+            are none.
         sortKey:
           type: string
           description: The collation key the catalog files this album under.
@@ -2077,6 +2104,11 @@ components:
           description: >
             The provider that supplied an `enrichment` cover, or the
             acquisition source of an `acquisition` one.
+        providerName:
+          type: string
+          description: >
+            The provider's name as a person reads it, present whenever
+            `provider` is.
         sourceUrl:
           type: string
           description: >

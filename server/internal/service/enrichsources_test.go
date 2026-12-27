@@ -744,3 +744,31 @@ func TestASaveKeepsTheSwitchOfWhatIsNotWired(t *testing.T) {
 		t.Error("a registered lrclib left out of a save stayed switched off")
 	}
 }
+
+// calledProvider is a custom provider that says how its name reads.
+type calledProvider struct {
+	answeringProvider
+	called string
+}
+
+func (p calledProvider) DisplayName() string { return p.called }
+
+// An id reads as its registered provider calls itself, else by this
+// server's name for it, as one taken out of the config does.
+func TestAProviderNameComesFromItsProviderThenTheTable(t *testing.T) {
+	t.Parallel()
+	_, svc, _ := openEnrichFixture(t, func(c *Config) {
+		c.EnrichmentProviders = []enrich.Provider{
+			calledProvider{answeringProvider{"sleeves", enrich.CapCover}, "Sleeve Notes"},
+			// A bridge that says nothing answers its id.
+			calledProvider{answeringProvider{"discogs", enrich.CapCover}, "discogs"},
+		}
+	})
+	for id, want := range map[string]string{
+		"sleeves": "Sleeve Notes", "discogs": "Discogs", "deezer": "Deezer", "gone": "gone", "": "",
+	} {
+		if got := svc.Enrichment.ProviderName(id); got != want {
+			t.Errorf("%q reads %q, want %q", id, got, want)
+		}
+	}
+}

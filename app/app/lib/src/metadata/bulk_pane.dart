@@ -14,6 +14,7 @@ import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
 import '../sync/catalog_writes.dart';
+import 'field_source_chip.dart';
 import 'metadata_controller.dart';
 import 'metadata_form.dart';
 import 'rename_section.dart';
@@ -353,7 +354,7 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
       padding: const EdgeInsets.only(bottom: WaxSpace.s8),
       child: chip == null
           ? null
-          : CodecChip(chip, emphasis: staged.containsKey(field)),
+          : FieldSourceChip(chip, dirty: staged.containsKey(field)),
     );
     final control = switch (metadataFieldType(field)) {
       MetadataFieldType.text => WaxTextField(

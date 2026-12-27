@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"maps"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,8 @@ import (
 	"github.com/colespringer/waxlabel/tag"
 
 	"github.com/colespringer/waxdeck/fixtures"
+	"github.com/colespringer/waxdeck/server/internal/match"
+	"github.com/colespringer/waxdeck/server/internal/service"
 )
 
 // metadataReq sends a JSON request with an explicit verb and token; the
@@ -2000,4 +2003,101 @@ func acquisitionTagsOf(t *testing.T, path string) map[string]string {
 		}
 	}
 	return out
+}
+
+// entityCuration reads what an entity holds and who set it.
+func entityCuration(t *testing.T, h *harness, entityType, pid string) EntityCuration {
+	t.Helper()
+	return decodeStatus[EntityCuration](t, get(t, h.ts, "/api/v1/entities/"+entityType+"/"+pid+"/curation", h.token), 200, entityType+" curation")
+}
+
+// The curation read says what an entity holds whoever set it, and names
+// the provider behind a curated field.
+func TestEntityCurationCarriesValuesAndProvider(t *testing.T) {
+	t.Parallel()
+	const artistID = "55555555-5555-4555-8555-555555555555"
+	// An approval records only a UUID, which the canned release's id is not.
+	release := nightfallRelease()
+	release.MBID = "66666666-6666-4666-8666-666666666666"
+	h := newHarnessWith(t, func(cfg *service.Config) {
+		cfg.MatchSource = &cannedSource{releases: []*match.Release{release}}
+	})
+	if _, err := fixtures.Generate(filepath.Join(h.library, "nightfall"), messyNightfallSpecs()...); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtures.Generate(filepath.Join(h.library, "tagged"), fixtures.Spec{
+		Name: "tagged", Codec: fixtures.CodecFLAC, Duration: 5 * time.Second,
+		Tags: map[string]string{"TITLE": "Tagged Cut", "ARTIST": "Tagged Artist", "ALBUM": "Tagged Album", "MUSICBRAINZ_ARTISTID": artistID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.rescanAndWait(t)
+
+	pid := h.itemTitled(t, h.token, "Harbor Lights").Pid
+	tagged := h.itemTitled(t, h.token, "Tagged Cut")
+	artist := entityCuration(t, h, "artist", *tagged.ArtistPid)
+	if len(artist.Curated) != 0 || !maps.Equal(artist.Values, map[string]string{"mbid": artistID}) {
+		t.Errorf("a tagged artist = curated %+v values %v, want the id held and no row", artist.Curated, artist.Values)
+	}
+	if album := entityCuration(t, h, "album", *tagged.AlbumPid); album.Values == nil || len(album.Values) != 0 {
+		t.Errorf("an album with no id = values %#v, want an empty map", album.Values)
+	}
+
+	group := *h.itemMeta(t, tagged.Pid).ReleaseGroupPid
+	wantStatus(t, h.patchJSON(t, "/api/v1/entities/release-group/"+group, map[string]any{
+		"edits": map[string]string{"type": "ep"},
+	}), 200, "release-group type")
+	if got := entityCuration(t, h, "release-group", group).Values; !maps.Equal(got, map[string]string{"type": "ep"}) {
+		t.Errorf("release group values = %v, want its type alone", got)
+	}
+
+	if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
+		t.Fatalf("entry = %s, want auto-applied", e.Status)
+	}
+	matched := entityCuration(t, h, "album", *h.itemMeta(t, pid).AlbumPid)
+	i := slices.IndexFunc(matched.Curated, func(c EntityCuratedField) bool { return c.Field == "mbid" })
+	if i < 0 {
+		t.Fatalf("a matched album = %+v, want its release id curated", matched.Curated)
+	}
+	if c := matched.Curated[i]; deref(c.Provider) != "musicbrainz" || deref(c.ProviderName) != "MusicBrainz" {
+		t.Errorf("release id = provider %q named %q, want musicbrainz named MusicBrainz", deref(c.Provider), deref(c.ProviderName))
+	}
+	if got, want := matched.Values["mbid"], deref(matched.Curated[i].Value); got == "" || got != want {
+		t.Errorf("album values = %v, want the curated id %q", matched.Values, want)
+	}
+}
+
+// The editor's read carries an item's length as a listing counts it.
+func TestItemMetadataCarriesTheLength(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	book := bookForPlayedRaces(t, h)
+	_, tracks := cueRip(t, h)
+	detail := decode[BookDetail](t, get(t, h.ts, "/api/v1/books/"+book.Pid, h.token))
+	if len(detail.Parts) < 2 {
+		t.Fatalf("the book has %d parts, want several", len(detail.Parts))
+	}
+	var parts int64
+	for _, p := range detail.Parts {
+		parts += p.DurationMs
+	}
+	if got := h.itemMeta(t, book.Pid).DurationMs; got != parts {
+		t.Errorf("the book = %d ms, want its parts' %d together", got, parts)
+	}
+	if got := h.itemMeta(t, tracks["Cue Two"].Pid).DurationMs; got != 3000 {
+		t.Errorf("a carved track = %d ms, want its own 3000 of the file's 6000", got)
+	}
+	plain := 0
+	for title, it := range tracks {
+		if strings.HasPrefix(title, "Cue ") {
+			continue
+		}
+		plain++
+		if got := h.itemMeta(t, it.Pid).DurationMs; got == 0 || got != it.DurationMs {
+			t.Errorf("%s = %d ms, want the listing's %d", title, got, it.DurationMs)
+		}
+	}
+	if plain == 0 {
+		t.Fatal("no ordinary track to read")
+	}
 }

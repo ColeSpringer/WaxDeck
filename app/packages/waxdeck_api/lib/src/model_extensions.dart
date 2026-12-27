@@ -101,6 +101,10 @@ extension EpisodeSummaryX on EpisodeSummary {
     String? Function()? album,
     String? Function()? artistPid,
     String? Function()? albumPid,
+    String? Function()? artistKey,
+    String? Function()? albumArtist,
+    String? Function()? albumArtistPid,
+    String? Function()? albumArtistKey,
     int? Function()? trackNumber,
     int? Function()? discNumber,
     String? Function()? sortKey,
@@ -128,6 +132,14 @@ extension EpisodeSummaryX on EpisodeSummary {
     album: album == null ? this.album : album(),
     artistPid: artistPid == null ? this.artistPid : artistPid(),
     albumPid: albumPid == null ? this.albumPid : albumPid(),
+    artistKey: artistKey == null ? this.artistKey : artistKey(),
+    albumArtist: albumArtist == null ? this.albumArtist : albumArtist(),
+    albumArtistKey: albumArtistKey == null
+        ? this.albumArtistKey
+        : albumArtistKey(),
+    albumArtistPid: albumArtistPid == null
+        ? this.albumArtistPid
+        : albumArtistPid(),
     trackNumber: trackNumber == null ? this.trackNumber : trackNumber(),
     discNumber: discNumber == null ? this.discNumber : discNumber(),
     sortKey: sortKey == null ? this.sortKey : sortKey(),

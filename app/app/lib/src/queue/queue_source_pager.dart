@@ -3,6 +3,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../music/music_controllers.dart';
 import '../providers.dart';
+import 'queue_drag.dart';
 import 'queue_state.dart';
 
 /// How many items a rolling window draws at a time.
@@ -80,6 +81,17 @@ class RepositoryQueueSourcePager implements QueueSourcePager {
     final listing = _listing(source);
     if (listing == null) return null;
     final listedThrough = source.listedThrough;
+    // An album is one page of its own, so a cursor names no place in it,
+    // and it is drawn from by where the window last stood.
+    if (_isAlbum(source)) {
+      final rest = await _placeEither(listing, listedThrough, afterPid);
+      if (rest == null || rest.pids.length <= kQueueDrawSize) return rest;
+      return QueueDraw(
+        pids: rest.pids.sublist(0, kQueueDrawSize),
+        cursor: '',
+        more: true,
+      );
+    }
     // A seeded source with no cursor places itself too: the server's
     // shuffle keys each item on its own, so a scope's permutation is the
     // unscoped one's order narrowed, and the last item taken stands where
@@ -156,6 +168,13 @@ class RepositoryQueueSourcePager implements QueueSourcePager {
     );
   }
 
+  /// Whether [source] is one album played in its own order.
+  static bool _isAlbum(QueueSource source) =>
+      source.kind == QueueSourceKind.album &&
+      source.pid != null &&
+      source.pid != musicUnknownSegment &&
+      source.seed == null;
+
   /// How one source lists itself, or null when it does not.
   ///
   /// The sources left out are the ones with no listing behind them: a
@@ -198,6 +217,19 @@ class RepositoryQueueSourcePager implements QueueSourcePager {
         if (dimension == null || segment == null) return null;
         final facet = dimension.wireName;
         final facetKey = musicFacetKey(dimension, segment);
+        if (_isAlbum(source)) {
+          return (_, _) async => _Page(
+            pids: [
+              for (final item in await bucketItems(
+                _repository,
+                facet: facet,
+                facetKey: facetKey,
+                mediaType: source.mediaType,
+              ))
+                item.pid,
+            ],
+          );
+        }
         // The scope the listing's cursor was minted under, asked for as
         // it is, so a draw of 100 is 100 of the kind it plays. Only a
         // source stored unscoped, whose cursor names the whole bucket, is

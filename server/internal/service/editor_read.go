@@ -278,6 +278,7 @@ func (l *Editor) ItemMetadataFor(ctx context.Context, uc *UserCtx, apiPID string
 	out := ItemMetadataDTO{
 		PID:             itemAPIPID(it),
 		MediaType:       mediaTypeForKind(it.Kind),
+		DurationMS:      it.DurationMS,
 		Fields:          editorScalarFields(it, prov),
 		LockedFields:    []string{},
 		Provenance:      []FieldProvenanceDTO{},

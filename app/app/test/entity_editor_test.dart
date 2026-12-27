@@ -185,6 +185,7 @@ ArtRoleInfo _picture({String source = 'enrichment'}) => ArtRoleInfo(
   height: 600,
   source: source,
   provider: source == 'enrichment' ? 'deezer' : null,
+  providerName: source == 'enrichment' ? 'Deezer' : null,
 );
 
 /// [_repo] with the artist's picture as given: [front] held, or nothing,
@@ -390,6 +391,14 @@ List<ShellMessage> _raised(WidgetTester tester) {
   return raised;
 }
 
+const _heldId = 'b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d';
+
+/// What each source chip on screen says.
+List<String> _chips(WidgetTester tester) => [
+  for (final chip in tester.widgetList<CodecChip>(find.byType(CodecChip)))
+    chip.label,
+];
+
 /// Clears the MusicBrainz id and saves.
 Future<void> _clearMbid(WidgetTester tester) async {
   await tester.enterText(_field('mbid'), '');
@@ -422,7 +431,7 @@ void main() {
     final raised = _raised(tester);
 
     // The curated override is what the input holds; the uncurated
-    // field is honestly empty.
+    // field nothing fills is empty.
     expect(find.text('Bree Trio, The'), findsOneWidget);
     await tester.enterText(
       _field('mbid'),
@@ -497,10 +506,108 @@ void main() {
     await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
 
     expect(find.text('Source unknown'), findsNothing);
-    expect(find.text('you'), findsOneWidget);
-    // The curated row's chip is the only one: an uncurated field is empty.
+    expect(find.text('a hand edit'), findsOneWidget);
+    // The curated row's chip is the only one: the other field is empty.
     expect(find.byType(CodecChip), findsOneWidget);
-    expect(find.text('tags'), findsNothing);
+    expect(find.text('the file\'s tags'), findsNothing);
+  });
+
+  testWidgets('an id an approval set names the provider', (tester) async {
+    final repo = _repo();
+    repo.entityCurationByKey['artist/$_artist'] = const [
+      EntityCuratedField(
+        field: 'mbid',
+        value: _heldId,
+        source: 'enrichment',
+        provider: 'musicbrainz',
+        providerName: 'MusicBrainz',
+        locked: false,
+      ),
+    ];
+    await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
+
+    expect(_chips(tester), ['MusicBrainz']);
+  });
+
+  testWidgets('an artist\'s id with no row fills the field, says nothing of '
+      'where it came from, and can be cleared', (tester) async {
+    final repo = _repo()
+      ..entityValuesByKey['artist/$_artist'] = {'mbid': _heldId};
+    await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
+
+    expect(find.text(_heldId), findsOneWidget);
+    // The nightly pass fills an artist's id without a record, so it may be
+    // the file's or MusicBrainz's.
+    expect(find.byType(CodecChip), findsNothing);
+
+    await _clearMbid(tester);
+    expect(repo.entityEdits.single.edits, {'mbid': ''});
+    expect(find.text(_heldId), findsNothing);
+  });
+
+  testWidgets('an id found after somebody cleared one is not their edit', (
+    tester,
+  ) async {
+    final repo = _repo()
+      ..entityValuesByKey['artist/$_artist'] = {'mbid': _heldId};
+    repo.entityCurationByKey['artist/$_artist'] = const [
+      EntityCuratedField(
+        field: 'mbid',
+        value: '',
+        source: 'user',
+        locked: false,
+      ),
+    ];
+    await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
+
+    expect(find.text(_heldId), findsOneWidget);
+    expect(find.byType(CodecChip), findsNothing);
+  });
+
+  testWidgets('a release group\'s id with no row is the file\'s, and its type '
+      'is the one held', (tester) async {
+    final repo = _repo()
+      ..entityValuesByKey['release-group/$_group'] = {
+        'mbid': _heldId,
+        'type': 'ep',
+      };
+    await _pump(tester, repo, entity: EditableEntity.releaseGroup, pid: _group);
+
+    expect(find.text(_heldId), findsOneWidget);
+    expect(_chips(tester), ['the file\'s tags']);
+    expect(find.text('EP'), findsOneWidget);
+    final save = tester.widget<WaxButton>(
+      _buttonAt(_id(SemanticsIds.metadataSave)),
+    );
+    expect(save.onPressed, isNull);
+  });
+
+  testWidgets('a held id being edited keeps what is typed over a refetch', (
+    tester,
+  ) async {
+    final repo = _repo()
+      ..entityValuesByKey['release-group/$_group'] = {
+        'mbid': _heldId,
+        'type': 'ep',
+      };
+    await _pump(tester, repo, entity: EditableEntity.releaseGroup, pid: _group);
+    await tester.enterText(_field('mbid'), 'half-typed');
+    await tester.pump();
+
+    repo.entityValuesByKey['release-group/$_group'] = {
+      'mbid': 'c4d1a6e0-2f0b-4a53-9d8c-5d1f3e8a7b21',
+      'type': 'single',
+    };
+    ProviderScope.containerOf(
+      tester.element(find.byType(EntityEditorScreen)),
+      listen: false,
+    ).read(catalogFanOutProvider).sweep(CatalogRefresh.head);
+    await tester.pumpAndSettle();
+
+    expect(find.text('half-typed'), findsOneWidget);
+    expect(find.text('Single'), findsOneWidget);
+    await _save(tester);
+    expect(repo.entityEdits.single.edits, {'mbid': 'half-typed'});
   });
 
   testWidgets('a field draws no help under it', (tester) async {
@@ -896,6 +1003,7 @@ void main() {
         repo.artSource = const ArtSource(
           source: 'enrichment',
           provider: 'deezer',
+          providerName: 'Deezer',
         );
         repo.artworkRefreshGate!.complete();
         await tester.pumpAndSettle();

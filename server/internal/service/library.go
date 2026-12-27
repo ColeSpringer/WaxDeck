@@ -21,6 +21,7 @@ import (
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/config"
 	"github.com/colespringer/waxbin/enrich"
+	"github.com/colespringer/waxbin/identity"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/pidpath"
 	"github.com/colespringer/waxbin/source"
@@ -758,7 +759,7 @@ func (l *Library) startAnalyze(ctx context.Context, userID string) (Job, error) 
 // summary converts an item view to the list-row DTO, its cover version
 // read from the page's art.
 func summary(it *model.ItemView, art artVersions) ItemSummary {
-	return ItemSummary{
+	out := ItemSummary{
 		PID:             itemAPIPID(it),
 		MediaType:       mediaTypeForKind(it.Kind),
 		Title:           it.Title,
@@ -776,6 +777,15 @@ func summary(it *model.ItemView, art artVersions) ItemSummary {
 		ArtistSortKey:   artistSortKey(it),
 		ArtHash:         art[it.PID],
 	}
+	if it.Kind == model.KindTrack {
+		out.ArtistKey = identity.MatchKey(it.Artist)
+		if strings.TrimSpace(it.AlbumArtist) != "" {
+			out.AlbumArtist = it.AlbumArtist
+			out.AlbumArtistPID = entityAPIPID(PrefixArtist, it.AlbumArtistPID)
+			out.AlbumArtistKey = identity.MatchKey(it.AlbumArtist)
+		}
+	}
+	return out
 }
 
 // artistSort is the sort spelling a file or an edit states for an

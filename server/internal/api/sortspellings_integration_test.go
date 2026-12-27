@@ -31,7 +31,7 @@ func TestTheMappersCarryTheSortFieldsAndOmitWhatIsAbsent(t *testing.T) {
 		t.Errorf("a summary with none = key %v artist sort %v artist key %v, want all absent", got.SortKey, got.ArtistSort, got.ArtistSortKey)
 	}
 
-	counted := itemJSON(service.ItemDetail{ItemSummary: full, TrackTotal: 12, DiscTotal: 2, PartTotal: 5})
+	counted := (&Server{}).itemJSON(service.ItemDetail{ItemSummary: full, TrackTotal: 12, DiscTotal: 2, PartTotal: 5})
 	if counted.TrackTotal == nil || *counted.TrackTotal != 12 || counted.DiscTotal == nil || *counted.DiscTotal != 2 ||
 		counted.PartTotal == nil || *counted.PartTotal != 5 {
 		t.Errorf("detail totals = %v %v %v, want 12, 2 and 5", counted.TrackTotal, counted.DiscTotal, counted.PartTotal)
@@ -40,7 +40,7 @@ func TestTheMappersCarryTheSortFieldsAndOmitWhatIsAbsent(t *testing.T) {
 		counted.ArtistSortKey == nil || *counted.ArtistSortKey != "stripes, the" {
 		t.Errorf("detail = key %v artist sort %v artist key %v, want the summary's", counted.SortKey, counted.ArtistSort, counted.ArtistSortKey)
 	}
-	if bare := itemJSON(service.ItemDetail{ItemSummary: service.ItemSummary{PID: "tr-2", MediaType: "music", Title: "Bare"}}); bare.TrackTotal != nil ||
+	if bare := (&Server{}).itemJSON(service.ItemDetail{ItemSummary: service.ItemSummary{PID: "tr-2", MediaType: "music", Title: "Bare"}}); bare.TrackTotal != nil ||
 		bare.DiscTotal != nil || bare.PartTotal != nil {
 		t.Errorf("detail with none = %v %v %v, want all absent", bare.TrackTotal, bare.DiscTotal, bare.PartTotal)
 	}

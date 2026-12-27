@@ -331,10 +331,13 @@ class BackgroundDownloadManager implements DownloadManagerPort {
           existing.essenceHash == f.essenceHash) {
         // Same audio on disk; a retag changes nothing about the bytes. The
         // record still catches up, which is how an item downloaded before
-        // durations existed gains them without re-fetching.
+        // durations existed gains them without re-fetching, and how a
+        // corrected cue sheet moves its window.
         if (existing.durationMs != f.durationMs ||
             existing.etag != f.etag ||
-            existing.server != from) {
+            existing.server != from ||
+            existing.spanStartMs != info.spanStartMs ||
+            existing.spanEndMs != info.spanEndMs) {
           await (db.update(
             db.downloadRecords,
           )..where((t) => t.pid.equals(pid) & t.fileIndex.equals(i))).write(
@@ -342,6 +345,8 @@ class BackgroundDownloadManager implements DownloadManagerPort {
               durationMs: Value(f.durationMs),
               etag: Value(f.etag),
               server: Value(from),
+              spanStartMs: Value(info.spanStartMs),
+              spanEndMs: Value(info.spanEndMs),
             ),
           );
         }
@@ -352,10 +357,19 @@ class BackgroundDownloadManager implements DownloadManagerPort {
           .where((part) => part.index == i && part.fileName == fileName)
           .firstOrNull;
       if (known != null) {
-        if (existing != null && existing.server != from) {
-          await (db.update(db.downloadRecords)
-                ..where((t) => t.pid.equals(pid) & t.fileIndex.equals(i)))
-              .write(DownloadRecordsCompanion(server: Value(from)));
+        if (existing != null &&
+            (existing.server != from ||
+                existing.spanStartMs != info.spanStartMs ||
+                existing.spanEndMs != info.spanEndMs)) {
+          await (db.update(
+            db.downloadRecords,
+          )..where((t) => t.pid.equals(pid) & t.fileIndex.equals(i))).write(
+            DownloadRecordsCompanion(
+              server: Value(from),
+              spanStartMs: Value(info.spanStartMs),
+              spanEndMs: Value(info.spanEndMs),
+            ),
+          );
         }
         parts.add(known);
         continue;

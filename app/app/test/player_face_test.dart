@@ -58,6 +58,7 @@ FakeRepository _albumRepo(List<ItemSummary> tracks) =>
       ..artSource = const ArtSource(
         source: 'enrichment',
         provider: 'coverartarchive',
+        providerName: 'Cover Art Archive',
         level: 'album',
       )
       ..artRolesByPid[_albumPid] = const [
@@ -66,6 +67,7 @@ FakeRepository _albumRepo(List<ItemSummary> tracks) =>
           format: 'jpeg',
           source: 'enrichment',
           provider: 'coverartarchive',
+          providerName: 'Cover Art Archive',
         ),
         ArtRoleInfo(role: 'back', format: 'jpeg', source: 'sidecar'),
         ArtRoleInfo(role: 'booklet', format: 'png', source: 'user'),
@@ -479,6 +481,7 @@ void main() {
         ..artSource = const ArtSource(
           source: 'enrichment',
           provider: 'coverartarchive',
+          providerName: 'Cover Art Archive',
         );
       final harness = PlayerHarness(
         playbackContainer(repo: repo, engine: FakeEngine()),
@@ -488,7 +491,7 @@ void main() {
       // The read is a future, so the mark arrives a frame after the face.
       await tester.pumpAndSettle();
 
-      expect(find.text('From Cover Art Archive'), findsOneWidget);
+      expect(find.text('Art from Cover Art Archive'), findsOneWidget);
     });
 
     testWidgets('a cover the tags carried draws no borrowed note', (
@@ -738,12 +741,12 @@ void main() {
     ) async {
       await _pumpAlbumTrack(tester);
 
-      expect(_caption(tester), 'Front cover: From Cover Art Archive');
+      expect(_caption(tester), 'Front cover: Art from Cover Art Archive');
       expect(tester.getSemantics(_artwork).label, 'Artwork 1 of 3');
       for (final (caption, label) in <(String, String)>[
-        ('Back cover: From a folder image', 'Artwork 2 of 3'),
-        ('Booklet: Set by hand', 'Artwork 3 of 3'),
-        ('Front cover: From Cover Art Archive', 'Artwork 1 of 3'),
+        ('Back cover: Art from a folder image', 'Artwork 2 of 3'),
+        ('Booklet: Art set by hand', 'Artwork 3 of 3'),
+        ('Front cover: Art from Cover Art Archive', 'Artwork 1 of 3'),
       ]) {
         await tester.tap(_artwork);
         await tester.pumpAndSettle();
@@ -799,7 +802,7 @@ void main() {
       expect(_caption(tester), startsWith('Front cover'));
       await tester.tap(_artwork);
       await tester.pumpAndSettle();
-      expect(_caption(tester), 'Album cover: Set by hand');
+      expect(_caption(tester), 'Album cover: Art set by hand');
     });
 
     testWidgets('an album the server refuses is asked about once', (
@@ -840,10 +843,10 @@ void main() {
       ArtworkCaption caption() =>
           tester.widget<ArtworkCaption>(find.byType(ArtworkCaption));
 
-      expect(caption().fallback, 'From Cover Art Archive');
+      expect(caption().fallback, 'Art from Cover Art Archive');
       await tester.tap(_artwork);
       await tester.pumpAndSettle();
-      expect(caption().fallback, 'From a folder image');
+      expect(caption().fallback, 'Art from a folder image');
     });
 
     testWidgets('a track with no cover opens on the picture it has', (
@@ -858,7 +861,7 @@ void main() {
       await _pumpAlbumTrack(tester, repo: repo, artwork: store);
 
       expect(_artwork, findsNothing);
-      expect(_caption(tester), 'Back cover: Set by hand');
+      expect(_caption(tester), 'Back cover: Art set by hand');
       expect(
         store.requested,
         contains('/api/v1/items/$_albumPid/art?role=back'),
@@ -873,6 +876,7 @@ void main() {
             format: 'jpeg',
             source: 'enrichment',
             provider: 'coverartarchive',
+            providerName: 'Cover Art Archive',
           ),
         ];
       await _pumpAlbumTrack(
@@ -883,9 +887,9 @@ void main() {
 
       expect(_artwork, findsNothing);
       // The line it always drew, with no slot named.
-      expect(_caption(tester), 'From Cover Art Archive');
+      expect(_caption(tester), 'Art from Cover Art Archive');
       await tester.pump(const Duration(seconds: 30));
-      expect(_caption(tester), 'From Cover Art Archive');
+      expect(_caption(tester), 'Art from Cover Art Archive');
     });
 
     testWidgets('a desktop turns them itself, and a tap restarts the wait', (

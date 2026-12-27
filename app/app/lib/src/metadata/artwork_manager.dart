@@ -1082,7 +1082,7 @@ class _SlotTile extends ConsumerWidget {
                     // it does not move when the state lands. A space, as
                     // an empty line is not as tall as a worded one.
                     ArtworkCaption(state ?? '\u00A0', emphasis: info != null),
-                    if (source != null) ArtworkCaption(source),
+                    if (source != null) ArtworkCaption(source, maxLines: 3),
                   ],
                 ),
               ),

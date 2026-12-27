@@ -38,6 +38,10 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   final Map<String, Map<String, String>> entityEditsByKey = {};
   final Map<String, List<EntityCuratedField>> entityCurationByKey = {};
 
+  /// What an entity holds whoever set it, by `type/pid`. A curated id or
+  /// type is held without being named here.
+  final Map<String, Map<String, String>> entityValuesByKey = {};
+
   final List<({String pid, Map<String, String> fields, bool writeBack})>
   editItemMetadataCalls = [];
 
@@ -191,6 +195,7 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     return ItemMetadata(
       pid: pid,
       mediaType: item?.mediaType ?? MediaType.music,
+      durationMs: item?.durationMs ?? 0,
       fields: Map.of(itemFieldsByPid[pid] ?? const {}),
       lockedFields: (lockedFieldsByPid[pid] ?? const <String>{}).toList()
         ..sort(),
@@ -712,6 +717,7 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     height: 600,
     source: 'enrichment',
     provider: 'deezer',
+    providerName: 'Deezer',
   );
 
   /// Refuses [refreshEntityArtwork], leaving everything as it was.
@@ -880,6 +886,7 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
             : normalize(entry.key, entry.value),
     };
     (entityEditsByKey['$entityType/$entityPid'] ??= {}).addAll(stored);
+    entityValuesByKey['$entityType/$entityPid']?.addAll(stored);
     // The edit lands in the album the read surface answers, so a test can
     // save and then look at what a refetch brings back.
     if (entityType == 'album') {
@@ -1045,18 +1052,26 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   ) async {
     final key = '$entityType/$entityPid';
     entityCurationReads[key] = (entityCurationReads[key] ?? 0) + 1;
+    final curated =
+        entityCurationByKey[key] ??
+        [
+          for (final entry in (entityEditsByKey[key] ?? const {}).entries)
+            EntityCuratedField(
+              field: entry.key,
+              value: entry.value,
+              source: 'user',
+              locked: true,
+            ),
+        ];
+    final held = {
+      for (final row in curated)
+        if (row.field == 'mbid' || row.field == 'type')
+          row.field: row.value ?? '',
+      ...?entityValuesByKey[key],
+    }..removeWhere((_, value) => value.isEmpty);
     return EntityCuration(
-      curated:
-          entityCurationByKey[key] ??
-          [
-            for (final entry in (entityEditsByKey[key] ?? const {}).entries)
-              EntityCuratedField(
-                field: entry.key,
-                value: entry.value,
-                source: 'user',
-                locked: true,
-              ),
-          ],
+      values: held,
+      curated: curated,
       namesOwed: namesOwedByPid[entityPid],
     );
   }

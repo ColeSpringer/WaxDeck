@@ -133,3 +133,113 @@ func TestABooksArtistKeyFollowsTheCatalogsAuthorOrder(t *testing.T) {
 		t.Errorf("in that order the books carry artist keys %q, want %q", keys, want)
 	}
 }
+
+// A track that states no album artist carries none, though the catalog
+// answers its own artist's pid for it, and neither does a book.
+func TestASummaryCarriesOnlyAStatedAlbumArtist(t *testing.T) {
+	t.Parallel()
+	ctx, svc, _ := spellingLibrary(t,
+		spellingTrack("bare", 1*time.Second, map[string]string{"TITLE": "Bare", "ARTIST": "Ann Rivers", "ALBUM": "Shelf"}),
+		spellingTrack("stated", 2*time.Second, map[string]string{
+			"TITLE": "Stated", "ARTIST": "Bo Lane", "ALBUMARTIST": "Ann Rivers", "ALBUM": "Shelf"}),
+	)
+	for title, want := range map[string]string{"Bare": "", "Stated": "Ann Rivers"} {
+		views, err := svc.lib.Query(ctx, query.New(query.EntityItems).Where("title", query.OpIs, title).Build(), "")
+		if err != nil || len(views) != 1 {
+			t.Fatalf("%s: views = %v, err %v", title, views, err)
+		}
+		v := views[0]
+		if v.AlbumArtistPID == "" {
+			t.Fatalf("%s: the catalog answers no album artist, so nothing is told apart here", title)
+		}
+		pid := ""
+		if want != "" {
+			pid = apiPID(PrefixArtist, v.AlbumArtistPID)
+		}
+		if s := summary(v, nil); s.AlbumArtist != want || s.AlbumArtistPID != pid {
+			t.Errorf("%s states album artist %q (%s), want %q (%s)", title, s.AlbumArtist, s.AlbumArtistPID, want, pid)
+		}
+	}
+	book := &model.ItemView{Kind: model.KindBook, Artist: "Ann Author", AlbumArtist: "Ann Author", AlbumArtistPID: "x"}
+	if s := summary(book, nil); s.AlbumArtist != "" || s.AlbumArtistPID != "" {
+		t.Errorf("a book states album artist %q (%s), want none", s.AlbumArtist, s.AlbumArtistPID)
+	}
+}
+
+// Two files that spell one artist two ways share the artist, and the key
+// that says so. A guest's credit has a key of its own.
+func TestASummarysArtistKeyIsTheArtistsNotTheSpellings(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := spellingLibrary(t,
+		spellingTrack("plain", 1*time.Second, map[string]string{"TITLE": "Plain", "ARTIST": "Beyonce", "ALBUM": "Plain"}),
+		spellingTrack("accent", 2*time.Second, map[string]string{"TITLE": "Accent", "ARTIST": "Beyoncé", "ALBUM": "Accent"}),
+		spellingTrack("guest", 3*time.Second, map[string]string{"TITLE": "Guest", "ARTIST": "Beyoncé feat. Jay-Z", "ALBUM": "Guest"}),
+	)
+	got := map[string]ItemSummary{}
+	for _, title := range []string{"Plain", "Accent", "Guest"} {
+		views, err := svc.lib.Query(ctx, query.New(query.EntityItems).Where("title", query.OpIs, title).Build(), "")
+		if err != nil || len(views) != 1 {
+			t.Fatalf("%s: views = %v, err %v", title, views, err)
+		}
+		got[title] = summary(views[0], nil)
+	}
+	plain, accent, guest := got["Plain"], got["Accent"], got["Guest"]
+	if plain.ArtistPID == "" || accent.ArtistPID != plain.ArtistPID || guest.ArtistPID != plain.ArtistPID {
+		t.Fatalf("artists %s, %s and %s, want one behind all three", plain.ArtistPID, accent.ArtistPID, guest.ArtistPID)
+	}
+	if plain.ArtistKey == "" || accent.ArtistKey != plain.ArtistKey || guest.ArtistKey == plain.ArtistKey {
+		t.Errorf("keys %q, %q and %q, want the first two alike and the guest's its own", plain.ArtistKey, accent.ArtistKey, guest.ArtistKey)
+	}
+	album, err := svc.Reads.Album(ctx, admin, guest.AlbumPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if album.ArtistKey == "" || album.ArtistKey != plain.ArtistKey {
+		t.Errorf("the guest's album is by %q with the key %q, want %q", album.Artist, album.ArtistKey, plain.ArtistKey)
+	}
+	book := &model.ItemView{Kind: model.KindBook, Artist: "Ann Author", AlbumArtist: "Ann Author"}
+	if s := summary(book, nil); s.ArtistKey != "" || s.AlbumArtistKey != "" {
+		t.Errorf("a book carries the keys %q and %q, want none", s.ArtistKey, s.AlbumArtistKey)
+	}
+}
+
+// A merge leaves each track's credit as its file spells it, so the album
+// answers the names the merge kept beside the survivor's own.
+func TestAnAlbumAnswersItsArtistsOtherNames(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin := spellingLibrary(t,
+		spellingTrack("one", 1*time.Second, map[string]string{"TITLE": "One", "ARTIST": "Beatles", "ALBUM": "First"}),
+		spellingTrack("two", 2*time.Second, map[string]string{"TITLE": "Two", "ARTIST": "The Beatles", "ALBUM": "Second"}),
+	)
+	row := func(title string) ItemSummary {
+		t.Helper()
+		views, err := svc.lib.Query(ctx, query.New(query.EntityItems).Where("title", query.OpIs, title).Build(), "")
+		if err != nil || len(views) != 1 {
+			t.Fatalf("%s: views = %v, err %v", title, views, err)
+		}
+		return summary(views[0], nil)
+	}
+	one, two := row("One"), row("Two")
+	album := func() AlbumDetail {
+		t.Helper()
+		d, err := svc.Reads.Album(ctx, admin, one.AlbumPID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if d := album(); d.ArtistKey != one.ArtistKey || len(d.ArtistAliasKeys) != 0 {
+		t.Fatalf("before the merge the album's artist has the keys %q and %q, want %q alone", d.ArtistKey, d.ArtistAliasKeys, one.ArtistKey)
+	}
+	if _, err := svc.Health.MergeDuplicates(ctx, admin, "artist", two.ArtistPID, []string{one.ArtistPID}); err != nil {
+		t.Fatal(err)
+	}
+	one = row("One")
+	d := album()
+	if one.Artist != "Beatles" || d.Artist != "The Beatles" || one.ArtistPID != d.ArtistPID {
+		t.Fatalf("after the merge %q (%s) is on an album by %q (%s)", one.Artist, one.ArtistPID, d.Artist, d.ArtistPID)
+	}
+	if d.ArtistKey == one.ArtistKey || !slices.Contains(d.ArtistAliasKeys, one.ArtistKey) {
+		t.Errorf("the album's artist has the keys %q and %q, want %q among the others", d.ArtistKey, d.ArtistAliasKeys, one.ArtistKey)
+	}
+}

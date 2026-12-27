@@ -19,6 +19,7 @@ class ArtSource {
   const ArtSource({
     required this.source,
     this.provider,
+    this.providerName,
     this.sourceUrl,
     this.level,
     this.derived = false,
@@ -41,6 +42,10 @@ class ArtSource {
   /// `coverartarchive`, `fanarttv`), or the acquisition source an `acquisition`
   /// cover came from (`youtube`). Empty for every other source.
   final String? provider;
+
+  /// The provider's name as a person reads it. Present whenever `provider` is;
+  /// an id with no name known answers itself.
+  final String? providerName;
 
   /// Where the bytes were fetched from, for a cover that came off the network
   /// (`enrichment`, `feed`). Empty otherwise, an `acquisition` cover included:
@@ -413,7 +418,11 @@ class ItemSummary {
     this.artist,
     this.album,
     this.artistPid,
+    this.artistKey,
     this.albumPid,
+    this.albumArtist,
+    this.albumArtistPid,
+    this.albumArtistKey,
     this.trackNumber,
     this.discNumber,
     this.sortKey,
@@ -444,11 +453,28 @@ class ItemSummary {
   /// the item has no artist entity. For an audiobook this is its author.
   final String? artistPid;
 
+  /// `artist` folded as the catalog folds names to tell artists apart:
+  /// "Beyoncé" and "Beyonce" share a key, as "A, B" and "A & B" do, and "A
+  /// feat. B" has another than "A". For comparing two names, never for showing.
+  /// Tracks only, and absent for a name of punctuation alone.
+  final String? artistKey;
+
   /// The album entity behind `album`, for the same reason. Tracks only: a
   /// podcast episode and an audiobook are not album members, and their `album`
   /// is a series or show title with no album entity behind it. Absent when the
   /// track belongs to no album.
   final String? albumPid;
+
+  /// The album artist the track states, which its album is credited to whoever
+  /// guests on the track. Tracks only, and absent when none is stated.
+  final String? albumArtist;
+
+  /// The artist entity behind `albumArtist`, the first one where it names
+  /// several. Absent whenever `albumArtist` is.
+  final String? albumArtistPid;
+
+  /// The key of `albumArtist`, as `artistKey` is of `artist`.
+  final String? albumArtistKey;
 
   /// Track position within its disc (music). On the summary row rather than
   /// only on the detail because a listing is where it is needed: an album's

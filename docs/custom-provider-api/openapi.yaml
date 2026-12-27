@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: WaxDeck custom enrichment provider
-  version: 2.0.0
+  version: 2.1.0
   description: >
     The contract a self-hosted metadata service implements to plug into
     WaxDeck's enrichment as a provider: a regional lyrics database, a
@@ -28,9 +28,9 @@ paths:
         Read once when WaxDeck starts (with a short retry ladder, so a
         provider container that boots beside the server is not lost to
         the race). The name is the provenance mark stamped on every
-        value this provider supplies (visible in the editor's per-field
-        chips), so it must be non-empty and should stay stable forever;
-        WaxDeck refuses to start on an empty one, which surfaces a
+        value this provider supplies (`displayName` is how it reads), so
+        it must be non-empty and should stay stable forever; WaxDeck
+        refuses to start on an empty one, which surfaces a
         misconfiguration immediately instead of dropping the provider
         with a log line. Capability tokens this contract version does
         not define are ignored, so a newer provider still serves an
@@ -99,6 +99,14 @@ components:
             (`musicbrainz`, `lrclib` are the built-ins' shape). Never
             empty.
           example: regionaldb
+        displayName:
+          type: string
+          description: >
+            Optional: the provider's name as a person reads it, shown
+            wherever WaxDeck says where a value or a picture came from.
+            Absent or blank, `name` is shown. Read at startup, and free
+            to change: values are stored under `name` alone.
+          example: Regional Database
         capabilities:
           type: array
           description: >

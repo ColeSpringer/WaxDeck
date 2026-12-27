@@ -19,6 +19,8 @@ import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
 import '../sync/catalog_writes.dart';
 import 'artwork_manager.dart';
+import 'field_source_chip.dart';
+import 'item_provenance.dart';
 import 'rename_section.dart';
 import 'strips_owed.dart';
 
@@ -778,9 +780,11 @@ class _FieldRow extends StatelessWidget {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final row = curated;
+    final setBy = curatedSource(row, stored);
     final source = fieldSourceName(
       l10n,
-      source: row?.source,
+      source: setBy?.source,
+      providerName: setBy?.providerName ?? setBy?.provider,
       hasValue: stored.isNotEmpty,
     );
     return WaxTextField(
@@ -791,7 +795,7 @@ class _FieldRow extends StatelessWidget {
       beside: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (source != null) CodecChip(source, emphasis: dirty),
+          if (source != null) FieldSourceChip(source, dirty: dirty),
           // Read-only: the lock is set by the save below (through "Lock
           // edited fields") and cleared by Force.
           if (row?.locked ?? false)

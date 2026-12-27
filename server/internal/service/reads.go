@@ -11,6 +11,7 @@ import (
 	"time"
 
 	waxart "github.com/colespringer/waxbin/art"
+	"github.com/colespringer/waxbin/identity"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
@@ -969,6 +970,15 @@ func (l *Reads) Album(ctx context.Context, uc *UserCtx, apiAlbumPID string) (Alb
 		Media:           info.Media,
 		Country:         info.Country,
 		ArtHash:         info.ArtHash,
+	}
+	if artist := l.entityArtists(ctx, PrefixAlbum, map[model.PID]*read.EntityInfo{info.PID: info})[info.PID]; artist != nil {
+		out.Artist, out.ArtistPID = artist.Name, apiPID(PrefixArtist, artist.PID)
+		out.ArtistKey = identity.MatchKey(artist.Name)
+		for _, name := range artist.Aliases {
+			if key := identity.MatchKey(name); key != "" && key != out.ArtistKey && !slices.Contains(out.ArtistAliasKeys, key) {
+				out.ArtistAliasKeys = append(out.ArtistAliasKeys, key)
+			}
+		}
 	}
 	// The catalog's counts are catalog-wide: EntityByPID takes no library
 	// or content scope, so they describe the release rather than the

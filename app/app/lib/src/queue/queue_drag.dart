@@ -7,6 +7,9 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../library/page_walk.dart';
+import '../music/entity_facts.dart';
+import '../music/music_controllers.dart';
 import '../player/now_playing_controller.dart';
 import '../shell/shell_messages.dart';
 import 'queue_controller.dart';
@@ -75,6 +78,9 @@ const int kQueueDropCap = 500;
 /// resolves and what an album card plays. One kind: [mediaType]'s, or
 /// music for an unscoped bucket, asked for in the request (no cursor
 /// outlives this read) so a drop of 500 is 500 of it.
+///
+/// An album comes whole and in the order it was pressed: its listing is in
+/// the catalog's, so one page of a box set is neither.
 Future<List<ItemSummary>> bucketItems(
   WaxDeckRepository repository, {
   required String facet,
@@ -82,16 +88,22 @@ Future<List<ItemSummary>> bucketItems(
   MediaType? mediaType,
 }) async {
   final kind = mediaType ?? MediaType.music;
-  final page = await repository.listItems(
+  Future<ItemPage> page(String? cursor) => repository.listItems(
     mediaType: kind,
     facet: facet,
     facetKey: facetKey,
+    cursor: cursor,
     limit: kQueueDropCap,
   );
-  return [
-    for (final item in page.items)
+  final album = facet == MusicDimension.albums.wireName && facetKey.isNotEmpty;
+  final items = album
+      ? (await readPages(page, want: kEveryRow)).items
+      : (await page(null)).items;
+  final kept = [
+    for (final item in items)
       if (continuesKind(kind, item)) item,
   ];
+  return album ? albumOrder(kept) : kept;
 }
 
 /// A row that can be picked up with a mouse and dropped on the queue.
@@ -352,15 +364,22 @@ class _QueueDropTargetState extends ConsumerState<QueueDropTarget> {
         return;
       }
       final at = slot == null ? null : _indexOf(container, slot);
+      Iterable<String> ids() => container
+          .read(queueControllerProvider)
+          .entries
+          .map((entry) => entry.queueId);
+      final held = ids().toSet();
       if (at == null) {
         playing.enqueue(items);
       } else {
         playing.enqueueAt(items, at);
       }
+      // What went in: a queue takes only so much of a long bucket.
+      final added = ids().where((id) => !held.contains(id)).length;
       messenger.answer(
         items.length == 1
             ? l10n.queueAddedOne(items.first.title)
-            : l10n.queueAddedMany(items.length),
+            : l10n.queueAddedMany(added),
       );
     } on WaxDeckApiException catch (error) {
       // A bucket resolves over the network, so this is the one drop

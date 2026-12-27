@@ -60,12 +60,20 @@ class AlbumScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(musicItemsProvider(_listing));
+    final listing = ref.watch(musicItemsProvider(_listing));
+    final album = ref.watch(albumDetailProvider(pid));
+    // The tracks wait for the album, asked for beside them: it says whose
+    // they are and where the cover came from, and a page drawn without it
+    // would say it late, moving everything under it.
+    final state = album.hasValue || album.hasError || listing.hasError
+        ? listing
+        : const AsyncValue<MusicItemsState>.loading();
     final tracks = albumOrder(state.value?.items ?? const <ItemSummary>[]);
     final facts = AlbumFacts.of(
       context.l10n,
       context.waxL10n,
       tracks,
+      album: album.value,
       fallbackTitle: label,
     );
 
@@ -143,9 +151,12 @@ class AlbumScreen extends ConsumerWidget {
         if (unproven != null)
           unproven
         else ...<Widget>[
-          SliverToBoxAdapter(
-            child: _Header(pid: pid, facts: facts, tracks: tracks),
-          ),
+          // Drawn with the tracks, not before: until they are in it could
+          // only say there are none.
+          if (state.hasValue)
+            SliverToBoxAdapter(
+              child: _Header(pid: pid, facts: facts, tracks: tracks),
+            ),
           AsyncSliverFace<MusicItemsState>(
             state: state,
             skeletonFills: true,
@@ -159,16 +170,13 @@ class AlbumScreen extends ConsumerWidget {
                 glyph: WaxIcons.albums,
               ),
             ),
-            builder: (context, _) => _TrackList(
-              tracks: tracks,
-              albumArtist: facts.artist,
-              albumPid: pid,
-              albumTitle: facts.title,
-            ),
+            builder: (context, _) =>
+                _TrackList(tracks: tracks, facts: facts, albumPid: pid),
           ),
           if (tracks.isNotEmpty)
             SliverToBoxAdapter(child: _ReleaseDetail(track: tracks.first)),
-          SliverToBoxAdapter(child: _AlbumIdentity(pid: pid)),
+          if (state.hasValue)
+            SliverToBoxAdapter(child: _AlbumIdentity(pid: pid)),
         ],
       ],
     );
@@ -355,9 +363,8 @@ class _Header extends ConsumerWidget {
       subtitle: facts.artist,
       metadata: facts.caption,
       // Rides the identity read the header already makes, so the mark
-      // costs no request of its own. Silent while it loads and silent
-      // on failure, like the identity block below: a caption is not
-      // worth a spinner.
+      // costs no request of its own. Silent on failure, like the identity
+      // block below: a caption is not worth an error.
       artworkCaption: artSourceLabelWithBorrow(
         context.l10n,
         ref.watch(albumDetailProvider(pid)).value?.artSource,
@@ -465,8 +472,7 @@ class _TrackList extends ConsumerWidget {
   const _TrackList({
     required this.tracks,
     required this.albumPid,
-    required this.albumTitle,
-    this.albumArtist,
+    required this.facts,
   });
 
   final List<ItemSummary> tracks;
@@ -476,12 +482,10 @@ class _TrackList extends ConsumerWidget {
   /// which on a row with no album handle would lose the entity a refill
   /// needs and caption the queue differently from the header above it.
   final String albumPid;
-  final String albumTitle;
 
-  /// Whose release this is, so a row only names an artist where it is
-  /// not that one. Null on a compilation, where every row differs and
-  /// every row says so.
-  final String? albumArtist;
+  /// The header's own, so a row names an artist only where the header does
+  /// not. While whose album it is is not known, every row says its own.
+  final AlbumFacts facts;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -519,7 +523,7 @@ class _TrackList extends ConsumerWidget {
                 data: trackRowTile(
                   track,
                   l10n: context.l10n,
-                  albumArtist: albumArtist,
+                  byAlbumArtist: facts.isByArtist(track),
                   playCount: plays,
                   playCountSemanticsId: SemanticsIds.trackPlays(index),
                   semanticsId: SemanticsIds.indexItem(index),
@@ -539,7 +543,7 @@ class _TrackList extends ConsumerWidget {
                   mediaType: track.mediaType,
                   artist: track.artist,
                   artistPid: track.artistPid,
-                  album: albumTitle,
+                  album: facts.title,
                   albumPid: albumPid,
                   withGoToAlbum: false,
                 ),
@@ -579,7 +583,7 @@ class _TrackList extends ConsumerWidget {
           startIndex: index,
           source: QueueSource(
             kind: QueueSourceKind.album,
-            label: albumTitle,
+            label: facts.title,
             pid: albumPid,
           ),
         );

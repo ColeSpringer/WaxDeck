@@ -57,7 +57,9 @@ type HTTPBridgeConfig struct {
 type HTTPBridge struct {
 	base string
 	name string
-	caps enrich.Capability
+	// displayName is the remote's stated name to show, else its id.
+	displayName string
+	caps        enrich.Capability
 	// rungs is the remote's per-target declaration; nil serves every rung.
 	rungs map[enrich.TargetType]enrich.Capability
 	core  *core
@@ -133,6 +135,7 @@ func NewHTTPBridge(ctx context.Context, cfg HTTPBridgeConfig) (*HTTPBridge, erro
 	}
 	var caps struct {
 		Name           string              `json:"name"`
+		DisplayName    string              `json:"displayName"`
 		Capabilities   []string            `json:"capabilities"`
 		CapabilitiesAt map[string][]string `json:"capabilitiesAt"`
 	}
@@ -144,6 +147,7 @@ func NewHTTPBridge(ctx context.Context, cfg HTTPBridgeConfig) (*HTTPBridge, erro
 	}
 	b.caps = parseCapabilities(caps.Capabilities)
 	b.name = strings.TrimSpace(caps.Name)
+	b.displayName = cmp.Or(strings.TrimSpace(caps.DisplayName), b.name)
 	if caps.CapabilitiesAt != nil {
 		// What no known rung lists is not served, so it is not advertised
 		// either; a declaration that lists nothing leaves nothing to ask.
@@ -180,6 +184,10 @@ func parseCapabilities(names []string) enrich.Capability {
 
 // Name is the remote's advertised provenance id.
 func (b *HTTPBridge) Name() string { return b.name }
+
+// DisplayName is the remote's name as a person reads it: the one it
+// advertised for that, else its id.
+func (b *HTTPBridge) DisplayName() string { return b.displayName }
 
 // Capabilities reports what the remote advertised at startup.
 func (b *HTTPBridge) Capabilities() enrich.Capability { return b.caps }

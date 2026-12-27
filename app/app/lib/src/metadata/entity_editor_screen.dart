@@ -19,6 +19,8 @@ import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../sync/catalog_writes.dart';
 import 'artwork_manager.dart';
+import 'field_source_chip.dart';
+import 'item_provenance.dart';
 import 'rename_section.dart';
 import 'strips_owed.dart';
 
@@ -67,21 +69,22 @@ const kReleaseGroupTypes = [
   'audiobook',
 ];
 
-/// The curated overrides on one entity, keyed by field name. Only
-/// non-default fields have rows, so an empty map is an entity nobody
-/// has curated - which is what the empty inputs honestly say.
+/// What one entity holds and the rows of the fields somebody curated. A
+/// value with no row is the scan's or the enrichment pass's.
 final entityCurationProvider = FutureProvider.autoDispose
-    .family<Map<String, EntityCuratedField>, ({String type, String pid})>((
-      ref,
-      key,
-    ) async {
-      final curation = await ref
-          .watch(repositoryProvider)
-          .getEntityCuration(key.type, key.pid);
-      return <String, EntityCuratedField>{
-        for (final row in curation.curated) row.field: row,
-      };
-    }, retry: retryUnlessRefused);
+    .family<EntityCuration, ({String type, String pid})>(
+      (ref, key) =>
+          ref.watch(repositoryProvider).getEntityCuration(key.type, key.pid),
+      retry: retryUnlessRefused,
+    );
+
+extension on EntityCuration {
+  EntityCuratedField? rowFor(String field) =>
+      curated.where((row) => row.field == field).firstOrNull;
+
+  /// What [field] holds. `sort` is answered by its row alone.
+  String stored(String field) => values[field] ?? rowFor(field)?.value ?? '';
+}
 
 /// Whether any member lists under the entity, which tells one that is gone
 /// from one whose card is only still being read. The listing pages at the
@@ -154,7 +157,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
 
   /// What the choice was last seeded with from the server; null until
   /// the first curation read lands. The control draws staged over
-  /// seeded - never the possibly-stale curation map - so a save does
+  /// seeded - never the possibly-stale curation - so a save does
   /// not snap the picker back to the old value while the refetch is in
   /// flight.
   String? _typeSeeded;
@@ -183,17 +186,12 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
         return controller;
       });
 
-  static String _storedOf(
-    Map<String, EntityCuratedField> curation,
-    String field,
-  ) => curation[field]?.value ?? '';
-
   /// Takes server-side changes into the fields nobody is editing, on
   /// the album pane's rule: a typed edit outranks a refetch.
-  void _adoptStored(Map<String, EntityCuratedField> curation) {
+  void _adoptStored(EntityCuration curation) {
     for (final field in widget.entity.fields) {
       if (field == 'type') {
-        final stored = _storedOf(curation, field);
+        final stored = curation.stored(field);
         if (_typeStaged == null || _typeStaged == _typeSeeded) {
           _typeStaged = null;
         }
@@ -202,7 +200,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
       }
       final controller = _controllers[field];
       if (controller == null) continue;
-      final stored = _storedOf(curation, field);
+      final stored = curation.stored(field);
       if (controller.text == stored) {
         _seeded[field] = stored;
         continue;
@@ -215,19 +213,19 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
 
   /// Only the fields that differ from what is stored: the endpoint
   /// takes a sparse map and locks what it is sent.
-  Map<String, String> _changed(Map<String, EntityCuratedField> curation) {
+  Map<String, String> _changed(EntityCuration curation) {
     final changed = <String, String>{};
     for (final field in widget.entity.fields) {
       if (field == 'type') {
         final staged = _typeStaged;
-        if (staged != null && staged != _storedOf(curation, field)) {
+        if (staged != null && staged != curation.stored(field)) {
           changed[field] = staged;
         }
         continue;
       }
       final controller = _controllers[field];
       if (controller == null) continue;
-      if (controller.text != _storedOf(curation, field)) {
+      if (controller.text != curation.stored(field)) {
         changed[field] = controller.text;
       }
     }
@@ -419,7 +417,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
     }
     final curation = ref.watch(entityCurationProvider(_curationKey));
     ref.listen(entityCurationProvider(_curationKey), (previous, next) {
-      if (next.value case final rows?) setState(() => _adoptStored(rows));
+      if (next.value case final read?) setState(() => _adoptStored(read));
     });
     // The entity's own card names it, as on its page. A card still being
     // read, or one that could not be, names the screen after the editor.
@@ -456,9 +454,9 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
               // Value first, like the album pane: the form holds typing
               // nobody else has a copy of, and the failure of a refetch
               // still reaches the person through the save.
-              AsyncValue(value: final rows?) => SingleChildScrollView(
+              AsyncValue(value: final read?) => SingleChildScrollView(
                 padding: const EdgeInsets.all(WaxSpace.s16),
-                child: _body(rows),
+                child: _body(read),
               ),
               AsyncValue(hasError: true) => Padding(
                 padding: const EdgeInsets.all(WaxSpace.s16),
@@ -474,12 +472,30 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
     );
   }
 
-  Widget _body(Map<String, EntityCuratedField> curation) {
+  /// The chip beside [field], or null where nobody can say.
+  String? _sourceOf(
+    AppLocalizations l10n,
+    EntityCuration curation,
+    String field,
+  ) {
+    final row = curatedSource(curation.rowFor(field), curation.stored(field));
+    // The nightly pass fills an artist's id without a record, so with no row
+    // it may be the file's or MusicBrainz's.
+    if (row == null && widget.entity == EditableEntity.artist) return null;
+    return fieldSourceName(
+      l10n,
+      source: row?.source,
+      providerName: row?.providerName ?? row?.provider,
+      hasValue: curation.stored(field).isNotEmpty,
+    );
+  }
+
+  Widget _body(EntityCuration curation) {
     final l10n = context.l10n;
-    // Seeded at first sight of the curation map, the way the text
+    // Seeded at first sight of the curation, the way the text
     // controllers seed at creation, so the choice never has to read
-    // the possibly-stale map to draw itself.
-    _typeSeeded ??= _storedOf(curation, 'type');
+    // the possibly-stale read to draw itself.
+    _typeSeeded ??= curation.stored('type');
     final changed = _changed(curation);
     final artist = widget.entity == EditableEntity.artist;
     return ReadingColumn(
@@ -509,7 +525,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
                 if (field == 'type')
                   WaxChoice<String>(
                     label: _labelOf(l10n, field),
-                    // Staged over seeded, never the curation map: after
+                    // Staged over seeded, never the curation: after
                     // a save the seed already holds what was sent, so
                     // the picker keeps it while the refetch is in
                     // flight instead of snapping to the stale value.
@@ -525,11 +541,9 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
                   _EntityFieldRow(
                     label: _labelOf(l10n, field),
                     wire: field,
-                    controller: _controllerFor(
-                      field,
-                      _storedOf(curation, field),
-                    ),
-                    curated: curation[field],
+                    controller: _controllerFor(field, curation.stored(field)),
+                    source: _sourceOf(l10n, curation, field),
+                    locked: curation.rowFor(field)?.locked ?? false,
                     dirty: changed.containsKey(field),
                   ),
                 const SizedBox(height: WaxSpace.s12),
@@ -599,7 +613,8 @@ class _EntityFieldRow extends StatelessWidget {
     required this.label,
     required this.wire,
     required this.controller,
-    required this.curated,
+    required this.source,
+    required this.locked,
     required this.dirty,
   });
 
@@ -607,9 +622,11 @@ class _EntityFieldRow extends StatelessWidget {
   final String wire;
   final TextEditingController controller;
 
-  /// The curation row, when someone has already set this field. Its
-  /// lock is what Force overrides.
-  final EntityCuratedField? curated;
+  /// Where the value came from, or null with nothing to say.
+  final String? source;
+
+  /// Whether the field is locked, which is what Force overrides.
+  final bool locked;
 
   final bool dirty;
 
@@ -617,11 +634,6 @@ class _EntityFieldRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    final row = curated;
-    // An uncurated field is empty here, so it has no source to name.
-    final source = row == null
-        ? null
-        : fieldSourceName(l10n, source: row.source, hasValue: true);
     return WaxTextField(
       label: label,
       controller: controller,
@@ -629,8 +641,8 @@ class _EntityFieldRow extends StatelessWidget {
       beside: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          if (source != null) CodecChip(source, emphasis: dirty),
-          if (row?.locked ?? false)
+          if (source case final source?) FieldSourceChip(source, dirty: dirty),
+          if (locked)
             Padding(
               padding: const EdgeInsetsDirectional.only(start: WaxSpace.s4),
               child: WaxIcon(

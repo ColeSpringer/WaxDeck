@@ -175,7 +175,9 @@ class _CoverRow extends StatelessWidget {
                     style: WaxType.label.copyWith(color: colors.textPrimary),
                   ),
                   WaxProse(
-                    l10n.metadataPreviewProvider(cover.provider),
+                    l10n.artSourceProvider(
+                      cover.providerName ?? cover.provider,
+                    ),
                     style: WaxType.caption.copyWith(
                       color: colors.textSecondary,
                     ),
@@ -225,7 +227,9 @@ class _FieldRow extends StatelessWidget {
                     style: WaxType.label.copyWith(color: colors.textPrimary),
                   ),
                   WaxProse(
-                    l10n.metadataPreviewProvider(field.provider),
+                    l10n.metadataPreviewProvider(
+                      field.providerName ?? field.provider,
+                    ),
                     style: WaxType.caption.copyWith(
                       color: colors.textSecondary,
                     ),

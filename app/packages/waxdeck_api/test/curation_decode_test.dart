@@ -375,6 +375,7 @@ void main() {
       final meta = decodeItemMetadata({
         'pid': 'tr-01JZX5N8QW3F4V9T2B7KDEXAMPLE',
         'mediaType': 'music',
+        'durationMs': 214000,
         'fields': {'title': 'Prancing Pony Blues', 'artist': 'The Bree Trio'},
         'lockedFields': ['title'],
         'provenance': [
@@ -421,6 +422,7 @@ void main() {
         ],
       }, _ctx);
 
+      expect(meta.durationMs, 214000);
       expect(meta.fields, {
         'title': 'Prancing Pony Blues',
         'artist': 'The Bree Trio',
@@ -449,6 +451,7 @@ void main() {
       final meta = decodeItemMetadata({
         'pid': 'tr-min',
         'mediaType': 'music',
+        'durationMs': 0,
         'fields': <String, Object?>{},
         'lockedFields': <Object?>[],
         'provenance': <Object?>[],

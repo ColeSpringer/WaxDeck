@@ -785,27 +785,20 @@
   "artSlotDiscInline": "el disco",
   "artSlotFront": "Portada",
   "artSlotFrontInline": "la portada",
-  "artSourceAcquisition": "Ilustración de {provider}",
-  "artSourceAcquisitionUnnamed": "Ilustración que llegó con una descarga",
-  "artSourceBorrowedAcquisition": "Ilustración de {provider}, para una pista",
-  "artSourceBorrowedAcquisitionUnnamed": "Ilustración que llegó con una descarga, para una pista",
-  "artSourceBorrowedProvider": "De {provider}, para una pista",
-  "artSourceBorrowedProviderUnnamed": "De un proveedor de metadatos, para una pista",
-  "artSourceBorrowedSidecar": "Portada de una imagen junto a una pista",
-  "artSourceBorrowedTag": "Portada del archivo de una pista",
-  "artSourceBorrowedUser": "Definida a mano en una pista",
-  "artSourceFeed": "Del feed",
-  "artSourceFromFile": "Del archivo",
-  "artSourceGenerated": "Creada por el servidor",
-  "artSourceLyricsSidecar": "De un archivo .lrc",
-  "@artSourceLyricsSidecar": {
-    "description": "Provenance of lyrics that came from a companion file beside the audio. The artwork wording (a folder image) is wrong for lyrics, which arrive as an .lrc."
-  },
-  "artSourceProvider": "De {provider}",
-  "artSourceProviderUnnamed": "De un proveedor de metadatos",
-  "artSourceSidecar": "De una imagen de la carpeta",
+  "artSourceAcquisitionUnnamed": "Ilustración de una descarga",
+  "artSourceBorrowedAcquisitionUnnamed": "Ilustración de una descarga, para una pista",
+  "artSourceBorrowedProvider": "Ilustración de {provider}, para una pista",
+  "artSourceBorrowedProviderUnnamed": "Ilustración de un proveedor de metadatos, para una pista",
+  "artSourceBorrowedSidecar": "Ilustración de una imagen junto a una pista",
+  "artSourceBorrowedTag": "Ilustración del archivo de una pista",
+  "artSourceBorrowedUser": "Ilustración puesta a mano en una pista",
+  "artSourceFeed": "Ilustración del feed",
+  "artSourceGenerated": "Ilustración creada por el servidor",
+  "artSourceProvider": "Ilustración de {provider}",
+  "artSourceProviderUnnamed": "Ilustración de un proveedor de metadatos",
+  "artSourceSidecar": "Ilustración de una imagen de la carpeta",
   "artSourceTag": "Ilustración del archivo",
-  "artSourceUser": "Establecida a mano",
+  "artSourceUser": "Ilustración puesta a mano",
   "artworkClearAction": "Borrar",
   "artworkClearFrontBody": "Quita la imagen. El elemento pasa a usar otra portada.",
   "artworkClearSlot": "Vaciar {slot}",
@@ -1736,15 +1729,19 @@
   "metadataGroupForbiddenTitle": "Solo los administradores pueden editar un grupo de lanzamiento",
   "metadataIdentificationTitle": "Identificación",
   "metadataKindPinned": "Tipo fijado: {kind}",
+  "metadataLength": "Duración · {length}",
   "metadataLinesAllTimed": "{count, plural, =1{1 línea, con tiempo} other{{count} líneas, todas con tiempo}}",
   "metadataLinesSomeTimed": "{count, plural, =1{1 línea, {timed} con tiempo} other{{count} líneas, {timed} con tiempo}}",
   "metadataLoadError": "No se han podido cargar los metadatos",
   "metadataLockField": "Bloquear {field}",
   "metadataLockHelp": "Evita que los escaneos y el enriquecimiento sobrescriban lo que escribas",
   "metadataLockTitle": "Bloquear los campos editados",
+  "metadataLyricsByHand": "Letra puesta a mano",
+  "metadataLyricsFrom": "Letra de {source}",
+  "metadataLyricsFromFile": "Letra del archivo",
+  "metadataLyricsFromLrc": "Letra de un archivo .lrc",
   "metadataLyricsHint": "[00:12.00] Primera línea",
   "metadataLyricsLabel": "LRC",
-  "metadataLyricsSource": "Letras · {source}",
   "metadataLyricsTitle": "Letra",
   "metadataMergedReady": "Fusionado con otra entrada, lista para abrir",
   "metadataNoCreditRoles": "No hay roles de crédito para este tipo",
@@ -1803,9 +1800,9 @@
   "metadataRoleTranslator": "Traductor",
   "metadataRoleWriter": "Escritor",
   "metadataSaveChanges": "{count, plural, =1{Guardar 1 cambio} other{Guardar {count} cambios}}",
-  "metadataSourceEnrichment": "un proveedor",
+  "metadataSourceEnrichment": "un proveedor sin nombre",
   "@metadataSourceEnrichment": {
-    "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
+    "description": "Names a metadata provider the server left unnamed, on the chip beside a field and inside metadataLyricsFrom. A short noun, not a sentence."
   },
   "metadataSourceFeed": "el feed",
   "@metadataSourceFeed": {
@@ -1820,13 +1817,13 @@
   "@metadataSourceSidecar": {
     "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
   },
-  "metadataSourceTag": "las etiquetas",
+  "metadataSourceTag": "las etiquetas del archivo",
   "@metadataSourceTag": {
-    "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
+    "description": "Names the audio file's own embedded tags as the source of a value, on the chip beside a field. A short noun, not a sentence."
   },
-  "metadataSourceUser": "tú",
+  "metadataSourceUser": "un cambio a mano",
   "@metadataSourceUser": {
-    "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
+    "description": "Names an edit somebody made by hand as the source of a value, on the chip beside a field. Who made it is not recorded. A short noun, not a sentence."
   },
   "metadataTagKey": "Clave",
   "metadataTagReserved": "{key} se guarda en su propio campo, no como etiqueta personalizada.",

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/music/album_play.dart';
 import 'package:waxdeck/src/playlists/playlist_play.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
+import 'package:waxdeck/src/queue/queue_refiller.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -71,6 +72,25 @@ void main() {
     expect(queue.source.kind, QueueSourceKind.album);
     expect(queue.source.pid, _album);
     expect(queue.source.label, 'Salt Harbour');
+  });
+
+  testWidgets('a box set plays from its first track, not from the first its '
+      'listing gives', (tester) async {
+    // Longer than one page of the listing, which starts with the last disc.
+    const count = kQueueCap + 120;
+    final repo = FakeRepository()
+      ..facetItems['album ${_album.substring(3)}'] = <ItemSummary>[
+        for (var i = count; i > 0; i--) _track('tr-$i', i),
+      ];
+    final container = playbackContainer(repo: repo, engine: FakeEngine());
+    final ref = await _ref(tester, container);
+
+    await playAlbumPid(ref, _album);
+    await tester.pumpAndSettle();
+
+    final queue = container.read(queueControllerProvider);
+    expect(queue.pids, [for (var i = 1; i <= kQueueCap; i++) 'tr-$i']);
+    expect(queue.source.rolling, isTrue, reason: 'the rest is still to come');
   });
 
   testWidgets('an album plays under the name its card showed', (tester) async {
@@ -144,11 +164,17 @@ void main() {
     final container = playbackContainer(repo: repo, engine: FakeEngine());
     final ref = await _ref(tester, container);
 
-    // In order the queue keeps only the first 500, so one page starts it.
+    // In order the queue keeps only the first 500, so one page starts it,
+    // and the queue draws the rest as it plays.
+    container.listen(queueRefillProvider, (_, _) {});
     await playPlaylistPid(ref, playlist.pid);
     await tester.pumpAndSettle();
     expect(repo.playlistItemPageCalls, <String>[playlist.pid]);
     expect(container.read(queueControllerProvider).entries, hasLength(500));
+
+    container.read(queueControllerProvider.notifier).jumpTo(499);
+    await tester.pumpAndSettle();
+    expect(container.read(queueControllerProvider).pids.last, 'tr-LONG0599');
 
     // A shuffle draws from the whole list.
     repo.playlistItemPageCalls.clear();

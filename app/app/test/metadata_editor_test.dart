@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/rendering.dart'
+    show RenderParagraph, RenderRepaintBoundary;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -318,6 +319,7 @@ void main() {
           height: 600,
           source: 'enrichment',
           provider: 'coverartarchive',
+          providerName: 'Cover Art Archive',
         ),
         ArtRoleInfo(
           role: 'back',
@@ -329,7 +331,13 @@ void main() {
       ]);
     await _pump(tester, _container(repo));
 
-    expect(find.text('From Cover Art Archive'), findsOneWidget);
+    final source = find.text('Art from Cover Art Archive');
+    expect(source, findsOneWidget);
+    expect(
+      tester.renderObject<RenderParagraph>(source).didExceedMaxLines,
+      isFalse,
+      reason: 'the slot is narrower than the name',
+    );
     expect(find.text('Art from the file'), findsOneWidget);
   });
 
@@ -468,14 +476,36 @@ void main() {
       ];
     await _pump(tester, _container(repo));
 
-    expect(find.textContaining('Artwork · '), findsNothing);
+    // The slot's own line, and no second one in the header.
     expect(find.text('Art from the file'), findsOneWidget);
     // A cover's sidecar is a folder image; lyrics arrive as an .lrc, and
     // one wording cannot honestly describe both files.
-    expect(find.text('Lyrics · From an .lrc file'), findsOneWidget);
+    expect(find.text('Lyrics from an .lrc file'), findsOneWidget);
     // The header tallies nothing.
     expect(find.textContaining(RegExp(r'^\d+ from ')), findsNothing);
     expect(find.text('No recorded sources'), findsNothing);
+  });
+
+  testWidgets('the header says how long the item is', (tester) async {
+    for (final (pid, mediaType, durationMs, length) in [
+      ('tr-1', MediaType.music, 214000, '3:34'),
+      ('bk-1', MediaType.audiobook, 36610000, '10:10:10'),
+      ('ep-1', MediaType.podcast, 3000000, '50:00'),
+      ('tr-1', MediaType.music, 0, null),
+    ]) {
+      final repo = FakeRepository(
+        items: [testItem(pid, mediaType: mediaType, durationMs: durationMs)],
+      );
+      repo.itemFieldsByPid[pid] = {'title': 'A Title'};
+      await _pump(tester, _container(repo), pid: pid);
+
+      expect(
+        find.textContaining('Length'),
+        length == null ? findsNothing : findsOneWidget,
+        reason: '$pid at $durationMs',
+      );
+      if (length != null) expect(find.text('Length · $length'), findsOneWidget);
+    }
   });
 
   testWidgets('a field read from the file says so', (tester) async {
@@ -484,14 +514,35 @@ void main() {
     await _pump(tester, _container(_repo()));
 
     expect(find.text('Source unknown'), findsNothing);
-    expect(find.text('tags'), findsNWidgets(4));
+    expect(find.text('the file\'s tags'), findsNWidgets(4));
+  });
+
+  testWidgets('a phone keeps room to type beside the longest source', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(
+      tester,
+      const MetadataScreen(pid: 'tr-1'),
+      container: _container(_repo()),
+      locale: const Locale('es'),
+    );
+
+    expect(find.text('las etiquetas del archivo'), findsNWidgets(4));
+    final box = find.ancestor(
+      of: _field('title'),
+      matching: find.byType(WaxTextField),
+    );
+    expect(tester.getSize(box).width, greaterThan(120));
   });
 
   testWidgets('an edited field read from the file marks its chip', (
     tester,
   ) async {
     await _pump(tester, _container(_repo()));
-    final tags = find.widgetWithText(CodecChip, 'tags');
+    final tags = find.widgetWithText(CodecChip, 'the file\'s tags');
     expect(
       tester.widgetList<CodecChip>(tags).where((c) => c.emphasis),
       isEmpty,
@@ -510,7 +561,7 @@ void main() {
     final repo = _repo()..metadataFields = _vocabulary(['title', 'genre']);
     await _pump(tester, _container(repo));
 
-    expect(find.text('tags'), findsOneWidget);
+    expect(find.text('the file\'s tags'), findsOneWidget);
     expect(find.text('Source unknown'), findsNothing);
   });
 
@@ -520,14 +571,14 @@ void main() {
     final repo = _repo()..metadataFields = _vocabulary(['title', 'album']);
     repo.itemFieldsByPid['tr-1']!.remove('album');
     await _pump(tester, _container(repo));
-    expect(find.text('tags'), findsOneWidget);
+    expect(find.text('the file\'s tags'), findsOneWidget);
 
     await tester.enterText(_field('album'), 'Prancing Pony Blues');
     await tester.pump();
 
     // The save button's count is the pending cue, not a chip.
     expect(find.text('Save 1 change'), findsOneWidget);
-    expect(find.text('tags'), findsOneWidget);
+    expect(find.text('the file\'s tags'), findsOneWidget);
   });
 
   testWidgets("an episode's untouched field names the feed", (tester) async {
@@ -548,7 +599,7 @@ void main() {
     await _pump(tester, container, pid: 'ep-1');
 
     expect(find.text('the feed'), findsOneWidget);
-    expect(find.text('tags'), findsNothing);
+    expect(find.text('the file\'s tags'), findsNothing);
   });
 
   testWidgets('a value the clean-up pass rewrote is credited to it', (
@@ -602,7 +653,7 @@ void main() {
       ];
     await _pump(tester, _container(repo));
 
-    expect(find.textContaining('from you'), findsNothing);
+    expect(find.textContaining('hand edit'), findsNothing);
     expect(find.text('Music, pinned'), findsOneWidget);
   });
 
@@ -618,6 +669,7 @@ void main() {
           field: 'title',
           source: 'enrichment',
           provider: 'musicbrainz',
+          providerName: 'MusicBrainz',
           locked: false,
         ),
         FieldProvenance(field: 'artist', source: 'tag', locked: false),
@@ -626,7 +678,7 @@ void main() {
 
     expect(find.text('MusicBrainz'), findsOneWidget);
     // The artist row, and album and year, which no row covers.
-    expect(find.text('tags'), findsNWidgets(3));
+    expect(find.text('the file\'s tags'), findsNWidgets(3));
     expect(find.text('enrichment'), findsNothing);
     expect(find.text('musicbrainz'), findsNothing);
   });
@@ -933,8 +985,28 @@ void main() {
       ];
     await _pump(tester, _container(repo));
 
-    expect(find.text('Lyrics · From the file'), findsOneWidget);
-    expect(find.text('Lyrics · Art from the file'), findsNothing);
+    expect(find.text('Lyrics from the file'), findsOneWidget);
+    expect(find.text('Art from the file'), findsNothing);
+  });
+
+  testWidgets('lyrics a provider supplied name it', (tester) async {
+    final repo = _repo()
+      ..lyricsByPid['tr-1'] = const LyricsState(
+        synced: true,
+        source: 'enrichment',
+      )
+      ..itemProvenance['tr-1'] = const <FieldProvenance>[
+        FieldProvenance(
+          field: 'lyrics',
+          source: 'enrichment',
+          provider: 'lrclib',
+          providerName: 'LRCLIB',
+          locked: false,
+        ),
+      ];
+    await _pump(tester, _container(repo));
+
+    expect(find.text('Lyrics from LRCLIB'), findsOneWidget);
   });
 
   testWidgets('a lock-only artifact row states no source', (tester) async {
@@ -950,8 +1022,8 @@ void main() {
       ];
     await _pump(tester, _container(repo));
 
-    expect(find.textContaining('Artwork · '), findsNothing);
-    expect(find.textContaining('Lyrics · '), findsNothing);
+    expect(find.text('Art from the file'), findsNothing);
+    expect(find.text('Lyrics set by hand'), findsNothing);
   });
 
   testWidgets('a front cover the item does not own reads as inherited', (
@@ -2273,6 +2345,148 @@ void main() {
     expect(repo.editItemMetadataCalls.single.fields, {'genre': 'Rock; Zeuhl'});
   });
 
+  group('a credit names its source', () {
+    const vocabulary = MetadataFields(
+      kinds: [
+        KindFields(
+          kind: MediaType.music,
+          fields: [],
+          creditRoles: [
+            EditableField(name: 'composer', writeBack: true),
+            EditableField(name: 'producer', writeBack: true),
+            EditableField(name: 'mixer', writeBack: true),
+          ],
+        ),
+      ],
+      entityTypes: [],
+    );
+
+    Future<FakeRepository> pumpCredits(
+      WidgetTester tester, {
+      double width = 800,
+    }) async {
+      final repo = _repo()
+        ..metadataFields = vocabulary
+        ..creditsByPid['tr-1'] = const [
+          Credit(role: 'artist', names: ['The Bree Trio']),
+          Credit(role: 'composer', names: ['Barliman Butterbur']),
+          Credit(role: 'producer', names: ['Bill Ferny']),
+        ]
+        ..itemProvenance['tr-1'] = const <FieldProvenance>[
+          // The artist list was written through the field it shares.
+          FieldProvenance(field: 'artist', source: 'user', locked: true),
+          FieldProvenance(
+            field: 'credit.producer',
+            source: 'enrichment',
+            provider: 'musicbrainz',
+            providerName: 'MusicBrainz',
+            locked: false,
+          ),
+        ];
+      await _pump(tester, _container(repo));
+      if (width != 800) {
+        tester.view.physicalSize = Size(width, 3000);
+        await tester.pumpAndSettle();
+      }
+      return repo;
+    }
+
+    List<String> chips(WidgetTester tester) => [
+      for (final chip in tester.widgetList<CodecChip>(
+        find.descendant(
+          of: find.byType(MetadataCreditsSection),
+          matching: find.byType(CodecChip),
+        ),
+      ))
+        chip.label,
+    ];
+
+    testWidgets('one chip per role that holds names', (tester) async {
+      await pumpCredits(tester);
+      expect(chips(tester), ['a hand edit', 'the file\'s tags', 'MusicBrainz']);
+    });
+
+    testWidgets('and the chip for an unsaved change stays beside it', (
+      tester,
+    ) async {
+      await pumpCredits(tester);
+      await tester.tap(
+        find.bySemanticsIdentifier(
+          SemanticsIds.creditRemove('producer', 'Bill Ferny'),
+        ),
+      );
+      await tester.pump();
+      expect(chips(tester).skip(2), ['MusicBrainz', 'Unsaved']);
+    });
+
+    testWidgets('a phone draws them on the roles it edits', (tester) async {
+      await pumpCredits(tester, width: 360);
+      expect(tester.takeException(), isNull);
+      expect(chips(tester), ['the file\'s tags', 'MusicBrainz']);
+    });
+  });
+
+  testWidgets('an empty field that is only locked names no source', (
+    tester,
+  ) async {
+    // A lock on a field nobody set writes a row that names the file.
+    final repo = _repo()
+      ..itemProvenance['tr-1'] = const <FieldProvenance>[
+        FieldProvenance(field: 'year', source: 'tag', locked: true),
+        FieldProvenance(field: 'title', source: 'tag', locked: true),
+      ]
+      ..lockedFieldsByPid['tr-1'] = {'year', 'title'};
+    repo.itemFieldsByPid['tr-1']!.remove('year');
+    await _pump(tester, _container(repo));
+
+    Finder chip(String field) => find.descendant(
+      of: find.byWidgetPredicate(
+        (w) => w is MetadataFieldRow && w.field.name == field,
+      ),
+      matching: find.byType(CodecChip),
+    );
+    expect(chip('year'), findsNothing);
+    expect(tester.widget<CodecChip>(chip('title')).label, 'the file\'s tags');
+  });
+
+  testWidgets('a field written through its credit names the source and holds '
+      'the lock', (tester) async {
+    // What approving a release by "A & B" leaves: one row, under the credit.
+    final repo = _repo()
+      ..itemProvenance['tr-1'] = const <FieldProvenance>[
+        FieldProvenance(
+          field: 'credit.artist',
+          source: 'enrichment',
+          provider: 'musicbrainz',
+          providerName: 'MusicBrainz',
+          locked: true,
+        ),
+      ]
+      ..lockedFieldsByPid['tr-1'] = {'credit.artist'};
+    await _pump(tester, _container(repo));
+
+    final row = find.byWidgetPredicate(
+      (w) => w is MetadataFieldRow && w.field.name == 'artist',
+    );
+    expect(
+      tester
+          .widget<CodecChip>(
+            find.descendant(of: row, matching: find.byType(CodecChip)),
+          )
+          .label,
+      'MusicBrainz',
+    );
+    final lock = find.bySemanticsIdentifier(SemanticsIds.fieldLock('artist'));
+    expect(tester.getSemantics(lock).label, contains('Unlock'));
+
+    await tester.ensureVisible(lock);
+    await tester.pumpAndSettle();
+    await tester.tap(lock);
+    await tester.pumpAndSettle();
+    expect(repo.setItemLocksCalls.single.fields, ['artist']);
+    expect(repo.setItemLocksCalls.single.locked, isFalse);
+  });
+
   testWidgets('credits are chips per role; edits save the changed role', (
     tester,
   ) async {
@@ -3077,7 +3291,7 @@ void main() {
       await _pump(tester, _container(repo), pid: pid);
 
       expect(
-        find.bySemanticsLabel('$name: jpeg, 600 x 600, Set by hand'),
+        find.bySemanticsLabel('$name: jpeg, 600 x 600, Art set by hand'),
         findsOneWidget,
         reason: name,
       );
@@ -3297,10 +3511,15 @@ void main() {
         EnrichFieldProposal(
           name: 'genre',
           proposed: 'Jazz',
-          provider: 'listenfake',
+          provider: 'listenbrainz',
+          providerName: 'ListenBrainz',
         ),
       ],
-      cover: EnrichCoverProposal(provider: 'coverfake', data: _onePixelPng),
+      cover: EnrichCoverProposal(
+        provider: 'coverartarchive',
+        providerName: 'Cover Art Archive',
+        data: _onePixelPng,
+      ),
       skipped: const ['lyrics: no provider'],
     );
     await _pump(tester, _container(repo));
@@ -3322,6 +3541,9 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.enrichPreviewCover),
       findsOneWidget,
     );
+    expect(find.text('Art from Cover Art Archive'), findsOneWidget);
+    expect(find.text('From ListenBrainz'), findsOneWidget);
+    expect(find.textContaining('coverartarchive'), findsNothing);
     expect(find.textContaining('lyrics: no provider'), findsOneWidget);
     // The built-ins note rides the title's info slot, its own semantics
     // node.
@@ -3342,7 +3564,7 @@ void main() {
     // What was approved is what was sent back, cover bytes included.
     final call = repo.enrichItemCalls.single;
     expect(call.proposal?.fields.single.proposed, 'Jazz');
-    expect(call.proposal?.cover?.provider, 'coverfake');
+    expect(call.proposal?.cover?.provider, 'coverartarchive');
     expect(call.proposal?.cover?.data, _onePixelPng);
   });
 

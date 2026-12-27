@@ -562,6 +562,6 @@
   },
   "musicVariousArtists": "Various artists",
   "@musicVariousArtists": {
-    "description": "Stands in for an album's artist where its tracks name more than one, which is what a compilation is."
+    "description": "Stands in for an album's artist where no track states an album artist and no one artist is behind the tracks, as on a compilation."
   }
 }

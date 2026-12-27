@@ -714,8 +714,7 @@ class _Header extends ConsumerWidget {
   final String pid;
   final MetadataEditorState state;
 
-  /// Where the item's lyrics came from, worded the way the mark under a
-  /// cover is, or null when the item holds none.
+  /// Where the item's lyrics came from, or null when the item holds none.
   ///
   /// The row is not enough on its own. A `lyrics` row also appears for a
   /// field locked with nothing behind it - the way to stop a scan
@@ -728,8 +727,7 @@ class _Header extends ConsumerWidget {
     if (metadata.lyrics == null) return null;
     for (final row in metadata.provenance) {
       if (row.field != 'lyrics') continue;
-      final label = provenanceSourceLabel(l10n, row);
-      if (label != null) return l10n.metadataLyricsSource(label);
+      return lyricsSourceLabel(l10n, row);
     }
     return null;
   }
@@ -846,6 +844,13 @@ class _Header extends ConsumerWidget {
           Text(
             artist,
             style: WaxType.body.copyWith(color: colors.textSecondary),
+          ),
+        if (metadata.durationMs > 0)
+          Text(
+            l10n.metadataLength(
+              formatTimecode(Duration(milliseconds: metadata.durationMs)),
+            ),
+            style: WaxType.caption.copyWith(color: colors.textTertiary),
           ),
         const SizedBox(height: WaxSpace.s8),
         WaxProse.block(

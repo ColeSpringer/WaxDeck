@@ -218,6 +218,7 @@ class EnrichmentLastRun {
 class EnrichmentProvider {
   const EnrichmentProvider({
     required this.name,
+    required this.displayName,
     this.capabilities = const [],
     required this.configured,
     required this.builtin,
@@ -226,6 +227,9 @@ class EnrichmentProvider {
 
   /// Stable provider id.
   final String name;
+
+  /// Its name as a person reads it.
+  final String displayName;
 
   /// What it supplies, as open strings: `identity`, `genres`, `cover` (a
   /// front), `aux-art` (the other slots), `artist-art` (both artist images; one

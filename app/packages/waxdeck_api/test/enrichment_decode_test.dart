@@ -24,6 +24,7 @@ void main() {
       'providers': <Object?>[
         <String, Object?>{
           'name': 'fanarttv',
+          'displayName': 'fanart.tv',
           'capabilities': <Object?>['aux-art'],
           'configured': true,
           'builtin': false,
@@ -31,6 +32,7 @@ void main() {
         },
         <String, Object?>{
           'name': 'lrclib',
+          'displayName': 'LRCLIB',
           'capabilities': <Object?>['lyrics'],
           'configured': true,
           'builtin': true,
@@ -51,6 +53,7 @@ void main() {
     }, _ctx);
 
     final fanart = status.providers.first;
+    expect(fanart.displayName, 'fanart.tv');
     expect(fanart.enabled, isFalse);
     // Absent reads as the contract's default: switched on.
     expect(status.providers.last.enabled, isTrue);

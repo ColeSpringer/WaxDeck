@@ -374,6 +374,17 @@ AlbumDetail decodeAlbumDetail(Map<String, Object?> json, WireContext ctx) {
   return AlbumDetail(
     pid: readRequired(json, 'pid', type, wireString),
     title: readRequired(json, 'title', type, wireString),
+    artist: readOptional(json, 'artist', type, wireString),
+    artistPid: readOptional(json, 'artistPid', type, wireString),
+    artistKey: readOptional(json, 'artistKey', type, wireString),
+    artistAliasKeys:
+        readOptional(
+          json,
+          'artistAliasKeys',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
     sortKey: readOptional(json, 'sortKey', type, wireString),
     mbid: readOptional(json, 'mbid', type, wireString),
     year: readOptional(json, 'year', type, wireInt),
@@ -403,6 +414,10 @@ AlbumDetail decodeAlbumDetail(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodeAlbumDetail(AlbumDetail value) => {
   'pid': value.pid,
   'title': value.title,
+  'artist': ?value.artist,
+  'artistPid': ?value.artistPid,
+  'artistKey': ?value.artistKey,
+  'artistAliasKeys': value.artistAliasKeys,
   'sortKey': ?value.sortKey,
   'mbid': ?value.mbid,
   'year': ?value.year,
@@ -506,6 +521,7 @@ ArtRoleInfo decodeArtRoleInfo(Map<String, Object?> json, WireContext ctx) {
     height: readOptional(json, 'height', type, wireInt),
     source: readOptional(json, 'source', type, wireString),
     provider: readOptional(json, 'provider', type, wireString),
+    providerName: readOptional(json, 'providerName', type, wireString),
     sourceUrl: readOptional(json, 'sourceUrl', type, wireString),
     updatedAt: readOptional(json, 'updatedAt', type, wireDateTime),
     locked: readOptional(json, 'locked', type, wireBool) ?? false,
@@ -521,6 +537,7 @@ Map<String, Object?> encodeArtRoleInfo(ArtRoleInfo value) => {
   'height': ?value.height,
   'source': ?value.source,
   'provider': ?value.provider,
+  'providerName': ?value.providerName,
   'sourceUrl': ?value.sourceUrl,
   if (value.updatedAt case final v?) 'updatedAt': v.toUtc().toIso8601String(),
   'locked': value.locked,
@@ -563,6 +580,7 @@ ArtSource decodeArtSource(Map<String, Object?> json, WireContext ctx) {
   return ArtSource(
     source: readRequired(json, 'source', type, wireString),
     provider: readOptional(json, 'provider', type, wireString),
+    providerName: readOptional(json, 'providerName', type, wireString),
     sourceUrl: readOptional(json, 'sourceUrl', type, wireString),
     level: readOptional(json, 'level', type, wireString),
     derived: readOptional(json, 'derived', type, wireBool) ?? false,
@@ -573,6 +591,7 @@ ArtSource decodeArtSource(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodeArtSource(ArtSource value) => {
   'source': value.source,
   'provider': ?value.provider,
+  'providerName': ?value.providerName,
   'sourceUrl': ?value.sourceUrl,
   'level': ?value.level,
   'derived': value.derived,
@@ -2485,6 +2504,7 @@ EnrichCoverProposal decodeEnrichCoverProposal(
   const type = 'EnrichCoverProposal';
   return EnrichCoverProposal(
     provider: readRequired(json, 'provider', type, wireString),
+    providerName: readOptional(json, 'providerName', type, wireString),
     data: readRequired(json, 'data', type, wireBytes),
     format: readOptional(json, 'format', type, wireString),
     sourceUrl: readOptional(json, 'sourceUrl', type, wireString),
@@ -2493,6 +2513,7 @@ EnrichCoverProposal decodeEnrichCoverProposal(
 
 Map<String, Object?> encodeEnrichCoverProposal(EnrichCoverProposal value) => {
   'provider': value.provider,
+  'providerName': ?value.providerName,
   'data': writeBytes(value.data),
   'format': ?value.format,
   'sourceUrl': ?value.sourceUrl,
@@ -2508,6 +2529,7 @@ EnrichFieldProposal decodeEnrichFieldProposal(
     current: readOptional(json, 'current', type, wireString) ?? '',
     proposed: readRequired(json, 'proposed', type, wireString),
     provider: readRequired(json, 'provider', type, wireString),
+    providerName: readOptional(json, 'providerName', type, wireString),
   );
 }
 
@@ -2516,6 +2538,7 @@ Map<String, Object?> encodeEnrichFieldProposal(EnrichFieldProposal value) => {
   'current': value.current,
   'proposed': value.proposed,
   'provider': value.provider,
+  'providerName': ?value.providerName,
 };
 
 EnrichItemRequest decodeEnrichItemRequest(
@@ -2885,6 +2908,7 @@ EnrichmentProvider decodeEnrichmentProvider(
   const type = 'EnrichmentProvider';
   return EnrichmentProvider(
     name: readRequired(json, 'name', type, wireString),
+    displayName: readRequired(json, 'displayName', type, wireString),
     capabilities: readRequired(
       json,
       'capabilities',
@@ -2899,6 +2923,7 @@ EnrichmentProvider decodeEnrichmentProvider(
 
 Map<String, Object?> encodeEnrichmentProvider(EnrichmentProvider value) => {
   'name': value.name,
+  'displayName': value.displayName,
   'capabilities': value.capabilities,
   'configured': value.configured,
   'builtin': value.builtin,
@@ -3120,6 +3145,8 @@ EntityCuratedField decodeEntityCuratedField(
     field: readRequired(json, 'field', type, wireString),
     value: readOptional(json, 'value', type, wireString),
     source: readRequired(json, 'source', type, wireString),
+    provider: readOptional(json, 'provider', type, wireString),
+    providerName: readOptional(json, 'providerName', type, wireString),
     locked: readRequired(json, 'locked', type, wireBool),
     updatedAt: readOptional(json, 'updatedAt', type, wireDateTime),
   );
@@ -3129,6 +3156,8 @@ Map<String, Object?> encodeEntityCuratedField(EntityCuratedField value) => {
   'field': value.field,
   'value': ?value.value,
   'source': value.source,
+  'provider': ?value.provider,
+  'providerName': ?value.providerName,
   'locked': value.locked,
   if (value.updatedAt case final v?) 'updatedAt': v.toUtc().toIso8601String(),
 };
@@ -3139,6 +3168,12 @@ EntityCuration decodeEntityCuration(
 ) {
   const type = 'EntityCuration';
   return EntityCuration(
+    values: readRequired(
+      json,
+      'values',
+      type,
+      (v, at) => wireMap(v, at, wireString),
+    ),
     curated: readRequired(
       json,
       'curated',
@@ -3154,6 +3189,7 @@ EntityCuration decodeEntityCuration(
 }
 
 Map<String, Object?> encodeEntityCuration(EntityCuration value) => {
+  'values': value.values,
   'curated': [for (final e in value.curated) encodeEntityCuratedField(e)],
   'namesOwed': ?value.namesOwed,
 };
@@ -3409,7 +3445,11 @@ EpisodeDetail decodeEpisodeDetail(Map<String, Object?> json, WireContext ctx) {
     artist: readOptional(json, 'artist', type, wireString),
     album: readOptional(json, 'album', type, wireString),
     artistPid: readOptional(json, 'artistPid', type, wireString),
+    artistKey: readOptional(json, 'artistKey', type, wireString),
     albumPid: readOptional(json, 'albumPid', type, wireString),
+    albumArtist: readOptional(json, 'albumArtist', type, wireString),
+    albumArtistPid: readOptional(json, 'albumArtistPid', type, wireString),
+    albumArtistKey: readOptional(json, 'albumArtistKey', type, wireString),
     trackNumber: readOptional(json, 'trackNumber', type, wireInt),
     discNumber: readOptional(json, 'discNumber', type, wireInt),
     sortKey: readOptional(json, 'sortKey', type, wireString),
@@ -3487,7 +3527,11 @@ Map<String, Object?> encodeEpisodeDetail(EpisodeDetail value) => {
   'artist': ?value.artist,
   'album': ?value.album,
   'artistPid': ?value.artistPid,
+  'artistKey': ?value.artistKey,
   'albumPid': ?value.albumPid,
+  'albumArtist': ?value.albumArtist,
+  'albumArtistPid': ?value.albumArtistPid,
+  'albumArtistKey': ?value.albumArtistKey,
   'trackNumber': ?value.trackNumber,
   'discNumber': ?value.discNumber,
   'sortKey': ?value.sortKey,
@@ -3581,7 +3625,11 @@ EpisodeSummary decodeEpisodeSummary(
     artist: readOptional(json, 'artist', type, wireString),
     album: readOptional(json, 'album', type, wireString),
     artistPid: readOptional(json, 'artistPid', type, wireString),
+    artistKey: readOptional(json, 'artistKey', type, wireString),
     albumPid: readOptional(json, 'albumPid', type, wireString),
+    albumArtist: readOptional(json, 'albumArtist', type, wireString),
+    albumArtistPid: readOptional(json, 'albumArtistPid', type, wireString),
+    albumArtistKey: readOptional(json, 'albumArtistKey', type, wireString),
     trackNumber: readOptional(json, 'trackNumber', type, wireInt),
     discNumber: readOptional(json, 'discNumber', type, wireInt),
     sortKey: readOptional(json, 'sortKey', type, wireString),
@@ -3621,7 +3669,11 @@ Map<String, Object?> encodeEpisodeSummary(EpisodeSummary value) => {
   'artist': ?value.artist,
   'album': ?value.album,
   'artistPid': ?value.artistPid,
+  'artistKey': ?value.artistKey,
   'albumPid': ?value.albumPid,
+  'albumArtist': ?value.albumArtist,
+  'albumArtistPid': ?value.albumArtistPid,
+  'albumArtistKey': ?value.albumArtistKey,
   'trackNumber': ?value.trackNumber,
   'discNumber': ?value.discNumber,
   'sortKey': ?value.sortKey,
@@ -3721,6 +3773,7 @@ FieldProvenance decodeFieldProvenance(
     field: readRequired(json, 'field', type, wireString),
     source: readRequired(json, 'source', type, wireString),
     provider: readOptional(json, 'provider', type, wireString),
+    providerName: readOptional(json, 'providerName', type, wireString),
     sourceUrl: readOptional(json, 'sourceUrl', type, wireString),
     locked: readRequired(json, 'locked', type, wireBool),
     updatedAt: readOptional(json, 'updatedAt', type, wireDateTime),
@@ -3731,6 +3784,7 @@ Map<String, Object?> encodeFieldProvenance(FieldProvenance value) => {
   'field': value.field,
   'source': value.source,
   'provider': ?value.provider,
+  'providerName': ?value.providerName,
   'sourceUrl': ?value.sourceUrl,
   'locked': value.locked,
   if (value.updatedAt case final v?) 'updatedAt': v.toUtc().toIso8601String(),
@@ -4446,7 +4500,11 @@ ItemDetail decodeItemDetail(Map<String, Object?> json, WireContext ctx) {
     artist: readOptional(json, 'artist', type, wireString),
     album: readOptional(json, 'album', type, wireString),
     artistPid: readOptional(json, 'artistPid', type, wireString),
+    artistKey: readOptional(json, 'artistKey', type, wireString),
     albumPid: readOptional(json, 'albumPid', type, wireString),
+    albumArtist: readOptional(json, 'albumArtist', type, wireString),
+    albumArtistPid: readOptional(json, 'albumArtistPid', type, wireString),
+    albumArtistKey: readOptional(json, 'albumArtistKey', type, wireString),
     trackNumber: readOptional(json, 'trackNumber', type, wireInt),
     discNumber: readOptional(json, 'discNumber', type, wireInt),
     sortKey: readOptional(json, 'sortKey', type, wireString),
@@ -4496,7 +4554,11 @@ Map<String, Object?> encodeItemDetail(ItemDetail value) => {
   'artist': ?value.artist,
   'album': ?value.album,
   'artistPid': ?value.artistPid,
+  'artistKey': ?value.artistKey,
   'albumPid': ?value.albumPid,
+  'albumArtist': ?value.albumArtist,
+  'albumArtistPid': ?value.albumArtistPid,
+  'albumArtistKey': ?value.albumArtistKey,
   'trackNumber': ?value.trackNumber,
   'discNumber': ?value.discNumber,
   'sortKey': ?value.sortKey,
@@ -4587,6 +4649,7 @@ ItemMetadata decodeItemMetadata(Map<String, Object?> json, WireContext ctx) {
       type,
       (v, at) => wireEnum(v, at, MediaType.fromWire),
     ),
+    durationMs: readRequired(json, 'durationMs', type, wireInt),
     fields: readRequired(
       json,
       'fields',
@@ -4672,6 +4735,7 @@ ItemMetadata decodeItemMetadata(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodeItemMetadata(ItemMetadata value) => {
   'pid': value.pid,
   'mediaType': value.mediaType.wireName,
+  'durationMs': value.durationMs,
   'fields': value.fields,
   'lockedFields': value.lockedFields,
   'provenance': [for (final e in value.provenance) encodeFieldProvenance(e)],
@@ -4791,7 +4855,11 @@ ItemSummary decodeItemSummary(Map<String, Object?> json, WireContext ctx) {
     artist: readOptional(json, 'artist', type, wireString),
     album: readOptional(json, 'album', type, wireString),
     artistPid: readOptional(json, 'artistPid', type, wireString),
+    artistKey: readOptional(json, 'artistKey', type, wireString),
     albumPid: readOptional(json, 'albumPid', type, wireString),
+    albumArtist: readOptional(json, 'albumArtist', type, wireString),
+    albumArtistPid: readOptional(json, 'albumArtistPid', type, wireString),
+    albumArtistKey: readOptional(json, 'albumArtistKey', type, wireString),
     trackNumber: readOptional(json, 'trackNumber', type, wireInt),
     discNumber: readOptional(json, 'discNumber', type, wireInt),
     sortKey: readOptional(json, 'sortKey', type, wireString),
@@ -4814,7 +4882,11 @@ Map<String, Object?> encodeItemSummary(ItemSummary value) => {
   'artist': ?value.artist,
   'album': ?value.album,
   'artistPid': ?value.artistPid,
+  'artistKey': ?value.artistKey,
   'albumPid': ?value.albumPid,
+  'albumArtist': ?value.albumArtist,
+  'albumArtistPid': ?value.albumArtistPid,
+  'albumArtistKey': ?value.albumArtistKey,
   'trackNumber': ?value.trackNumber,
   'discNumber': ?value.discNumber,
   'sortKey': ?value.sortKey,

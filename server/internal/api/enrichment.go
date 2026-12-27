@@ -17,11 +17,11 @@ func (s *Server) GetEnrichmentStatus(ctx context.Context, _ GetEnrichmentStatusR
 	if err != nil {
 		return nil, err
 	}
-	return GetEnrichmentStatus200JSONResponse(enrichmentStatusJSON(st)), nil
+	return GetEnrichmentStatus200JSONResponse(s.enrichmentStatusJSON(st)), nil
 }
 
 // enrichmentStatusJSON is the status surface on the wire.
-func enrichmentStatusJSON(st service.EnrichmentStatusDTO) EnrichmentStatus {
+func (s *Server) enrichmentStatusJSON(st service.EnrichmentStatusDTO) EnrichmentStatus {
 	phases := make([]EnrichmentPhase, 0, len(st.Phases))
 	for _, ph := range st.Phases {
 		phases = append(phases, EnrichmentPhase(ph))
@@ -52,6 +52,7 @@ func enrichmentStatusJSON(st service.EnrichmentStatusDTO) EnrichmentStatus {
 		}
 		out.Providers = append(out.Providers, EnrichmentProvider{
 			Name:         p.Name,
+			DisplayName:  s.svc.Enrichment.ProviderName(p.Name),
 			Capabilities: caps,
 			Configured:   p.Configured,
 			Builtin:      p.Builtin,
@@ -173,10 +174,10 @@ func (s *Server) PreviewEnrichItem(ctx context.Context, req PreviewEnrichItemReq
 		out.Skipped = []string{}
 	}
 	for _, f := range preview.Fields {
-		out.Fields = append(out.Fields, enrichFieldProposalJSON(f))
+		out.Fields = append(out.Fields, s.enrichFieldProposalJSON(f))
 	}
 	if c := preview.Cover; c != nil {
-		out.Cover = enrichCoverProposalJSON(*c)
+		out.Cover = s.enrichCoverProposalJSON(*c)
 	}
 	return PreviewEnrichItem200JSONResponse(out), nil
 }
@@ -204,8 +205,9 @@ func enrichProposalDTO(p *EnrichProposal) *service.EnrichProposalDTO {
 	return out
 }
 
-func enrichFieldProposalJSON(f service.EnrichFieldProposalDTO) EnrichFieldProposal {
+func (s *Server) enrichFieldProposalJSON(f service.EnrichFieldProposalDTO) EnrichFieldProposal {
 	out := EnrichFieldProposal{Name: f.Name, Proposed: f.Proposed, Provider: f.Provider}
+	_, out.ProviderName = s.providerJSON(f.Provider)
 	// Empty today by construction (enrichment only fills empty fields),
 	// but mapped rather than assumed so a future replace mode cannot
 	// silently report a wrong diff.
@@ -213,8 +215,9 @@ func enrichFieldProposalJSON(f service.EnrichFieldProposalDTO) EnrichFieldPropos
 	return out
 }
 
-func enrichCoverProposalJSON(c service.EnrichCoverProposalDTO) *EnrichCoverProposal {
+func (s *Server) enrichCoverProposalJSON(c service.EnrichCoverProposalDTO) *EnrichCoverProposal {
 	out := &EnrichCoverProposal{Provider: c.Provider, Data: c.Data}
+	_, out.ProviderName = s.providerJSON(c.Provider)
 	if c.Format != "" {
 		out.Format = new(c.Format)
 	}
@@ -237,5 +240,5 @@ func (s *Server) PutEnrichmentSources(ctx context.Context, req PutEnrichmentSour
 	if err != nil {
 		return nil, err
 	}
-	return PutEnrichmentSources200JSONResponse(enrichmentStatusJSON(st)), nil
+	return PutEnrichmentSources200JSONResponse(s.enrichmentStatusJSON(st)), nil
 }

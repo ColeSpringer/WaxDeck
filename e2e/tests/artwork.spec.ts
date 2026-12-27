@@ -124,7 +124,7 @@ test('the full-screen artwork turns to the back cover', async ({ app }) => {
     await app.player.pause();
     await expect(app.player.artwork()).toHaveAccessibleName('Artwork 1 of 2');
 
-    await clickThrough(app.player.artwork(), app.player.text('Back cover: Set by hand'));
+    await clickThrough(app.player.artwork(), app.player.text('Back cover: Art set by hand'));
     await expect(app.player.artwork()).toHaveAccessibleName('Artwork 2 of 2');
   } finally {
     // Unpinned and cleared, the track is as the scan left it. Raw, so a
@@ -314,7 +314,7 @@ test('an artist has one picture, fetched, chosen by hand and handed back', async
   await expect.poll(() => frontOf(app, pid)).toMatchObject(fetched);
   expect((await frontOf(app, pid))?.locked).toBeFalsy();
   await expect(app.artwork.shows(/png, 500 x 500/)).toBeVisible();
-  await expect(app.artwork.shows(/From stubfaces/)).toBeVisible();
+  await expect(app.artwork.shows(/Art from stubfaces/)).toBeVisible();
 
   // The artist's page draws it, under the version the server names.
   const roles = await app.api.get('/items/{pid}/art-roles', { path: { pid } });
@@ -329,7 +329,7 @@ test('an artist has one picture, fetched, chosen by hand and handed back', async
     .poll(() => frontOf(app, pid))
     .toMatchObject({ source: 'user', format: 'tiff', locked: true });
   await expect(app.artwork.shows(/tiff, 240 x 180/)).toBeVisible();
-  await expect(app.artwork.shows(/Set by hand/)).toBeVisible();
+  await expect(app.artwork.shows(/Art set by hand/)).toBeVisible();
   await expect(app.artwork.keep()).toHaveAccessibleName(/Keep this picture/);
   await expect(app.artwork.keep()).toHaveAttribute('aria-checked', 'true');
 
@@ -420,5 +420,5 @@ test('a show has one cover, set from a file and handed back to the feed', async 
   expect(await app.artwork.askAutomatic(app.artwork.automatic(), showPid)).toBe('found');
   await expect.poll(async () => (await frontOf(app, showPid))?.source).toBe('feed');
   expect((await frontOf(app, showPid))?.locked).toBeFalsy();
-  await expect(app.artwork.shows(/From the feed/)).toBeVisible();
+  await expect(app.artwork.shows(/Art from the feed/)).toBeVisible();
 });

@@ -276,6 +276,44 @@ void main() {
     );
   });
 
+  testWidgets('an album longer than the queue says how much went in', (
+    tester,
+  ) async {
+    final repo = FakeRepository(items: _queued)
+      ..facetItems['album gullwing'] = <ItemSummary>[
+        for (var i = 1; i <= kQueueCap + 120; i++)
+          testItem('tr-g$i', trackNumber: i),
+      ];
+    final container = await _pump(
+      tester,
+      repo,
+      QueueDrop.bucket(
+        label: 'Gullwing',
+        repository: repo,
+        facet: 'album',
+        facetKey: 'gullwing',
+      ),
+    );
+    container.read(queueControllerProvider.notifier).playNow(
+      ['tr-9'],
+      source: const QueueSource(
+        kind: QueueSourceKind.album,
+        label: 'Gullwing',
+        pid: 'al-1',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _dragRowOntoPanel(tester);
+
+    final queue = container.read(queueControllerProvider);
+    expect(queue.pids, ['tr-9', for (var i = 1; i < kQueueCap; i++) 'tr-g$i']);
+    expect(
+      shellMessageText(container.read(shellMessagesProvider)),
+      'Added ${kQueueCap - 1} tracks to the queue',
+    );
+  });
+
   // The playing row is the likeliest row to aim at, and the one a
   // marker is easiest to forget: with none, the pointer finds nothing
   // and the drop falls back to the end of the queue.

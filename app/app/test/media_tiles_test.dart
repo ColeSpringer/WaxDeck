@@ -84,13 +84,13 @@ void main() {
       final same = trackRowTile(
         testItem('tr-1', artist: 'The Bree Trio', durationMs: 214000),
         l10n: _l10n,
-        albumArtist: 'The Bree Trio',
+        byAlbumArtist: true,
         semanticsId: 'row-0',
       );
       final other = trackRowTile(
         testItem('tr-2', artist: 'A Guest'),
         l10n: _l10n,
-        albumArtist: 'The Bree Trio',
+        byAlbumArtist: false,
         semanticsId: 'row-1',
       );
 
@@ -106,7 +106,7 @@ void main() {
       final tile = trackRowTile(
         testItem('tr-1'),
         l10n: _l10n,
-        albumArtist: null,
+        byAlbumArtist: false,
         playCount: 4,
         playCountSemanticsId: 'plays-0',
         semanticsId: 'row-0',
@@ -114,7 +114,7 @@ void main() {
       final unplayed = trackRowTile(
         testItem('tr-2'),
         l10n: _l10n,
-        albumArtist: null,
+        byAlbumArtist: false,
         playCount: 0,
         playCountSemanticsId: 'plays-1',
         semanticsId: 'row-1',
@@ -122,7 +122,7 @@ void main() {
       final uncounted = trackRowTile(
         testItem('tr-3'),
         l10n: _l10n,
-        albumArtist: null,
+        byAlbumArtist: false,
         semanticsId: 'row-2',
       );
 
@@ -298,8 +298,12 @@ void main() {
 
   group('every row that draws an item', () {
     final rows = <String, MediaTileData Function(ItemSummary)>{
-      'trackRowTile': (item) =>
-          trackRowTile(item, l10n: _l10n, albumArtist: null, semanticsId: 'a'),
+      'trackRowTile': (item) => trackRowTile(
+        item,
+        l10n: _l10n,
+        byAlbumArtist: false,
+        semanticsId: 'a',
+      ),
       'topTrackRowTile': (item) =>
           topTrackRowTile(item, l10n: _l10n, store: store, semanticsId: 'a'),
       'itemRowTile': (item) =>

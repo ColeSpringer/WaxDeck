@@ -4346,37 +4346,17 @@
   "@artSlotFrontInline": {
     "description": "The front cover named inside a sentence. English lower-cases it; a language needing an article or a different case writes that here, because the sentences around it cannot know the gender of the words in this list."
   },
-  "artSourceAcquisition": "Art from {provider}",
-  "@artSourceAcquisition": {
-    "description": "Source mark under a cover that came with a download, such as a video's thumbnail. {provider} is the service's own name, a proper noun.",
-    "placeholders": {
-      "provider": {
-        "type": "String",
-        "example": "YouTube"
-      }
-    }
-  },
-  "artSourceAcquisitionUnnamed": "Art that came with a download",
+  "artSourceAcquisitionUnnamed": "Art from a download",
   "@artSourceAcquisitionUnnamed": {
-    "description": "Source mark under a cover that came with a download whose source the server did not name."
+    "description": "Source mark under a picture that came with a download whose source the server did not name."
   },
-  "artSourceBorrowedAcquisition": "Art from {provider}, for a track",
-  "@artSourceBorrowedAcquisition": {
-    "description": "Source mark under a cover a release borrowed from a member track whose picture came with a download. One sentence, like the other borrowed marks.",
-    "placeholders": {
-      "provider": {
-        "type": "String",
-        "example": "YouTube"
-      }
-    }
-  },
-  "artSourceBorrowedAcquisitionUnnamed": "Art that came with a download, for a track",
+  "artSourceBorrowedAcquisitionUnnamed": "Art from a download, for a track",
   "@artSourceBorrowedAcquisitionUnnamed": {
     "description": "The borrowed mark for a download's picture whose source went unnamed."
   },
-  "artSourceBorrowedProvider": "From {provider}, for a track",
+  "artSourceBorrowedProvider": "Art from {provider}, for a track",
   "@artSourceBorrowedProvider": {
-    "description": "Source mark under a cover a release borrowed from a member track whose picture a named metadata provider fetched. One sentence: the borrowed marks replaced a two-sentence join that read as two captions glued together.",
+    "description": "Source mark under a cover a release borrowed from a member track whose picture a named service supplied. {provider} is the service's own name, a proper noun that stays as written.",
     "placeholders": {
       "provider": {
         "type": "String",
@@ -4384,7 +4364,7 @@
       }
     }
   },
-  "artSourceBorrowedProviderUnnamed": "From a metadata provider, for a track",
+  "artSourceBorrowedProviderUnnamed": "Art from a metadata provider, for a track",
   "@artSourceBorrowedProviderUnnamed": {
     "description": "The borrowed provider mark for a fetched cover whose provider went unrecorded."
   },
@@ -4396,29 +4376,21 @@
   "@artSourceBorrowedTag": {
     "description": "Source mark under a cover a release borrowed from a member track's embedded tags - the common borrowed case: the release holds no durable cover of its own, so the resolve answered with a track's."
   },
-  "artSourceBorrowedUser": "Set by hand on a track",
+  "artSourceBorrowedUser": "Art set by hand on a track",
   "@artSourceBorrowedUser": {
     "description": "Source mark under a cover a release borrowed from a member track somebody gave a cover by hand."
   },
-  "artSourceFeed": "From the feed",
+  "artSourceFeed": "Art from the feed",
   "@artSourceFeed": {
     "description": "Source mark under a cover a podcast feed supplied, or one a radio station announced in its own stream."
   },
-  "artSourceFromFile": "From the file",
-  "@artSourceFromFile": {
-    "description": "Provenance of an artifact read out of the audio file's own tags, on the lyrics line (\"Lyrics · {source}\"). Bare on purpose: the standalone artSourceTag would call a lyric a picture behind the Lyrics prefix."
-  },
-  "artSourceGenerated": "Made by the server",
+  "artSourceGenerated": "Art made by the server",
   "@artSourceGenerated": {
     "description": "Source mark under a picture the server composed from what the catalog already holds, rather than one anybody chose. A playlist's mosaic of its members' covers is the case it exists for."
   },
-  "artSourceLyricsSidecar": "From an .lrc file",
-  "@artSourceLyricsSidecar": {
-    "description": "Provenance of lyrics that came from a companion file beside the audio. The artwork wording (a folder image) is wrong for lyrics, which arrive as an .lrc."
-  },
-  "artSourceProvider": "From {provider}",
+  "artSourceProvider": "Art from {provider}",
   "@artSourceProvider": {
-    "description": "Source mark under a cover a metadata provider supplied. {provider} is the service's own name, which is a proper noun and stays as written.",
+    "description": "Source mark under a picture a named service supplied: a metadata provider, or the site a download came from, such as YouTube. {provider} is the service's own name, a proper noun that stays as written.",
     "placeholders": {
       "provider": {
         "type": "String",
@@ -4426,19 +4398,19 @@
       }
     }
   },
-  "artSourceProviderUnnamed": "From a metadata provider",
+  "artSourceProviderUnnamed": "Art from a metadata provider",
   "@artSourceProviderUnnamed": {
     "description": "Source mark under a fetched cover whose provider the server did not name."
   },
-  "artSourceSidecar": "From a folder image",
+  "artSourceSidecar": "Art from a folder image",
   "@artSourceSidecar": {
     "description": "Source mark under a cover read from an image file sitting beside the audio, such as a cover.jpg."
   },
   "artSourceTag": "Art from the file",
   "@artSourceTag": {
-    "description": "Source mark under a cover read out of the audio file itself (its embedded tags). Says what the mark is about, not the mechanism: \"from the file's tags\" read as nonsense under a picture. The lyrics line, already prefixed with the artifact's name, draws the bare artSourceFromFile instead."
+    "description": "Source mark under a picture read out of the audio file itself (its embedded tags)."
   },
-  "artSourceUser": "Set by hand",
+  "artSourceUser": "Art set by hand",
   "@artSourceUser": {
     "description": "Source mark under a cover somebody chose through the curation surface."
   },
@@ -9442,6 +9414,16 @@
       }
     }
   },
+  "metadataLength": "Length · {length}",
+  "@metadataLength": {
+    "description": "How long the item is, under its title in the metadata editor's header. {length} is a timecode.",
+    "placeholders": {
+      "length": {
+        "type": "String",
+        "example": "3:34"
+      }
+    }
+  },
   "metadataLinesAllTimed": "{count, plural, =1{1 line, timed} other{{count} lines, all timed}}",
   "@metadataLinesAllTimed": {
     "description": "Heading of the lyrics preview when every line carries a timestamp.",
@@ -9488,6 +9470,28 @@
   "@metadataLockTitle": {
     "description": "Switch that keeps later scans from overwriting what was typed."
   },
+  "metadataLyricsByHand": "Lyrics set by hand",
+  "@metadataLyricsByHand": {
+    "description": "Where the item's lyrics came from: somebody typed or pasted them."
+  },
+  "metadataLyricsFrom": "Lyrics from {source}",
+  "@metadataLyricsFrom": {
+    "description": "Where the item's lyrics came from, when a named service supplied them. {source} is the service's own name, a proper noun that stays as written, or metadataSourceEnrichment.",
+    "placeholders": {
+      "source": {
+        "type": "String",
+        "example": "LRCLIB"
+      }
+    }
+  },
+  "metadataLyricsFromFile": "Lyrics from the file",
+  "@metadataLyricsFromFile": {
+    "description": "Where the item's lyrics came from: the audio file's own embedded tags."
+  },
+  "metadataLyricsFromLrc": "Lyrics from an .lrc file",
+  "@metadataLyricsFromLrc": {
+    "description": "Where the item's lyrics came from: an .lrc file beside the audio."
+  },
   "metadataLyricsHint": "[00:12.00] First line",
   "@metadataLyricsHint": {
     "description": "Hint in the lyrics field, showing one timed line. The bracketed stamp is the format's own and must not change shape."
@@ -9495,16 +9499,6 @@
   "metadataLyricsLabel": "LRC",
   "@metadataLyricsLabel": {
     "description": "Field for the lyrics themselves. LRC is the format's name and stays as it is."
-  },
-  "metadataLyricsSource": "Lyrics · {source}",
-  "@metadataLyricsSource": {
-    "description": "The provenance line for the item's lyrics. {source} is where they came from, already worded, in the same vocabulary artwork uses.",
-    "placeholders": {
-      "source": {
-        "type": "String",
-        "example": "Set by hand"
-      }
-    }
   },
   "metadataLyricsTitle": "Lyrics",
   "@metadataLyricsTitle": {
@@ -9652,10 +9646,11 @@
   },
   "metadataPreviewProvider": "From {provider}",
   "@metadataPreviewProvider": {
-    "description": "Names the metadata provider that supplied one previewed value.",
+    "description": "Names the metadata provider that supplied one previewed value. {provider} is the service's own name, a proper noun that stays as written.",
     "placeholders": {
       "provider": {
-        "type": "String"
+        "type": "String",
+        "example": "ListenBrainz"
       }
     }
   },
@@ -9789,9 +9784,9 @@
       }
     }
   },
-  "metadataSourceEnrichment": "a provider",
+  "metadataSourceEnrichment": "an unnamed provider",
   "@metadataSourceEnrichment": {
-    "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
+    "description": "Names a metadata provider the server left unnamed, on the chip beside a field and inside metadataLyricsFrom. A short noun, not a sentence."
   },
   "metadataSourceFeed": "the feed",
   "@metadataSourceFeed": {
@@ -9809,13 +9804,13 @@
   "@metadataSourceSidecar": {
     "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
   },
-  "metadataSourceTag": "tags",
+  "metadataSourceTag": "the file's tags",
   "@metadataSourceTag": {
-    "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
+    "description": "Names the audio file's own embedded tags as the source of a value, on the chip beside a field. A short noun, not a sentence."
   },
-  "metadataSourceUser": "you",
+  "metadataSourceUser": "a hand edit",
   "@metadataSourceUser": {
-    "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
+    "description": "Names an edit somebody made by hand as the source of a value, on the chip beside a field. Who made it is not recorded. A short noun, not a sentence."
   },
   "metadataTagKey": "Key",
   "@metadataTagKey": {
@@ -10534,7 +10529,7 @@
   },
   "musicVariousArtists": "Various artists",
   "@musicVariousArtists": {
-    "description": "Stands in for an album's artist where its tracks name more than one, which is what a compilation is."
+    "description": "Stands in for an album's artist where no track states an album artist and no one artist is behind the tracks, as on a compilation."
   },
   "notifBackupCompletedHelp": "A backup archive finished building",
   "@notifBackupCompletedHelp": {
@@ -11220,7 +11215,7 @@
       },
       "source": {
         "type": "String",
-        "example": "From a folder image"
+        "example": "Art from a folder image"
       }
     }
   },

@@ -30,7 +30,7 @@ func (s *Server) SyncCatalog(ctx context.Context, req SyncCatalogRequestObject) 
 			return nil, err
 		}
 		out := CatalogSyncPage{
-			Entries:   catalogEntriesJSON(delta.Entries),
+			Entries:   s.catalogEntriesJSON(delta.Entries),
 			NextSince: delta.NextSince,
 		}
 		if delta.More {
@@ -45,7 +45,7 @@ func (s *Server) SyncCatalog(ctx context.Context, req SyncCatalogRequestObject) 
 		return nil, err
 	}
 	out := CatalogSyncPage{
-		Entries:   catalogEntriesJSON(page.Entries),
+		Entries:   s.catalogEntriesJSON(page.Entries),
 		NextSince: page.NextSince,
 	}
 	if page.NextCursor != "" {
@@ -66,7 +66,7 @@ func (s *Server) SyncCatalogRemoved(ctx context.Context, req SyncCatalogRemovedR
 	return SyncCatalogRemoved200JSONResponse(RemovedItemList{Pids: pids}), nil
 }
 
-func catalogEntriesJSON(entries []service.CatalogSyncEntry) []CatalogSyncEntry {
+func (s *Server) catalogEntriesJSON(entries []service.CatalogSyncEntry) []CatalogSyncEntry {
 	out := make([]CatalogSyncEntry, 0, len(entries))
 	for _, e := range entries {
 		je := CatalogSyncEntry{Op: e.Op, Pid: e.PID}
@@ -83,7 +83,7 @@ func catalogEntriesJSON(entries []service.CatalogSyncEntry) []CatalogSyncEntry {
 			je.Episode = &ep
 		}
 		if e.Show != nil {
-			show := showJSON(*e.Show)
+			show := s.showJSON(*e.Show)
 			je.Show = &show
 		}
 		out = append(out, je)
@@ -134,7 +134,7 @@ func (s *Server) SyncServer(ctx context.Context, req SyncServerRequestObject) (S
 			je.Prefs = &p
 		}
 		if e.Subscription != nil {
-			sub := subscriptionJSON(*e.Subscription)
+			sub := s.subscriptionJSON(*e.Subscription)
 			je.Subscription = &sub
 		}
 		if e.BookSettings != nil {

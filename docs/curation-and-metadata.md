@@ -42,9 +42,11 @@ edition facts: a release MusicBrainz lists as
 a bootleg or promotional says so first, then come its year, label,
 country, format as MusicBrainz names it ("2xCD"), track count and
 MusicBrainz's own comment, so two editions of one album can be told
-apart. Where fingerprints point at a release group, identification
-reads every edition in it (a hundred to a paced request, up to ten
-requests) so that the right edition can rank among the five candidates
+apart. A track carved from a CUE rip has no fingerprint of its own and
+goes by its tags and length. Where fingerprints point at a release
+group, identification reads every edition in it (a hundred to a paced
+request, up to ten requests) so that the right edition can rank among
+the five candidates
 an entry keeps, and among editions that score alike the one the files
 are already tagged with ranks first and an official release ranks
 ahead of the others. Picking a row previews it in
@@ -682,9 +684,10 @@ tool's contract, not the editor's to redraw.
 The catalog database is the working copy: edits land there first and
 touch files only when the request opts into write-back. Edits lock
 their fields by default so scans and enrichment respect curation;
-locks are visible and reversible in the editor, and per-field
-provenance shows who set what (file tags, a user, enrichment, or the
-organizer). A write-back that fails after the catalog committed
+locks are visible and reversible in the editor, and each field and
+credit role names where its value came from: the file's tags, a hand
+edit, the provider by name, or the organizer. The header says how long
+the item is. A write-back that fails after the catalog committed
 reports per-file detail and surfaces as an out-of-sync diagnostic
 rather than failing the edit. Lyrics write-back writes the `.lrc`
 sidecar, with its audio file's permissions, so corrections stay
@@ -712,7 +715,7 @@ cover, or another track's, ahead of its own thumbnail; the catalog's
 enrichment pass fills the album's cover over it; and any better cover
 may replace it on the track. A cover written into the files keeps who
 chose it through a rescan: one set on an album and written to its
-tracks reads as yours on each of them, not as the file's.
+tracks reads as set by hand on each of them, not as the file's.
 
 Wherever a cover is drawn large enough to carry a caption - the
 artwork manager, the album, artist, book and show headers, the radio
@@ -837,8 +840,10 @@ total the edit does not also set clears that total, in the file too
 under write-back, so nothing reads "7 of 1".
 
 The album title and album artist live on the tracks rather than the
-release, so the album form ends with a rewrite section that applies
-them to every member in one batch. Because every member moves at once,
+release: an album's page is headed by the album artist most of its
+tracks state, and names a guest on the guest's own track. So the album
+form ends with a rewrite section that applies both to every member in
+one batch. Because every member moves at once,
 the release is renamed in place: it keeps its entry, and its artwork,
 pins, curation and play history with it. A name another release
 already owns merges the two instead, and the workbench follows the pid
@@ -881,9 +886,12 @@ take it; the sort name and type are database-only overrides. Clearing the
 ID with write-back off leaves it in those files, and the editor counts
 the files that still name it and offers to write the clear, as the
 album form does. Its picture is its releases' and is not managed here.
-Both are administrators-only, like every entity edit, and both seed
-from the curation rows: a field nobody has set opens honestly empty
-rather than echoing a derived value it would then offer to write back.
+Both are administrators-only, like every entity edit. The ID and the
+type open on what the catalog holds, whoever set it, so a wrong ID out
+of a file's tags can be cleared here. A sort name nobody has set opens
+empty rather than echoing the derived one. An artist's ID with no source
+beside it came from the files or from the enrichment pass, which keeps
+no record of which.
 The doors are the artist screen's overflow, the overflow on an author's
 or a narrator's page (**Edit author**, **Edit narrator**) and, for the
 release group, the workbench's album pane; only the fields that changed

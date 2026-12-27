@@ -5,6 +5,7 @@ import '../auth/auth_controller.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
 import '../sync/catalog_writes.dart';
+import 'item_provenance.dart';
 import 'metadata_form.dart';
 
 /// What one unified save came back with: the write-back failures and
@@ -65,10 +66,9 @@ class MetadataEditorState {
   /// after it. Canonical (uppercase) as the server states them.
   final Set<String> reservedTagKeys;
 
-  FieldProvenance? provenanceFor(String field) =>
-      metadata.provenance.where((p) => p.field == field).firstOrNull;
+  FieldProvenance? provenanceFor(String field) => metadata.provenanceOf(field);
 
-  bool isLocked(String field) => metadata.lockedFields.contains(field);
+  bool isLocked(String field) => metadata.isLocked(field);
 }
 
 /// One item's metadata editor: loads item metadata and the vocabulary

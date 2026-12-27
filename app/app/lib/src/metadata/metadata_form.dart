@@ -5,6 +5,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../artwork/art_source_label.dart';
 import '../l10n/l10n.dart';
 import '../shell/semantics_ids.dart';
+import 'field_source_chip.dart';
 import 'metadata_controller.dart';
 
 /// The editor's shared form layer: the staged-edit model and the typed
@@ -1126,7 +1127,7 @@ class MetadataFieldRow extends StatelessWidget {
     return fieldSourceName(
       l10n,
       source: p?.source,
-      provider: p?.provider,
+      providerName: p?.providerName ?? p?.provider,
       hasValue: (state.metadata.fields[field.name] ?? '').isNotEmpty,
       fromFeed: state.metadata.mediaType == MediaType.podcast,
     );
@@ -1151,7 +1152,7 @@ class MetadataFieldRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: WaxSpace.s8),
       child: Row(
         children: <Widget>[
-          if (source != null) CodecChip(source, emphasis: dirty),
+          if (source != null) FieldSourceChip(source, dirty: dirty),
           WaxIconButton(
             glyph: locked ? WaxIcons.lock : WaxIcons.lockOpen,
             label: locked
@@ -1671,10 +1672,7 @@ class _MetadataCreditsSectionState extends State<MetadataCreditsSection> {
           if (!vocabulary.contains(credit.role))
             Padding(
               padding: const EdgeInsets.only(bottom: WaxSpace.s4),
-              child: MonoDetailRow(
-                label: metadataRoleLabel(l10n, credit.role),
-                value: credit.names.join(', '),
-              ),
+              child: _readOnlyRole(context, credit),
             ),
         for (final r in roles)
           _roleGroup(
@@ -1721,6 +1719,42 @@ class _MetadataCreditsSectionState extends State<MetadataCreditsSection> {
     );
   }
 
+  /// Where a role's names came from, the way a field's chip reads it.
+  String? _sourceOf(AppLocalizations l10n, String role, List<String> stored) {
+    final row = widget.state.provenanceFor('credit.$role');
+    return fieldSourceName(
+      l10n,
+      source: row?.source,
+      providerName: row?.providerName ?? row?.provider,
+      hasValue: stored.isNotEmpty,
+      fromFeed: widget.state.metadata.mediaType == MediaType.podcast,
+    );
+  }
+
+  /// The narrowest row whose chip leaves the names room beside it.
+  static const _chippedRowWidth = 480.0;
+
+  Widget _readOnlyRole(BuildContext context, Credit credit) {
+    final l10n = context.l10n;
+    final row = MonoDetailRow(
+      label: metadataRoleLabel(l10n, credit.role),
+      value: credit.names.join(', '),
+    );
+    final source = _sourceOf(l10n, credit.role, credit.names);
+    if (source == null) return row;
+    return LayoutBuilder(
+      builder: (context, box) => box.maxWidth < _chippedRowWidth
+          ? row
+          : Row(
+              children: <Widget>[
+                Expanded(child: row),
+                const SizedBox(width: WaxSpace.s8),
+                CodecChip(source),
+              ],
+            ),
+    );
+  }
+
   Widget _roleGroup(
     BuildContext context,
     String role,
@@ -1731,21 +1765,23 @@ class _MetadataCreditsSectionState extends State<MetadataCreditsSection> {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final dirty = !_sameList(names, stored);
+    final source = _sourceOf(l10n, role, stored);
     return Padding(
       padding: const EdgeInsets.only(bottom: WaxSpace.s8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
+          Wrap(
+            spacing: WaxSpace.s8,
+            runSpacing: WaxSpace.s4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               Text(
                 metadataRoleLabel(l10n, role),
                 style: WaxType.label.copyWith(color: colors.textSecondary),
               ),
-              if (dirty) ...<Widget>[
-                const SizedBox(width: WaxSpace.s8),
-                CodecChip(l10n.metadataPendingChip, emphasis: true),
-              ],
+              if (source != null) CodecChip(source),
+              if (dirty) CodecChip(l10n.metadataPendingChip, emphasis: true),
             ],
           ),
           const SizedBox(height: WaxSpace.s4),

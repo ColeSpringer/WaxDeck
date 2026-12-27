@@ -23,6 +23,9 @@ models:
   AdminSettingsChange:
     # The app sets none of these; drop the omit to start.
     omit: [enrichmentWriteTags]
+  AlbumDetail:
+    fields:
+      artistAliasKeys: {default: []}
   ArtRoleInfo:
     fields:
       locked: {default: false}
@@ -154,6 +157,10 @@ models:
     as: EntityResolution
     fields:
       entities: {as: cards}
+  EntityCuration:
+    fields:
+      curated: {default: []}
+      values: {default: {}}
   EntityRenameResult:
     fields:
       failures: {as: writeBackFailures}
@@ -207,6 +214,7 @@ models:
   Item: {as: ItemDetail}
   ItemMetadata:
     fields:
+      durationMs: {default: 0}
       lockedFields: {default: []}
       provenance: {default: []}
       credits: {default: []}

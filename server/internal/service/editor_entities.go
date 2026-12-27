@@ -229,7 +229,11 @@ func (l *Editor) namesOwed(ctx context.Context, album model.PID) (owed []trackNa
 // EntityCurationDTO is an entity's curated fields, and for an administrator
 // how many of an album's tracks owe a file its names (namesOwed).
 type EntityCurationDTO struct {
-	Curated   []EntityCuratedFieldDTO
+	Curated []EntityCuratedFieldDTO
+	// Values is what the entity holds now, whoever set it: an artist's,
+	// a release group's and an album's mbid, and a release group's type.
+	// An empty value is left out.
+	Values    map[string]string
 	NamesOwed int
 }
 
@@ -253,21 +257,53 @@ func (l *Editor) EntityCurationFor(ctx context.Context, uc *UserCtx, entityType,
 	if err != nil {
 		return EntityCurationDTO{}, entityMiss(classify(err), entityType, apiEntityPID)
 	}
+	values, err := l.entityValues(ctx, et, pid)
+	if err != nil {
+		return EntityCurationDTO{}, entityMiss(err, entityType, apiEntityPID)
+	}
 	var owed []trackNames
 	if et == model.MergeAlbum && uc.Admin {
 		if owed, _, err = l.namesOwed(ctx, pid); err != nil {
 			return EntityCurationDTO{}, err
 		}
 	}
-	out := EntityCurationDTO{Curated: make([]EntityCuratedFieldDTO, 0, len(rows)), NamesOwed: len(owed)}
+	out := EntityCurationDTO{Curated: make([]EntityCuratedFieldDTO, 0, len(rows)), Values: values, NamesOwed: len(owed)}
 	for _, r := range rows {
 		dto := EntityCuratedFieldDTO{
-			Field: r.Field, Value: r.Value, Source: string(r.Source), Locked: r.Locked,
+			Field: r.Field, Value: r.Value, Source: string(r.Source), Provider: r.Provider, Locked: r.Locked,
 		}
 		if r.UpdatedAt > 0 {
 			dto.UpdatedAt = time.Unix(0, r.UpdatedAt).UTC()
 		}
 		out.Curated = append(out.Curated, dto)
+	}
+	return out, nil
+}
+
+// entityValues is EntityCurationDTO.Values, empty for a kind that holds
+// neither.
+func (l *Editor) entityValues(ctx context.Context, et model.MergeEntity, pid model.PID) (map[string]string, error) {
+	out := map[string]string{}
+	var kind read.EntityKind
+	switch et {
+	case model.MergeArtist:
+		kind = read.EntityArtist
+	case model.MergeReleaseGroup:
+		kind = read.EntityReleaseGroup
+	case model.MergeAlbum:
+		kind = read.EntityAlbum
+	default:
+		return out, nil
+	}
+	info, err := l.lib.EntityByPID(ctx, kind, pid)
+	if err != nil {
+		return nil, classify(err)
+	}
+	if info.MBID != "" {
+		out["mbid"] = info.MBID
+	}
+	if info.Type != "" {
+		out["type"] = info.Type
 	}
 	return out, nil
 }

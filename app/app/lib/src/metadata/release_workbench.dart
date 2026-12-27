@@ -195,9 +195,6 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
       _cursor = (_cursor + delta).clamp(0, tracks.length);
     });
     _ensureVisible(_cursor);
-    if (_cursor >= tracks.length - 2) {
-      ref.read(musicItemsProvider(_listing).notifier).loadMore();
-    }
   }
 
   void _ensureVisible(int index) {
@@ -623,28 +620,13 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
       container: true,
       explicitChildNodes: true,
       identifier: SemanticsIds.workbenchList,
-      child: NotificationListener<ScrollNotification>(
-        onNotification: (notification) {
-          final metrics = notification.metrics;
-          if (metrics.pixels >= metrics.maxScrollExtent - 400) {
-            ref.read(musicItemsProvider(_listing).notifier).loadMore();
-          }
-          return false;
-        },
-        child: ListView.builder(
-          controller: _scroll,
-          itemExtent: _rowExtent,
-          itemCount: 1 + tracks.length + (state.loadingMore ? 1 : 0),
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return _albumRow(album, trackCount: tracks.length);
-            }
-            if (index > tracks.length) {
-              return const SkeletonShapes(shape: SkeletonShape.list, count: 1);
-            }
-            return _trackRow(index, tracks[index - 1]);
-          },
-        ),
+      child: ListView.builder(
+        controller: _scroll,
+        itemExtent: _rowExtent,
+        itemCount: 1 + tracks.length,
+        itemBuilder: (context, index) => index == 0
+            ? _albumRow(album, trackCount: tracks.length)
+            : _trackRow(index, tracks[index - 1]),
       ),
     );
   }

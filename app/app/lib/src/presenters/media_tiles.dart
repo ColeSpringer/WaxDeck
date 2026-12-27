@@ -99,18 +99,18 @@ MediaTileData itemRowTile(
 /// A track on its album's own screen.
 ///
 /// The album's artist is in the header; a row names its own only where it
-/// differs, which is what makes a compilation readable and an ordinary
-/// release quiet.
+/// is not [byAlbumArtist], which is what makes a compilation readable and an
+/// ordinary release quiet.
 MediaTileData trackRowTile(
   ItemSummary track, {
   required AppLocalizations l10n,
-  required String? albumArtist,
+  required bool byAlbumArtist,
   required String semanticsId,
   int? playCount,
   String? playCountSemanticsId,
 }) => _itemRow(
   track,
-  subtitle: track.artist == albumArtist ? null : track.artist,
+  subtitle: byAlbumArtist ? null : track.artist,
   semanticsId: semanticsId,
   plays: _plays(track.mediaType, playCount, l10n, playCountSemanticsId),
 );

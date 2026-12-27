@@ -977,3 +977,75 @@ func TestEnrichmentSourcesOrderAndSwitch(t *testing.T) {
 	userToken := loginAs(t, h.ts, "listener", "long-enough-pw").Token
 	wantStatus(t, reqAs(t, h, "PUT", sources, userToken, map[string]any{"sources": []any{}}), 403, "a user's reorder")
 }
+
+// namedCoverProvider is a custom provider that says how its name reads.
+type namedCoverProvider struct{ fakeCoverProvider }
+
+func (namedCoverProvider) DisplayName() string { return "Sleeve Notes" }
+
+// Everything that names a provider's id says its name beside it, a
+// custom one's as it advertises it.
+func TestAProviderIsNamedWhereverItsIDIs(t *testing.T) {
+	t.Parallel()
+	h := newHarnessWith(t, func(c *service.Config) {
+		c.EnrichmentProviders = []enrich.Provider{
+			namedCoverProvider{fakeCoverProvider{name: "sleeves", cover: &model.ArtImage{Data: tinyPNG(t)}}},
+			&fakeFieldsProvider{fields: map[string]string{"bpm": "123"}},
+		}
+	})
+	pid := h.items(t, "?mediaType=music").Items[0].Pid
+	named := func(what string, id, name *string, wantID, wantName string) {
+		t.Helper()
+		if deref(id) != wantID || deref(name) != wantName {
+			t.Errorf("%s = provider %q named %q, want %q named %q", what, deref(id), deref(name), wantID, wantName)
+		}
+	}
+
+	want := map[string]any{"want": []string{"cover", "fields"}}
+	preview := decode[EnrichPreview](t, h.postJSON(t, "/api/v1/items/"+pid+"/enrich/preview", want))
+	if preview.Cover == nil || len(preview.Fields) != 1 {
+		t.Fatalf("preview = %+v, want a cover and the tempo", preview)
+	}
+	named("the cover proposal", &preview.Cover.Provider, preview.Cover.ProviderName, "sleeves", "Sleeve Notes")
+	named("the field proposal", &preview.Fields[0].Provider, preview.Fields[0].ProviderName, "factdb", "factdb")
+
+	res := decode[EnrichItemResult](t, h.postJSON(t, "/api/v1/items/"+pid+"/enrich", want))
+	if !slices.Equal(res.Applied, []string{"cover: Sleeve Notes", "fields: factdb"}) {
+		t.Errorf("applied = %v, want each provider by name", res.Applied)
+	}
+
+	item := decode[Item](t, get(t, h.ts, "/api/v1/items/"+pid, h.token))
+	if item.ArtSource == nil {
+		t.Fatal("the fetched cover has no art source")
+	}
+	named("the art source", item.ArtSource.Provider, item.ArtSource.ProviderName, "sleeves", "Sleeve Notes")
+	roles := decode[ArtRoles](t, get(t, h.ts, "/api/v1/items/"+pid+"/art-roles", h.token))
+	if front, ok := roleNamed(roles, "front"); ok {
+		named("the front slot", front.Provider, front.ProviderName, "sleeves", "Sleeve Notes")
+	} else {
+		t.Error("no front slot")
+	}
+	rows := 0
+	for _, p := range h.itemMeta(t, pid).Provenance {
+		switch p.Field {
+		case "art":
+			rows++
+			named("the art row", p.Provider, p.ProviderName, "sleeves", "Sleeve Notes")
+		case "bpm":
+			rows++
+			named("the tempo row", p.Provider, p.ProviderName, "factdb", "factdb")
+		}
+	}
+	if rows != 2 {
+		t.Errorf("provenance has %d of the two rows filled", rows)
+	}
+
+	st := decode[EnrichmentStatus](t, get(t, h.ts, "/api/v1/library/enrichment", h.token))
+	names := map[string]string{}
+	for _, p := range st.Providers {
+		names[p.Name] = p.DisplayName
+	}
+	if names["sleeves"] != "Sleeve Notes" || names["coverartarchive"] != "Cover Art Archive" {
+		t.Errorf("status names = %v, want each source's own", names)
+	}
+}

@@ -18,7 +18,7 @@ func TestWriteBackFilesWearTheFilePrefix(t *testing.T) {
 	if fs[0].FilePid != "fl-"+bare || fs[1].FilePid != "" {
 		t.Fatalf("failures = %+v, want the file prefixed and the fileless one empty", fs)
 	}
-	doc := itemMetadataJSON(service.ItemMetadataDTO{WriteBackIssues: []service.WriteBackIssueDTO{{FilePID: bare, Code: "tag-write-unsynced"}}})
+	doc := (&Server{}).itemMetadataJSON(service.ItemMetadataDTO{WriteBackIssues: []service.WriteBackIssueDTO{{FilePID: bare, Code: "tag-write-unsynced"}}})
 	if doc.WriteBackIssues[0].FilePid != "fl-"+bare {
 		t.Fatalf("issues = %+v, want the file prefixed", doc.WriteBackIssues)
 	}

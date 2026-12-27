@@ -122,11 +122,11 @@ void main() {
     );
     await _pump(tester, repo);
 
-    expect(find.text('you'), findsOneWidget);
+    expect(find.text('a hand edit'), findsOneWidget);
     expect(find.text('user'), findsNothing);
-    expect(find.text('From tags'), findsNothing);
+    expect(find.text('tag'), findsNothing);
     // Barcode and country hold values read from the files.
-    expect(find.text('tags'), findsNWidgets(2));
+    expect(find.text('the file\'s tags'), findsNWidgets(2));
     // The catalog number holds nothing, so its row draws no chip.
     expect(
       find.descendant(
@@ -135,6 +135,48 @@ void main() {
       ),
       findsNothing,
     );
+  });
+
+  testWidgets('a field a provider filled names the provider', (tester) async {
+    await _pump(
+      tester,
+      _repo(
+        curation: const [
+          EntityCuratedField(
+            field: 'label',
+            value: 'Meridian Sound',
+            source: 'enrichment',
+            provider: 'discogs',
+            providerName: 'Discogs',
+            locked: false,
+          ),
+        ],
+      ),
+    );
+
+    expect(find.text('Discogs'), findsOneWidget);
+  });
+
+  testWidgets('a value the files put back after a clearing is not a hand '
+      'edit', (tester) async {
+    // Cleared with the lock off, then a track that states it was added.
+    await _pump(
+      tester,
+      _repo(
+        curation: const [
+          EntityCuratedField(field: 'barcode', source: 'user', locked: false),
+        ],
+      ),
+    );
+
+    final chip = find.descendant(
+      of: find.ancestor(
+        of: _byId(SemanticsIds.metadataField('barcode')),
+        matching: find.byType(WaxTextField),
+      ),
+      matching: find.byType(CodecChip),
+    );
+    expect(tester.widget<CodecChip>(chip).label, 'the file\'s tags');
   });
 
   testWidgets('only the fields that changed are sent, and they lock', (
@@ -257,7 +299,7 @@ void main() {
       'changed elsewhere', (tester) async {
     final repo = _repo();
     await _pump(tester, repo);
-    expect(find.text('you'), findsNothing);
+    expect(find.text('a hand edit'), findsNothing);
 
     await tester.enterText(
       _byId(SemanticsIds.metadataField('barcode')),
@@ -292,7 +334,7 @@ void main() {
     expect(find.text('999999999999'), findsNothing);
     expect(find.text('Elsewhere Sound'), findsOneWidget);
     // The label's source is the curation read, which the sweep reached too.
-    expect(find.text('you'), findsOneWidget);
+    expect(find.text('a hand edit'), findsOneWidget);
   });
 
   // The server normalizes barcode and country on the way in, so what

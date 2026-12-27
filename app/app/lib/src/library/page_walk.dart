@@ -61,6 +61,10 @@ Future<PageWalk> walkPages(
   keepOnFailure: keepOnFailure,
 );
 
+/// More rows than any listing holds: a walk that wants them reads to the
+/// listing's end.
+const int kEveryRow = 1 << 30;
+
 /// [walkPages] with no page budget, for a listing that draws what it
 /// finds: there a walk that ran out would leave a list standing short
 /// over rows it never reached.

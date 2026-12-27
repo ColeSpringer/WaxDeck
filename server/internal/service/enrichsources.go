@@ -120,6 +120,18 @@ func (s *enrichSources) provider(name string) enrich.Provider {
 	return nil
 }
 
+// ProviderName is a provider id's name as a person reads it: what a
+// registered custom provider calls itself, else this server's name for
+// the id.
+func (l *Enrichment) ProviderName(id string) string {
+	if p, ok := l.sources.provider(id).(interface{ DisplayName() string }); ok {
+		if name := p.DisplayName(); name != "" && name != id {
+			return name
+		}
+	}
+	return providers.DisplayName(id)
+}
+
 // builtin is the catalog's registered built-in under name, or nil.
 func (s *enrichSources) builtin(name string) enrich.Provider {
 	if i := indexNamed(s.builtins, name); i >= 0 {

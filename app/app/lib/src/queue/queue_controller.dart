@@ -145,7 +145,8 @@ class QueueController extends Notifier<QueueState> {
   /// Resuming from the caller's cursor would step over everything
   /// between, so the cursor is dropped and the draw finds its place by
   /// the entry at the frontier instead - and it is rolling whatever the
-  /// caller declared, because there demonstrably is more.
+  /// caller declared, because there demonstrably is more. One that ends
+  /// with that item stands where the caller says, more to come or not.
   ///
   /// A shuffled window is a sample of the whole list rather than a run,
   /// so it has no frontier inside the list at all: the caller's cursor
@@ -162,11 +163,12 @@ class QueueController extends Notifier<QueueState> {
     List<int> order,
     bool shuffle,
   ) {
-    final windowed = shuffle || order.length == pids.length
+    final last = order.reduce(max);
+    final windowed = shuffle || last == pids.length - 1
         ? source
         : source.copyWith(rolling: true, cursor: '');
     if (!windowed.rolling || windowed.cursor.isNotEmpty) return windowed;
-    return windowed.copyWith(listedThrough: pids[order.reduce(max)]);
+    return windowed.copyWith(listedThrough: pids[last]);
   }
 
   /// Appends more of the scope this queue is a window over, and records

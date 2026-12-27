@@ -636,7 +636,7 @@ void main() {
     },
   );
 
-  testWidgets('the next page of members is one ghost row, not a spinner', (
+  testWidgets('a release longer than a page lists every member', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1200, 2000);
@@ -644,26 +644,12 @@ void main() {
     addTearDown(tester.view.reset);
     final repo = _repo();
     repo.facetItems['album ${_album.substring(3)}'] = <ItemSummary>[
-      for (var i = 0; i <= kQueueCap; i++) testItem('tr-$i', title: 'Track $i'),
+      for (var i = 1; i <= kQueueCap + 20; i++)
+        testItem('tr-$i', title: 'Track $i', trackNumber: i),
     ];
     await _mount(tester, repo);
     await tester.pumpAndSettle();
 
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(ReleaseWorkbench)),
-    );
-    repo.listItemsGate = Completer<void>();
-    final loading = container
-        .read(
-          musicItemsProvider((
-            dimension: MusicDimension.albums,
-            segment: _album,
-            domain: BrowseDomain.wholeLibrary,
-          )).notifier,
-        )
-        .loadMore();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
     final list = tester.state<ScrollableState>(
       find.descendant(
         of: find.byType(ListView),
@@ -671,17 +657,10 @@ void main() {
       ),
     );
     list.position.jumpTo(list.position.maxScrollExtent);
-    await tester.pump();
-    list.position.jumpTo(list.position.maxScrollExtent);
-    await tester.pump();
-
-    expect(find.byType(SkeletonShapes), findsOneWidget);
-    expect(find.byType(WaxSpinner), findsNothing);
-    expect(tester.takeException(), isNull);
-    repo.listItemsGate!.complete();
-    repo.listItemsGate = null;
-    await loading;
     await tester.pumpAndSettle();
+
+    expect(find.text('Track ${kQueueCap + 20}'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the album pane opens first and a track tap swaps its editor '
@@ -723,7 +702,7 @@ void main() {
     expect(find.text('Mixed'), findsNWidgets(2));
     // Artist and album are common values read from the files; the fields
     // neither track holds draw no chip.
-    expect(find.text('tags'), findsNWidgets(2));
+    expect(find.text('the file\'s tags'), findsNWidgets(2));
     expect(find.byType(CodecChip), findsNWidgets(4));
 
     await tester.enterText(
@@ -820,8 +799,8 @@ void main() {
       return null;
     }
 
-    expect(chipBeside('artist'), 'you');
-    expect(chipBeside('album'), 'tags');
+    expect(chipBeside('artist'), 'a hand edit');
+    expect(chipBeside('album'), 'the file\'s tags');
     expect(chipBeside('album_artist'), isNull);
     expect(chipBeside('title'), 'Mixed');
   });
@@ -1836,7 +1815,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(repo.entityArtworkCalls.single.entityPid, _album);
-    expect(find.text('Set by hand'), findsOneWidget);
+    expect(find.text('Art set by hand'), findsOneWidget);
     expect(find.text('Art from the file'), findsNothing);
   });
 
@@ -1909,7 +1888,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(repo.clearEntityArtworkCalls.single.entityPid, _album);
     expect(find.text('Art from the file'), findsOneWidget);
-    expect(find.text('Set by hand'), findsNothing);
+    expect(find.text('Art set by hand'), findsNothing);
   });
 
   testWidgets('keys act on the list, and never while a form field has '

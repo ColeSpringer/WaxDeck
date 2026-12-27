@@ -103,6 +103,7 @@ mixin FakeEnrichment on FakeRepositoryState implements EnrichmentApi {
       for (final s in sources)
         EnrichmentProvider(
           name: s.name,
+          displayName: byName[s.name]!.displayName,
           capabilities: byName[s.name]!.capabilities,
           configured: byName[s.name]!.configured,
           builtin: byName[s.name]!.builtin,
@@ -112,6 +113,7 @@ mixin FakeEnrichment on FakeRepositoryState implements EnrichmentApi {
         if (byName[name] case final p? when !named.contains(name))
           EnrichmentProvider(
             name: p.name,
+            displayName: p.displayName,
             capabilities: p.capabilities,
             configured: p.configured,
             builtin: true,

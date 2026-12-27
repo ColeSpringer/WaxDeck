@@ -149,12 +149,16 @@ components:
     EnrichmentProvider:
       type: object
       description: One enrichment provider.
-      required: [name, capabilities, configured, builtin]
+      required: [name, displayName, capabilities, configured, builtin]
       properties:
         name:
           type: string
           description: Stable provider id.
           example: fanarttv
+        displayName:
+          type: string
+          description: Its name as a person reads it.
+          example: fanart.tv
         capabilities:
           type: array
           description: >

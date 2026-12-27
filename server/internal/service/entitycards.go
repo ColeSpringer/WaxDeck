@@ -227,7 +227,7 @@ func (l *Reads) entityKindCards(ctx context.Context, uc *UserCtx, prefix string,
 	// Album and release-group cards want an artist line the entity does
 	// not carry: an album links to its release group and a release group
 	// to its artist, so the names come from one hop or two, each batched.
-	names := l.entityArtistNames(ctx, prefix, infos)
+	artists := l.entityArtists(ctx, prefix, infos)
 	for pid, info := range infos {
 		if info == nil {
 			continue
@@ -236,11 +236,13 @@ func (l *Reads) entityKindCards(ctx context.Context, uc *UserCtx, prefix string,
 			continue
 		}
 		card := EntityCard{
-			PID:    apiPID(prefix, pid),
-			Kind:   entityCardKind[prefix],
-			Title:  info.Name,
-			Year:   info.Year,
-			Artist: names[pid],
+			PID:   apiPID(prefix, pid),
+			Kind:  entityCardKind[prefix],
+			Title: info.Name,
+			Year:  info.Year,
+		}
+		if artist := artists[pid]; artist != nil {
+			card.Artist = artist.Name
 		}
 		if prefix != PrefixReleaseGroup {
 			card.ArtHash = info.ArtHash
@@ -304,12 +306,12 @@ func (m artistMedia) count(pid model.PID) int {
 	return m.books[pid]
 }
 
-// entityArtistNames resolves the artist line for album and release-group
-// cards, in at most two batched hops. An artist card needs none (its
-// title is the name), and a failed hop leaves the line empty rather than
-// failing the whole read: a card with no artist under it still opens the
-// right screen, and a shelf is not worth an error page.
-func (l *Reads) entityArtistNames(ctx context.Context, prefix string, infos map[model.PID]*read.EntityInfo) map[model.PID]string {
+// entityArtists resolves the artist an album or a release group is filed
+// under, in at most two batched hops, leaving out one with none. A failed
+// hop is logged and answers none rather than failing the whole read: a
+// card with no artist under it still opens the right screen, and a shelf
+// is not worth an error page.
+func (l *Reads) entityArtists(ctx context.Context, prefix string, infos map[model.PID]*read.EntityInfo) map[model.PID]*read.EntityInfo {
 	if prefix != PrefixAlbum && prefix != PrefixReleaseGroup {
 		return nil
 	}
@@ -330,7 +332,7 @@ func (l *Reads) entityArtistNames(ctx context.Context, prefix string, infos map[
 		}
 		rgs, err := l.lib.EntityByPIDs(ctx, read.EntityReleaseGroup, rgPIDs)
 		if err != nil {
-			l.log.Warn("resolving album release groups for cards", "err", err)
+			l.log.Warn("resolving album release groups for their artists", "err", err)
 			return nil
 		}
 		infos = rgs
@@ -350,22 +352,22 @@ func (l *Reads) entityArtistNames(ctx context.Context, prefix string, infos map[
 	}
 	artists, err := l.lib.EntityByPIDs(ctx, read.EntityArtist, artistPIDs)
 	if err != nil {
-		l.log.Warn("resolving artists for cards", "err", err)
+		l.log.Warn("resolving the artists of albums and release groups", "err", err)
 		return nil
 	}
-	byGroup := make(map[model.PID]string, len(artistOf))
+	byGroup := make(map[model.PID]*read.EntityInfo, len(artistOf))
 	for pid, artistPID := range artistOf {
-		if info := artists[artistPID]; info != nil {
-			byGroup[pid] = info.Name
+		if info := artists[artistPID]; info != nil && info.Name != "" {
+			byGroup[pid] = info
 		}
 	}
 	if prefix == PrefixReleaseGroup {
 		return byGroup
 	}
-	out := make(map[model.PID]string, len(groups))
+	out := make(map[model.PID]*read.EntityInfo, len(groups))
 	for albumPID, rgPID := range groups {
-		if name := byGroup[rgPID]; name != "" {
-			out[albumPID] = name
+		if info := byGroup[rgPID]; info != nil {
+			out[albumPID] = info
 		}
 	}
 	return out

@@ -31,18 +31,21 @@ EnrichmentStatus _status({
   providers: const [
     EnrichmentProvider(
       name: 'fanarttv',
+      displayName: 'fanart.tv',
       capabilities: ['aux-art', 'artist-art'],
       configured: true,
       builtin: false,
     ),
     EnrichmentProvider(
       name: 'deezer',
+      displayName: 'Deezer',
       capabilities: ['cover', 'lyrics'],
       configured: true,
       builtin: false,
     ),
     EnrichmentProvider(
       name: 'lrclib',
+      displayName: 'LRCLIB',
       capabilities: ['lyrics'],
       configured: false,
       builtin: true,
@@ -118,6 +121,7 @@ void main() {
           for (final p in all.providers)
             EnrichmentProvider(
               name: p.name,
+              displayName: p.displayName,
               capabilities: p.capabilities,
               configured: p.configured,
               builtin: p.builtin,
@@ -480,18 +484,21 @@ void main() {
         providers: [
           EnrichmentProvider(
             name: 'deezer',
+            displayName: 'Deezer',
             capabilities: ['cover', 'artist-front', 'fields'],
             configured: true,
             builtin: false,
           ),
           EnrichmentProvider(
             name: 'musicbrainz',
+            displayName: 'MusicBrainz',
             capabilities: ['genres'],
             configured: true,
             builtin: true,
           ),
           EnrichmentProvider(
             name: 'lrclib',
+            displayName: 'LRCLIB',
             capabilities: ['lyrics'],
             configured: true,
             builtin: true,
@@ -714,7 +721,15 @@ void main() {
         providers: [
           const EnrichmentProvider(
             name: 'googlebooks',
+            displayName: 'Google Books',
             capabilities: ['book'],
+            configured: true,
+            builtin: false,
+          ),
+          const EnrichmentProvider(
+            name: 'attic',
+            displayName: 'The Attic Scans',
+            capabilities: ['cover'],
             configured: true,
             builtin: false,
           ),
@@ -728,6 +743,8 @@ void main() {
     expect(find.text('fanart.tv'), findsOneWidget);
     expect(find.text('Deezer'), findsOneWidget);
     expect(find.text('Google Books'), findsOneWidget);
+    // A source of the operator's own, which no list here could hold.
+    expect(find.text('The Attic Scans'), findsOneWidget);
     expect(find.text('fanarttv'), findsNothing);
   });
 

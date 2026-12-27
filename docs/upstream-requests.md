@@ -441,8 +441,10 @@ note.
   that from a stated one, and the group's artist says whose it is filed
   as. Shipped workaround: a pinned album shows its release group's
   artist, so the second name is missing. The Albums index shows no
-  artist. The album page reads its tracks, and says "Various artists"
-  for an album where one of them has a guest.
+  artist. The album page takes the album artist most of its tracks
+  state. Where none states one it takes the group's artist if that
+  artist is behind more than half of the tracks, else the one name the
+  tracks share, else "Various artists".
 - **An episode's date does not say how closely it is known.**
   `FeedEpisode` carries `PubDateNS` alone, and a provider can know a date
   only roughly. Real use: following a YouTube channel lists up to 1,000
@@ -506,10 +508,10 @@ note.
   as found and not as edited: `editedIDJoin`
   (`store/sqlite/creditlists.go`) reads any row naming the artist's id
   as an edit, so with the row alone the next credit written to a file
-  leaves it owing the id. Shipped workaround: none. The artist editor,
-  which shows what has a row, leaves the MusicBrainz ID empty, and
-  reverting a review that renamed the artist puts such an id back as the
-  files'.
+  leaves it owing the id. Shipped workaround: the artist editor shows
+  the id and names no source for it, whether the pass found it or the
+  files said it. Reverting a review that renamed the artist puts such an
+  id back as the files'.
 - **An organize tag write takes over the source of values it only
   copied.** Where organize changes any tag of a file it moves, it stamps
   `organize` over the source of every field it wrote

@@ -110,7 +110,7 @@ func (s *Server) GetRadioPlayInfo(ctx context.Context, req GetRadioPlayInfoReque
 			out.NowPlayingItemArtUrl = artURL(match.PID, match.ArtHash)
 		} else if key := s.svc.Radio.NowPlayingCover(req.Pid, station.Name, announced); key != "" {
 			out.NowPlayingArtKey = new(key)
-			out.NowPlayingArtSource = artSourceJSON(s.svc.Radio.NowPlayingArtSource(key))
+			out.NowPlayingArtSource = s.artSourceJSON(s.svc.Radio.NowPlayingArtSource(key))
 		}
 	}
 	return GetRadioPlayInfo200JSONResponse(out), nil

@@ -16,6 +16,16 @@ DeviceSession testSession(
   current: current,
 );
 
+/// A name's key as the server makes it, for the names these tests use.
+String? testArtistKey(String? name) {
+  final key = name
+      ?.toLowerCase()
+      .replaceAll('é', 'e')
+      .replaceAll(RegExp('[^a-z0-9]+'), ' ')
+      .trim();
+  return key == null || key.isEmpty ? null : key;
+}
+
 /// Handy summary factory for tests.
 ItemSummary testItem(
   String pid, {
@@ -34,6 +44,7 @@ ItemSummary testItem(
   mediaType: mediaType,
   title: title,
   artist: artist,
+  artistKey: testArtistKey(artist),
   durationMs: durationMs,
   albumPid: albumPid,
   trackNumber: trackNumber,

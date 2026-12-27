@@ -464,6 +464,13 @@ class MusicItemsController extends AsyncNotifier<MusicItemsState>
   /// long list, which is what the index pages at for the same reason.
   static const pageSize = kQueueCap;
 
+  /// An album is read to its end, whatever a read asks for: its page puts
+  /// the tracks in the order they were pressed, and one still to come may
+  /// belong anywhere among those shown.
+  bool get _whole =>
+      listing.dimension == MusicDimension.albums &&
+      listing.segment != musicUnknownSegment;
+
   @override
   ProviderBase<Object?> get self => musicItemsProvider(listing);
 
@@ -529,7 +536,7 @@ class MusicItemsController extends AsyncNotifier<MusicItemsState>
         final next = await page(cursor);
         return (rows: next.items, nextCursor: next.nextCursor);
       },
-      want: want,
+      want: _whole ? kEveryRow : want,
       from: from,
       maxPages: maxPages,
       stop: stop,

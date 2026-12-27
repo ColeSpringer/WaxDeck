@@ -31,7 +31,7 @@ func (s *Server) ListSubscriptions(ctx context.Context, req ListSubscriptionsReq
 	}
 	page := SubscriptionPage{Items: make([]Subscription, 0, len(subs))}
 	for _, sub := range subs {
-		page.Items = append(page.Items, subscriptionJSON(sub))
+		page.Items = append(page.Items, s.subscriptionJSON(sub))
 	}
 	if next != "" {
 		page.NextCursor = &next
@@ -72,9 +72,9 @@ func (s *Server) SubscribePodcast(ctx context.Context, req SubscribePodcastReque
 		return nil, err
 	}
 	if created {
-		return SubscribePodcast201JSONResponse(subscriptionJSON(sub)), nil
+		return SubscribePodcast201JSONResponse(s.subscriptionJSON(sub)), nil
 	}
-	return SubscribePodcast200JSONResponse(subscriptionJSON(sub)), nil
+	return SubscribePodcast200JSONResponse(s.subscriptionJSON(sub)), nil
 }
 
 // SearchPodcastDirectory answers show name searches. Every result
@@ -109,7 +109,7 @@ func (s *Server) GetPodcast(ctx context.Context, req GetPodcastRequestObject) (G
 	if err != nil {
 		return nil, err
 	}
-	out := PodcastDetail{Show: showJSON(det.Show), Subscribed: det.Subscribed}
+	out := PodcastDetail{Show: s.showJSON(det.Show), Subscribed: det.Subscribed}
 	if det.Settings != nil {
 		settings := settingsJSON(*det.Settings)
 		out.Settings = &settings
@@ -135,7 +135,7 @@ func (s *Server) PutSubscriptionSettings(ctx context.Context, req PutSubscriptio
 	if err != nil {
 		return nil, err
 	}
-	return PutSubscriptionSettings200JSONResponse(subscriptionJSON(sub)), nil
+	return PutSubscriptionSettings200JSONResponse(s.subscriptionJSON(sub)), nil
 }
 
 func (s *Server) ListSubscribedEpisodes(ctx context.Context, req ListSubscribedEpisodesRequestObject) (ListSubscribedEpisodesResponseObject, error) {
@@ -392,7 +392,7 @@ func (s *Server) GetBook(ctx context.Context, req GetBookRequestObject) (GetBook
 		Abridged:        bd.Abridged,
 	}
 	out.ArtUrl = artURL(bd.PID, bd.ArtHash)
-	out.ArtSource = artSourceJSON(bd.ArtSource)
+	out.ArtSource = s.artSourceJSON(bd.ArtSource)
 	setOpt(&out.Subtitle, bd.Subtitle)
 	setOpt(&out.Series, bd.Series)
 	setOpt(&out.AuthorPid, bd.AuthorPID)
@@ -712,7 +712,7 @@ func setOpt(dst **string, v string) {
 	}
 }
 
-func showJSON(show service.PodcastShow) PodcastShow {
+func (s *Server) showJSON(show service.PodcastShow) PodcastShow {
 	out := PodcastShow{
 		Pid:        show.PID,
 		Title:      show.Title,
@@ -751,7 +751,7 @@ func showJSON(show service.PodcastShow) PodcastShow {
 	if persons := feedPersonsJSON(show.Persons); len(persons) > 0 {
 		out.Persons = &persons
 	}
-	out.ArtSource = artSourceJSON(show.ArtSource)
+	out.ArtSource = s.artSourceJSON(show.ArtSource)
 	return out
 }
 
@@ -871,9 +871,9 @@ func settingsFromJSON(in SubscriptionSettings) service.SubscriptionSettings {
 	return out
 }
 
-func subscriptionJSON(sub service.Subscription) Subscription {
+func (s *Server) subscriptionJSON(sub service.Subscription) Subscription {
 	return Subscription{
-		Show:         showJSON(sub.Show),
+		Show:         s.showJSON(sub.Show),
 		Settings:     settingsJSON(sub.Settings),
 		SubscribedAt: time.Unix(0, sub.SubscribedAtNS).UTC(),
 		// Omitted rather than zeroed where it was not computed: the

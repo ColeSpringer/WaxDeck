@@ -447,6 +447,59 @@ void main() {
       expect(draw.pids, isNot(contains('bk-9')));
     });
 
+    test('an album longer than two queues plays from its first track to its '
+        'last', () async {
+      // The listing answers by title, which is not the order pressed.
+      const count = 2 * kQueueCap + 100;
+      const album = QueueSource(
+        kind: QueueSourceKind.album,
+        label: 'The Complete Works',
+        pid: 'al-01ABC',
+      );
+      final repository = FakeRepository();
+      repository.facetItems['album 01ABC'] = [
+        for (var i = count; i > 0; i--) testItem('tr-$i', trackNumber: i),
+      ];
+      final container = harness(pagerOver(repository));
+      final queue = container.read(queueControllerProvider.notifier);
+      QueueState state() => container.read(queueControllerProvider);
+
+      queue.playNow([for (var i = 1; i <= count; i++) 'tr-$i'], source: album);
+      final played = <String>[state().currentPid!];
+      while (state().currentIndex < state().length - 1) {
+        queue.jumpTo(state().currentIndex + 1);
+        await pumpEventQueue();
+        played.add(state().currentPid!);
+      }
+
+      expect(played, [for (var i = 1; i <= count; i++) 'tr-$i']);
+      expect(state().source.rolling, isFalse);
+    });
+
+    test('an album is drawn a few at a time, in its own order', () async {
+      final repository = FakeRepository();
+      repository.facetItems['album 01ABC'] = [
+        for (var i = 620; i > 0; i--) testItem('tr-$i', trackNumber: i),
+      ];
+      QueueSource through(String pid) => QueueSource(
+        kind: QueueSourceKind.album,
+        label: 'The Collected Works',
+        pid: 'al-01ABC',
+        rolling: true,
+        listedThrough: pid,
+      );
+
+      final first = await pagerOver(repository).draw(through('tr-500'));
+      expect(first!.pids, [
+        for (var i = 501; i < 501 + kQueueDrawSize; i++) 'tr-$i',
+      ]);
+      expect(first.more, isTrue);
+
+      final last = await pagerOver(repository).draw(through('tr-600'));
+      expect(last!.pids, [for (var i = 601; i <= 620; i++) 'tr-$i']);
+      expect(last.more, isFalse);
+    });
+
     test('an entity bucket drills by its key, not by its pid', () async {
       final repository = FakeRepository();
       repository.facetItems['artist 01ABC'] = [testItem('tr-1')];

@@ -116,10 +116,11 @@ func chapterMarksJSON(chapters []service.ChapterMark) []ChapterMark {
 	return out
 }
 
-func itemMetadataJSON(d service.ItemMetadataDTO) ItemMetadata {
+func (s *Server) itemMetadataJSON(d service.ItemMetadataDTO) ItemMetadata {
 	out := ItemMetadata{
 		Pid:             d.PID,
 		MediaType:       MediaType(d.MediaType),
+		DurationMs:      d.DurationMS,
 		Fields:          d.Fields,
 		LockedFields:    d.LockedFields,
 		Provenance:      make([]FieldProvenance, 0, len(d.Provenance)),
@@ -159,9 +160,7 @@ func itemMetadataJSON(d service.ItemMetadataDTO) ItemMetadata {
 	}
 	for _, p := range d.Provenance {
 		fp := FieldProvenance{Field: p.Field, Source: p.Source, Locked: p.Locked}
-		if p.Provider != "" {
-			fp.Provider = new(p.Provider)
-		}
+		fp.Provider, fp.ProviderName = s.providerJSON(p.Provider)
 		if p.SourceURL != "" {
 			fp.SourceUrl = new(p.SourceURL)
 		}
@@ -246,7 +245,7 @@ func (s *Server) GetItemMetadata(ctx context.Context, req GetItemMetadataRequest
 	if err != nil {
 		return nil, err
 	}
-	return GetItemMetadata200JSONResponse(itemMetadataJSON(d)), nil
+	return GetItemMetadata200JSONResponse(s.itemMetadataJSON(d)), nil
 }
 
 // --- scalar edits -----------------------------------------------------------------
@@ -831,12 +830,13 @@ func (s *Server) GetEntityCuration(ctx context.Context, req GetEntityCurationReq
 	if err != nil {
 		return nil, err
 	}
-	out := EntityCuration{Curated: make([]EntityCuratedField, 0, len(cur.Curated))}
+	out := EntityCuration{Curated: make([]EntityCuratedField, 0, len(cur.Curated)), Values: cur.Values}
 	if cur.NamesOwed > 0 {
 		out.NamesOwed = new(cur.NamesOwed)
 	}
 	for _, r := range cur.Curated {
 		cf := EntityCuratedField{Field: r.Field, Source: r.Source, Locked: r.Locked}
+		cf.Provider, cf.ProviderName = s.providerJSON(r.Provider)
 		if r.Value != "" {
 			cf.Value = new(r.Value)
 		}

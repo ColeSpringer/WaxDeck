@@ -11,8 +11,9 @@ registered later joins its end until it is moved.
 ## The contract in one paragraph
 
 Two endpoints. `GET /capabilities` answers who the provider is (the
-`name` becomes the provenance mark on everything it supplies) and which
-kinds of enrichment it serves, optionally per target type.
+`name` becomes the provenance mark on everything it supplies, and an
+optional `displayName` is how that reads on screen) and which kinds of
+enrichment it serves, optionally per target type.
 `POST /enrich` answers one lookup: WaxDeck sends the identity hints it
 holds for a target (titles, names, MBID/ASIN/ISBN/ISRC, a release's
 barcode and catalog number, a track duration) and which capabilities the
@@ -30,8 +31,8 @@ WAXDECK_ENRICH_PROVIDER_AUTH=regional=some-long-token   # optional
 
 Both take comma-separated `name=value` pairs; the auth token rides as
 `Authorization: Bearer <token>` on every request. The name on the left
-is the operator's label for wiring and log lines; the provenance name
-users see is the one the service advertises.
+is the operator's label for wiring and log lines; users see the
+`displayName` the service advertises, or its `name` where it gives none.
 
 WaxDeck validates each provider at startup: the capabilities document
 must answer (a short retry ladder absorbs a compose boot race) and

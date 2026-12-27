@@ -51,13 +51,20 @@ ItemSummary _track(
   int? track,
   int? disc,
   int durationMs = 240000,
+  String artistPid = 'ar-1',
+  String? albumArtist,
+  String? albumArtistPid,
 }) => ItemSummary(
   pid: 'tr-$title',
   mediaType: MediaType.music,
   title: title,
   artist: artist,
+  artistKey: testArtistKey(artist),
   album: album,
-  artistPid: 'ar-1',
+  artistPid: artistPid,
+  albumArtist: albumArtist,
+  albumArtistPid: albumArtistPid,
+  albumArtistKey: testArtistKey(albumArtist),
   albumPid: albumPid,
   trackNumber: track,
   discNumber: disc,
@@ -118,6 +125,41 @@ class _CardReadWaits extends FakeRepository {
     return super.resolveEntities(pids);
   }
 }
+
+/// A library whose album read does not answer until [answer] completes.
+class _AlbumReadWaits extends FakeRepository {
+  final answer = Completer<void>();
+
+  @override
+  Future<AlbumDetail> getAlbum(String pid) async {
+    await answer.future;
+    return super.getAlbum(pid);
+  }
+}
+
+/// The album 'al-1' as its own read answers it.
+AlbumDetail _album({
+  String? artist,
+  String? artistPid,
+  List<String> alsoCalled = const [],
+}) => AlbumDetail(
+  pid: 'al-1',
+  title: 'Gullwing',
+  artist: artist,
+  artistPid: artistPid,
+  artistKey: testArtistKey(artist),
+  artistAliasKeys: [for (final name in alsoCalled) testArtistKey(name)!],
+);
+
+/// The artist line the header draws.
+String? _headerArtist(WidgetTester tester) =>
+    tester.widget<EntityHeader>(find.byType(EntityHeader)).subtitle;
+
+/// The artist each row names, by title.
+Map<String, String?> _rowArtists(WidgetTester tester) => <String, String?>{
+  for (final row in tester.widgetList<MediaListRow>(find.byType(MediaListRow)))
+    row.data.title: row.data.subtitle,
+};
 
 /// [screen] mounted over [repository] and pumped a few frames, for a read
 /// that never settles.
@@ -398,15 +440,371 @@ void main() {
     testWidgets('a compilation says so rather than naming one artist', (
       tester,
     ) async {
+      // No album artist in the files, so the catalog files the album under
+      // one of its acts.
       final repository = FakeRepository()
+        ..albums['al-1'] = _album(artist: 'Mogwai', artistPid: 'ar-2')
         ..facetItems['album 1'] = <ItemSummary>[
           _track('One', artist: 'Nightjar', track: 1),
-          _track('Two', artist: 'Mogwai', track: 2),
+          _track('Two', artist: 'Mogwai', artistPid: 'ar-2', track: 2),
         ];
 
       await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
 
-      expect(find.text('Various artists'), findsOneWidget);
+      expect(_headerArtist(tester), 'Various artists');
+      expect(_rowArtists(tester), {'One': 'Nightjar', 'Two': 'Mogwai'});
+    });
+
+    testWidgets('guests do not change the album artist', (tester) async {
+      final repository = FakeRepository()
+        ..albums['al-1'] = _album(artist: 'Nightjar', artistPid: 'ar-1')
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track(
+            'One',
+            track: 1,
+            albumArtist: 'Nightjar',
+            albumArtistPid: 'ar-1',
+          ),
+          _track(
+            'Two',
+            artist: 'Nightjar feat. Mogwai',
+            track: 2,
+            albumArtist: 'Nightjar',
+            albumArtistPid: 'ar-1',
+          ),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Nightjar');
+      expect(_rowArtists(tester), {
+        'One': null,
+        'Two': 'Nightjar feat. Mogwai',
+      });
+    });
+
+    testWidgets('one artist behind every track is the artist', (tester) async {
+      // No album artist in the files.
+      final repository = FakeRepository()
+        ..albums['al-1'] = _album(artist: 'Nightjar', artistPid: 'ar-1')
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track('One', track: 1),
+          _track('Two', artist: 'Nightjar feat. Mogwai', track: 2),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Nightjar');
+    });
+
+    testWidgets('a single with a guest is headed by its artist', (
+      tester,
+    ) async {
+      final repository = FakeRepository()
+        ..albums['al-1'] = _album(artist: 'Nightjar', artistPid: 'ar-1')
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track('One', artist: 'Nightjar feat. Mogwai', track: 1),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Nightjar');
+      expect(_rowArtists(tester), {'One': 'Nightjar feat. Mogwai'});
+    });
+
+    testWidgets('an artist the files spell their own way keeps the spelling', (
+      tester,
+    ) async {
+      final repository = FakeRepository()
+        ..albums['al-1'] = _album(artist: 'Beyonce', artistPid: 'ar-1')
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track('One', artist: 'Beyoncé', track: 1),
+          _track('Two', artist: 'Beyoncé', track: 2),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Beyoncé');
+      expect(_rowArtists(tester), {'One': null, 'Two': null});
+    });
+
+    testWidgets('a guest on every track is never in the header, however the '
+        'artist is spelled', (tester) async {
+      final repository = FakeRepository()
+        ..albums['al-1'] = _album(artist: 'Beyonce', artistPid: 'ar-1')
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track('One', artist: 'Beyoncé feat. Jay-Z', track: 1),
+          _track('Two', artist: 'Beyoncé feat. Jay-Z', track: 2),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Beyonce');
+      expect(_rowArtists(tester), {
+        'One': 'Beyoncé feat. Jay-Z',
+        'Two': 'Beyoncé feat. Jay-Z',
+      });
+
+      // One track by the artist alone says how the files spell the name.
+      repository.facetItems['album 1'] = <ItemSummary>[
+        _track('One', artist: 'Beyoncé feat. Jay-Z', track: 1),
+        _track('Two', artist: 'Beyoncé', track: 2),
+      ];
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Beyoncé');
+      expect(_rowArtists(tester), {'One': 'Beyoncé feat. Jay-Z', 'Two': null});
+    });
+
+    testWidgets('a merged artist goes by the name kept, and no row repeats the '
+        'old one', (tester) async {
+      final merged = _album(
+        artist: 'The Beatles',
+        artistPid: 'ar-1',
+        alsoCalled: ['Beatles'],
+      );
+      for (final stated in <String?>[null, 'The Beatles']) {
+        final repository = FakeRepository()
+          ..albums['al-1'] = merged
+          ..facetItems['album 1'] = <ItemSummary>[
+            _track(
+              'One',
+              artist: 'Beatles',
+              track: 1,
+              albumArtist: stated,
+              albumArtistPid: stated == null ? null : 'ar-1',
+            ),
+            _track(
+              'Two',
+              artist: 'Beatles feat. Billy Preston',
+              track: 2,
+              albumArtist: stated,
+              albumArtistPid: stated == null ? null : 'ar-1',
+            ),
+          ];
+
+        await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+        expect(_headerArtist(tester), 'The Beatles', reason: 'stated: $stated');
+        expect(_rowArtists(tester), {
+          'One': null,
+          'Two': 'Beatles feat. Billy Preston',
+        }, reason: 'stated: $stated');
+      }
+    });
+
+    testWidgets('a guest in a list of artists stays on the row', (
+      tester,
+    ) async {
+      // A download lists its artists. The catalog shows them joined and
+      // links the first.
+      final repository = FakeRepository()
+        ..albums['al-1'] = _album(artist: 'Nightjar', artistPid: 'ar-1')
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track('One', artist: 'Nightjar, Mogwai', track: 1),
+          _track('Two', artist: 'Nightjar, Mogwai', track: 2),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Nightjar');
+      expect(_rowArtists(tester), {
+        'One': 'Nightjar, Mogwai',
+        'Two': 'Nightjar, Mogwai',
+      });
+    });
+
+    testWidgets("another artist's name is not taken for one of this artist's", (
+      tester,
+    ) async {
+      final repository = FakeRepository()
+        ..albums['al-1'] = _album(
+          artist: 'Nightjar',
+          artistPid: 'ar-1',
+          alsoCalled: ['Mogwai'],
+        )
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track('One', track: 1),
+          _track('Two', track: 2),
+          _track('Three', artist: 'Mogwai', artistPid: 'ar-2', track: 3),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Nightjar');
+      expect(_rowArtists(tester), {
+        'One': null,
+        'Two': null,
+        'Three': 'Mogwai',
+      });
+    });
+
+    testWidgets('the same two artists joined another way are not repeated', (
+      tester,
+    ) async {
+      final repository = FakeRepository()
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track(
+            'One',
+            artist: 'Ann Rivers, Bo Lane',
+            track: 1,
+            albumArtist: 'Ann Rivers & Bo Lane',
+            albumArtistPid: 'ar-3',
+          ),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Ann Rivers & Bo Lane');
+      expect(_rowArtists(tester), {'One': null});
+    });
+
+    testWidgets('the page is drawn once, with whose album it is and where the '
+        'cover came from', (tester) async {
+      final repository = _AlbumReadWaits()
+        ..albums['al-1'] = const AlbumDetail(
+          pid: 'al-1',
+          title: 'Gullwing',
+          artist: 'Nightjar',
+          artistPid: 'ar-1',
+          artistKey: 'nightjar',
+          artSource: ArtSource(source: 'tag'),
+        )
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track('One', artist: 'Nightjar feat. Mogwai', track: 1),
+        ];
+
+      await _mount(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      // The tracks are in, and a header drawn from them alone would name
+      // the guest and then move the page.
+      expect(find.byType(MediaListRow), findsNothing);
+      expect(find.byType(EntityHeader), findsNothing);
+      expect(find.byType(SkeletonShapes), findsOneWidget);
+
+      repository.answer.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(_headerArtist(tester), 'Nightjar');
+      expect(find.text('Art from the file'), findsOneWidget);
+      expect(_rowArtists(tester), {'One': 'Nightjar feat. Mogwai'});
+    });
+
+    testWidgets('a box set is there whole, in its order', (tester) async {
+      // Longer than one page of the listing, and handed over backwards.
+      const count = MusicItemsController.pageSize + 120;
+      final repository = FakeRepository()
+        ..albums['al-1'] = _album(artist: 'Nightjar', artistPid: 'ar-1')
+        ..facetItems['album 1'] = <ItemSummary>[
+          for (var i = count; i > 0; i--)
+            _track(
+              'Piece $i',
+              track: (i - 1) % 20 + 1,
+              disc: (i - 1) ~/ 20 + 1,
+            ),
+        ];
+
+      final container = await _pump(
+        tester,
+        const AlbumScreen(pid: 'al-1'),
+        repository,
+      );
+
+      expect(find.textContaining('$count tracks'), findsOneWidget);
+      expect(_rowTitles(tester).first, 'Piece 1');
+      final held = container
+          .read(
+            musicItemsProvider((
+              dimension: MusicDimension.albums,
+              segment: 'al-1',
+              domain: BrowseDomain.wholeLibrary,
+            )),
+          )
+          .requireValue;
+      expect(held.items, hasLength(count));
+      expect(held.hasMore, isFalse);
+    });
+
+    testWidgets('an album whose own read fails is drawn from its tracks', (
+      tester,
+    ) async {
+      final repository = FakeRepository()
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track('One', track: 1),
+          _track('Two', track: 2),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Nightjar');
+      expect(_rowArtists(tester), {'One': null, 'Two': null});
+
+      repository.facetItems['album 1'] = <ItemSummary>[
+        _track('One', track: 1),
+        _track('Two', artist: 'Mogwai', artistPid: 'ar-2', track: 2),
+      ];
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), isNull);
+      expect(_rowArtists(tester), {'One': 'Nightjar', 'Two': 'Mogwai'});
+    });
+
+    testWidgets('a stated album artist spelled another way is not repeated on '
+        'the rows', (tester) async {
+      final repository = FakeRepository()
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track('One', artist: 'Beyoncé', track: 1, albumArtist: 'Beyonce'),
+          _track(
+            'Two',
+            artist: 'Beyoncé feat. Jay-Z',
+            track: 2,
+            albumArtist: 'Beyonce',
+          ),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Beyonce');
+      expect(_rowArtists(tester), {'One': null, 'Two': 'Beyoncé feat. Jay-Z'});
+    });
+
+    testWidgets('and keeps its capitals', (tester) async {
+      final repository = FakeRepository()
+        ..albums['al-1'] = _album(artist: 'Abba', artistPid: 'ar-1')
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track('One', artist: 'ABBA', track: 1),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'ABBA');
+    });
+
+    testWidgets('a tagged Various Artists album reads so', (tester) async {
+      final repository = FakeRepository()
+        ..albums['al-1'] = _album(artist: 'Various Artists', artistPid: 'ar-9')
+        ..facetItems['album 1'] = <ItemSummary>[
+          _track(
+            'One',
+            track: 1,
+            albumArtist: 'Various Artists',
+            albumArtistPid: 'ar-9',
+          ),
+          _track(
+            'Two',
+            artist: 'Mogwai',
+            artistPid: 'ar-2',
+            track: 2,
+            albumArtist: 'Various Artists',
+            albumArtistPid: 'ar-9',
+          ),
+        ];
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(_headerArtist(tester), 'Various Artists');
+      expect(_rowArtists(tester), {'One': 'Nightjar', 'Two': 'Mogwai'});
     });
 
     testWidgets('playing a row queues the album from there', (tester) async {
@@ -1091,8 +1489,8 @@ void main() {
       );
       expect(_byId(SemanticsIds.kindConfirm), findsNothing);
       expect(repository.setKindCalls, isEmpty);
-      // One page past the one on screen is what tells.
-      expect(repository.facetDrills.length - drills, 1);
+      // The page holds the album whole, so nothing is read to tell.
+      expect(repository.facetDrills.length, drills);
     });
 
     testWidgets('an album is deleted whole from its overflow', (tester) async {
@@ -2922,6 +3320,32 @@ void main() {
       expect(
         [for (final t in ordered) t.title],
         ['First', 'Second', 'Untagged'],
+      );
+    });
+
+    test('the header artist where the tracks alone do not settle it', () async {
+      final wax = await WaxLocalizations.delegate.load(const Locale('en'));
+      String? artistOf(List<ItemSummary> tracks, [AlbumDetail? album]) =>
+          AlbumFacts.of(AppLocalizationsEn(), wax, tracks, album: album).artist;
+
+      // The album artists the tracks state disagree: what most state.
+      expect(
+        artistOf(<ItemSummary>[
+          _track('One', albumArtist: 'Mogwai'),
+          _track('Two', albumArtist: 'Nightjar'),
+          _track('Three', albumArtist: 'Nightjar'),
+        ]),
+        'Nightjar',
+      );
+      // One artist behind every track and an album filed under nobody: what
+      // most of them say.
+      expect(
+        artistOf(<ItemSummary>[
+          _track('One', artist: 'Nightjar feat. Mogwai'),
+          _track('Two'),
+          _track('Three'),
+        ], _album()),
+        'Nightjar',
       );
     });
 

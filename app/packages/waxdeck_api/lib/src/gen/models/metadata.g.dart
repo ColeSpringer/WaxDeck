@@ -274,12 +274,17 @@ class EnrichCoverProposal {
   const EnrichCoverProposal({
     required this.provider,
     required this.data,
+    this.providerName,
     this.format,
     this.sourceUrl,
   });
 
   /// The provider that supplied the image.
   final String provider;
+
+  /// The provider's name as a person reads it. Set by the preview and not read
+  /// back.
+  final String? providerName;
 
   /// The image bytes, base64.
   final Uint8List data;
@@ -308,6 +313,7 @@ class EnrichFieldProposal {
     required this.proposed,
     required this.provider,
     this.current = '',
+    this.providerName,
   });
 
   /// The metadata field the proposal targets.
@@ -323,6 +329,10 @@ class EnrichFieldProposal {
 
   /// The provider that supplied the value.
   final String provider;
+
+  /// The provider's name as a person reads it. Set by the preview and not read
+  /// back.
+  final String? providerName;
 }
 
 /// What to fetch for one item.
@@ -342,8 +352,8 @@ class EnrichItemRequest {
 class EnrichItemResult {
   const EnrichItemResult({this.applied = const [], this.skipped = const []});
 
-  /// Artifacts fetched and stored, each naming its provider (for example
-  /// `cover: fanarttv`).
+  /// Artifacts fetched and stored, each naming its provider as a person reads
+  /// it (for example `cover: fanart.tv`).
   final List<String> applied;
 
   /// Artifacts not stored, each naming why (locked, already present, no
@@ -390,6 +400,8 @@ class EntityCuratedField {
     required this.source,
     required this.locked,
     this.value,
+    this.provider,
+    this.providerName,
     this.updatedAt,
   });
 
@@ -402,6 +414,12 @@ class EntityCuratedField {
   /// The producer, as in item provenance.
   final String source;
 
+  /// The provider that supplied an `enrichment` value.
+  final String? provider;
+
+  /// The provider's name as a person reads it, present whenever `provider` is.
+  final String? providerName;
+
   /// Whether the field is locked.
   final bool locked;
 
@@ -411,10 +429,21 @@ class EntityCuratedField {
 
 /// An entity's curated fields.
 class EntityCuration {
-  const EntityCuration({required this.curated, this.namesOwed});
+  const EntityCuration({
+    this.values = const {},
+    this.curated = const [],
+    this.namesOwed,
+  });
+
+  /// What the entity holds now, whoever set it: `mbid`, and a release group's
+  /// `type`. An empty value is left out. The other fields are in `curated`
+  /// alone, or on the album's own read.
+  final Map<String, String> values;
 
   /// Curated fields with provenance. A scalar field that holds a value and has
-  /// no row has never been curated; its value is the scan's own.
+  /// no row has never been curated; its value is the scan's own, except an
+  /// artist's `mbid` and a release group's `type`, which enrichment fills
+  /// without a row.
   final List<EntityCuratedField> curated;
 
   /// How many of an album's tracks have a file without the album title or album
@@ -567,6 +596,7 @@ class FieldProvenance {
     required this.source,
     required this.locked,
     this.provider,
+    this.providerName,
     this.sourceUrl,
     this.updatedAt,
   });
@@ -588,6 +618,9 @@ class FieldProvenance {
 
   /// The enrichment provider, for enriched fields.
   final String? provider;
+
+  /// The provider's name as a person reads it, present whenever `provider` is.
+  final String? providerName;
 
   /// Where a fetched value's bytes came from, on the rows that have one (an
   /// enrichment or feed cover). Empty otherwise.
@@ -750,6 +783,7 @@ class ItemMetadata {
   const ItemMetadata({
     required this.pid,
     required this.mediaType,
+    this.durationMs = 0,
     required this.fields,
     this.lockedFields = const [],
     this.provenance = const [],
@@ -774,6 +808,11 @@ class ItemMetadata {
   final String pid;
 
   final MediaType mediaType;
+
+  /// Length in milliseconds, as `ItemSummary.durationMs` counts it: a book's is
+  /// its parts together, a track of a CUE rip its own stretch of the file. 0
+  /// when unknown.
+  final int durationMs;
 
   /// The item's scalar fields by name (the kind's vocabulary from the fields
   /// endpoint); empty values are omitted.

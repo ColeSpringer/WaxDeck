@@ -737,7 +737,7 @@ func (l *Enrichment) enrichItemCatalogPass(ctx context.Context, it *model.ItemVi
 			continue
 		}
 		name, _ := builtinFor(w)
-		*applied = append(*applied, w+": "+cmp.Or(l.artifactProvider(ctx, it, w), name))
+		*applied = append(*applied, w+": "+l.ProviderName(cmp.Or(l.artifactProvider(ctx, it, w), name)))
 	}
 }
 
@@ -809,7 +809,7 @@ func dropEntriesWithPrefix(entries []string, prefix string) []string {
 // EnrichItemNow runs the server-registered providers for the wanted
 // artifacts against one item and applies what they return: fill when
 // empty, lock respecting, never touching an unofficial-marked item.
-// Applied entries read "cover: providername"; skipped entries read
+// Applied entries read "cover: Provider Name"; skipped entries read
 // "cover: reason". A propose pass followed by a commit of everything
 // it proposed - the same halves the preview and apply endpoints use,
 // so the blind path cannot drift from the previewed one. The item
@@ -1287,7 +1287,7 @@ func (l *Enrichment) commitCover(ctx context.Context, it *model.ItemView, propos
 		}
 	}
 	l.forgetApprovalFront(ctx, it.PID)
-	return "cover: " + proposal.Provider, note
+	return "cover: " + l.ProviderName(proposal.Provider), note
 }
 
 // genresGuard is the genre want's local preconditions, shared by the
@@ -1365,7 +1365,7 @@ func (l *Enrichment) commitGenres(ctx context.Context, it *model.ItemView, propo
 		l.log.Warn("enrich: applying genres", "provider", proposal.Provider, "item", it.PID, "err", err)
 		return "", "genres: could not be stored"
 	}
-	return "genres: " + proposal.Provider, ""
+	return "genres: " + l.ProviderName(proposal.Provider), ""
 }
 
 // lyricsGuard is the lyrics want's local preconditions, shared by the
@@ -1457,7 +1457,7 @@ func (l *Enrichment) commitLyrics(ctx context.Context, it *model.ItemView, propo
 		l.log.Warn("enrich: applying lyrics", "provider", proposal.Provider, "item", it.PID, "err", err)
 		return "", "lyrics: could not be stored"
 	}
-	return "lyrics: " + proposal.Provider, ""
+	return "lyrics: " + l.ProviderName(proposal.Provider), ""
 }
 
 // fieldsGuard is the track-fields want's kind precondition. The walk's
@@ -1635,7 +1635,7 @@ func (l *Enrichment) commitFields(ctx context.Context, it *model.ItemView, propo
 			l.log.Warn("enrich: applying track fields", "provider", provider, "item", it.PID, "err", err)
 			continue
 		}
-		applied = append(applied, provider)
+		applied = append(applied, l.ProviderName(provider))
 	}
 	if len(applied) == 0 {
 		return "", "fields: could not be stored"
@@ -1764,7 +1764,7 @@ func (l *Enrichment) commitBook(ctx context.Context, it *model.ItemView, proposa
 		l.log.Warn("enrich: applying book fields", "provider", provider, "item", it.PID, "err", err)
 		return "", "book: could not be stored"
 	}
-	return "book: " + provider, ""
+	return "book: " + l.ProviderName(provider), ""
 }
 
 // bookFieldFillable reports whether one book scalar is still honestly

@@ -656,18 +656,21 @@ func (s *Server) GetAlbum(ctx context.Context, req GetAlbumRequestObject) (GetAl
 	if err != nil {
 		return nil, err
 	}
-	return GetAlbum200JSONResponse(albumJSON(d)), nil
+	return GetAlbum200JSONResponse(s.albumJSON(d)), nil
 }
 
 // albumJSON omits every empty identity field. Most releases carry none of
 // the five, and a header that draws a row per absent value would be
 // mostly blank labels.
-func albumJSON(d service.AlbumDetail) AlbumDetail {
+func (s *Server) albumJSON(d service.AlbumDetail) AlbumDetail {
 	out := AlbumDetail{Pid: d.PID, Title: d.Title, ArtUrl: artURL(d.PID, d.ArtHash)}
 	for _, f := range []struct {
 		value string
 		into  **string
 	}{
+		{d.Artist, &out.Artist},
+		{d.ArtistPID, &out.ArtistPid},
+		{d.ArtistKey, &out.ArtistKey},
 		{d.SortKey, &out.SortKey},
 		{d.MBID, &out.Mbid},
 		{d.ReleaseGroupPID, &out.ReleaseGroupPid},
@@ -690,7 +693,10 @@ func albumJSON(d service.AlbumDetail) AlbumDetail {
 	if d.TotalDurationMS != 0 {
 		out.TotalDurationMs = new(d.TotalDurationMS)
 	}
-	out.ArtSource = artSourceJSON(d.ArtSource)
+	if len(d.ArtistAliasKeys) > 0 {
+		out.ArtistAliasKeys = &d.ArtistAliasKeys
+	}
+	out.ArtSource = s.artSourceJSON(d.ArtSource)
 	return out
 }
 
@@ -700,7 +706,7 @@ func (s *Server) GetItem(ctx context.Context, req GetItemRequestObject) (GetItem
 	if err != nil {
 		return nil, err
 	}
-	return GetItem200JSONResponse(itemJSON(d)), nil
+	return GetItem200JSONResponse(s.itemJSON(d)), nil
 }
 
 // Every art URL the server mints carries the cover's version in `v`, so
@@ -896,7 +902,7 @@ func (s *Server) GetItemArtRoles(ctx context.Context, req GetItemArtRolesRequest
 	}
 	out := ArtRoles{
 		Roles:     make([]ArtRoleInfo, 0, len(infos.Roles)),
-		ArtSource: artSourceJSON(infos.ArtSource),
+		ArtSource: s.artSourceJSON(infos.ArtSource),
 		ArtUrl:    artURL(req.Pid, infos.ArtHash),
 	}
 	for _, i := range infos.Roles {
@@ -914,9 +920,7 @@ func (s *Server) GetItemArtRoles(ctx context.Context, req GetItemArtRolesRequest
 		if i.Source != "" {
 			info.Source = new(i.Source)
 		}
-		if i.Provider != "" {
-			info.Provider = new(i.Provider)
-		}
+		info.Provider, info.ProviderName = s.providerJSON(i.Provider)
 		if i.SourceURL != "" {
 			info.SourceUrl = new(i.SourceURL)
 		}
@@ -928,18 +932,25 @@ func (s *Server) GetItemArtRoles(ctx context.Context, req GetItemArtRolesRequest
 	return GetItemArtRoles200JSONResponse(out), nil
 }
 
+// providerJSON is a provider's id beside its name as a person reads it,
+// both absent for none.
+func (s *Server) providerJSON(id string) (provider, name *string) {
+	if id == "" {
+		return nil, nil
+	}
+	return new(id), new(s.svc.Enrichment.ProviderName(id))
+}
+
 // artSourceJSON renders a picture's provenance, or nothing when the
 // store holds none. Absent is the signal a surface reads as "draw no
 // mark"; an object with an empty source would ask every caller to make
 // the same emptiness check twice.
-func artSourceJSON(a service.ArtSourceDTO) *ArtSource {
+func (s *Server) artSourceJSON(a service.ArtSourceDTO) *ArtSource {
 	if !a.Attributed() {
 		return nil
 	}
 	out := &ArtSource{Source: a.Source}
-	if a.Provider != "" {
-		out.Provider = new(a.Provider)
-	}
+	out.Provider, out.ProviderName = s.providerJSON(a.Provider)
 	if a.SourceURL != "" {
 		out.SourceUrl = new(a.SourceURL)
 	}
@@ -1360,6 +1371,14 @@ func summaryJSON(it service.ItemSummary) ItemSummary {
 	if it.AlbumPID != "" {
 		s.AlbumPid = new(it.AlbumPID)
 	}
+	if it.AlbumArtist != "" {
+		s.AlbumArtist = new(it.AlbumArtist)
+	}
+	if it.AlbumArtistPID != "" {
+		s.AlbumArtistPid = new(it.AlbumArtistPID)
+	}
+	setOpt(&s.ArtistKey, it.ArtistKey)
+	setOpt(&s.AlbumArtistKey, it.AlbumArtistKey)
 	if it.TrackNo > 0 {
 		s.TrackNumber = new(it.TrackNo)
 	}
@@ -1378,7 +1397,7 @@ func summaryJSON(it service.ItemSummary) ItemSummary {
 	return s
 }
 
-func itemJSON(d service.ItemDetail) Item {
+func (s *Server) itemJSON(d service.ItemDetail) Item {
 	it := Item{
 		Pid:        d.PID,
 		MediaType:  MediaType(d.MediaType),
@@ -1398,6 +1417,14 @@ func itemJSON(d service.ItemDetail) Item {
 	if d.AlbumPID != "" {
 		it.AlbumPid = new(d.AlbumPID)
 	}
+	if d.AlbumArtist != "" {
+		it.AlbumArtist = new(d.AlbumArtist)
+	}
+	if d.AlbumArtistPID != "" {
+		it.AlbumArtistPid = new(d.AlbumArtistPID)
+	}
+	setOpt(&it.ArtistKey, d.ArtistKey)
+	setOpt(&it.AlbumArtistKey, d.AlbumArtistKey)
 	if len(d.Genres) > 0 {
 		it.Genres = &d.Genres
 	}
@@ -1455,7 +1482,7 @@ func itemJSON(d service.ItemDetail) Item {
 	if d.ISRC != "" {
 		it.Isrc = new(d.ISRC)
 	}
-	it.ArtSource = artSourceJSON(d.ArtSource)
+	it.ArtSource = s.artSourceJSON(d.ArtSource)
 	return it
 }
 

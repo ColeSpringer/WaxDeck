@@ -7,7 +7,6 @@ import '../providers.dart';
 import '../queue/queue_drag.dart';
 import '../queue/queue_state.dart';
 import '../shell/shell_messages.dart';
-import 'entity_facts.dart';
 import 'music_controllers.dart';
 
 /// Plays an album's [tracks] into the dock, as the album. The album
@@ -27,8 +26,8 @@ void playAlbum(
 );
 
 /// Plays album [pid] from its cover alone: the tracks are read the way a
-/// queue drop reads a bucket, then put in pressing order. [label] is the
-/// name the card showed, which the queue carries; the first tag stands in.
+/// queue drop reads an album. [label] is the name the card showed, which the
+/// queue carries; the first tag stands in.
 Future<void> playAlbumPid(
   WidgetRef ref,
   String pid, {
@@ -41,12 +40,10 @@ Future<void> playAlbumPid(
   final playback = ref.read(nowPlayingProvider.notifier);
   final messenger = ref.read(shellMessengerProvider);
   try {
-    final tracks = albumOrder(
-      await bucketItems(
-        repository,
-        facet: MusicDimension.albums.wireName,
-        facetKey: musicFacetKey(MusicDimension.albums, pid),
-      ),
+    final tracks = await bucketItems(
+      repository,
+      facet: MusicDimension.albums.wireName,
+      facetKey: musicFacetKey(MusicDimension.albums, pid),
     );
     _playAlbum(
       playback,

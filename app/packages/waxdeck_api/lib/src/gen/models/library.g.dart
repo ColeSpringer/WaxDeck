@@ -10,6 +10,10 @@ class AlbumDetail {
   const AlbumDetail({
     required this.pid,
     required this.title,
+    this.artist,
+    this.artistPid,
+    this.artistKey,
+    this.artistAliasKeys = const [],
     this.sortKey,
     this.mbid,
     this.year,
@@ -30,6 +34,26 @@ class AlbumDetail {
 
   /// The release title.
   final String title;
+
+  /// The artist the album is filed under. Where the credit names several, or a
+  /// guest, it is the first of them: the credit as written is a track's
+  /// `albumArtist`. Where no track states one it can be any track's artist, so
+  /// compare `artistPid` with the tracks' before calling the album theirs.
+  /// Absent when the album is filed under nobody.
+  final String? artist;
+
+  /// The artist entity behind `artist`, absent whenever it is.
+  final String? artistPid;
+
+  /// The key of `artist`, as `ItemSummary.artistKey` is made.
+  final String? artistKey;
+
+  /// The keys of the artist's other names: those a merge or a rename kept, and
+  /// those MusicBrainz lists. A track whose `artistPid` is this artist's and
+  /// whose `artistKey` is one of them, or `artistKey` here, is by this artist
+  /// alone; with any other key it credits somebody beside them. Absent when
+  /// there are none.
+  final List<String> artistAliasKeys;
 
   /// The collation key the catalog files this album under.
   final String? sortKey;
@@ -110,6 +134,7 @@ class ArtRoleInfo {
     this.height,
     this.source,
     this.provider,
+    this.providerName,
     this.sourceUrl,
     this.updatedAt,
     this.locked = false,
@@ -149,6 +174,9 @@ class ArtRoleInfo {
   /// The provider that supplied an `enrichment` cover, or the acquisition
   /// source of an `acquisition` one.
   final String? provider;
+
+  /// The provider's name as a person reads it, present whenever `provider` is.
+  final String? providerName;
 
   /// Where a fetched cover's bytes came from, redacted exactly as
   /// `ArtSource.sourceUrl` is: scheme, host and path only, and withheld
@@ -552,7 +580,11 @@ class ItemDetail extends ItemSummary {
     super.artist,
     super.album,
     super.artistPid,
+    super.artistKey,
     super.albumPid,
+    super.albumArtist,
+    super.albumArtistPid,
+    super.albumArtistKey,
     super.trackNumber,
     super.discNumber,
     super.sortKey,

@@ -280,6 +280,12 @@ components:
             acquisition source an `acquisition` cover came from
             (`youtube`). Empty for every other source.
           example: coverartarchive
+        providerName:
+          type: string
+          description: >
+            The provider's name as a person reads it. Present whenever
+            `provider` is; an id with no name known answers itself.
+          example: Cover Art Archive
         sourceUrl:
           type: string
           description: >
@@ -357,6 +363,15 @@ components:
             two ways is still one. Absent when the item has no artist
             entity. For an audiobook this is its author.
           example: ar-01JZX5N8QW3F4V9T2B7KD3M9R6
+        artistKey:
+          type: string
+          description: >
+            `artist` folded as the catalog folds names to tell artists
+            apart: "Beyoncé" and "Beyonce" share a key, as "A, B" and
+            "A & B" do, and "A feat. B" has another than "A". For
+            comparing two names, never for showing. Tracks only, and
+            absent for a name of punctuation alone.
+          example: the bree trio
         albumPid:
           type: string
           description: >
@@ -366,6 +381,21 @@ components:
             album entity behind it. Absent when the track belongs to no
             album.
           example: al-01JZX5N8QW3F4V9T2B7KD3M9R6
+        albumArtist:
+          type: string
+          description: >
+            The album artist the track states, which its album is
+            credited to whoever guests on the track. Tracks only, and
+            absent when none is stated.
+        albumArtistPid:
+          type: string
+          description: >
+            The artist entity behind `albumArtist`, the first one where
+            it names several. Absent whenever `albumArtist` is.
+          example: ar-01JZX5N8QW3F4V9T2B7KD3M9R6
+        albumArtistKey:
+          type: string
+          description: The key of `albumArtist`, as `artistKey` is of `artist`.
         trackNumber:
           type: integer
           description: >

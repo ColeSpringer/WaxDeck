@@ -1527,8 +1527,13 @@ func itemTags(it *model.ItemView) map[string]string {
 
 // matchTracks converts stored track docs to engine input, computing
 // fingerprints for real files when the fingerprint binary is present.
-// Virtual tracks export no fingerprint by upstream design.
-func (l *Ingest) matchTracks(ctx context.Context, docs []reviewTrackDoc) []match.Track {
+// A track carved from a rip has none, whatever its entry stored: the
+// file's opening audio is another track's.
+func (l *Ingest) matchTracks(ctx context.Context, docs []reviewTrackDoc) ([]match.Track, error) {
+	carved, err := l.carvedTracks(ctx, docs)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]match.Track, 0, len(docs))
 	for _, d := range docs {
 		t := match.Track{
@@ -1541,12 +1546,39 @@ func (l *Ingest) matchTracks(ctx context.Context, docs []reviewTrackDoc) []match
 		if t.Tags == nil {
 			t.Tags = map[string]string{}
 		}
-		if t.Fingerprint == "" && filepath.IsAbs(d.Path) {
+		if carved[d.PID] {
+			t.Fingerprint = ""
+		} else if t.Fingerprint == "" && filepath.IsAbs(d.Path) {
 			t.Fingerprint, _, _ = l.fingerprintFile(ctx, d.Path, time.Duration(d.DurationMS)*time.Millisecond)
 		}
 		out = append(out, t)
 	}
-	return out
+	return out, nil
+}
+
+// carvedTracks is which of docs' catalog items are cut from a shared rip,
+// by pid.
+func (l *Ingest) carvedTracks(ctx context.Context, docs []reviewTrackDoc) (map[string]bool, error) {
+	var pids []model.PID
+	for _, d := range docs {
+		if d.PID != "" {
+			pids = append(pids, model.PID(d.PID))
+		}
+	}
+	if len(pids) == 0 {
+		return nil, nil
+	}
+	views, err := l.lib.GetMany(ctx, pids)
+	if err != nil {
+		return nil, classify(err)
+	}
+	carved := map[string]bool{}
+	for _, it := range views {
+		if it.Virtual {
+			carved[string(it.PID)] = true
+		}
+	}
+	return carved, nil
 }
 
 // markUploadDates flags an acquired file's DATE as its upload's: beside an
@@ -1937,7 +1969,10 @@ func (l *Ingest) identifyEntry(ctx context.Context, entry *wdb.ReviewEntry, star
 	// so a decision or a re-identify landing mid-run is not overwritten
 	// by this one.
 	wasPayload := entry.Payload
-	tracks := l.matchTracks(ctx, payload.Tracks)
+	tracks, err := l.matchTracks(ctx, payload.Tracks)
+	if err != nil {
+		return 0, err
+	}
 	printed := false
 	for i := range tracks {
 		printed = printed || payload.Tracks[i].Fingerprint != tracks[i].Fingerprint

@@ -1107,8 +1107,8 @@ void main() {
     testWidgets('a caption too long for its line gives way to its fallback', (
       tester,
     ) async {
-      const whole = 'Back cover: Set by hand';
-      const part = 'Set by hand';
+      const whole = 'Back cover: Art set by hand';
+      const part = 'Art set by hand';
       double widthOf(String text) {
         final painter = TextPainter(
           text: TextSpan(text: text, style: WaxType.caption),
@@ -1142,6 +1142,31 @@ void main() {
         );
         expect(text.data, shown, reason: 'at $width px');
       }
+    });
+
+    testWidgets('a caption is given the width beside a cover a short window '
+        'shrinks', (tester) async {
+      const whole = 'Back cover: Art from Cover Art Archive';
+      await _pumpAt(
+        tester,
+        PlayerScaffold(
+          now: _music,
+          artworkCaption: whole,
+          artworkCaptionFallback: 'Art from Cover Art Archive',
+          transport: TransportCluster(playing: true, onPlayPause: () {}),
+          seek: SeekCluster(now: _music, onSeek: (_) {}),
+          volume: const SizedBox(height: 48),
+          actionRow: const SizedBox(height: 48),
+        ),
+        size: const Size(1280, 600),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(whole), findsOneWidget);
+      final cover = tester.getRect(find.byType(ArtworkImage));
+      final caption = tester.getRect(find.text(whole));
+      expect(caption.width, greaterThan(cover.width));
+      expect(caption.center.dx, moreOrLessEquals(cover.center.dx, epsilon: 1));
     });
 
     testWidgets('a source caption sits under the hero and still fits', (

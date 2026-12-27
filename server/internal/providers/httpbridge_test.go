@@ -299,6 +299,22 @@ func TestHTTPBridgeNamesTheArtistHalf(t *testing.T) {
 	}
 }
 
+// A remote may say how its name reads; one that does not, or says it
+// blank, reads as its id.
+func TestHTTPBridgeReadsItsDisplayName(t *testing.T) {
+	t.Parallel()
+	for doc, want := range map[string]string{
+		`{"name":"sleeves","displayName":"  Sleeve Notes ","capabilities":["cover"]}`: "Sleeve Notes",
+		`{"name":"sleeves","capabilities":["cover"]}`:                                 "sleeves",
+		`{"name":"sleeves","displayName":"  ","capabilities":["cover"]}`:              "sleeves",
+	} {
+		b := scriptedBridge(t, doc, nil)
+		if b.DisplayName() != want || b.Name() != "sleeves" {
+			t.Errorf("%s reads %q with id %q, want %q with its id kept", doc, b.DisplayName(), b.Name(), want)
+		}
+	}
+}
+
 // scriptedBridge serves the capabilities document and answers every
 // enrich call with body, for the tests about how an answer maps back.
 func scriptedBridge(t *testing.T, caps string, body any) *HTTPBridge {

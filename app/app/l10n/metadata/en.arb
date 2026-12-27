@@ -362,6 +362,16 @@
       }
     }
   },
+  "metadataLength": "Length · {length}",
+  "@metadataLength": {
+    "description": "How long the item is, under its title in the metadata editor's header. {length} is a timecode.",
+    "placeholders": {
+      "length": {
+        "type": "String",
+        "example": "3:34"
+      }
+    }
+  },
   "metadataLinesAllTimed": "{count, plural, =1{1 line, timed} other{{count} lines, all timed}}",
   "@metadataLinesAllTimed": {
     "description": "Heading of the lyrics preview when every line carries a timestamp.",
@@ -408,6 +418,28 @@
   "@metadataLockTitle": {
     "description": "Switch that keeps later scans from overwriting what was typed."
   },
+  "metadataLyricsByHand": "Lyrics set by hand",
+  "@metadataLyricsByHand": {
+    "description": "Where the item's lyrics came from: somebody typed or pasted them."
+  },
+  "metadataLyricsFrom": "Lyrics from {source}",
+  "@metadataLyricsFrom": {
+    "description": "Where the item's lyrics came from, when a named service supplied them. {source} is the service's own name, a proper noun that stays as written, or metadataSourceEnrichment.",
+    "placeholders": {
+      "source": {
+        "type": "String",
+        "example": "LRCLIB"
+      }
+    }
+  },
+  "metadataLyricsFromFile": "Lyrics from the file",
+  "@metadataLyricsFromFile": {
+    "description": "Where the item's lyrics came from: the audio file's own embedded tags."
+  },
+  "metadataLyricsFromLrc": "Lyrics from an .lrc file",
+  "@metadataLyricsFromLrc": {
+    "description": "Where the item's lyrics came from: an .lrc file beside the audio."
+  },
   "metadataLyricsHint": "[00:12.00] First line",
   "@metadataLyricsHint": {
     "description": "Hint in the lyrics field, showing one timed line. The bracketed stamp is the format's own and must not change shape."
@@ -415,16 +447,6 @@
   "metadataLyricsLabel": "LRC",
   "@metadataLyricsLabel": {
     "description": "Field for the lyrics themselves. LRC is the format's name and stays as it is."
-  },
-  "metadataLyricsSource": "Lyrics · {source}",
-  "@metadataLyricsSource": {
-    "description": "The provenance line for the item's lyrics. {source} is where they came from, already worded, in the same vocabulary artwork uses.",
-    "placeholders": {
-      "source": {
-        "type": "String",
-        "example": "Set by hand"
-      }
-    }
   },
   "metadataLyricsTitle": "Lyrics",
   "@metadataLyricsTitle": {
@@ -572,10 +594,11 @@
   },
   "metadataPreviewProvider": "From {provider}",
   "@metadataPreviewProvider": {
-    "description": "Names the metadata provider that supplied one previewed value.",
+    "description": "Names the metadata provider that supplied one previewed value. {provider} is the service's own name, a proper noun that stays as written.",
     "placeholders": {
       "provider": {
-        "type": "String"
+        "type": "String",
+        "example": "ListenBrainz"
       }
     }
   },
@@ -709,9 +732,9 @@
       }
     }
   },
-  "metadataSourceEnrichment": "a provider",
+  "metadataSourceEnrichment": "an unnamed provider",
   "@metadataSourceEnrichment": {
-    "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
+    "description": "Names a metadata provider the server left unnamed, on the chip beside a field and inside metadataLyricsFrom. A short noun, not a sentence."
   },
   "metadataSourceFeed": "the feed",
   "@metadataSourceFeed": {
@@ -729,13 +752,13 @@
   "@metadataSourceSidecar": {
     "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
   },
-  "metadataSourceTag": "tags",
+  "metadataSourceTag": "the file's tags",
   "@metadataSourceTag": {
-    "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
+    "description": "Names the audio file's own embedded tags as the source of a value, on the chip beside a field. A short noun, not a sentence."
   },
-  "metadataSourceUser": "you",
+  "metadataSourceUser": "a hand edit",
   "@metadataSourceUser": {
-    "description": "A producer name as it reads on the chip beside a field: a short noun, not a sentence."
+    "description": "Names an edit somebody made by hand as the source of a value, on the chip beside a field. Who made it is not recorded. A short noun, not a sentence."
   },
   "metadataTagKey": "Key",
   "@metadataTagKey": {

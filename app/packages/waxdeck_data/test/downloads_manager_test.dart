@@ -274,6 +274,24 @@ DownloadInfo _info(
   expiresAt: expiresAt ?? DateTime.utc(2026, 7, 30),
 );
 
+/// A track of a cue rip: the whole file and its window in it.
+DownloadInfo _carved({int? startMs, int? endMs}) => DownloadInfo(
+  pid: _track,
+  files: <DownloadFileInfo>[
+    const DownloadFileInfo(
+      url: 'https://example.test/rip',
+      mimeType: 'audio/flac',
+      sizeBytes: 100,
+      fileName: 'rip.flac',
+      essenceHash: 'rip',
+      etag: '1-1',
+    ),
+  ],
+  spanStartMs: startMs,
+  spanEndMs: endMs,
+  expiresAt: DateTime.utc(2026, 7, 30),
+);
+
 const _copy = DownloadCopy(
   downloading: _downloading,
   downloaded: 'Done',
@@ -3278,28 +3296,46 @@ void main() {
     });
 
     test('carries a carved track its window', () async {
-      repo.infoByPid[_track] = DownloadInfo(
-        pid: _track,
-        files: <DownloadFileInfo>[
-          const DownloadFileInfo(
-            url: 'https://example.test/rip',
-            mimeType: 'audio/flac',
-            sizeBytes: 100,
-            fileName: 'rip.flac',
-            essenceHash: 'rip',
-            etag: '1-1',
-          ),
-        ],
-        spanStartMs: 60000,
-        spanEndMs: 240000,
-        expiresAt: DateTime.utc(2026, 7, 30),
-      );
+      repo.infoByPid[_track] = _carved(startMs: 60000, endMs: 240000);
       await manager.download(_track);
       await completeAll(_track);
 
       final local = await manager.localFor(_track);
       expect(local!.spanStartMs, 60000);
       expect(local.spanEndMs, 240000);
+    });
+
+    test('a held file takes a changed window without downloading '
+        'again', () async {
+      repo.infoByPid[_track] = _carved(startMs: 60000, endMs: 240000);
+      await manager.download(_track);
+      await completeAll(_track);
+
+      // The cue sheet was corrected, and then taken away.
+      for (final (startMs, endMs) in <(int?, int?)>[
+        (62000, 238000),
+        (null, null),
+      ]) {
+        repo.infoByPid[_track] = _carved(startMs: startMs, endMs: endMs);
+        await manager.download(_track);
+
+        final local = await manager.localFor(_track);
+        expect((local!.spanStartMs, local.spanEndMs), (startMs, endMs));
+      }
+      expect(engine.started, hasLength(1), reason: 'nothing is fetched again');
+    });
+
+    test('a file still downloading takes a changed window', () async {
+      repo.infoByPid[_track] = _carved(startMs: 60000, endMs: 240000);
+      await manager.download(_track);
+
+      repo.infoByPid[_track] = _carved(startMs: 62000, endMs: 238000);
+      await manager.download(_track);
+      await completeAll(_track);
+
+      final local = await manager.localFor(_track);
+      expect((local!.spanStartMs, local.spanEndMs), (62000, 238000));
+      expect(engine.started, hasLength(1), reason: 'the transfer goes on');
     });
   });
 

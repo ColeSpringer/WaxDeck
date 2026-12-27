@@ -26,18 +26,21 @@ Future<void> playPlaylistPid(
   final playback = ref.read(nowPlayingProvider.notifier);
   final messenger = ref.read(shellMessengerProvider);
   try {
+    if (shuffle) {
+      // Drawn from the whole list.
+      _playPlaylist(playback, await fetchPlaylistView(repository, pid), true);
+      return;
+    }
     // In order the queue keeps only its first [kQueueCap], so one page
-    // starts it; a shuffle draws from the whole list.
-    final view = shuffle
-        ? await fetchPlaylistView(repository, pid)
-        : PlaylistView(
-            playlist: await repository.getPlaylist(pid),
-            entries: (await repository.listPlaylistItems(
-              pid,
-              limit: kQueueCap,
-            )).entries,
-          );
-    _playPlaylist(playback, view, shuffle);
+    // starts it, and the queue draws on from the page's end.
+    final playlist = await repository.getPlaylist(pid);
+    final page = await repository.listPlaylistItems(pid, limit: kQueueCap);
+    _playPlaylist(
+      playback,
+      PlaylistView(playlist: playlist, entries: page.entries),
+      false,
+      nextCursor: page.nextCursor,
+    );
   } on WaxDeckApiException catch (error) {
     messenger.answerLocalized((l10n) => explainError(l10n, error));
   }
@@ -46,8 +49,9 @@ Future<void> playPlaylistPid(
 void _playPlaylist(
   NowPlayingController playback,
   PlaylistView view,
-  bool shuffle,
-) {
+  bool shuffle, {
+  String? nextCursor,
+}) {
   if (view.entries.isEmpty) return;
   playback.play(
     <ItemSummary>[for (final entry in view.entries) entry.item],
@@ -56,6 +60,8 @@ void _playPlaylist(
       kind: QueueSourceKind.playlist,
       label: view.playlist.name,
       pid: view.playlist.pid,
+      rolling: nextCursor != null,
+      cursor: nextCursor ?? '',
     ),
   );
 }

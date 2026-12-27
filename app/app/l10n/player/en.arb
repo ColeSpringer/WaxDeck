@@ -27,7 +27,7 @@
       },
       "source": {
         "type": "String",
-        "example": "From a folder image"
+        "example": "Art from a folder image"
       }
     }
   },

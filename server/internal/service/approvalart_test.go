@@ -2300,3 +2300,105 @@ func TestARevertGivesASplitCreditBackAsItRead(t *testing.T) {
 		})
 	}
 }
+
+// An artist's id an approval records names MusicBrainz as its provider.
+func TestApprovedArtistIDNamesItsProvider(t *testing.T) {
+	t.Parallel()
+	const artistID = "bf6c9173-d082-4304-8f50-6b7c8d9eafb1"
+	f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}})
+	cand := approvedCandidate()
+	cand.Credits = []reviewCreditDoc{{Name: cand.Artist, MBID: artistID}}
+	f.approveAs(t, cand)
+	it, err := f.svc.lib.Get(f.ctx, f.it.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, err := f.svc.Editor.EntityCurationFor(f.ctx, f.uc, "artist", apiPID(PrefixArtist, it.ArtistPID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(cur.Curated, func(c EntityCuratedFieldDTO) bool { return c.Field == "mbid" })
+	if i < 0 || cur.Curated[i].Value != artistID {
+		t.Fatalf("curated = %+v, want the approved id", cur.Curated)
+	}
+	if got := cur.Curated[i].Provider; got != enrich.ProviderMusicBrainz {
+		t.Errorf("provider = %q, want %q", got, enrich.ProviderMusicBrainz)
+	}
+	if got := f.svc.Enrichment.ProviderName(cur.Curated[i].Provider); got != "MusicBrainz" {
+		t.Errorf("provider name = %q, want MusicBrainz", got)
+	}
+	if got := cur.Values["mbid"]; got != artistID {
+		t.Errorf("values = %v, want the id held", cur.Values)
+	}
+}
+
+// A guest on one track leaves the album its one artist's: both tracks
+// state it, and so does the album.
+func TestApprovingAGuestTrackKeepsTheAlbumArtist(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
+		c.ReleaseCovers = &fakeReleaseCovers{}
+		var specs []fixtures.Spec
+		for i, title := range []string{"First Cut", "Second Cut"} {
+			specs = append(specs, fixtures.Spec{
+				Name: fmt.Sprintf("cut%d", i), Codec: fixtures.CodecFLAC, Duration: time.Duration(i+2) * time.Second,
+				Tags: map[string]string{"TITLE": title, "ARTIST": "Uploader", "ALBUM": "Loose Album"},
+			})
+		}
+		if _, err := fixtures.Generate(c.Roots[0].Path, specs...); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	var items []*model.ItemView
+	for _, title := range []string{"First Cut", "Second Cut"} {
+		_, pid := fixtureTrackPID(t, ctx, svc, uc, title)
+		it, err := svc.lib.Get(ctx, pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, it)
+	}
+	e := pendingMatch(t, ctx, svc, reviewCandidateDoc{
+		MBID: approvedRelease, ReleaseGroupMBID: approvedGroup, Title: "The Release", Artist: "Ann Rivers", TrackCount: 2,
+		Pairings: []reviewPairingDoc{
+			{TrackIndex: 0, Position: 1, Title: "First Cut"},
+			{TrackIndex: 1, Position: 2, Title: "Second Cut", Artist: "Ann Rivers feat. Bo Lane"},
+		},
+	}, items...)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	page, err := svc.Reads.Items(ctx, uc, ItemFilter{MediaType: "music"}, "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 2 || page.Items[0].AlbumPID == "" || page.Items[0].AlbumPID != page.Items[1].AlbumPID {
+		t.Fatalf("items = %+v, want both on one album", page.Items)
+	}
+	i := slices.IndexFunc(page.Items, func(it ItemSummary) bool { return it.Artist == "Ann Rivers" })
+	if i < 0 {
+		t.Fatalf("items = %+v, want one by the album's artist alone", page.Items)
+	}
+	artist := page.Items[i].ArtistPID
+	for _, it := range page.Items {
+		if it.AlbumArtist != "Ann Rivers" || it.AlbumArtistPID != artist {
+			t.Errorf("%q by %q states album artist %q (%s), want Ann Rivers (%s)", it.Title, it.Artist, it.AlbumArtist, it.AlbumArtistPID, artist)
+		}
+	}
+	album, err := svc.Reads.Album(ctx, uc, page.Items[0].AlbumPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if album.Artist != "Ann Rivers" || album.ArtistPID != artist {
+		t.Errorf("the album is by %q (%s), want Ann Rivers (%s)", album.Artist, album.ArtistPID, artist)
+	}
+	for _, it := range page.Items {
+		alone := it.Artist == "Ann Rivers"
+		if album.ArtistKey == "" || (it.ArtistKey == album.ArtistKey) != alone || it.AlbumArtistKey != album.ArtistKey {
+			t.Errorf("%q has the keys %q and %q beside the album's %q", it.Artist, it.ArtistKey, it.AlbumArtistKey, album.ArtistKey)
+		}
+	}
+}

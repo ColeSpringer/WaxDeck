@@ -571,6 +571,7 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
           height: r.height,
           source: r.source,
           provider: r.provider,
+          providerName: r.providerName,
           sourceUrl: r.sourceUrl,
           updatedAt: r.updatedAt,
           locked: r.locked,
