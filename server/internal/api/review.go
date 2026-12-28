@@ -190,6 +190,12 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		if c.CatalogNumber != "" {
 			rc.CatalogNumber = new(c.CatalogNumber)
 		}
+		if c.Barcode != "" {
+			rc.Barcode = new(c.Barcode)
+		}
+		if c.ReleaseGroupType != "" {
+			rc.ReleaseGroupType = new(c.ReleaseGroupType)
+		}
 		if c.Compilation {
 			rc.Compilation = new(true)
 		}
@@ -217,6 +223,9 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 			}
 			if p.Disc > 0 {
 				cp.Disc = new(p.Disc)
+			}
+			if p.TrackTotal > 0 {
+				cp.TrackTotal = new(p.TrackTotal)
 			}
 			if p.Artist != "" {
 				cp.Artist = new(p.Artist)

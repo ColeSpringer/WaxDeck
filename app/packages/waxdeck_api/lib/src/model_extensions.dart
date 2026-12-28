@@ -169,9 +169,10 @@ extension ItemFileX on ItemFile {
 
 extension AlbumDetailX on AlbumDetail {
   /// Whether the release carries any identity at all. Most do not, and a
-  /// header with five blank labels is worse than no block.
+  /// header with six blank labels is worse than no block.
   bool get hasIdentity =>
-      (barcode ?? label ?? catalogNumber ?? media ?? country) != null;
+      (releaseType ?? barcode ?? label ?? catalogNumber ?? media ?? country) !=
+      null;
 }
 
 extension SubscriptionSettingsX on SubscriptionSettings {

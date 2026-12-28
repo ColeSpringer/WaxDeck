@@ -549,6 +549,7 @@ abstract final class SemanticsIds {
   static const String albumEditorNames = 'album-editor-names';
   static const String albumEditorTotalTracks = 'album-editor-total-tracks';
   static const String albumEditorTracks = 'album-editor-tracks';
+  static const String albumFill = 'album-fill';
   static const String albumIdentity = 'album-identity';
   static const String albumRewrite = 'album-rewrite';
   static const String albumRewriteApply = 'album-rewrite-apply';

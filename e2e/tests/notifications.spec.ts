@@ -165,10 +165,20 @@ test('the bell reports what happened while the app was open', async ({
   // from Music, whose bar carries the bell as home's does, with home's
   // still alive behind it. Walked rather than re-entered, here and below:
   // a real page load would empty the list this client saw while it ran
-  // and prove nothing.
-  await app.nav.to('music');
-  await app.shell.openNotificationsPanel();
-  await expect(app.shell.notificationRow('backup-completed', first.id)).toBeHidden();
+  // and prove nothing. A sibling's backup can light the row again behind the
+  // visit, so it is visited again, as it is read again below.
+  const row = app.shell.notificationRow('backup-completed', first.id);
+  let listed = true;
+  for (let visits = 0; listed && visits < 3; visits++) {
+    if (visits > 0) {
+      await row.click();
+      await app.nav.expectAt('adminBackups');
+    }
+    await app.nav.to('music');
+    await app.shell.openNotificationsPanel();
+    listed = await row.isVisible();
+  }
+  expect(listed, 'the bell should not list news that was arrived at').toBe(false);
   await app.shell.closeNotifications();
 
   // A second backup folds into the same row: one id, unread again, risen
@@ -184,10 +194,14 @@ test('the bell reports what happened while the app was open', async ({
   // The bell's last row reads everything rather than deleting it: the
   // same gesture against a durable inbox would throw away ninety days
   // of history from a dropdown. The peek empties either way.
-  await app.shell.notificationsPeekRead().click();
-  // Reopened, because the click closes the menu whatever it read.
-  await app.shell.openNotificationsPanel();
-  await expect(app.shell.notificationRow('backup-completed', first.id)).toBeHidden();
+  listed = true;
+  for (let reads = 0; listed && reads < 3; reads++) {
+    await app.shell.notificationsPeekRead().click();
+    // Reopened, because the click closes the menu whatever it read.
+    await app.shell.openNotificationsPanel();
+    listed = await row.isVisible();
+  }
+  expect(listed, 'the bell should be empty of news just read').toBe(false);
   await app.shell.closeNotifications();
 });
 

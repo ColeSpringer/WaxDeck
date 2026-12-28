@@ -159,7 +159,7 @@ info:
       and the write was not made; fixing the folder's ownership or mount
       is what clears it),
       `field-locked`
-      (the edit targets a locked metadata field and did not set
+      (the edit targets a metadata field a person locked and did not set
       `force`), `unsupported-format` (the uploaded file's format
       is not accepted by this server), `drm-protected` (the uploaded
       file is a DRM-encrypted container, such as an Audible aax or

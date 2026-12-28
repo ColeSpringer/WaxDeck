@@ -244,6 +244,16 @@ void main() {
       expect(explainError(es, podcasts), es.errorPodcastsOff);
       expect(explainRefusal(en, podcasts), en.errorPodcastsOff);
 
+      // So is one that looks nothing up.
+      const matching = WaxDeckApiException(
+        code: 'feature-unavailable',
+        message: _serverMessage,
+        params: <String, String>{'feature': 'matching'},
+      );
+      expect(explainError(en, matching), en.errorMatchingOff);
+      expect(explainError(es, matching), es.errorMatchingOff);
+      expect(explainRefusal(en, matching), en.errorMatchingOff);
+
       // The engine being away is the server's state too, and passes.
       const engine = WaxDeckApiException(
         code: 'feature-unavailable',
@@ -399,6 +409,7 @@ void main() {
         ('job-not-held', en.errorJobNotHeld),
         ('decided', en.errorReviewDecided),
         ('busy', en.errorReviewBusy),
+        ('later-decision', en.errorReviewLaterDecision),
         ('invite-revoked', en.errorInviteRevoked),
         ('invite-used', en.errorInviteUsedUp),
       ]) {

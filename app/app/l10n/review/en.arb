@@ -131,6 +131,16 @@
       }
     }
   },
+  "reviewCandidateBarcode": "barcode {barcode}",
+  "@reviewCandidateBarcode": {
+    "description": "On a candidate's row, under its year, label and format: the release's barcode, which tells near-identical pressings apart. Lower case, as it sits in a comma-separated run of facts.",
+    "placeholders": {
+      "barcode": {
+        "type": "String",
+        "example": "888837168618"
+      }
+    }
+  },
   "reviewCandidateBootleg": "Bootleg",
   "@reviewCandidateBootleg": {
     "description": "On a candidate's detail line, for a release MusicBrainz lists as a bootleg, in its own word: the entry's switch is what is called Unofficial release."
@@ -795,6 +805,20 @@
       "title": {
         "type": "String",
         "example": "Nightswimming"
+      }
+    }
+  },
+  "reviewTrackOfTotal": "{number} of {total}",
+  "@reviewTrackOfTotal": {
+    "description": "A track's proposed number in the comparison, where the release says how many tracks its disc holds. Stands where the number alone would in reviewTrackNumbered.",
+    "placeholders": {
+      "number": {
+        "type": "String",
+        "example": "3"
+      },
+      "total": {
+        "type": "String",
+        "example": "12"
       }
     }
   },

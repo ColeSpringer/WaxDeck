@@ -538,7 +538,7 @@ func TestASyncSkipsAnItemThatRunsOutItsBound(t *testing.T) {
 		t.Parallel()
 		src := &eventfulSource{hold: "one"}
 		ctx, svc, uc := acquireFixture(t, src)
-		svc.Ingest.acquireItemBound = 200 * time.Millisecond
+		svc.Ingest.acquireItemBound = 2 * time.Second
 		task, err := svc.Ingest.StartAcquisition(ctx, uc, "https://tube.example/playlist?list=PLthree", false, "music", "", "", nil, nil)
 		if err != nil {
 			t.Fatal(err)

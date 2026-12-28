@@ -454,7 +454,8 @@ Future<void> _leaveItemPage(
 ) async {
   // Through the browser the leave lands later, and may have gone past it.
   if (history.landing case final landing?) await landing;
-  if (own(pageOnTop(router))) history.back();
+  // Asked of nobody: what is typed there was about what is gone.
+  if (own(pageOnTop(router))) history.back(asked: true);
 }
 
 /// Whether [path] is a page of the item [pid].

@@ -6,6 +6,41 @@ import '../../models.dart' show WaxDeckApiException;
 import '../enums.g.dart';
 import 'books.g.dart';
 
+/// What filling an album in from its release did.
+class AlbumFill {
+  const AlbumFill({
+    required this.filled,
+    required this.unanswered,
+    this.unknownRelease = false,
+    this.writeBackFailures = const [],
+  });
+
+  /// The fields that took the release's value: `barcode`, `label`,
+  /// `catalog_number`, `media`, `country`, and `track_total` and `disc_total`
+  /// where any track took one. Empty when none did.
+  final List<String> filled;
+
+  /// MusicBrainz did not answer, so nothing was filled in. The same call may
+  /// work later.
+  final bool unanswered;
+
+  /// MusicBrainz knows no release by the album's id. Absent when it does, or
+  /// did not answer.
+  final bool unknownRelease;
+
+  /// Files whose tags could not be updated.
+  final List<WriteBackFailure> writeBackFailures;
+}
+
+/// How to fill an album in.
+class AlbumFillRequest {
+  const AlbumFillRequest({this.writeBack = false});
+
+  /// Also write the values into the tracks' files, all but the media, which no
+  /// file carries for its album.
+  final bool writeBack;
+}
+
 /// Whether one of an entity's artwork slots is pinned against enrichment and
 /// scan re-derives.
 class ArtworkLock {
@@ -74,10 +109,12 @@ class BulkEdit {
   /// Also write into the files' tags.
   final bool writeBack;
 
-  /// Skip items whose target fields are locked instead of failing the batch.
+  /// Skip items whose target fields a person locked instead of failing the
+  /// batch.
   final bool skipLocked;
 
-  /// Override locks (mutually exclusive with `skipLocked`).
+  /// Override locks people set (mutually exclusive with `skipLocked`). A
+  /// provider value's own lock gives way without either.
   final bool force;
 }
 
@@ -188,7 +225,8 @@ class CreditsEdit {
   /// Lock `credit.ROLE`.
   final bool lock;
 
-  /// Override an existing lock.
+  /// Override a lock a person set. A provider value's own lock gives way
+  /// without it.
   final bool force;
 }
 
@@ -498,7 +536,8 @@ class EntityEdit {
   /// Lock the edited entity fields.
   final bool lock;
 
-  /// Override existing locks.
+  /// Override locks people set. A provider value's own lock gives way without
+  /// it.
   final bool force;
 }
 
@@ -526,7 +565,8 @@ class EntityRename {
   /// `credit.<role>` lock.
   final bool lock;
 
-  /// Override a locked keying field or credit.
+  /// Override a keying field a person locked, or a locked credit. A provider
+  /// value's own lock on a keying field gives way without it.
   final bool force;
 }
 
@@ -1079,7 +1119,8 @@ class MetadataCommit {
   /// Lock what each part wrote, against scans and enrichment.
   final bool lock;
 
-  /// Override existing locks.
+  /// Override locks people set. A provider value's own lock gives way without
+  /// it.
   final bool force;
 }
 
@@ -1163,7 +1204,8 @@ class MetadataEdit {
   /// Lock the edited fields.
   final bool lock;
 
-  /// Override existing locks on the edited fields.
+  /// Override locks people set on the edited fields. A provider value's own
+  /// lock gives way without it.
   final bool force;
 }
 
@@ -1304,7 +1346,8 @@ class TagEdit {
   /// Lock `tag.KEY`.
   final bool lock;
 
-  /// Override an existing lock.
+  /// Override a lock a person set. A provider value's own lock gives way
+  /// without it.
   final bool force;
 
   /// Also write the values into the item's files.

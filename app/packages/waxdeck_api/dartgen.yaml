@@ -26,6 +26,11 @@ models:
   AlbumDetail:
     fields:
       artistAliasKeys: {default: []}
+      mayCurate: {default: false}
+      mayFill: {default: false}
+  AlbumFill:
+    fields:
+      unknownRelease: {default: false}
   ArtRoleInfo:
     fields:
       locked: {default: false}
@@ -651,6 +656,8 @@ operations:
   # setEntityArtwork.
   editEntity: {long: true}
   exchangeOidcCode: {as: oidcExchange, hand: true}
+  # A paced lookup, then the album's files.
+  fillAlbumFromRelease: {long: true}
   # The document is another server's grammar, carried verbatim. It stays a
   # map: nothing here reads it, and a model of it would be a second place
   # to keep in step with a format WaxDeck does not own.

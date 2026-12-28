@@ -11,7 +11,8 @@ import (
 // Metadata editor handlers: field vocabulary, full item reads, scalar
 // and bulk edits, credits, lyrics, chapters, artwork, custom tags,
 // locks, entity curation, and release status. Reads are open to any
-// user who can see the item; mutations require admin.
+// user who can see the item. Mutations are for administrators, and those
+// of an item or an album for whoever brought it in.
 
 // artworkByteLimit mirrors the service's 16 MiB artwork cap; one extra
 // byte is read so the service can tell "at the cap" from "over it".
@@ -766,9 +767,41 @@ func (s *Server) SetItemLocks(ctx context.Context, req SetItemLocksRequestObject
 
 // --- entity curation --------------------------------------------------------------
 
+// requireAlbumCurator refuses a caller who may not change an album's own
+// facts, and answers not-found first for an album they cannot see.
+func (s *Server) requireAlbumCurator(ctx context.Context, uc *service.UserCtx, albumPid string) error {
+	if uc.Admin {
+		return nil
+	}
+	if err := s.svc.Reads.CheckAlbum(ctx, uc, albumPid); err != nil {
+		return err
+	}
+	if !s.svc.Ingest.CanCurateAlbum(ctx, uc, albumPid) {
+		return refuse(http.StatusForbidden, "forbidden", "administrators, or the user whose uploads brought in every track on the album")
+	}
+	return nil
+}
+
+// uploaderAlbumField reports whether an uploader may change the field on
+// an album that is theirs. The release id can merge the album into one
+// that is not, and the sort name files it for everybody.
+func uploaderAlbumField(name string) bool {
+	switch name {
+	case "barcode", "label", "catalog_number", "media", "country":
+		return true
+	}
+	return false
+}
+
+// EditEntity is for administrators, and on an album for whoever may curate
+// it, in the fields uploaderAlbumField names.
 func (s *Server) EditEntity(ctx context.Context, req EditEntityRequestObject) (EditEntityResponseObject, error) {
 	uc := userCtx(ctx)
-	if err := requireAdmin(ctx); err != nil {
+	if req.EntityType != EntityTypeAlbum {
+		if err := requireAdmin(ctx); err != nil {
+			return nil, err
+		}
+	} else if err := s.requireAlbumCurator(ctx, uc, req.EntityPid); err != nil {
 		return nil, err
 	}
 	if req.Body == nil {
@@ -777,12 +810,41 @@ func (s *Server) EditEntity(ctx context.Context, req EditEntityRequestObject) (E
 	if len(req.Body.Edits) == 0 {
 		return nil, refuse(http.StatusBadRequest, "invalid-request", "an edits body is required")
 	}
+	if !uc.Admin {
+		for field := range req.Body.Edits {
+			if !uploaderAlbumField(field) {
+				return nil, refuse(http.StatusForbidden, "forbidden",
+					"only the barcode, label, catalog number, media and country of an album are its uploader's to change")
+			}
+		}
+	}
 	out, err := s.svc.Editor.EditEntity(ctx, string(req.EntityType), req.EntityPid, req.Body.Edits,
 		editParams(req.Body.WriteBack, req.Body.Lock, req.Body.Force))
 	if err != nil {
 		return nil, err
 	}
 	return EditEntity200JSONResponse(s.editResultJSON(ctx, uc, out)), nil
+}
+
+// FillAlbumFromRelease fills an album in from the release its id names, for
+// whoever may curate it.
+func (s *Server) FillAlbumFromRelease(ctx context.Context, req FillAlbumFromReleaseRequestObject) (FillAlbumFromReleaseResponseObject, error) {
+	uc := userCtx(ctx)
+	if err := s.requireAlbumCurator(ctx, uc, req.Pid); err != nil {
+		return nil, err
+	}
+	out, err := s.svc.Ingest.FillAlbum(ctx, req.Pid, req.Body != nil && boolOr(req.Body.WriteBack, false))
+	if err != nil {
+		return nil, err
+	}
+	res := AlbumFill{Filled: append([]string{}, out.Filled...), Unanswered: out.Unanswered}
+	if out.UnknownRelease {
+		res.UnknownRelease = new(true)
+	}
+	if fs := s.writeBackFailuresJSON(ctx, uc, out.Failures); len(fs) > 0 {
+		res.WriteBackFailures = &fs
+	}
+	return FillAlbumFromRelease200JSONResponse(res), nil
 }
 
 // RenameEntity moves a whole entity onto new keying values. The

@@ -7185,6 +7185,10 @@
   "@errorLocalUnregistered": {
     "description": "Error sentence for the client's own `local-unregistered` code: playback was asked to move here before this device finished announcing itself as a player."
   },
+  "errorMatchingOff": "This server looks nothing up on MusicBrainz.",
+  "@errorMatchingOff": {
+    "description": "Error sentence for `feature-unavailable` when the params name the feature as matching: filling an album in from its release on a server run with its lookups of MusicBrainz turned off."
+  },
   "errorNetwork": "Could not reach the server. Check the connection and try again.",
   "@errorNetwork": {
     "description": "Error sentence for the client's own `transport` code: the request never reached a server that could answer it."
@@ -7303,6 +7307,10 @@
   "errorReviewDecided": "This entry was already decided.",
   "@errorReviewDecided": {
     "description": "Error sentence for a review decision or new search refused with `conflict` and the params' reason decided: another administrator or another device decided the entry first, and the screen then shows how it was decided."
+  },
+  "errorReviewLaterDecision": "A later decision changed some of the same tracks. Revert that one first, then try again.",
+  "@errorReviewLaterDecision": {
+    "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason later-decision: another entry's decision made since stands over some of its tracks. It does not say which, as the entry can be one the reader may not see."
   },
   "errorServiceUnreachable": "An outside service this needs did not answer. Try again later.",
   "@errorServiceUnreachable": {
@@ -9152,9 +9160,9 @@
   "@metadataBulkLockedHint": {
     "description": "Appended to the server's field-locked refusal after a bulk save: names the choice on this form that gets past the locks, which the server cannot know about."
   },
-  "metadataBulkLockedPolicy": "Locked fields",
+  "metadataBulkLockedPolicy": "Fields somebody locked",
   "@metadataBulkLockedPolicy": {
-    "description": "Accessible name of the choice deciding what a bulk edit does when a target field is already locked on a track."
+    "description": "Accessible name of the choice deciding what a bulk edit does when somebody locked a target field on a track. A lock that came with a match's value gives way without asking."
   },
   "metadataBulkLockedSkip": "Skip those tracks",
   "@metadataBulkLockedSkip": {
@@ -9214,17 +9222,30 @@
   "@metadataDerivedChip": {
     "description": "Chip on a read-only value the server computes rather than stores, such as an album's track count."
   },
+  "metadataDiscardBehindBody": "An editor behind this page has edits you have not saved. They will be lost.",
+  "@metadataDiscardBehindBody": {
+    "description": "Body of the same confirmation where the editor is under the page on screen in the same tab, and the page somebody is going to takes both away."
+  },
   "metadataDiscardBody": "The edits you have not saved here will be lost.",
   "@metadataDiscardBody": {
-    "description": "Body of the confirmation asked before unsaved edits are dropped: the workbench replacing a pane that holds them, or the editor leaving for a review entry from its Open review."
+    "description": "Body of the confirmation asked before unsaved edits are dropped: the workbench replacing a pane that holds them, or a move away from the editor on screen."
   },
   "metadataDiscardConfirm": "Discard",
   "@metadataDiscardConfirm": {
     "description": "The confirming button on that dialog; Cancel keeps the pane or the editor, and the typing."
   },
+  "metadataDiscardTabBody": "An editor open in {tab} has edits you have not saved. They will be lost.",
+  "@metadataDiscardTabBody": {
+    "description": "Body of the same confirmation where the editor is not on screen: it is open in another tab, and the page somebody is going to takes its place there. {tab} is that tab's name as the navigation shows it.",
+    "placeholders": {
+      "tab": {
+        "type": "String"
+      }
+    }
+  },
   "metadataDiscardTitle": "Discard unsaved edits?",
   "@metadataDiscardTitle": {
-    "description": "Title of the confirmation asked before unsaved edits are dropped: the workbench replacing a pane that holds them, or the editor leaving for a review entry from its Open review."
+    "description": "Title of the confirmation asked before unsaved edits are dropped: the workbench replacing a pane that holds them, or a move away from the editor on screen."
   },
   "metadataEnrichApplied": "Applied: {fields}",
   "@metadataEnrichApplied": {
@@ -9433,9 +9454,9 @@
       }
     }
   },
-  "metadataForceHelp": "Overwrites fields that are already locked",
+  "metadataForceHelp": "Overwrites fields somebody locked",
   "@metadataForceHelp": {
-    "description": "Info tip beside the Force switch."
+    "description": "Info tip beside the Force switch. Somebody: a lock that came with a match's value gives way without it."
   },
   "metadataForceTitle": "Force",
   "@metadataForceTitle": {
@@ -10058,9 +10079,9 @@
       }
     }
   },
-  "musicAlbumEditorForbiddenTitle": "Only administrators can edit a release",
+  "musicAlbumEditorForbiddenTitle": "Only administrators and whoever uploaded all of its tracks can edit a release",
   "@musicAlbumEditorForbiddenTitle": {
-    "description": "Empty state shown where the album editor would be, to an account that may not write it."
+    "description": "Heading of the refusal shown where the album editor would be, to an account that may not write it, naming who may: an administrator, or the account whose uploads brought in every track on the release."
   },
   "musicAlbumEditorNamesTitle": "Name and identifier",
   "@musicAlbumEditorNamesTitle": {
@@ -10111,6 +10132,44 @@
   "musicAlbumEmptyTitle": "Nothing in this album",
   "@musicAlbumEmptyTitle": {
     "description": "Empty state of an album whose tracks have all gone."
+  },
+  "musicAlbumFill": "Fill in from the release",
+  "@musicAlbumFill": {
+    "description": "Button beside the album editor's five fields, on an album that holds a MusicBrainz release ID: looks that release up and writes what the album lacks, and what MusicBrainz gave it earlier."
+  },
+  "musicAlbumFillDone": "Filled in: {fields}",
+  "@musicAlbumFillDone": {
+    "description": "Message after the album was filled in from its release: which fields took a value, one that replaced an earlier MusicBrainz value included. {fields} is the fields' own labels, joined with commas.",
+    "placeholders": {
+      "fields": {
+        "type": "String",
+        "example": "Label, Barcode, Track total"
+      }
+    }
+  },
+  "musicAlbumFillHelp": "Fills empty fields and totals, and updates earlier MusicBrainz values",
+  "@musicAlbumFillHelp": {
+    "description": "Tip on the button that fills an album in from its release: what is empty is written, and what MusicBrainz gave earlier is replaced. Nothing a person set or a file holds is."
+  },
+  "musicAlbumFillNothing": "MusicBrainz had nothing to add",
+  "@musicAlbumFillNothing": {
+    "description": "Message after the button that fills an album in changed nothing: no field was empty or MusicBrainz's to replace, or the release lists nothing new for the ones that are."
+  },
+  "musicAlbumFillUnanswered": "MusicBrainz did not answer, so nothing was filled in. Try again later.",
+  "@musicAlbumFillUnanswered": {
+    "description": "Said, and kept on the bell, when an album could not be filled in as MusicBrainz gave no answer."
+  },
+  "musicAlbumFillUnknown": "MusicBrainz knows no release by this album's ID. An administrator can correct it.",
+  "@musicAlbumFillUnknown": {
+    "description": "Said, and kept on the bell, when the ID an album holds names no MusicBrainz release, to somebody who may not change the ID."
+  },
+  "musicAlbumFillUnknownAdmin": "MusicBrainz knows no release by this album's ID. Check the MusicBrainz release ID.",
+  "@musicAlbumFillUnknownAdmin": {
+    "description": "The same, to an administrator, who can correct the ID: it names the album editor's own field (musicFieldMbid). A release group's or a recording's ID is the usual slip."
+  },
+  "musicAlbumFillUnsavedIdHelp": "Save the release ID first",
+  "@musicAlbumFillUnsavedIdHelp": {
+    "description": "Under the button that fills an album in, and its tip, while it takes no press: the release ID typed in the field above is not saved yet."
   },
   "musicAlbumLoadError": "Could not load this album",
   "@musicAlbumLoadError": {
@@ -15705,6 +15764,16 @@
       }
     }
   },
+  "reviewCandidateBarcode": "barcode {barcode}",
+  "@reviewCandidateBarcode": {
+    "description": "On a candidate's row, under its year, label and format: the release's barcode, which tells near-identical pressings apart. Lower case, as it sits in a comma-separated run of facts.",
+    "placeholders": {
+      "barcode": {
+        "type": "String",
+        "example": "888837168618"
+      }
+    }
+  },
   "reviewCandidateBootleg": "Bootleg",
   "@reviewCandidateBootleg": {
     "description": "On a candidate's detail line, for a release MusicBrainz lists as a bootleg, in its own word: the entry's switch is what is called Unofficial release."
@@ -16369,6 +16438,20 @@
       "title": {
         "type": "String",
         "example": "Nightswimming"
+      }
+    }
+  },
+  "reviewTrackOfTotal": "{number} of {total}",
+  "@reviewTrackOfTotal": {
+    "description": "A track's proposed number in the comparison, where the release says how many tracks its disc holds. Stands where the number alone would in reviewTrackNumbered.",
+    "placeholders": {
+      "number": {
+        "type": "String",
+        "example": "3"
+      },
+      "total": {
+        "type": "String",
+        "example": "12"
       }
     }
   },

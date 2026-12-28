@@ -28,35 +28,10 @@ import 'artwork_manager.dart';
 import 'chapter_section.dart';
 import 'edit_refused.dart';
 import 'enrich_preview_sheet.dart';
+import 'leave_guard.dart';
 import 'metadata_controller.dart';
 import 'metadata_form.dart';
 import 'tags_owed.dart';
-
-/// Asks whether unsaved edits may be dropped, for a move that would drop
-/// them; true once the person says discard.
-Future<bool> confirmDiscardEdits(BuildContext context) async {
-  final l10n = context.l10n;
-  final discard = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text(l10n.metadataDiscardTitle),
-      content: WaxProse(l10n.metadataDiscardBody),
-      actions: <Widget>[
-        WaxButton(
-          label: l10n.commonCancel,
-          kind: WaxButtonKind.text,
-          onPressed: () => Navigator.of(context).pop(false),
-        ),
-        WaxButton(
-          label: l10n.metadataDiscardConfirm,
-          semanticsId: SemanticsIds.workbenchDiscardConfirm,
-          onPressed: () => Navigator.of(context).pop(true),
-        ),
-      ],
-    ),
-  );
-  return discard ?? false;
-}
 
 /// The per-item metadata editor, deep-linkable at `/metadata/<pid>`.
 /// Always pushed: a review row, a book, and the lyrics view all open it,
@@ -124,7 +99,6 @@ class MetadataPane extends ConsumerStatefulWidget {
     required this.pid,
     this.embedded = false,
     this.onDirtyChanged,
-    this.mayLeave,
   });
 
   /// The narrowest the pane works at before its field rows start
@@ -144,13 +118,7 @@ class MetadataPane extends ConsumerStatefulWidget {
   /// Reports whether the draft holds anything unsaved, so a host that
   /// replaces this pane on a selection change can ask before it
   /// discards typing. Fired on the edges only.
-  final ValueChanged<bool>? onDirtyChanged;
-
-  /// Asked before a door this pane's messages offer leaves the editor on
-  /// screen, true to go: for a host that swaps panes, so the pane on
-  /// screen by then is asked, not the one that offered the door. Without
-  /// it the pane asks about its own edits while it is there.
-  final Future<bool> Function()? mayLeave;
+  final ValueChanged<Unsaved>? onDirtyChanged;
 
   @override
   ConsumerState<MetadataPane> createState() => _MetadataPaneState();
@@ -177,16 +145,29 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     // The rows, the sections and the save bar listen to the draft
     // themselves; the pane only passes the dirtiness on to its host.
     _draft.changeCount.addListener(_reportDirty);
+    _draft.edits.addListener(_reportDirty);
   }
 
   /// The dirtiness last reported, so [MetadataPane.onDirtyChanged]
   /// fires on the edges rather than on every keystroke.
-  var _reportedDirty = false;
+  var _reportedDirty = Unsaved.nothing;
+
+  /// What the last save was sent, unless it was refused.
+  MetadataChanges? _sent;
+
+  Unsaved get _unsaved {
+    final state = ref.read(metadataControllerProvider(widget.pid)).value;
+    if (state == null || _draft.changeCount.value == 0) return Unsaved.nothing;
+    final sent = _sent;
+    return sent != null && _draft.changes(state).isWithin(sent)
+        ? Unsaved.sent
+        : Unsaved.typed;
+  }
 
   void _reportDirty() {
     final onDirty = widget.onDirtyChanged;
     if (onDirty == null) return;
-    final dirty = _draft.changeCount.value > 0;
+    final dirty = _unsaved;
     if (dirty != _reportedDirty) {
       _reportedDirty = dirty;
       onDirty(dirty);
@@ -197,6 +178,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
   void dispose() {
     _draft
       ..changeCount.removeListener(_reportDirty)
+      ..edits.removeListener(_reportDirty)
       ..dispose();
     super.dispose();
   }
@@ -288,14 +270,29 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     final writeBack = _canWriteBack(state) && _writeBack;
     final title = state.metadata.fields['title'];
     final name = _nameOf(l10n, _labelOf(l10n, _Work.save));
-    setState(() => _note = null);
-    final outcome = await ref
-        .read(metadataControllerProvider(widget.pid).notifier)
-        .saveAll(changes, writeBack: writeBack, lock: _lock, force: _force);
+    setState(() {
+      _note = null;
+      _sent = changes;
+    });
+    _reportDirty();
+    final MetadataSaveOutcome outcome;
+    try {
+      outcome = await ref
+          .read(metadataControllerProvider(widget.pid).notifier)
+          .saveAll(changes, writeBack: writeBack, lock: _lock, force: _force);
+    } on WaxDeckApiException {
+      _sent = null;
+      if (mounted) _reportDirty();
+      rethrow;
+    }
     if (mounted) {
       // Re-seed to what was sent only when everything landed: after a
       // refusal the parts that did not land must stay the user's edits.
-      if (outcome.refusal == null) _draft.markSaved(changes);
+      if (outcome.refusal == null) {
+        _draft.markSaved(changes);
+      } else {
+        _sent = null;
+      }
       setState(() => _writeBackFailures = outcome.writeBackFailures);
       _reportDirty();
     }
@@ -367,7 +364,6 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     // Hoisted: the message outlives this screen, and a closure over its
     // context throws once the editor is popped.
     final router = GoRouter.maybeOf(context);
-    final mayLeave = widget.mayLeave ?? _mayLeave;
     final entryId = await ref
         .read(metadataControllerProvider(widget.pid).notifier)
         .rematch();
@@ -379,31 +375,9 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       actionSemanticsId: SemanticsIds.metadataOpenReview,
       onAction: router == null
           ? null
-          : () => unawaited(_openReview(router, entryId, mayLeave)),
+          : () => router.go(WaxRoute.reviewEntry(entryId)),
     );
   });
-
-  /// The entry is a destination of its own: going there replaces the
-  /// editor on screen where the two share a branch, so edits typed since
-  /// are asked about first.
-  Future<void> _openReview(
-    GoRouter router,
-    String entryId,
-    Future<bool> Function() mayLeave,
-  ) async {
-    if (!await mayLeave()) return;
-    router.go(WaxRoute.reviewEntry(entryId));
-  }
-
-  /// Whether this pane's edits may be dropped: at once when it is gone or
-  /// clean, else as the person says.
-  Future<bool> _mayLeave() async =>
-      !mounted || !_dirty || await confirmDiscardEdits(context);
-
-  bool get _dirty {
-    final state = ref.read(metadataControllerProvider(widget.pid)).value;
-    return state != null && !_draft.changes(state).isEmpty;
-  }
 
   /// `fields` is the track rung of the catalog's own fields walk -
   /// tempo, ISRC, composer - so the editor's Fetch offers a track
@@ -553,7 +527,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     final padding = widget.embedded
         ? const EdgeInsets.all(WaxSpace.s16)
         : sizeClass.gutter.add(const EdgeInsets.only(bottom: WaxSpace.s32));
-    return WaxFootedPane(
+    final pane = WaxFootedPane(
       body: switch (editor) {
         AsyncData(:final value) => SingleChildScrollView(
           padding: padding,
@@ -594,6 +568,12 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
         ),
         _ => null,
       },
+    );
+    return ListenableBuilder(
+      listenable: _draft.changeCount,
+      builder: (context, child) =>
+          LeaveGuard(holds: () => _unsaved == Unsaved.typed, child: child!),
+      child: pane,
     );
   }
 

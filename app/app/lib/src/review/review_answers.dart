@@ -159,7 +159,7 @@ class ReviewAnswers extends ConsumerWidget {
   );
 
   /// A catalogue release: its cover, its score, the edition facts that
-  /// tell it from the others, its counts, and on the picked one the
+  /// tell it from the others, its note, and on the picked one the
   /// similarities the score is made of.
   WaxPickRow<ReviewAnswer> _candidateRow(
     BuildContext context,
@@ -171,7 +171,7 @@ class ReviewAnswers extends ConsumerWidget {
     final l10n = context.l10n;
     final percent = context.waxL10n.percentOf(reviewPercent(c.similarityPct));
     final edition = _edition(l10n, c);
-    final counts = _counts(l10n, c);
+    final note = _note(l10n, c);
     final bars = _bars(l10n, c, detail.trackCount);
     final answer = ReviewCatalogAnswer(c.mbid);
     return WaxPickRow<ReviewAnswer>(
@@ -181,7 +181,7 @@ class ReviewAnswers extends ConsumerWidget {
       figure: percent,
       name: _nameLine(l10n, c.title, c.artist),
       detail: edition,
-      note: counts,
+      note: note,
       footer: bars.isEmpty
           ? null
           : Wrap(
@@ -207,7 +207,7 @@ class ReviewAnswers extends ConsumerWidget {
         percent,
         _spokenName(l10n, c.title, c.artist),
         ?edition,
-        ?counts,
+        ?note,
         if (picked)
           for (final (label, closeness) in bars)
             '$label ${context.waxL10n.percentOf(reviewPercent(closeness * 100))}',
@@ -219,40 +219,46 @@ class ReviewAnswers extends ConsumerWidget {
 }
 
 /// The edition facts, joined: what the release is where it is not an
-/// official one, then the year where known, the label, the country, the
-/// format, the track count and MusicBrainz's own comment.
+/// official one, then the year where known, MusicBrainz's own comment, the
+/// label, the catalog number, the country, the format and the track count.
 String? _edition(AppLocalizations l10n, ReviewCandidate c) {
   final facts = <String>[
     // First: a long line is cut after two lines, and this is the fact
-    // not to miss before an approval.
+    // not to miss before an approval. The comment is up here for the same
+    // reason, as a label and its catalog numbers can take a phone's two.
     ?switch (c.status) {
       'Bootleg' => l10n.reviewCandidateBootleg,
       'Promotion' => l10n.reviewCandidatePromotional,
       _ => null,
     },
     if (c.year case final year? when year > 0) '$year',
+    ?_present(c.disambiguation),
     ?_present(c.label),
+    ?_present(c.catalogNumber),
     ?_present(c.country),
     ?_present(c.format),
     if (c.trackCount case final count? when count > 0)
       l10n.reviewCandidateTrackCount(count),
-    ?_present(c.disambiguation),
   ];
   return facts.isEmpty ? null : facts.join(', ');
 }
 
-/// How many of the release's tracks no file matched, only where the
-/// score counted them against it (for one file the rest of a release is
-/// context), and how many files the release has no track for.
-String? _counts(AppLocalizations l10n, ReviewCandidate c) {
-  final counts = <String>[
+/// What is drawn after the edition facts and never cut: how many of the
+/// release's tracks no file matched, only where the score counted them
+/// against it (for one file the rest of a release is context), how many
+/// files the release has no track for, and the barcode, which tells nothing
+/// once it is cut and would cost the edition facts a line.
+String? _note(AppLocalizations l10n, ReviewCandidate c) {
+  final note = <String>[
     if (c.missingTitles.isNotEmpty &&
         c.components.any((component) => component.name == 'missing'))
       l10n.reviewCandidateMissing(c.missingTitles.length),
     if (c.extraTrackIndexes.isNotEmpty)
       l10n.reviewCandidateExtra(c.extraTrackIndexes.length),
+    if (_present(c.barcode) case final barcode?)
+      l10n.reviewCandidateBarcode(barcode),
   ];
-  return counts.isEmpty ? null : counts.join(', ');
+  return note.isEmpty ? null : note.join(', ');
 }
 
 /// The similarities the score is made of, labelled, each as how close it

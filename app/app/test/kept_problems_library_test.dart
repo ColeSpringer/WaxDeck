@@ -709,6 +709,200 @@ void main() {
       expect(bellRows(container), isEmpty);
     });
 
+    testWidgets('an album that could not be filled in is kept under its own '
+        'name, until a fill works', (tester) async {
+      final repo = _repo()
+        ..albums[_album] = const AlbumDetail(
+          pid: _album,
+          title: 'Long Exposure',
+          mbid: 'cc197bad-dc9c-440d-a5b5-d52ba2e14234',
+          mayFill: true,
+          itemCount: 2,
+        );
+      final container = await _open(
+        tester,
+        Scaffold(
+          body: AlbumPane(
+            pid: _album,
+            onDirtyChanged: (_) {},
+            follow: () => null,
+          ),
+        ),
+        repo,
+      );
+      const named = 'Long Exposure: Fill in from the release';
+      Future<void> fill() => _press(tester, SemanticsIds.albumFill);
+      Future<void> works() async {
+        repo.albumFillResult = const AlbumFill(filled: [], unanswered: false);
+        await fill();
+        expect(bellRows(container), isEmpty);
+      }
+
+      repo.albumFillResult = const AlbumFill(filled: [], unanswered: true);
+      await fill();
+      expect(_kept(container), [
+        [_en.musicAlbumFillUnanswered, named],
+      ]);
+      await works();
+
+      repo.albumFillResult = const AlbumFill(
+        filled: [],
+        unanswered: false,
+        unknownRelease: true,
+      );
+      await fill();
+      expect(_kept(container), [
+        [_en.musicAlbumFillUnknownAdmin, named],
+      ]);
+      await works();
+
+      repo.metadataError = _refusal;
+      await fill();
+      expect(_kept(container), [
+        [_said, named],
+      ]);
+      repo.metadataError = null;
+      await works();
+    });
+
+    for (final (name, id) in [
+      ('put right', '11111111-dc9c-440d-a5b5-d52ba2e14234'),
+      ('cleared', ''),
+    ]) {
+      testWidgets('a release ID MusicBrainz does not know is told of until it '
+          'is $name', (tester) async {
+        final repo = _repo()
+          ..albums[_album] = const AlbumDetail(
+            pid: _album,
+            title: 'Long Exposure',
+            mbid: 'cc197bad-dc9c-440d-a5b5-d52ba2e14234',
+            mayFill: true,
+            itemCount: 2,
+          )
+          ..albumFillResult = const AlbumFill(
+            filled: [],
+            unanswered: false,
+            unknownRelease: true,
+          );
+        final container = await _open(
+          tester,
+          Scaffold(
+            body: AlbumPane(
+              pid: _album,
+              onDirtyChanged: (_) {},
+              follow: () => null,
+            ),
+          ),
+          repo,
+        );
+        await _press(tester, SemanticsIds.albumFill);
+        await _type(tester, 'label', 'Harbour');
+        await _press(tester, SemanticsIds.metadataSave);
+        expect(_kept(container), hasLength(1), reason: 'the ID is the same');
+
+        await _type(tester, 'mbid', id);
+        await _press(tester, SemanticsIds.metadataSave);
+        expect(bellRows(container), isEmpty);
+      });
+    }
+
+    testWidgets("an album's media is on no list of what its files lack", (
+      tester,
+    ) async {
+      final repo = _repo()
+        ..albums[_album] = const AlbumDetail(
+          pid: _album,
+          title: 'Long Exposure',
+          mbid: 'cc197bad-dc9c-440d-a5b5-d52ba2e14234',
+          mayFill: true,
+          itemCount: 2,
+        );
+      final container = await _open(
+        tester,
+        Scaffold(
+          body: AlbumPane(
+            pid: _album,
+            onDirtyChanged: (_) {},
+            follow: () => null,
+          ),
+        ),
+        repo,
+      );
+      await _press(tester, SemanticsIds.metadataWriteback);
+      Future<void> save(MetadataEditResult result, String label) async {
+        repo.entityEditResult = result;
+        await _type(tester, 'media', '$label CD');
+        await _type(tester, 'label', label);
+        await _press(tester, SemanticsIds.metadataSave);
+      }
+
+      await save(
+        const MetadataEditResult(applied: true, writeBackFailures: _unwritten),
+        'Harbour',
+      );
+      expect(_kept(container).single.skip(1), [
+        'Long Exposure: Label',
+        ..._lines,
+      ]);
+      await save(const MetadataEditResult(applied: true), 'Meridian');
+      expect(bellRows(container), isEmpty);
+
+      await save(
+        const MetadataEditResult(
+          applied: true,
+          stripsOwed: 2,
+          writeBackFailures: _unwritten,
+        ),
+        'Harbour',
+      );
+      expect(_kept(container).single.skip(1), [
+        'Long Exposure',
+        'Long Exposure: Label',
+        ..._lines,
+      ]);
+    });
+
+    testWidgets('files a fill could not write are kept by what they lack, '
+        'which a fill that writes nothing leaves', (tester) async {
+      final repo = _repo()
+        ..albums[_album] = const AlbumDetail(
+          pid: _album,
+          title: 'Long Exposure',
+          mbid: 'cc197bad-dc9c-440d-a5b5-d52ba2e14234',
+          mayFill: true,
+          itemCount: 2,
+        )
+        ..albumFillResult = const AlbumFill(
+          filled: ['label'],
+          unanswered: false,
+          writeBackFailures: _unwritten,
+        );
+      final container = await _open(
+        tester,
+        Scaffold(
+          body: AlbumPane(
+            pid: _album,
+            onDirtyChanged: (_) {},
+            follow: () => null,
+          ),
+        ),
+        repo,
+      );
+      await _press(tester, SemanticsIds.metadataWriteback);
+      await _press(tester, SemanticsIds.albumFill);
+      final owed = [
+        [_en.metadataWriteBackWarning, 'Long Exposure: Label', ..._lines],
+      ];
+      expect(_kept(container), owed);
+
+      repo.albumFillResult = const AlbumFill(filled: [], unanswered: false);
+      await _press(tester, SemanticsIds.albumFill);
+      expect(_kept(container), owed, reason: 'the label is not there');
+      await _type(tester, 'label', 'Harbour Records');
+      await _press(tester, SemanticsIds.metadataSave);
+      expect(bellRows(container), isEmpty);
+    });
+
     testWidgets('a save refused once its sheet was closed is kept, until the '
         'album is saved', (tester) async {
       final repo = _repo()

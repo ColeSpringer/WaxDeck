@@ -23,6 +23,9 @@ class AlbumDetail {
     this.catalogNumber,
     this.media,
     this.country,
+    this.releaseType,
+    this.mayCurate = false,
+    this.mayFill = false,
     this.itemCount,
     this.totalDurationMs,
     this.artUrl,
@@ -85,6 +88,24 @@ class AlbumDetail {
   /// hold a value an edit would refuse ("US & Europe") as well as a plain ISO
   /// code.
   final String? country;
+
+  /// The kind of release its group is: `album`, `ep`, `single`, `compilation`
+  /// or `audiobook`. A string, not a closed enum. Absent when the group has
+  /// none, and for an `album` that no approved match or person set: every group
+  /// a scan files starts as one.
+  final String? releaseType;
+
+  /// Whether the caller may change the album's `barcode`, `label`,
+  /// `catalog_number`, `media` and `country` (`editEntity`) and fill them in
+  /// from its release (`fillAlbumFromRelease`): an administrator, or somebody
+  /// whose uploads brought in every track on it, those they cannot see counted
+  /// too. Absent when they may not.
+  final bool mayCurate;
+
+  /// Whether `fillAlbumFromRelease` has something to ask for the caller: they
+  /// may curate the album, it holds a release id, and the server looks releases
+  /// up on MusicBrainz. Absent otherwise.
+  final bool mayFill;
 
   /// Tracks on the release as the catalog holds it. Absent for a caller whose
   /// library grants or tag rules narrow what they see, because the count is not

@@ -43,33 +43,45 @@ abstract interface class ReviewApi {
   /// records the release and its release group on the album, over what an
   /// earlier approval recorded, and writes both ids into the files with the
   /// rest; a release another album already holds is not recorded and is named
-  /// in `warnings`. It records each credited artist's MusicBrainz id (a track's
-  /// own credit where it differs from the release's) on the artist the tracks
-  /// credit under that name (compared ignoring case, accents and punctuation),
-  /// the album artist included, where that artist holds no id and no lock on
-  /// it: locked, in the catalog alone. A track whose credit names several
-  /// artists the catalog would otherwise keep as one (`A & B`, `A x B`) is
-  /// credited to each of them, its files carrying one `ARTIST` value for each,
-  /// so each takes its own id. A credit the catalog splits itself (`A feat. B`)
-  /// is written as MusicBrainz shows it. The album artist stays the release's
-  /// credit as one value, and one naming artists the catalog keeps as one
-  /// (`A & B`) takes no id. An id another artist already holds is not recorded
-  /// and is named in `warnings`. A track marked unofficial (`RELEASESTATUS` of
-  /// `unofficial` or `bootleg`) loses the mark, in the catalog and the files,
-  /// unless the release's `status` is `Bootleg` or absent. It fetches a cover:
-  /// the release's front cover, else its release group's, else a cover
-  /// provider's answer for the release. That cover replaces a cover that came
-  /// with a download (`ArtSource.source` `acquisition`) and fills a missing
-  /// one; the release's own front also replaces a provider's cover found by
-  /// name or by release group, a looser match. It is written into the files and
-  /// locked. A cover an earlier approval wrote gives way to a later approval's;
-  /// a cover a person set or locked, and a file's own art (embedded in an
-  /// uploaded or scanned file, or an image beside it), are kept. An item left
-  /// with no cover or a download's thumbnail, because no source has a cover or
-  /// it could not be fetched (in time), is named in `warnings` and keeps what
-  /// it had, which a later enrichment may still replace. The time spent
-  /// fetching covers is bounded per decision (one bound for a whole bulk
-  /// decision).
+  /// in `warnings`. The album takes the release's barcode, label, catalog
+  /// number, media and country with them, the release group its type, and each
+  /// track its disc's track total, the disc total, the disc's title (the
+  /// `DISCSUBTITLE` custom tag) and, where it has none, an ISRC. The album's
+  /// and the group's fields a person set or locked are kept, as are the ISRC
+  /// and the disc title, and a label or catalog number from the files that is
+  /// one of those the release lists. What an earlier approval wrote gives way;
+  /// where this release has nothing for it, what that approval had replaced
+  /// comes back, or nothing where there was nothing. Any other value stays
+  /// where the release is silent. An album or group that tracks outside the
+  /// unit share takes neither ids nor fields, unless it holds this release's id
+  /// already, when its empty fields are filled; what it held before is not
+  /// written into the unit's files. It records each credited artist's
+  /// MusicBrainz id (a track's own credit where it differs from the release's)
+  /// on the artist the tracks credit under that name (compared ignoring case,
+  /// accents and punctuation), the album artist included, where that artist
+  /// holds no id and no lock on it: locked, in the catalog alone. A track whose
+  /// credit names several artists the catalog would otherwise keep as one
+  /// (`A & B`, `A x B`) is credited to each of them, its files carrying one
+  /// `ARTIST` value for each, so each takes its own id. A credit the catalog
+  /// splits itself (`A feat. B`) is written as MusicBrainz shows it. The album
+  /// artist stays the release's credit as one value, and one naming artists the
+  /// catalog keeps as one (`A & B`) takes no id. An id another artist already
+  /// holds is not recorded and is named in `warnings`. A track marked
+  /// unofficial (`RELEASESTATUS` of `unofficial` or `bootleg`) loses the mark,
+  /// in the catalog and the files, unless the release's `status` is `Bootleg`
+  /// or absent. It fetches a cover: the release's front cover, else its release
+  /// group's, else a cover provider's answer for the release. That cover
+  /// replaces a cover that came with a download (`ArtSource.source`
+  /// `acquisition`) and fills a missing one; the release's own front also
+  /// replaces a provider's cover found by name or by release group, a looser
+  /// match. It is written into the files and locked. A cover an earlier
+  /// approval wrote gives way to a later approval's; a cover a person set or
+  /// locked, and a file's own art (embedded in an uploaded or scanned file, or
+  /// an image beside it), are kept. An item left with no cover or a download's
+  /// thumbnail, because no source has a cover or it could not be fetched (in
+  /// time), is named in `warnings` and keeps what it had, which a later
+  /// enrichment may still replace. The time spent fetching covers is bounded
+  /// per decision (one bound for a whole bulk decision).
   ///
   /// `as-is` accepts the unit's current metadata (staged files enter the
   /// library as they are). `unofficial` is `as-is` plus a locked
@@ -99,16 +111,22 @@ abstract interface class ReviewApi {
   /// other files are written; a unit none of whose files may be written is
   /// applied to the catalog alone. A matching library applying a confident
   /// match on its own, or an entry taking its best match because its submission
-  /// asked to (`acceptBestMatch`), writes the files and the cover the same way.
-  /// `skip` dismisses the entry without touching anything: staged files stay
-  /// staged until their upload expires, which marks the entry `discarded`, and
-  /// until then a revert reopens it. `discard` deletes staged files and exists
-  /// only for entries that carry them. Deciding an already-decided entry
-  /// answers `conflict`, as does any decision, revert or new search of an entry
-  /// while another runs. A decision runs to its end once it starts, whether or
-  /// not the client waits for the answer. Administrators may decide anything;
-  /// other callers only entries from their own uploads, acquisitions and
-  /// rematches. A metadata write that partially fails after the catalog
+  /// asked to (`acceptBestMatch`), writes the files and the cover the same way,
+  /// but not over a field a person locked: an entry whose match would change
+  /// one stays pending, and `applyFailed` names the field. `skip` dismisses the
+  /// entry without touching anything: staged files stay staged until their
+  /// upload expires, which marks the entry `discarded`, and until then a revert
+  /// reopens it. `discard` deletes staged files and exists only for entries
+  /// that carry them. Deciding an already-decided entry answers `conflict`, as
+  /// does any decision, revert or new search of an entry while another runs,
+  /// and an `approve`, `as-is`, `unofficial` or a revert while another entry
+  /// holding one of the same library tracks is being decided or reverted. A
+  /// decision runs to its end once it starts, whether or not the client waits
+  /// for the answer. Where a decision of another pending entry stopped part way
+  /// over the same tracks, each of those first takes back what it wrote: that
+  /// entry stays pending with its candidates. Administrators may decide
+  /// anything; other callers only entries from their own uploads, acquisitions
+  /// and rematches. A metadata write that partially fails after the catalog
   /// committed reports per-file detail in `warnings` and the entry still counts
   /// as decided. Files that join an item the library already holds - the same
   /// audio, or a further part of a book it has - enter as that item's copies or
@@ -192,35 +210,37 @@ abstract interface class ReviewApi {
   /// `POST /review/queue/{entryId}/revert`: Revert a decision or reopen a
   /// skipped entry.
   ///
-  /// Restores the metadata snapshot taken before an `applied` or `auto-applied`
-  /// entry was applied, in the catalog and the files' tags (catalog alone for a
-  /// file in a read-only library, and for a restored recording id another track
-  /// holds, which stays locked), unlocks the fields the apply locked, locking
-  /// again those that were locked before it, puts back the front cover the item
-  /// had where the apply replaced it and removes one the apply added to an item
-  /// that had none, puts back the album's and release group's ids where the
-  /// album or group holds no other items, in the catalog and the files' tags,
-  /// takes the artist ids it recorded off again where nothing else in the
-  /// library credits the artist now, puts back an unofficial mark it took off,
-  /// locked only if it was, and marks the entry `reverted`. An `unofficial`
-  /// decision (which files an acquisition imported as music that offers a
-  /// suggestion under the suggested name unless `useSuggested` is false), and
-  /// an `as-is` one that filed the tracks under the suggested name
-  /// (`useSuggested`), revert the same way to what the tracks read before it:
-  /// the artist, title, album and album artist it wrote, locked only if they
-  /// were, and the unofficial mark (`RELEASESTATUS`) as it was, locked only if
-  /// it was, and the entry reads `reverted`. A music acquisition's track left
-  /// with a title and no album is then given the `<Title> - Single` album a
-  /// download kept as it is gets: a reverted download is unmatched again. A
-  /// track that credited several artists before the decision credits each of
-  /// them again, and it and its files read as they did: one `ARTIST` value
-  /// naming them all where the file had one (`A feat. B`), one for each where
-  /// it had several. An artist the decision filed the tracks under that nothing
-  /// in the library credits once they go back loses its MusicBrainz id first,
-  /// whoever gave it (the approval, a later enrichment), so the artist a track
-  /// goes back to never takes it on. Where the decision renamed the artist the
-  /// tracks credited, as it does when it re-files every track that artist has,
-  /// the revert names it back, keeping an id it held before the decision.
+  /// Restores what an `applied` or `auto-applied` entry's tracks read before it
+  /// was applied, each value that nobody changed or locked since, in the
+  /// catalog and the files' tags (catalog alone for a file in a read-only
+  /// library, and for a restored recording id another track holds, which stays
+  /// locked), unlocks the fields the apply locked, locking again those that
+  /// were locked before it, puts back the front cover the item had where the
+  /// apply replaced it and removes one the apply added to an item that had
+  /// none, puts back the album's and release group's ids and fields where the
+  /// album or group holds no other items, by the same rule, with what the album
+  /// was filled in with from the release since, takes the artist ids it
+  /// recorded off again where nothing else in the library credits the artist
+  /// now, puts back an unofficial mark it took off, locked only if it was, and
+  /// marks the entry `reverted`. An `unofficial` decision (which files an
+  /// acquisition imported as music that offers a suggestion under the suggested
+  /// name unless `useSuggested` is false), and an `as-is` one that filed the
+  /// tracks under the suggested name (`useSuggested`), revert the same way to
+  /// what the tracks read before it: the artist, title, album and album artist
+  /// it wrote, locked only if they were, and the unofficial mark
+  /// (`RELEASESTATUS`) as it was, locked only if it was, and the entry reads
+  /// `reverted`. A music acquisition's track left with a title and no album is
+  /// then given the `<Title> - Single` album a download kept as it is gets: a
+  /// reverted download is unmatched again. A track that credited several
+  /// artists before the decision credits each of them again, and it and its
+  /// files read as they did: one `ARTIST` value naming them all where the file
+  /// had one (`A feat. B`), one for each where it had several. An artist the
+  /// decision filed the tracks under that nothing in the library credits once
+  /// they go back loses its MusicBrainz id first, whoever gave it (the
+  /// approval, a later enrichment), so the artist a track goes back to never
+  /// takes it on. Where the decision renamed the artist the tracks credited, as
+  /// it does when it re-files every track that artist has, the revert names it
+  /// back, keeping an id it held before the decision.
   ///
   /// A `skipped` entry goes back to `pending` instead, with its candidates,
   /// search and evidence, `decidedAt` and `decidedBy` cleared, and counts in
@@ -244,6 +264,12 @@ abstract interface class ReviewApi {
   /// it is. A plain `as-is`, or a submission that declined identification,
   /// writes nothing over it, so an earlier decision on it still reverts it. The
   /// entry's `revertible` says beforehand whether the caller may.
+  ///
+  /// Decisions over the same tracks revert newest first. While a later one that
+  /// can itself be reverted stands over any of the entry's tracks, reverting
+  /// the entry changes nothing and answers `conflict` with `params.reason`
+  /// `later-decision`: revert the later one first. The answer does not name it,
+  /// as it can be an entry the caller may not see.
   Future<ReviewEntry> revertReviewEntry(String entryId);
 
   /// `POST /review/decide`: Decide many review entries.

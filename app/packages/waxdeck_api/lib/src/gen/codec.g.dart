@@ -8,6 +8,7 @@ export 'models.g.dart'
     show
         AcquisitionProbeRequest,
         AcquisitionRequest,
+        AlbumFillRequest,
         AppPasswordCreate,
         AppPasswordList,
         ArtworkLock,
@@ -394,6 +395,9 @@ AlbumDetail decodeAlbumDetail(Map<String, Object?> json, WireContext ctx) {
     catalogNumber: readOptional(json, 'catalogNumber', type, wireString),
     media: readOptional(json, 'media', type, wireString),
     country: readOptional(json, 'country', type, wireString),
+    releaseType: readOptional(json, 'releaseType', type, wireString),
+    mayCurate: readOptional(json, 'mayCurate', type, wireBool) ?? false,
+    mayFill: readOptional(json, 'mayFill', type, wireBool) ?? false,
     itemCount: readOptional(json, 'itemCount', type, wireInt),
     totalDurationMs: readOptional(json, 'totalDurationMs', type, wireInt),
     artUrl: readOptional(
@@ -427,10 +431,63 @@ Map<String, Object?> encodeAlbumDetail(AlbumDetail value) => {
   'catalogNumber': ?value.catalogNumber,
   'media': ?value.media,
   'country': ?value.country,
+  'releaseType': ?value.releaseType,
+  'mayCurate': value.mayCurate,
+  'mayFill': value.mayFill,
   'itemCount': ?value.itemCount,
   'totalDurationMs': ?value.totalDurationMs,
   'artUrl': ?value.artUrl,
   if (value.artSource case final v?) 'artSource': encodeArtSource(v),
+};
+
+AlbumFill decodeAlbumFill(Map<String, Object?> json, WireContext ctx) {
+  const type = 'AlbumFill';
+  return AlbumFill(
+    filled: readRequired(
+      json,
+      'filled',
+      type,
+      (v, at) => wireList(v, at, wireString),
+    ),
+    unanswered: readRequired(json, 'unanswered', type, wireBool),
+    unknownRelease:
+        readOptional(json, 'unknownRelease', type, wireBool) ?? false,
+    writeBackFailures:
+        readOptional(
+          json,
+          'writeBackFailures',
+          type,
+          (v, at) => wireList(
+            v,
+            at,
+            (e, at) => decodeWriteBackFailure(wireObject(e, at), ctx),
+          ),
+        ) ??
+        const [],
+  );
+}
+
+Map<String, Object?> encodeAlbumFill(AlbumFill value) => {
+  'filled': value.filled,
+  'unanswered': value.unanswered,
+  'unknownRelease': value.unknownRelease,
+  'writeBackFailures': [
+    for (final e in value.writeBackFailures) encodeWriteBackFailure(e),
+  ],
+};
+
+AlbumFillRequest decodeAlbumFillRequest(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'AlbumFillRequest';
+  return AlbumFillRequest(
+    writeBack: readOptional(json, 'writeBack', type, wireBool) ?? false,
+  );
+}
+
+Map<String, Object?> encodeAlbumFillRequest(AlbumFillRequest value) => {
+  'writeBack': value.writeBack,
 };
 
 AppPassword decodeAppPassword(Map<String, Object?> json, WireContext ctx) {
@@ -1465,6 +1522,7 @@ CandidatePairing decodeCandidatePairing(
     trackIndex: readRequired(json, 'trackIndex', type, wireInt),
     position: readRequired(json, 'position', type, wireInt),
     disc: readOptional(json, 'disc', type, wireInt),
+    trackTotal: readOptional(json, 'trackTotal', type, wireInt),
     title: readRequired(json, 'title', type, wireString),
     artist: readOptional(json, 'artist', type, wireString),
     durationMs: readOptional(json, 'durationMs', type, wireInt),
@@ -1477,6 +1535,7 @@ Map<String, Object?> encodeCandidatePairing(CandidatePairing value) => {
   'trackIndex': value.trackIndex,
   'position': value.position,
   'disc': ?value.disc,
+  'trackTotal': ?value.trackTotal,
   'title': value.title,
   'artist': ?value.artist,
   'durationMs': ?value.durationMs,
@@ -9019,6 +9078,8 @@ ReviewCandidate decodeReviewCandidate(
     country: readOptional(json, 'country', type, wireString),
     label: readOptional(json, 'label', type, wireString),
     catalogNumber: readOptional(json, 'catalogNumber', type, wireString),
+    barcode: readOptional(json, 'barcode', type, wireString),
+    releaseGroupType: readOptional(json, 'releaseGroupType', type, wireString),
     compilation: readOptional(json, 'compilation', type, wireBool),
     format: readOptional(json, 'format', type, wireString),
     disambiguation: readOptional(json, 'disambiguation', type, wireString),
@@ -9082,6 +9143,8 @@ Map<String, Object?> encodeReviewCandidate(ReviewCandidate value) => {
   'country': ?value.country,
   'label': ?value.label,
   'catalogNumber': ?value.catalogNumber,
+  'barcode': ?value.barcode,
+  'releaseGroupType': ?value.releaseGroupType,
   'compilation': ?value.compilation,
   'format': ?value.format,
   'disambiguation': ?value.disambiguation,

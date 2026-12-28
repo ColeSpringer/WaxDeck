@@ -20,9 +20,10 @@ String writeBackLine(AppLocalizations l10n, WriteBackFailure failure) {
 /// a subject on [ShellChannel.tagsOwed]: a field, a credit's role, the cover.
 String tagsOwedOf(String pid, String part) => '$part:$pid';
 
-/// [tagsOwedOf] each of [parts].
+/// [tagsOwedOf] each of [parts], but an album's media, which goes to no file.
 List<String> tagsOwedOfAll(String pid, Iterable<String> parts) => [
-  for (final part in parts) tagsOwedOf(pid, part),
+  for (final part in parts)
+    if (part != AlbumIdentityField.media.wire) tagsOwedOf(pid, part),
 ];
 
 /// Takes off what the files of [pid] owe, a merge having taken it: what they
@@ -45,7 +46,7 @@ List<String> writtenParts(MetadataChanges changes) => [
 ];
 
 /// What [part] of a record is called.
-String _partLabel(AppLocalizations l10n, String part) => switch (part) {
+String partLabel(AppLocalizations l10n, String part) => switch (part) {
   _lyrics => l10n.metadataLyricsTitle,
   'unofficial' => l10n.metadataUnofficialTitle,
   'origin' => l10n.metadataOriginEditTitle,
@@ -76,7 +77,7 @@ Map<String, String> tagsOwedNames(
       if (titleOf(subject.substring(at + 1)) case final title?)
         subject: l10n.bellNameOf(
           title,
-          _partLabel(l10n, subject.substring(0, at)),
+          partLabel(l10n, subject.substring(0, at)),
         ),
 };
 
@@ -107,7 +108,8 @@ void sayTagsOwed(
 
 /// Tells how a write-back of [parts], a [tagsOwedOf] each, went: keeps
 /// [failures] as [sayTagsOwed] does and answers true, or settles the parts
-/// and answers false. [titleOf] names a record by its pid.
+/// and answers false, as it does with no parts. [titleOf] names a record by
+/// its pid.
 bool sayWriteBack(
   AskedFrom asked,
   AppLocalizations l10n, {
@@ -116,7 +118,7 @@ bool sayWriteBack(
   required String? Function(String pid) titleOf,
   required String? location,
 }) {
-  if (failures.isEmpty) {
+  if (failures.isEmpty || parts.isEmpty) {
     asked.settledAll(ShellChannel.tagsOwed, parts);
     return false;
   }
@@ -160,7 +162,7 @@ void sayEditWarnings(
     for (final part in _warnedOf(changes))
       'warned.$part:$pid': title == null
           ? null
-          : l10n.bellNameOf(title, _partLabel(l10n, part)),
+          : l10n.bellNameOf(title, partLabel(l10n, part)),
   };
   // One of the chapters alone has no part.
   if (lines.isEmpty) lines['warned:$pid'] = title;

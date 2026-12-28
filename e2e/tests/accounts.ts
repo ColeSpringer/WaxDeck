@@ -119,8 +119,8 @@ export const accountShapes: Record<string, AccountShape> = {
   // The metadata editor is administrators and the uploader; the cover
   // this sets belongs to a scanned track nobody uploaded.
   artwork: { role: 'admin' },
-  // The release workbench is an administrator surface: entity edits
-  // and the bulk edit are both admin endpoints.
+  // The whole release workbench is an administrator's: an uploader's own
+  // album opens without the bulk edit, the names and the cover.
   'metadata-workbench': { role: 'admin' },
   // The track editor is an administrator's screen, and the web speed
   // spec times and counts it.

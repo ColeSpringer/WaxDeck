@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/colespringer/waxbin/model"
+
 	"github.com/colespringer/waxdeck/server/internal/match"
 )
 
@@ -124,8 +126,8 @@ func TestMusicBrainzReleaseByMBIDMapping(t *testing.T) {
 	if rel.Label != "Virgin" || rel.CatalogNumber != "V-42609" {
 		t.Fatalf("label fields wrong: Label=%q CatalogNumber=%q", rel.Label, rel.CatalogNumber)
 	}
-	if rel.Compilation {
-		t.Fatal("Compilation = true, want false")
+	if rel.Compilation || rel.VariousArtists {
+		t.Fatalf("Compilation/VariousArtists = %v/%v, want neither", rel.Compilation, rel.VariousArtists)
 	}
 	if len(rel.Tracks) != 3 {
 		t.Fatalf("len(Tracks) = %d, want 3", len(rel.Tracks))
@@ -161,8 +163,8 @@ func TestMusicBrainzCompilationDetection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !rel.Compilation {
-		t.Fatal("Compilation = false, want true")
+	if !rel.Compilation || !rel.VariousArtists {
+		t.Fatalf("Compilation/VariousArtists = %v/%v, want both", rel.Compilation, rel.VariousArtists)
 	}
 	if rel.Year != 2001 {
 		t.Fatalf("Year = %d, want 2001 (release-group first-release-date fallback)", rel.Year)
@@ -197,6 +199,9 @@ func TestMusicBrainzReleasesByGroup(t *testing.T) {
 		if inc := r.URL.Query().Get("inc"); !strings.Contains(inc, "release-groups") {
 			t.Errorf("inc = %q, want release-groups included (secondary types carry Compilation)", inc)
 		}
+		if inc := strings.Fields(r.URL.Query().Get("inc")); !slices.Contains(inc, "isrcs") {
+			t.Errorf("inc = %q, want isrcs", inc)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"releases": [` + mbHomeworkJSON + `]}`))
 	}))
@@ -219,7 +224,7 @@ func TestMusicBrainzReleasesByGroup(t *testing.T) {
 
 // TestMusicBrainzBrowseMarksTypedCompilation: an artist-credited
 // compilation carries no "Various Artists" credit, so only the release
-// group's secondary types can mark it.
+// group's secondary types can mark it, and it stays the artist's own.
 func TestMusicBrainzBrowseMarksTypedCompilation(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -237,7 +242,7 @@ func TestMusicBrainzBrowseMarksTypedCompilation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rels) != 1 || !rels[0].Compilation {
+	if len(rels) != 1 || !rels[0].Compilation || rels[0].VariousArtists || rels[0].GroupType != "compilation" {
 		t.Fatalf("typed compilation must browse in marked, got %+v", rels)
 	}
 }
@@ -1063,9 +1068,9 @@ func TestMusicBrainzGroupBrowsePagesEveryEdition(t *testing.T) {
 // and a second browse of the group is answered from it.
 func TestMusicBrainzGroupBrowseCachesReducedPages(t *testing.T) {
 	// The recorded pages were trimmed to a few fields when recorded: what
-	// is left of them reduces to 73%. A reply as sent carries far more
+	// is left of them reduces to 77%. A reply as sent carries far more
 	// that no browse reads (release events, packaging, artist sort names).
-	const maxReducedPageShare = 75
+	const maxReducedPageShare = 80
 	var asked []string
 	srv := mbGroupPages(t, &asked, nil)
 	defer srv.Close()
@@ -1090,7 +1095,7 @@ func TestMusicBrainzGroupBrowseCachesReducedPages(t *testing.T) {
 		}
 		pages++
 		cached += len(e.body)
-		if bytes.Contains(e.body, []byte(`"track-count"`)) || bytes.Contains(e.body, []byte(`"release-offset"`)) {
+		if bytes.Contains(e.body, []byte(`"release-offset"`)) {
 			t.Fatalf("cached page still holds the body's own shape: %s", e.body)
 		}
 	}
@@ -1127,7 +1132,7 @@ func TestMusicBrainzReducedPageReadsAsTheRaw(t *testing.T) {
 	}
 	bodies["lookups"] = []byte(`{"release-count": 2, "release-offset": 0, "releases": [` + string(bytes.Join(lookups, []byte(","))) + `]}`)
 	for name, raw := range bodies {
-		reduced, err := reduceReleasePage(raw)
+		reduced, err := reduceBody[mbReleasePage](raw)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -1383,5 +1388,158 @@ func TestMusicBrainzSearchReleasesSomeLookupsFail(t *testing.T) {
 	}
 	if strings.Contains(logged.String(), "level=WARN") {
 		t.Fatalf("log = %q, want the failure left to the caller", logged.String())
+	}
+}
+
+// mbTwoDiscJSON is a two-disc edition as MusicBrainz answers its lookup:
+// each disc with its number, title and count, a recording's codes beside it,
+// two labels issuing it, one of them twice.
+const mbTwoDiscJSON = `{
+  "id": "rel-2cd",
+  "title": "Being There",
+  "date": "1996-10-29",
+  "country": "US",
+  "barcode": "093624623625",
+  "artist-credit": [{"name": "Wilco", "joinphrase": "", "artist": {"id": "9e53f84d-ef44-4c16-9677-5fd4d78cbd7d"}}],
+  "release-group": {"id": "rg-2cd", "primary-type": "Album", "first-release-date": "1996-10-29", "secondary-types": []},
+  "label-info": [
+    {"catalog-number": "9 46236-2", "label": {"name": "Reprise Records"}},
+    {"catalog-number": "[none]", "label": {"name": "[no label]"}},
+    {"catalog-number": "9 46236-2", "label": {"name": "Sire"}},
+    {"catalog-number": "", "label": {"name": "Reprise Records"}},
+    {"catalog-number": "REP 46236", "label": null}
+  ],
+  "media": [
+    {"position": 1, "title": "Party Disc", "format": "CD", "track-count": 2, "tracks": [
+      {"position": 1, "title": "Misunderstood", "length": 388000,
+       "recording": {"id": "rec-1", "length": 388000, "isrcs": ["USRE19600785", "USRE19601785"]},
+       "artist-credit": [{"name": "Wilco", "joinphrase": ""}]},
+      {"position": 2, "title": "Far, Far Away", "length": 200000,
+       "recording": {"id": "rec-2", "length": 200000, "isrcs": []},
+       "artist-credit": [{"name": "Wilco", "joinphrase": ""}]}
+    ]},
+    {"position": 3, "title": "", "format": "CD", "tracks": [
+      {"position": 1, "title": "Sunken Treasure", "length": 411000,
+       "recording": {"id": "rec-3", "length": 411000, "isrcs": ["USRE19600795"]},
+       "artist-credit": [{"name": "Wilco", "joinphrase": ""}]}
+    ]}
+  ]
+}`
+
+// serveMBRelease answers every release lookup with body, noting each inc.
+func serveMBRelease(t *testing.T, body string, incs *[]string) *MusicBrainz {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if incs != nil {
+			*incs = append(*incs, r.URL.Query().Get("inc"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return testMB(srv, time.Nanosecond)
+}
+
+// TestMusicBrainzReleaseCountsEachDiscsTracks: a track carries its own
+// disc's number, total and title and its recording's ISRCs, on a fresh
+// lookup and on one the cache answers. A disc with no count takes the tracks
+// it lists.
+func TestMusicBrainzReleaseCountsEachDiscsTracks(t *testing.T) {
+	var incs []string
+	mb := serveMBRelease(t, mbTwoDiscJSON, &incs)
+	for _, from := range []string{"MusicBrainz", "the cache"} {
+		rel, err := mb.ReleaseByMBID(context.Background(), "rel-2cd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rel.Tracks) != 3 {
+			t.Fatalf("from %s: %d tracks, want 3", from, len(rel.Tracks))
+		}
+		for i, want := range []match.ReleaseTrack{
+			{Disc: 1, Position: 1, TrackTotal: 2, DiscSubtitle: "Party Disc", ISRCs: []string{"USRE19600785", "USRE19601785"}},
+			{Disc: 1, Position: 2, TrackTotal: 2, DiscSubtitle: "Party Disc"},
+			{Disc: 3, Position: 1, TrackTotal: 1, ISRCs: []string{"USRE19600795"}},
+		} {
+			got := rel.Tracks[i]
+			if got.Disc != want.Disc || got.Position != want.Position || got.TrackTotal != want.TrackTotal ||
+				got.DiscSubtitle != want.DiscSubtitle || !slices.Equal(got.ISRCs, want.ISRCs) {
+				t.Errorf("from %s: track %d = %+v, want %+v", from, i, got, want)
+			}
+		}
+		if rel.Barcode != "093624623625" || rel.GroupType != "album" {
+			t.Errorf("from %s: barcode/type = %q/%q", from, rel.Barcode, rel.GroupType)
+		}
+	}
+	if len(incs) != 1 || !slices.Contains(strings.Fields(incs[0]), "isrcs") {
+		t.Errorf("lookups asked for %q, want one asking for isrcs", incs)
+	}
+}
+
+// TestMusicBrainzReleaseJoinsItsLabels: a release two labels issued names
+// both, each once, and MusicBrainz's words for having none are no label.
+func TestMusicBrainzReleaseJoinsItsLabels(t *testing.T) {
+	rel, err := serveMBRelease(t, mbTwoDiscJSON, nil).ReleaseByMBID(context.Background(), "rel-2cd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel.Label != "Reprise Records; Sire" || rel.CatalogNumber != "9 46236-2; REP 46236" {
+		t.Errorf("label/catalog number = %q/%q", rel.Label, rel.CatalogNumber)
+	}
+	rel, err = serveMBRelease(t, string(mbFixture(t, "musicbrainz-release-ram-bootleg.json")), nil).ReleaseByMBID(context.Background(), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel.Label != "" || rel.CatalogNumber != "" {
+		t.Errorf("a release with no label reads %q/%q", rel.Label, rel.CatalogNumber)
+	}
+}
+
+// TestMusicBrainzGroupType: the type is WaxBin's word for the group, a
+// compilation or an audiobook whatever its primary type.
+func TestMusicBrainzGroupType(t *testing.T) {
+	for _, c := range []struct {
+		primary   string
+		secondary []string
+		want      string
+	}{
+		{"Album", nil, "album"},
+		{"EP", nil, "ep"},
+		{"Single", nil, "single"},
+		{"Album", []string{"Live"}, "album"},
+		{"Album", []string{"Live", "Compilation"}, "compilation"},
+		{"Album", []string{"Audiobook"}, "audiobook"},
+		{"Other", []string{"Audio drama"}, "audiobook"},
+		{"Album", []string{"Spokenword"}, "audiobook"},
+		{"Broadcast", nil, "album"},
+		{"", nil, ""},
+		{"", []string{"Compilation"}, "compilation"},
+	} {
+		got := groupType(&mbReleaseGroup{PrimaryType: c.primary, SecondaryTypes: c.secondary})
+		if got != c.want || (got != "" && !model.ValidReleaseGroupType(got)) {
+			t.Errorf("%q %q = %q, want %q", c.primary, c.secondary, got, c.want)
+		}
+	}
+}
+
+// TestMusicBrainzVariousArtistsUnderAnotherName: a release credited to
+// MusicBrainz's Various Artists under a name its sleeve prints is one, typed
+// a compilation or not. A credit beside it names somebody, so it is not.
+func TestMusicBrainzVariousArtistsUnderAnotherName(t *testing.T) {
+	const various = `{"name": "Varios Artistas", "joinphrase": "", "artist": {"id": "89ad4ac3-39f7-470e-963a-56509c546377"}}`
+	for _, c := range []struct {
+		credit string
+		want   bool
+	}{
+		{various, true},
+		{`{"name": "Fania All Stars", "joinphrase": " y "}, ` + various, false},
+	} {
+		rel, err := serveMBRelease(t, `{"id": "r", "title": "Salsa", "artist-credit": [`+c.credit+`],
+			"release-group": {"id": "g", "primary-type": "Album"}, "media": []}`, nil).ReleaseByMBID(context.Background(), "r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rel.VariousArtists != c.want || rel.Compilation {
+			t.Errorf("%q: VariousArtists/Compilation = %v/%v, want %v/false", rel.Artist, rel.VariousArtists, rel.Compilation, c.want)
+		}
 	}
 }

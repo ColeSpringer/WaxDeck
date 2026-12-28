@@ -360,7 +360,21 @@ paths:
         release and its release group on the album, over what an
         earlier approval recorded, and writes both ids into the files
         with the rest; a release another album already
-        holds is not recorded and is named in `warnings`. It records
+        holds is not recorded and is named in `warnings`. The album takes
+        the release's barcode, label, catalog number, media and country
+        with them, the release group its type, and each track its disc's
+        track total, the disc total, the disc's title (the `DISCSUBTITLE`
+        custom tag) and, where it has none, an ISRC. The album's and the
+        group's fields a person set or locked are kept, as are the ISRC and
+        the disc title, and a label or catalog number from the files that is
+        one of those the release lists. What an earlier approval wrote
+        gives way; where this release has nothing for it, what that
+        approval had replaced comes back, or nothing where there was
+        nothing. Any other value stays where the release is silent. An
+        album or group that tracks outside the unit share takes neither
+        ids nor fields, unless it holds this release's id already, when
+        its empty fields are filled; what it held before is not written
+        into the unit's files. It records
         each credited artist's MusicBrainz id (a track's own credit where
         it differs from the release's) on the artist the tracks credit
         under that name (compared ignoring case, accents and
@@ -428,7 +442,9 @@ paths:
         applied to the catalog alone. A matching library applying a
         confident match on its own, or an entry taking its best match
         because its submission asked to (`acceptBestMatch`), writes
-        the files and the cover the same way.
+        the files and the cover the same way, but not over a field a
+        person locked: an entry whose match would change one stays
+        pending, and `applyFailed` names the field.
         `skip` dismisses the entry
         without touching anything: staged files stay staged until their
         upload expires, which marks the entry `discarded`, and until
@@ -436,8 +452,14 @@ paths:
         `discard` deletes staged files and exists only for entries
         that carry them. Deciding an already-decided entry answers
         `conflict`, as does any decision, revert or new search of an
-        entry while another runs. A decision runs to its end once it
-        starts, whether or not the client waits for the answer.
+        entry while another runs, and an `approve`, `as-is`,
+        `unofficial` or a revert while another entry holding one of the
+        same library tracks is being decided or reverted. A decision
+        runs to its end once it starts, whether or not the client waits
+        for the answer. Where a decision of another pending entry
+        stopped part way over the same tracks, each of those first takes
+        back what it wrote: that entry stays pending with its
+        candidates.
         Administrators may decide anything; other callers
         only entries from their own uploads, acquisitions and rematches.
         A metadata write that
@@ -521,8 +543,9 @@ paths:
           description: >
             The decision was refused. `conflict`: the entry is already
             decided (`params.reason` `decided`), another decision, new
-            search or revert of it is still running (`params.reason`
-            `busy`), part of its unit cannot
+            search or revert of it, or of an entry over the same library
+            tracks, is still running (`params.reason` `busy`), part of
+            its unit cannot
             enter the library (the message says why), or the decision
             names a `mediaType` other than the entry's own once part of
             the unit is in the library (`mediumFixed`).
@@ -628,16 +651,18 @@ paths:
       operationId: revertReviewEntry
       summary: Revert a decision or reopen a skipped entry
       description: >
-        Restores the metadata snapshot taken before an `applied` or
-        `auto-applied` entry was applied, in the catalog and the files'
+        Restores what an `applied` or `auto-applied` entry's tracks read
+        before it was applied, each value that nobody changed or locked
+        since, in the catalog and the files'
         tags (catalog alone for a file in a read-only library, and for
         a restored recording id another track holds, which stays
         locked), unlocks the fields the apply locked, locking again
         those that were locked before it, puts back the front cover the item
         had where the apply replaced it and removes one the apply added
         to an item that had none, puts back the album's and release
-        group's ids where the album or group holds no other items, in
-        the catalog and the files' tags, takes the artist ids it
+        group's ids and fields where the album or group holds no other
+        items, by the same rule, with what the album was filled in with
+        from the release since, takes the artist ids it
         recorded off again where nothing else in the library credits the
         artist now, puts back an unofficial mark it took off, locked only
         if it was, and marks the entry `reverted`. An `unofficial` decision
@@ -691,6 +716,14 @@ paths:
         or a submission that declined identification, writes nothing over
         it, so an earlier decision on it still reverts it. The
         entry's `revertible` says beforehand whether the caller may.
+
+
+        Decisions over the same tracks revert newest first. While a later
+        one that can itself be reverted stands over any of the entry's
+        tracks, reverting the entry changes nothing and answers `conflict`
+        with `params.reason` `later-decision`: revert the later one first.
+        The answer does not name it, as it can be an entry the caller may
+        not see.
       tags: [review]
       responses:
         "200":
@@ -708,8 +741,11 @@ paths:
         "409":
           description: >
             The revert was refused (code `conflict`): the entry cannot be
-            reverted or reopened (see above), or a decision, new search or
-            other revert of it is still running (`params.reason` `busy`).
+            reverted or reopened (see above), a later decision stands over
+            some of its tracks (`params.reason` `later-decision`), or a
+            decision, new search or other revert of it, or of an entry over
+            the same library tracks, is still running (`params.reason`
+            `busy`).
           content:
             application/json:
               schema:
@@ -982,7 +1018,9 @@ components:
             while its staged files are still there. Only for a caller the
             revert permits: an administrator, the person who decided the
             entry, or the uploader of an entry nobody decided. False on
-            every other entry.
+            every other entry. A later decision over the same tracks can
+            still refuse the revert until it is reverted itself
+            (`later-decision`).
         filedName:
           allOf:
             - $ref: "#/components/schemas/ReviewName"
@@ -1142,6 +1180,11 @@ components:
         disc:
           type: integer
           description: Proposed disc number.
+        trackTotal:
+          type: integer
+          description: >
+            How many tracks the disc this one is on holds. Absent when
+            unknown.
         title:
           type: string
           description: Proposed title.
@@ -1193,13 +1236,27 @@ components:
           description: Release country.
         label:
           type: string
-          description: Label name.
+          description: Label name, several joined with `; `.
         catalogNumber:
           type: string
-          description: Label catalog number.
+          description: Label catalog number, several joined with `; `.
+        barcode:
+          type: string
+          description: >
+            The release's barcode as MusicBrainz lists it. Absent when it
+            lists none.
+        releaseGroupType:
+          type: string
+          description: >
+            The kind of release its group is: `album`, `ep`, `single`,
+            `compilation` or `audiobook`. A string, not a closed enum.
+            Absent when MusicBrainz gives none.
         compilation:
           type: boolean
-          description: True for various-artists releases.
+          description: >
+            True where the release is credited to Various Artists. One
+            artist's greatest hits is none, whatever `releaseGroupType`
+            says.
         format:
           type: string
           description: >
@@ -1315,9 +1372,10 @@ components:
             applyFailed:
               type: string
               description: >
-                Why what this entry was to do without review could not be
+                Why what this entry was to do without review was not
                 done, in the server's words: apply its match, or import a
-                submission that declined identification. Present only on
+                submission that declined identification. A match that would
+                change a field a person locked is one it names. Present only on
                 the `pending` entry that left waiting; a new search and a
                 decision clear it.
             identifyDeclined:

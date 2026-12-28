@@ -323,6 +323,34 @@ func (d *DB) UploadOwnsItem(ctx context.Context, userID, itemPID string) (bool, 
 	return true, nil
 }
 
+// ownsItemsQuery counts which of n items a user owns by UploadOwnsItem's
+// rule. The items go in twice, each time before the user.
+func ownsItemsQuery(n int) string {
+	in := "(" + strings.Repeat("?,", n-1) + "?)"
+	return `SELECT COUNT(*) FROM (
+		SELECT item_pid FROM uploads WHERE item_pid IN ` + in + ` AND user_id = ?
+		UNION
+		SELECT item_pid FROM item_grants WHERE item_pid IN ` + in + ` AND user_id = ?)`
+}
+
+// UploadOwnsItems reports whether every one of the items, each named
+// once, is the user's by [DB.UploadOwnsItem]'s rule. True for none.
+func (d *DB) UploadOwnsItems(ctx context.Context, userID string, itemPIDs []string) (bool, error) {
+	if len(itemPIDs) == 0 {
+		return true, nil
+	}
+	args := make([]any, 0, len(itemPIDs)+1)
+	for _, pid := range itemPIDs {
+		args = append(args, pid)
+	}
+	args = append(args, userID)
+	var n int
+	if err := d.r.QueryRowContext(ctx, ownsItemsQuery(len(itemPIDs)), append(args, args...)...).Scan(&n); err != nil {
+		return false, fmt.Errorf("db: checking upload ownership: %w", err)
+	}
+	return n == len(itemPIDs), nil
+}
+
 // UploadedItemPIDs reports which of the given catalog items an upload
 // session produced. The discovery sweeper asks: a file that arrived
 // through the upload pipeline was already reviewed on its way in, and

@@ -153,6 +153,10 @@ void catalogRefreshCases(AnalysisHost Function() host) {
 
       expect((read('getAlbum'), write('getAlbum')), (true, false));
       expect((read('editEntity'), write('editEntity')), (false, true));
+      expect(
+        (read('fillAlbumFromRelease'), write('fillAlbumFromRelease')),
+        (false, true),
+      );
       // A read by POST is a read; one that answers no row is neither.
       expect(
         (read('resolveEntities'), write('resolveEntities')),

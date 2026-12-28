@@ -440,6 +440,47 @@ extension WaxPushOnceContext on BuildContext {
   void pushOnce(String location) => GoRouter.of(this).pushOnce(location);
 }
 
+/// The app's router, whose `go` asks a page it would take away with something
+/// unsaved first, whoever goes: `context.go` lands here too. Where none holds
+/// anything it goes in the same turn.
+class WaxRouter extends GoRouter {
+  WaxRouter({
+    required List<RouteBase> routes,
+    required GoRouterRedirect redirect,
+    super.initialLocation,
+    super.observers,
+    super.refreshListenable,
+    super.errorBuilder,
+  }) : super.routingConfig(
+         routingConfig: ValueNotifier(
+           RoutingConfig(routes: routes, redirect: redirect),
+         ),
+       );
+
+  @override
+  void go(String location, {Object? extra}) {
+    void move() => goUnasked(location, extra: extra);
+    final history = WaxHistory.of(this);
+    if (history == null || history.moving) return move();
+    unawaited(history.whenLetGo(history.guardsOfGo(location), move));
+  }
+}
+
+/// A `go` that asks no page, for a page leaving what is gone and for one
+/// asked already.
+extension WaxGoUnasked on GoRouter {
+  /// Whether a `go` to [location] may be made: at once where it takes nothing
+  /// unsaved away, else as the person says.
+  Future<bool> mayGo(String location) async {
+    final history = WaxHistory.of(this);
+    return history == null ||
+        await history.whenLetGo(history.guardsOfGo(location), () {});
+  }
+
+  void goUnasked(String location, {Object? extra}) =>
+      routeInformationProvider.go(location, extra: extra);
+}
+
 /// Leaving a screen that can be arrived at directly.
 extension WaxLeave on GoRouter {
   /// Pops when something is underneath, and goes to [fallback] when
@@ -467,7 +508,7 @@ extension WaxLeave on GoRouter {
       );
     }
     if (canPop()) return popPage(result);
-    go(fallback);
+    goUnasked(fallback);
     return SynchronousFuture<void>(null);
   }
 
@@ -562,7 +603,7 @@ extension WaxPushInShell on GoRouter {
       return popPage().then((_) => pushInShell<T>(location, extra: extra));
     }
     // An overlay opened by its own link has nothing under it to pop to.
-    if (_overlayOnTop) go(WaxRoute.home);
+    if (_overlayOnTop) goUnasked(WaxRoute.home);
     return push<T>(location, extra: extra);
   }
 

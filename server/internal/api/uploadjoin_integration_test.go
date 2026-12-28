@@ -17,8 +17,15 @@ import (
 // canned releases, with an uploader beside the administrator.
 func joinHarness(t *testing.T, releases ...*match.Release) (*harness, string) {
 	t.Helper()
+	return uploaderHarness(t, func(cfg *service.Config) { cfg.MatchSource = &cannedSource{releases: releases} })
+}
+
+// uploaderHarness is a server configured by with over managed libraries, and
+// the token of an account that may upload.
+func uploaderHarness(t *testing.T, with func(*service.Config)) (*harness, string) {
+	t.Helper()
 	h := newHarnessWith(t, func(cfg *service.Config) {
-		cfg.MatchSource = &cannedSource{releases: releases}
+		with(cfg)
 		for i := range cfg.Roots {
 			cfg.Roots[i].Managed = true
 		}

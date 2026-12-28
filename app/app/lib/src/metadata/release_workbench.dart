@@ -22,6 +22,7 @@ import '../shell/semantics_ids.dart';
 import '../shell/shortcuts.dart';
 import 'album_pane.dart';
 import 'bulk_pane.dart';
+import 'leave_guard.dart';
 import 'metadata_screen.dart';
 import 'rename_section.dart';
 
@@ -57,13 +58,13 @@ final metadataListWidthProvider = NotifierProvider<MetadataListWidth, int>(
 ///
 /// Below the width that holds two panes it is the list alone: a track
 /// pushes its own editor location, and the album and bulk forms open as
-/// sheets.
+/// sheets. A pane holding unsaved typing as the window narrows takes the
+/// list's place instead, until it is left.
 ///
-/// Administrators only, refused before it loads: the entity edit and
-/// the bulk edit are both admin endpoints, and this location is
-/// shareable, so the rule is stated where it cannot be walked around.
-/// An uploader keeps the per-track editor through the track's own
-/// location.
+/// For administrators, and for whoever uploaded every track on the
+/// release ([AlbumDetail.mayCurate]), who gets the edition's own fields
+/// and their tracks one at a time. This location is shareable, so anybody
+/// else is refused here, once the album's read has said so.
 class ReleaseWorkbench extends ConsumerStatefulWidget {
   const ReleaseWorkbench({super.key, required this.pid});
 
@@ -109,6 +110,15 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
   /// which run outside any build.
   var _twoPane = false;
 
+  /// Whether the pane has the list's place, its typing unsaved as the
+  /// window narrowed. It outlasts the save: only leaving the pane, or room
+  /// for both, ends it. Written during layout, as [_twoPane] is.
+  var _paneAlone = false;
+
+  /// Part of the pane's key: a draft dropped with nothing swapped in its
+  /// place starts the pane afresh.
+  var _drafts = 0;
+
   /// The row pitch the last build measured, for the keyboard scroll
   /// arithmetic. Asked of the row component so it tracks the text
   /// scale; a fixed number clips the rows the moment the OS setting
@@ -117,7 +127,9 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
 
   /// Whether the mounted pane reported unsaved edits. A plain field:
   /// it is only read at the moment a swap would discard the pane.
-  var _paneDirty = false;
+  var _paneUnsaved = Unsaved.nothing;
+
+  bool get _paneDirty => _paneUnsaved != Unsaved.nothing;
 
   /// Where a drag in flight has the seam; null outside a gesture.
   double? _dragging;
@@ -172,24 +184,53 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
     return wanted.clamp(ReleaseWorkbench.listMin, _listMax(available));
   }
 
-  void _paneDirtyChanged(bool dirty) => _paneDirty = dirty;
+  void _paneDirtyChanged(Unsaved unsaved) {
+    _paneUnsaved = unsaved;
+    // The refusal waited for this ([build]).
+    if (!_paneDirty && !_mayStay) setState(() {});
+  }
+
+  bool get _mayStay =>
+      ref.read(isAdminProvider) ||
+      (ref.read(albumDetailProvider(widget.pid)).value?.mayCurate ?? true);
 
   /// Whether a swap that replaces the pane may go ahead. True straight
-  /// away when nothing is at stake; otherwise the person decides -
-  /// every selection change re-keys the pane, and the State under it
-  /// owns the draft.
+  /// away when nothing is at stake, a save having what is typed; otherwise
+  /// the person decides - every selection change re-keys the pane, and the
+  /// State under it owns the draft.
   Future<bool> _confirmDiscard() async {
-    if (!_twoPane || !_paneDirty) return true;
+    if (_paneUnsaved != Unsaved.typed) {
+      _paneUnsaved = Unsaved.nothing;
+      return true;
+    }
     if (!await confirmDiscardEdits(context)) return false;
-    _paneDirty = false;
+    if (!mounted) return true;
+    // The window may have turned while it was asked.
+    setState(() {
+      _paneUnsaved = Unsaved.nothing;
+      _paneAlone = false;
+      _drafts++;
+    });
     return true;
   }
 
-  /// Whether a door a pane's message opens may leave the workbench, asked
-  /// of the pane on screen now: the one that offered it may be gone.
-  Future<bool> _mayLeave() async => !mounted || await _confirmDiscard();
+  /// Back to the list from a pane that has its place.
+  Future<void> _leavePane() async {
+    if (!await _confirmDiscard()) return;
+    if (!mounted) return;
+    setState(() => _paneAlone = false);
+  }
+
+  void _back() {
+    if (_paneAlone) {
+      unawaited(_leavePane());
+    } else {
+      context.back(fallback: WaxRoute.music);
+    }
+  }
 
   void _move(int delta) {
+    if (_paneAlone) return;
     final tracks = _tracks;
     setState(() {
       _cursor = (_cursor + delta).clamp(0, tracks.length);
@@ -219,6 +260,7 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
   /// Space on a track checks it, entering selection the way a
   /// long-press does; on the album row it has nothing to check.
   void _toggleAtCursor() {
+    if (_paneAlone) return;
     final tracks = _tracks;
     if (_cursor < 1 || _cursor > tracks.length) return;
     unawaited(_toggleChecked(tracks[_cursor - 1]));
@@ -236,7 +278,7 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
   }
 
   void _openAtCursor() {
-    if (_cursor < 0) return;
+    if (_paneAlone || _cursor < 0) return;
     final tracks = _tracks;
     if (_cursor == 0) {
       unawaited(_openAlbum());
@@ -278,6 +320,10 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
   }
 
   Future<void> _escape() async {
+    if (_paneAlone) {
+      await _leavePane();
+      return;
+    }
     if (_selecting) {
       if (!await _confirmDiscard()) return;
       if (!mounted) return;
@@ -387,6 +433,7 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
     // is shareable and the web build puts it in the path, so a member
     // following a pasted link would otherwise get a form whose every
     // Save answers 403.
+    final album = ref.watch(albumDetailProvider(widget.pid));
     final access = ref.watch(adminAccessProvider);
     if (access == AdminAccess.resolving) {
       return SessionPendingPage(
@@ -394,15 +441,45 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
         fallback: WaxRoute.music,
       );
     }
-    if (access == AdminAccess.refused) {
-      return ForbiddenPage(
-        pageTitle: l10n.musicAlbumTitle,
-        heading: l10n.musicAlbumEditorForbiddenTitle,
-        glyph: WaxIcons.edit,
-        fallback: WaxRoute.music,
-      );
+    final admin = access == AdminAccess.granted;
+    if (!admin) {
+      switch (album) {
+        case AsyncValue(value: AlbumDetail(mayCurate: true)):
+          break;
+        // Somebody else's track joined the album meanwhile. What is typed
+        // here stays until it is saved or dropped: a track of their own
+        // still takes it, and the album's save says why it does not.
+        case AsyncValue(value: AlbumDetail()) when _paneDirty:
+          break;
+        case AsyncValue(value: AlbumDetail()):
+          return ForbiddenPage(
+            pageTitle: l10n.musicAlbumTitle,
+            heading: l10n.musicAlbumEditorForbiddenTitle,
+            glyph: WaxIcons.edit,
+            fallback: WaxRoute.music,
+          );
+        case AsyncValue(hasError: true):
+          return WaxScaffold(
+            title: l10n.musicAlbumTitle,
+            largeTitle: false,
+            onBack: () => context.back(fallback: WaxRoute.music),
+            backSemanticsId: SemanticsIds.navBack,
+            body: Padding(
+              padding: const EdgeInsets.all(WaxSpace.s16),
+              child: AsyncFailureCard.from(
+                album,
+                title: l10n.musicAlbumLoadError,
+                onRetry: () => ref.invalidate(albumDetailProvider(widget.pid)),
+              ),
+            ),
+          );
+        case _:
+          return SessionPendingPage(
+            pageTitle: l10n.musicAlbumTitle,
+            fallback: WaxRoute.music,
+          );
+      }
     }
-    final album = ref.watch(albumDetailProvider(widget.pid));
     final members = ref.watch(musicItemsProvider(_listing));
     final seamAt = ref.watch(metadataListWidthProvider);
     _rowExtent = MediaListRow.heightFor(context);
@@ -416,7 +493,9 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
         const SingleActivator(LogicalKeyboardKey.keyK): () => _move(-1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
-        const SingleActivator(LogicalKeyboardKey.space): _toggleAtCursor,
+        // Several at once is the bulk edit, which is administrators' alone.
+        if (admin)
+          const SingleActivator(LogicalKeyboardKey.space): _toggleAtCursor,
         const SingleActivator(LogicalKeyboardKey.keyE): _openAtCursor,
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             unawaited(_escape()),
@@ -425,7 +504,7 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
         title: album.value?.title ?? l10n.musicAlbumTitle,
         largeTitle: false,
         semanticsId: SemanticsIds.metadataWorkbench,
-        onBack: () => context.back(fallback: WaxRoute.music),
+        onBack: _back,
         backSemanticsId: SemanticsIds.navBack,
         // A fill, not a body: the list needs a bounded height and a
         // scroll position of its own for j/k to move by arithmetic, and
@@ -438,11 +517,12 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
             final insets = MediaQuery.paddingOf(context);
             final room = constraints.maxWidth - insets.horizontal;
             _twoPane = room >= ReleaseWorkbench.twoPaneMinWidth;
-            // No pane, nothing at stake: a resize below the
-            // threshold disposes the pane, and a dirtiness it
-            // reported before that must not outlive it into a
-            // spurious question later.
-            if (!_twoPane) _paneDirty = false;
+            // A clean pane goes with its room, one with typing stays.
+            // The bulk form goes too once its tracks have left the album.
+            _paneAlone =
+                !_twoPane &&
+                (_paneAlone || _paneDirty) &&
+                !(_selecting && _orderedChecked().isEmpty);
             final seam = _listWidth(room, seamAt);
             final width = _twoPane
                 ? seam +
@@ -450,11 +530,12 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
                           ? insets.right
                           : insets.left)
                 : constraints.maxWidth;
-            final bulkBar = !_twoPane && _selecting;
+            final bulkBar = !_twoPane && !_paneAlone && _selecting;
             // One position in the tree whether or not there is a
             // pane: moving the list between shapes rebuilds its
             // Scrollable, and a fresh scroll position starts at
-            // the top - the rule the review surface states. Each part
+            // the top - the rule the review surface states. The pane
+            // keeps its place by its key. Each part
             // takes the window's insets on the edges it stands
             // against: the bulk bar the foot, under its surface; the
             // list its start, the foot when no bar is there and, alone,
@@ -468,23 +549,34 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        SizedBox(
-                          width: width,
-                          child: WaxInsetsTaken(
-                            end: _twoPane,
-                            child: SafeArea(
-                              top: false,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: <Widget>[
-                                  _selectHeader(),
-                                  Expanded(child: _list(members, album.value)),
-                                ],
+                        Visibility(
+                          visible: !_paneAlone,
+                          maintainState: true,
+                          child: SizedBox(
+                            width: width,
+                            child: WaxInsetsTaken(
+                              end: _twoPane,
+                              child: SafeArea(
+                                top: false,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: <Widget>[
+                                    if (admin) _selectHeader(),
+                                    Expanded(
+                                      child: _list(
+                                        members,
+                                        album.value,
+                                        selects: admin,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                        if (_twoPane) ...<Widget>[
+                        if (_twoPane)
                           SafeArea(
                             top: false,
                             left: false,
@@ -509,10 +601,19 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
                               },
                             ),
                           ),
+                        if (_twoPane || _paneAlone)
                           Expanded(
-                            child: WaxInsetsTaken(start: true, child: _pane()),
+                            key: const ValueKey('pane'),
+                            child: WaxInsetsTaken(
+                              start: _twoPane,
+                              // Its room is the list's: back is there.
+                              child: LeaveGuard.step(
+                                holds: () => _paneAlone,
+                                stepBack: _leavePane,
+                                child: _pane(),
+                              ),
+                            ),
                           ),
-                        ],
                       ],
                     ),
                   ),
@@ -547,7 +648,7 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
           // Keyed by the selection: a different set of tracks is a
           // different set of common values, so the form reseeds.
           : WorkbenchBulkPane(
-              key: ValueKey(ordered.join(' ')),
+              key: ValueKey((ordered.join(' '), _drafts)),
               pids: ordered,
               albumPid: widget.pid,
               follow: _follow,
@@ -558,16 +659,16 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
       // a move to the next track starts a fresh draft rather than
       // carrying the last one's staged edits onto it.
       pane = MetadataPane(
-        key: ValueKey(pid),
+        key: ValueKey((pid, _drafts)),
         pid: pid,
         embedded: true,
         onDirtyChanged: _paneDirtyChanged,
-        mayLeave: _mayLeave,
       );
     } else {
       pane = SafeArea(
         top: false,
         child: AlbumPane(
+          key: ValueKey(_drafts),
           pid: widget.pid,
           follow: _follow,
           onDirtyChanged: _paneDirtyChanged,
@@ -581,7 +682,12 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
     );
   }
 
-  Widget _list(AsyncValue<MusicItemsState> members, AlbumDetail? album) {
+  /// [selects] is whether a long press checks a track.
+  Widget _list(
+    AsyncValue<MusicItemsState> members,
+    AlbumDetail? album, {
+    required bool selects,
+  }) {
     // Rows first, whatever the load state: every save invalidates the
     // members, and flashing the list to a skeleton would lose the
     // scroll position and the checks.
@@ -626,7 +732,7 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
         itemCount: 1 + tracks.length,
         itemBuilder: (context, index) => index == 0
             ? _albumRow(album, trackCount: tracks.length)
-            : _trackRow(index, tracks[index - 1]),
+            : _trackRow(index, tracks[index - 1], selects: selects),
       ),
     );
   }
@@ -673,7 +779,7 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
     );
   }
 
-  Widget _trackRow(int index, ItemSummary track) {
+  Widget _trackRow(int index, ItemSummary track, {required bool selects}) {
     return _cursorTint(
       cursor: index == _cursor,
       child: MediaListRow(
@@ -687,7 +793,7 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
             : _twoPane && track.pid == _open,
         onSelect: _selecting ? (_) => unawaited(_toggleChecked(track)) : null,
         onTap: () => unawaited(_openTrack(track)),
-        onLongPress: () => unawaited(_toggleChecked(track)),
+        onLongPress: selects ? () => unawaited(_toggleChecked(track)) : null,
       ),
     );
   }

@@ -37,11 +37,14 @@ func (l *Editor) SetItemCredits(ctx context.Context, uc *UserCtx, apiPID, role s
 			return EditOutcomeDTO{}, err
 		}
 	}
-	// The skipped bool only ever reports true under SkipLocked, which this
-	// path does not pass: a locked credit is refused here, not skipped.
-	_, _, err = l.lib.SetCredits(ctx, it.PID, r, names, waxbin.CreditEditOptions{
-		WriteBack: writeBack, Lock: model.LockOf(p.Lock), Force: p.Force,
-	})
+	err = pastProviderLocks(p.Force, func(force bool) error {
+		// The skipped bool only ever reports true under SkipLocked, which
+		// this path does not pass: a locked credit is refused, not skipped.
+		_, _, err := l.lib.SetCredits(ctx, it.PID, r, names, waxbin.CreditEditOptions{
+			WriteBack: writeBack, Lock: model.LockOf(p.Lock), Force: force,
+		})
+		return err
+	}, func() error { return l.refuseHeld(ctx, it.PID, model.CreditField(r)) })
 	out, err := editOutcomeFromWriteBack(err)
 	if err != nil {
 		return EditOutcomeDTO{}, err
@@ -58,7 +61,7 @@ func (l *Editor) SetItemCredits(ctx context.Context, uc *UserCtx, apiPID, role s
 // keeping its pid, art, curation and stars, instead of being left
 // behind while a fresh row takes the credits.
 //
-// SkipLocked stays off, so a locked credit refuses the batch exactly as
+// SkipLocked stays off, so a credit a person locked refuses the batch exactly as
 // it refuses a single role. The batch is atomic, so the refusal takes
 // every role with it; the caller's report says so.
 func (l *Editor) SetItemCreditsBatch(ctx context.Context, uc *UserCtx, apiPID string, credits []CommitCreditsDTO, p MetadataEditParams) (EditOutcomeDTO, error) {
@@ -67,6 +70,7 @@ func (l *Editor) SetItemCreditsBatch(ctx context.Context, uc *UserCtx, apiPID st
 		return EditOutcomeDTO{}, err
 	}
 	edits := make([]model.ItemCreditEdit, 0, len(credits))
+	fields := make([]string, 0, len(credits))
 	var warnings []string
 	for _, cr := range credits {
 		r := model.ContributorRole(strings.ToLower(strings.TrimSpace(cr.Role)))
@@ -87,15 +91,20 @@ func (l *Editor) SetItemCreditsBatch(ctx context.Context, uc *UserCtx, apiPID st
 			warnings = append(warnings, "role "+string(r)+" has no on-disk tag form; that credit is database-only")
 		}
 		edits = append(edits, model.ItemCreditEdit{ItemPID: it.PID, Role: r, Names: cr.Names})
+		fields = append(fields, model.CreditField(r))
 	}
 	if p.WriteBack {
 		if err := l.Settings.checkPathWritable(ctx, string(it.Path)); err != nil {
 			return EditOutcomeDTO{}, err
 		}
 	}
-	res, err := l.lib.SetCreditsBatch(ctx, edits, waxbin.CreditEditOptions{
-		WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock), Force: p.Force,
-	})
+	var res *waxbin.CreditBatchResult
+	err = pastProviderLocks(p.Force, func(force bool) (err error) {
+		res, err = l.lib.SetCreditsBatch(ctx, edits, waxbin.CreditEditOptions{
+			WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock), Force: force,
+		})
+		return err
+	}, func() error { return l.refuseHeld(ctx, it.PID, fields...) })
 	if err != nil {
 		return EditOutcomeDTO{}, classify(err)
 	}

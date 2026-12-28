@@ -14,6 +14,24 @@ typedef FakeEntry = ({String location, Object? state, int serial});
 /// written over it.
 typedef _Write = ({String location, Object? state, bool pushed});
 
+/// What a step the app asked for and a move of the visitor's made before it
+/// has landed do to each other: they land as each is due, the visitor's
+/// drops the step as in Chromium, or they land in the order asked as in
+/// Firefox.
+enum TabRacing { overtakes, drops, queues }
+
+/// The group [name] of tests in which a move of the visitor's meets a step
+/// on its way, once for each kind of tab.
+void inEveryTab(String name, void Function() body) {
+  for (final racing in TabRacing.values) {
+    group('$name, in a tab that ${racing.name}:', () {
+      setUp(() => FakeBrowser.racing = racing);
+      tearDown(() => FakeBrowser.racing = TabRacing.overtakes);
+      body();
+    });
+  }
+}
+
 /// A browser tab's session history for a whole-app test: the entries the
 /// router reports, and the buttons that walk them.
 ///
@@ -59,6 +77,9 @@ class FakeBrowser implements BrowserHistoryPort {
     );
   }
 
+  /// How every tab's moves race (see [inEveryTab]).
+  static var racing = TabRacing.overtakes;
+
   final entries = <FakeEntry>[];
   var index = 0;
 
@@ -78,6 +99,9 @@ class FakeBrowser implements BrowserHistoryPort {
   /// How long after it is asked a step the app asks for lands, where it
   /// is not at once.
   Duration? latency;
+
+  /// Whether the steps the app asks for go nowhere.
+  var deaf = false;
 
   /// How many entries the tab keeps, the pages before the app's counted:
   /// a browser drops the oldest past its own bound (Chrome's is 50) and
@@ -250,33 +274,64 @@ class FakeBrowser implements BrowserHistoryPort {
   }
 
   /// The browser's own back button.
-  void goBack() => _move(-1);
+  void goBack() => jump(-1);
 
   /// The browser's own forward button.
-  void goForward() => _move(1);
+  void goForward() => jump(1);
 
   /// The list a held back or forward button opens, which jumps [by]
   /// entries at once.
-  void jump(int by) => _move(by);
+  void jump(int by) => _send(by, Timer.run);
 
   void _asked(int by) {
+    if (deaf) return;
     final wait = latency;
-    if (wait != null) {
-      Timer(wait, () => _move(by));
-      return;
+    final step = _step = Object();
+    _send(by, step: step, (land) {
+      if (wait != null) {
+        Timer(wait, () => Timer.run(land));
+        return;
+      }
+      if (!framed) {
+        Timer.run(land);
+        return;
+      }
+      // A frame after it too, so a settling test pumps on to the move.
+      final binding = WidgetsBinding.instance;
+      binding
+        ..addPostFrameCallback((_) {
+          Timer.run(land);
+          binding.scheduleFrame();
+        })
+        ..scheduleFrame();
+    });
+  }
+
+  /// The step the app last asked for, where nothing has dropped it.
+  Object? _step;
+
+  /// The moves not landed yet of a tab that queues them.
+  final _line = <VoidCallback>[];
+
+  /// Lands a move of [by] entries once [due] calls it: the app's [step], or
+  /// one of the visitor's own.
+  void _send(int by, void Function(VoidCallback land) due, {Object? step}) {
+    switch (racing) {
+      case TabRacing.overtakes:
+        due(() => _land(by));
+      case TabRacing.drops:
+        due(() {
+          if (step == null || identical(step, _step)) _land(by);
+        });
+      case TabRacing.queues:
+        void next() => due(() {
+          _land(by);
+          _line.removeAt(0);
+          _line.firstOrNull?.call();
+        });
+        _line.add(next);
+        if (_line.length == 1) next();
     }
-    if (!framed) {
-      _move(by);
-      return;
-    }
-    // A frame after it too, so a settling test pumps on to the move.
-    final binding = WidgetsBinding.instance;
-    binding
-      ..addPostFrameCallback((_) {
-        _move(by);
-        binding.scheduleFrame();
-      })
-      ..scheduleFrame();
   }
 
   /// The end of the engine's line of navigation messages: it handles one
@@ -350,20 +405,19 @@ class FakeBrowser implements BrowserHistoryPort {
     _taken = false;
   }
 
-  void _move(int by) {
-    Timer.run(() {
-      final to = index + by;
-      if (to < 0 && _before > 0) {
-        // The app's document goes, and what it took with it.
-        left = true;
-        _taken = false;
-      }
-      if (to < 0 || to >= entries.length) return;
-      index = to;
-      // A move the app takes itself is never handed to the router.
-      _taken = _onMove?.call() ?? false;
-      if (!_taken) _hand(to);
-    });
+  void _land(int by) {
+    final to = index + by;
+    if (to < 0 && _before > 0) {
+      // The app's document goes, and what it took with it.
+      left = true;
+      _taken = false;
+    }
+    if (to < 0 || to >= entries.length) return;
+    index = to;
+    _step = null;
+    // A move the app takes itself is never handed to the router.
+    _taken = _onMove?.call() ?? false;
+    if (!_taken) _hand(to);
   }
 
   /// Hands the router the entry at [to], as the engine does a move it

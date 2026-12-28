@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -44,8 +45,18 @@ func (l *Editor) EditEntity(ctx context.Context, entityType, apiEntityPID string
 			return EditOutcomeDTO{}, err
 		}
 	}
-	rep, err := l.lib.EditEntity(ctx, et, pid, edits, waxbin.EntityEditOptions{
-		WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock), Force: p.Force,
+	var rep *model.EntityEditReport
+	err = pastProviderLocks(p.Force, func(force bool) (err error) {
+		rep, err = l.lib.EditEntity(ctx, et, pid, edits, waxbin.EntityEditOptions{
+			WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock), Force: force,
+		})
+		return err
+	}, func() error {
+		held, err := l.entityHeldByHand(ctx, et, pid, slices.Sorted(maps.Keys(edits))...)
+		if err != nil || len(held) == 0 {
+			return err
+		}
+		return lockRefusal(held[0])
 	})
 	out, err := editOutcomeFromWriteBack(err)
 	if err != nil {
@@ -89,8 +100,8 @@ type EntityRenameOutcomeDTO struct {
 
 // RenameEntity moves a whole album, release group, or artist onto new
 // keying values, keeping the row. Upstream owns the field vocabulary
-// and every refusal that guards coverage (an empty name, a locked or
-// archived member, members that would land apart), so this validates
+// and every refusal that guards coverage (an empty name, a member a
+// person locked or an archived one, members that would land apart), so this validates
 // only what it knows first: that the entity type has keying fields at
 // all, and that the pid parses.
 //
@@ -129,9 +140,14 @@ func (l *Editor) RenameEntity(ctx context.Context, entityType, apiEntityPID stri
 	if names {
 		return l.writeNames(ctx, pid, apiEntityPID)
 	}
-	rep, err := l.lib.RenameEntity(ctx, et, pid, fields, waxbin.RenameOptions{
-		WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock), Force: p.Force,
-	})
+	var rep *model.EntityRenameReport
+	var refusal error
+	err = pastProviderLocks(p.Force, func(force bool) error {
+		rep, refusal = l.lib.RenameEntity(ctx, et, pid, fields, waxbin.RenameOptions{
+			WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock), Force: force,
+		})
+		return refusal
+	}, func() error { return l.refuseHeldRename(ctx, et, pid, slices.Sorted(maps.Keys(fields)), refusal) })
 	// A write-back failure leaves the rename standing, so the report is
 	// still the answer and the failed files ride along in it.
 	out, err := editOutcomeFromWriteBack(err)

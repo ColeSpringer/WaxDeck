@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
@@ -244,6 +244,26 @@ class MetadataChanges {
       (chapters != null ? 1 : 0);
 
   bool get isEmpty => count == 0;
+
+  /// Whether [sent] holds every one of these as it is here.
+  bool isWithin(MetadataChanges sent) {
+    bool lists(Map<String, List<String>> mine, Map<String, List<String>> its) =>
+        mine.entries.every((e) => listEquals(e.value, its[e.key]));
+    bool same(ChapterMark a, ChapterMark b) =>
+        a.title == b.title && a.startMs == b.startMs && a.endMs == b.endMs;
+    final (mine, its) = (chapters, sent.chapters);
+    return fields.entries.every((e) => sent.fields[e.key] == e.value) &&
+        lists(credits, sent.credits) &&
+        lists(tagSets, sent.tagSets) &&
+        tagRemoves.every(sent.tagRemoves.contains) &&
+        (lyrics == null || lyrics == sent.lyrics) &&
+        (!clearLyrics || sent.clearLyrics) &&
+        (unofficial == null || unofficial == sent.unofficial) &&
+        (mine == null ||
+            its != null &&
+                mine.length == its.length &&
+                mine.indexed.every((e) => same(e.$2, its[e.$1])));
+  }
 }
 
 /// One staged chapter row: a title and a start on the book timeline.
@@ -411,6 +431,7 @@ class MetadataDraft {
 
   final _topics = <Object, _Ping>{};
   final _count = _ChangeCount();
+  final _edits = _Ping();
   MetadataEditorState? _state;
 
   /// Set while [adopt] rewrites controllers, so the count is measured
@@ -434,6 +455,9 @@ class MetadataDraft {
   /// field already counted.
   ValueListenable<int> get changeCount => _count;
 
+  /// Fires at every edit, also one inside a field already counted.
+  Listenable get edits => _edits;
+
   _Ping _topic(Object key) => _topics.putIfAbsent(key, _Ping.new);
 
   /// Measures the draft against [state] from build, where nothing may be
@@ -452,7 +476,9 @@ class MetadataDraft {
   /// the count moved.
   void _announce(Object? topic) {
     if (topic != null) _topics[topic]?.ping();
-    if (!_adopting) _refreshCount();
+    if (_adopting) return;
+    _refreshCount();
+    _edits.ping();
   }
 
   /// A listener for [controller] that announces only a change of text:

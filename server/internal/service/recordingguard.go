@@ -9,7 +9,6 @@ import (
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
-	"github.com/colespringer/waxbin/waxerr"
 )
 
 // recordingIDField is a track's recording id.
@@ -29,7 +28,7 @@ const (
 // would fold that track into its holder on the next read.
 type recordingHolders map[string][]model.PID
 
-// readRecordingHolders reads in one query which tracks hold ids.
+// readRecordingHolders reads which tracks hold ids.
 func readRecordingHolders(ctx context.Context, lib *waxbin.Library, ids []string) (recordingHolders, error) {
 	want := map[string]bool{}
 	for _, id := range ids {
@@ -40,15 +39,17 @@ func readRecordingHolders(ctx context.Context, lib *waxbin.Library, ids []string
 	if len(want) == 0 {
 		return recordingHolders{}, nil
 	}
-	items, err := lib.Query(ctx, query.New(query.EntityTracks).
-		WhereValues("recording_mbid", query.OpIn, query.Values(slices.Sorted(maps.Keys(want)))...).Build(), "")
-	if err != nil {
-		return nil, err
-	}
 	out := recordingHolders{}
-	for _, it := range items {
-		if !it.Virtual {
-			out[it.MBID] = append(out[it.MBID], it.PID)
+	for part := range slices.Chunk(slices.Sorted(maps.Keys(want)), catalogSetCap) {
+		items, err := lib.Query(ctx, query.New(query.EntityTracks).
+			WhereValues("recording_mbid", query.OpIn, query.Values(part)...).Build(), "")
+		if err != nil {
+			return nil, err
+		}
+		for _, it := range items {
+			if !it.Virtual {
+				out[it.MBID] = append(out[it.MBID], it.PID)
+			}
 		}
 	}
 	return out, nil
@@ -129,11 +130,9 @@ func splitHeldRecordingIDs(ctx context.Context, lib *waxbin.Library, batch []mod
 // write-back sees the titles it replaces; then the held ids land in the
 // catalog alone, locked, or the next read of their silent files would
 // clear them. A held item's locked id refuses the whole edit before
-// anything moves (or, skipping locked items, skips that item), as the
-// catalog edit would.
+// anything moves, as the catalog edit would.
 func (l *Editor) editKeepingRecordingIDs(ctx context.Context, pids []model.PID, held map[model.PID]*model.ItemView, fields map[string]string, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
 	res := &waxbin.BatchEditResult{}
-	skipped := map[model.PID]bool{}
 	if !opts.Force {
 		for _, pid := range pids {
 			if held[pid] == nil {
@@ -143,14 +142,9 @@ func (l *Editor) editKeepingRecordingIDs(ctx context.Context, pids []model.PID, 
 			if err != nil {
 				return nil, err
 			}
-			if !slices.ContainsFunc(prov, func(p model.FieldProvenance) bool { return p.Field == recordingIDField && p.Locked }) {
-				continue
+			if slices.ContainsFunc(prov, func(p model.FieldProvenance) bool { return p.Field == recordingIDField && p.Locked }) {
+				return nil, lockRefusal(recordingIDField)
 			}
-			if !opts.SkipLocked {
-				return nil, waxerr.New(waxerr.CodeLocked, "store.EditManyFields", "field is locked (use force to override): "+recordingIDField)
-			}
-			skipped[pid] = true
-			res.Skipped = append(res.Skipped, pid)
 		}
 	}
 	rest := maps.Clone(fields)
@@ -159,7 +153,6 @@ func (l *Editor) editKeepingRecordingIDs(ctx context.Context, pids []model.PID, 
 	var ids []model.ItemFieldEdit
 	for _, pid := range pids {
 		switch {
-		case skipped[pid]:
 		case held[pid] == nil:
 			batch = append(batch, model.ItemFieldEdit{ItemPID: pid, Fields: fields})
 		default:
@@ -177,19 +170,14 @@ func (l *Editor) editKeepingRecordingIDs(ctx context.Context, pids []model.PID, 
 			return nil, werr
 		}
 		err = werr
-		res.Skipped = append(res.Skipped, written.Skipped...)
 		res.WriteBackErrors = written.WriteBackErrors
 		for _, pid := range written.Edited {
 			edited[pid] = true
 		}
-		// An item the batch skipped for a lock keeps its id unchanged too.
-		ids = slices.DeleteFunc(ids, func(e model.ItemFieldEdit) bool {
-			return len(rest) > 0 && !edited[e.ItemPID]
-		})
 	}
 	if len(ids) > 0 {
 		catalog := opts
-		catalog.WriteBack, catalog.Lock, catalog.Force, catalog.SkipLocked = false, model.LockOn, true, false
+		catalog.WriteBack, catalog.Lock, catalog.Force = false, model.LockOn, true
 		if _, e := l.lib.EditItemsFields(context.WithoutCancel(ctx), ids, catalog); e != nil {
 			return nil, e
 		}

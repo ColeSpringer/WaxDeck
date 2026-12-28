@@ -106,13 +106,13 @@ import 'window_title_binder.dart';
 
 /// The app's router, built once per provider container.
 ///
-/// A [GoRouter] holds navigation state, so this provider must never
+/// A [WaxRouter] holds navigation state, so this provider must never
 /// rebuild: it reads its inputs instead of watching them, and the auth
 /// redirect re-runs through [_SessionRefresh] rather than through a new
 /// router.
 final routerProvider = Provider<GoRouter>((ref) {
   final refresh = _SessionRefresh(ref);
-  final router = GoRouter(
+  final router = WaxRouter(
     initialLocation: WaxRoute.home,
     observers: <NavigatorObserver>[PageRoutes()],
     refreshListenable: refresh,

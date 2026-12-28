@@ -519,6 +519,7 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 	l.Integrations.loadLastfmClient(ctx)
 	if cfg.MatchSource != nil {
 		l.Ingest.engine = match.NewEngine(cfg.MatchSource, cfg.MatchConfig)
+		l.Ingest.releases = cfg.MatchSource
 	}
 	l.Ingest.stagingDir = cfg.StagingDir
 	if l.Ingest.stagingDir == "" {

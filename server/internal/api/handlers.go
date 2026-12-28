@@ -679,6 +679,7 @@ func (s *Server) albumJSON(d service.AlbumDetail) AlbumDetail {
 		{d.CatalogNumber, &out.CatalogNumber},
 		{d.Media, &out.Media},
 		{d.Country, &out.Country},
+		{d.ReleaseType, &out.ReleaseType},
 	} {
 		if f.value != "" {
 			*f.into = new(f.value)
@@ -686,6 +687,12 @@ func (s *Server) albumJSON(d service.AlbumDetail) AlbumDetail {
 	}
 	if d.Year != 0 {
 		out.Year = new(d.Year)
+	}
+	if d.MayCurate {
+		out.MayCurate = new(true)
+	}
+	if d.MayFill {
+		out.MayFill = new(true)
 	}
 	if d.ItemCount != 0 {
 		out.ItemCount = new(d.ItemCount)

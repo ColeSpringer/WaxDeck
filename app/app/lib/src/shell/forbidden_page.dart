@@ -59,8 +59,8 @@ class ForbiddenPage extends StatelessWidget {
   );
 }
 
-/// What a location [ForbiddenPage] guards draws while the session that
-/// decides it is still being read: the page's frame and a ghost, so an
+/// What a location [ForbiddenPage] guards draws while the session, or the
+/// record, that decides it is still being read: the page's frame and a ghost, so an
 /// account that may have it never sees the refusal first.
 class SessionPendingPage extends StatelessWidget {
   const SessionPendingPage({

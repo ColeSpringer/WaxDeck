@@ -123,11 +123,10 @@ note.
   disabled: could not preload file index", a canceled context included.
   Real use: a person deletes or moves a track just as the timed rescan
   begins. WaxDeck cancels the rescan so that the change goes ahead, and
-  the server's log warns of a failure that is none. The same line now
-  and then fails `TestADeleteWhileTheTimedRescanRunsGoesAhead`, which
-  holds that a rescan stepping aside is not logged as a failure. Wanted:
-  a canceled load ends the scan as canceled, with no warning. Shipped
-  workaround: none.
+  the server's log warns of a failure that is none. Wanted: a canceled
+  load ends the scan as canceled, with no warning. Shipped workaround:
+  none. `TestADeleteWhileTheTimedRescanRunsGoesAhead`, which holds that a
+  rescan stepping aside is not logged as a failure, passes over the line.
 - **Detach's refusals carry no reason.** `Library.Detach` refuses with
   `CodeInvalid` sentences that name `waxbin entity` commands and raw
   pids, and no `waxerr.Reason` (`store/sqlite/detach.go`). Real use:
@@ -550,10 +549,11 @@ note.
   an unlock clears it. A lock that moves, in a merge or between `artist`
   and `credit.artist`, takes its record along, and where both sides were
   locked a person's stands. What a lock refuses stays as it is. Shipped
-  workaround: none. An ordinary edit of an approved field is refused
-  until the person unlocks that field, which the editor of an album, a
-  group or an artist has no control for, or turns on Force, which passes
-  over their own locks too.
+  workaround: WaxDeck lets an ordinary edit pass a lock whose source is
+  `enrichment`, and keeps a table of the fields people locked with the
+  editor's lock button, since `Lock` leaves the value's source on those.
+  A merge still hides who locked a field of the album, group or artist
+  that is left.
 - **A track's medium cannot be written to its file.** `MEDIA` is read
   onto the album alone, from the first of its files a scan reads
   (`newAlbumTx` in `store/sqlite/entities.go`), so a set of a CD and a
@@ -571,8 +571,8 @@ note.
   each medium once in disc order, joined as the release matcher splits
   it (`mediaAlternatives`), and one set on the album by hand stands over
   that. One the pass filled stands only while no track names a medium.
-  Shipped workaround: none. An album's medium is edited in the catalog
-  alone, and the editor says so.
+  Shipped workaround: none. An album's medium, typed or taken from an
+  approved release, is in the catalog alone, and the editor says so.
 - **An album's original release date is not kept.** A file's dates give
   one year, from `DATE`, else `RELEASEDATE`, else `ORIGINALDATE` (the
   order `meta/waxlabel.go` gives `firstYear`), and the rest is dropped:
@@ -620,8 +620,31 @@ note.
   from an id goes when the id is changed or cleared, as the art fetched
   for it does, and from the files where that edit is written back.
   Otherwise a wrong release's barcode would have the next pass match
-  that release again. Shipped workaround: none. The fields are typed by
-  hand.
+  that release again. Shipped workaround: a review approval writes them,
+  and a button in the album editor fills them in from the id the album
+  holds, one album at a time.
+- **A file's second label or catalog number is dropped.** A scan keeps
+  the first `LABEL` and the first `CATALOGNUMBER` a file states
+  (`meta/waxlabel.go`), and an album's write-back writes one value over
+  all of them. Real use: Picard writes each label and catalog number of
+  a release as a value of its own, and releases with two are common. The
+  album shows the first alone, and an edit of either field with
+  write-back, a review approval included, takes the others out of every
+  file. A host that puts the edit back has only the first to put. Wanted:
+  both fields read, kept and written back as the list they are, shown
+  joined, an edit taking several values. Shipped workaround: an approval
+  leaves alone a label or catalog number from the files that is one of
+  those the release lists. It writes over any other, and a second one in
+  the file is lost.
+- **The rule that names a release group's type is not exported.**
+  `mapReleaseGroupType` in `enrich/map.go` turns MusicBrainz's primary
+  and secondary types into the five words `release_group.type` takes, and
+  a host has `model.ValidReleaseGroupType` alone. Real use: a review
+  approval records the approved release's type on its group, which the
+  nightly pass records too. Told by two copies of the rule, two albums of
+  one kind are typed apart once one of them changes. Wanted: the rule
+  exported from `model`, beside `ValidReleaseGroupType`. Shipped
+  workaround: WaxDeck's MusicBrainz client carries the same rule.
 - **The enrichment pass keeps a pace of its own beside its host's.**
   `enrich.New` builds the clients for MusicBrainz, the Cover Art Archive
   and AcoustID at a request a second each, and for ListenBrainz and

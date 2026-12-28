@@ -143,6 +143,12 @@ func TestRemapItemsAfterAKindChange(t *testing.T) {
 		if owns, err := d.UploadOwnsItem(ctx, "us-1", part); err != nil || !owns {
 			t.Fatalf("run %d: the split's new part owned = %v (%v), want its book's uploader to keep it", run, owns, err)
 		}
+		if owns, err := d.UploadOwnsItems(ctx, "us-1", []string{folded, part}); err != nil || !owns {
+			t.Fatalf("run %d: the uploaded item and the new part owned = %v (%v), want both", run, owns, err)
+		}
+		if owns, err := d.UploadOwnsItems(ctx, "us-1", []string{part, book}); err != nil || owns {
+			t.Fatalf("run %d: the new part and somebody else's book owned = %v (%v), want no", run, owns, err)
+		}
 		if owned, err := d.UploadedItemPIDs(ctx, []string{part}); err != nil || !owned[part] {
 			t.Fatalf("run %d: the new part reads as uploaded = %v (%v), want it", run, owned, err)
 		}

@@ -926,6 +926,57 @@ func (l *Reads) Item(ctx context.Context, uc *UserCtx, apiItemPID string) (ItemD
 	return d, nil
 }
 
+// albumInfo reads an album the caller may see. One they may not, or a pid
+// that names none, is not found.
+func (l *Reads) albumInfo(ctx context.Context, uc *UserCtx, apiAlbumPID string) (*read.EntityInfo, error) {
+	prefix, pid, ok := parseAPIPID(apiAlbumPID)
+	if !ok || prefix != PrefixAlbum {
+		// A track pid presented as an album is a not-found rather than a
+		// wrong-shaped answer, the rule getItem applies to its own prefixes.
+		return nil, errNotFound("no album with pid " + apiAlbumPID)
+	}
+	info, err := l.lib.EntityByPID(ctx, read.EntityAlbum, pid)
+	if err != nil {
+		if KindOf(err) == KindNotFound {
+			return nil, errNotFound("no album with pid " + apiAlbumPID)
+		}
+		return nil, classify(err)
+	}
+	if info == nil {
+		return nil, errNotFound("no album with pid " + apiAlbumPID)
+	}
+	if ok, err := l.entityVisible(ctx, uc, PrefixAlbum, pid); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, errNotFound("no album with pid " + apiAlbumPID)
+	}
+	return info, nil
+}
+
+// statedGroupType is a release group's type, empty for an "album" nobody
+// stated: the catalog files every scanned group as one, and a revert puts
+// that back under the files' source.
+func (l *Reads) statedGroupType(ctx context.Context, group *read.EntityInfo) (string, error) {
+	if group.Type != defaultGroupType {
+		return group.Type, nil
+	}
+	rows, err := l.lib.EntityCuration(ctx, model.MergeReleaseGroup, group.PID)
+	if err != nil {
+		return "", classify(err)
+	}
+	if slices.ContainsFunc(rows, func(r model.EntityCuration) bool { return r.Field == "type" && r.Source != model.SourceTag }) {
+		return group.Type, nil
+	}
+	return "", nil
+}
+
+// CheckAlbum refuses an album the caller cannot see as [Reads.Album] does,
+// for a write that answers so before it says anything of rights.
+func (l *Reads) CheckAlbum(ctx context.Context, uc *UserCtx, apiAlbumPID string) error {
+	_, err := l.albumInfo(ctx, uc, apiAlbumPID)
+	return err
+}
+
 // Album returns one album entity's identity: the release facts the
 // catalog keeps on the entity rather than on any of its tracks.
 //
@@ -936,26 +987,19 @@ func (l *Reads) Item(ctx context.Context, uc *UserCtx, apiItemPID string) (ItemD
 // and upstream keeps them off the item row on purpose. This is the read
 // half of the editEntity write surface.
 func (l *Reads) Album(ctx context.Context, uc *UserCtx, apiAlbumPID string) (AlbumDetail, error) {
-	prefix, pid, ok := parseAPIPID(apiAlbumPID)
-	if !ok || prefix != PrefixAlbum {
-		// A track pid presented as an album is a not-found rather than a
-		// wrong-shaped answer, the rule getItem applies to its own prefixes.
-		return AlbumDetail{}, errNotFound("no album with pid " + apiAlbumPID)
-	}
-	info, err := l.lib.EntityByPID(ctx, read.EntityAlbum, pid)
+	info, err := l.albumInfo(ctx, uc, apiAlbumPID)
 	if err != nil {
-		if KindOf(err) == KindNotFound {
-			return AlbumDetail{}, errNotFound("no album with pid " + apiAlbumPID)
-		}
-		return AlbumDetail{}, classify(err)
-	}
-	if info == nil {
-		return AlbumDetail{}, errNotFound("no album with pid " + apiAlbumPID)
-	}
-	if ok, err := l.entityVisible(ctx, uc, PrefixAlbum, pid); err != nil {
 		return AlbumDetail{}, err
-	} else if !ok {
-		return AlbumDetail{}, errNotFound("no album with pid " + apiAlbumPID)
+	}
+	mayCurate, err := l.Ingest.MayCurateAlbum(ctx, uc, apiAlbumPID)
+	if err != nil {
+		return AlbumDetail{}, err
+	}
+	var groups map[model.PID]*read.EntityInfo
+	if info.ReleaseGroupPID != "" {
+		if groups, err = l.lib.EntityByPIDs(ctx, read.EntityReleaseGroup, []model.PID{info.ReleaseGroupPID}); err != nil {
+			return AlbumDetail{}, classify(err)
+		}
 	}
 	out := AlbumDetail{
 		PID:             apiPID(PrefixAlbum, info.PID),
@@ -970,8 +1014,15 @@ func (l *Reads) Album(ctx context.Context, uc *UserCtx, apiAlbumPID string) (Alb
 		Media:           info.Media,
 		Country:         info.Country,
 		ArtHash:         info.ArtHash,
+		MayCurate:       mayCurate,
+		MayFill:         mayCurate && l.Ingest.releases != nil && model.IsMBID(info.MBID),
 	}
-	if artist := l.entityArtists(ctx, PrefixAlbum, map[model.PID]*read.EntityInfo{info.PID: info})[info.PID]; artist != nil {
+	if group := groups[info.ReleaseGroupPID]; group != nil {
+		if out.ReleaseType, err = l.statedGroupType(ctx, group); err != nil {
+			return AlbumDetail{}, err
+		}
+	}
+	if artist := l.entityArtists(ctx, PrefixReleaseGroup, groups)[info.ReleaseGroupPID]; artist != nil {
 		out.Artist, out.ArtistPID = artist.Name, apiPID(PrefixArtist, artist.PID)
 		out.ArtistKey = identity.MatchKey(artist.Name)
 		for _, name := range artist.Aliases {

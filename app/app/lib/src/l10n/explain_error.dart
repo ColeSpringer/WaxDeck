@@ -140,6 +140,7 @@ String explainRefusal(AppLocalizations l10n, Object error) {
       const {
         'decided',
         'busy',
+        'later-decision',
         'request-decided',
         'username-taken',
         'username-asked-for',
@@ -301,6 +302,7 @@ String? _conflict(AppLocalizations l, WaxDeckApiException e) {
     'job-not-held' => l.errorJobNotHeld,
     'decided' => l.errorReviewDecided,
     'busy' => l.errorReviewBusy,
+    'later-decision' => l.errorReviewLaterDecision,
     'request-decided' => l.errorRequestDecided,
     'username-taken' => l.errorUsernameTaken,
     'username-asked-for' => l.errorUsernameAskedFor,
@@ -477,6 +479,7 @@ String _featureUnavailable(AppLocalizations l, WaxDeckApiException e) =>
       'windowed-track' => l.errorWindowedTrack,
       'cast-format' => l.errorCastFormat,
       'podcasts' => l.errorPodcastsOff,
+      'matching' => l.errorMatchingOff,
       'streaming-engine' => l.errorStreamingEngine,
       _ => l.errorFeatureUnavailable,
     };

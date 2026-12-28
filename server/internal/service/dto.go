@@ -112,6 +112,15 @@ type AlbumDetail struct {
 	CatalogNumber   string
 	Media           string
 	Country         string
+	// ReleaseType is the type of the album's release group, empty for none
+	// and for an "album" nobody set.
+	ReleaseType string
+	// MayCurate reports whether the caller may change the album's own
+	// facts ([Ingest.MayCurateAlbum]).
+	MayCurate bool
+	// MayFill reports whether [Ingest.FillAlbum] has a release to look up
+	// for the caller.
+	MayFill         bool
 	ItemCount       int
 	TotalDurationMS int64
 	ArtSource       ArtSourceDTO

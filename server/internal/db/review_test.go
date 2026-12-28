@@ -596,3 +596,107 @@ func TestSwapReviewPayloadWritesOnlyOverWhatWasRead(t *testing.T) {
 		t.Fatalf("payload %q, %v; want the typed search's", got.Payload, err)
 	}
 }
+
+// Only the approvals that stand are asked what they replaced, the newest
+// first, and of one release where it is named.
+func TestApprovalSnapshotsAreThoseThatStand(t *testing.T) {
+	t.Parallel()
+	d := openTest(t)
+	ctx := t.Context()
+	for i, e := range []struct{ id, status, applied, snapshot string }{
+		{"first", "applied", "r1", `{"pid":"AL1"}`},
+		{"second", "auto-applied", "r2", `{"pid":"AL1","n":2}`},
+		{"other", "applied", "r1", `{"pid":"AL2"}`},
+		{"undone", "reverted", "r1", `{"pid":"AL1"}`},
+		{"stopped", "pending", "", `{"pid":"AL1"}`},
+		{"own", "applied", "r1", `{"pid":"AL1"}`},
+	} {
+		if err := d.InsertReviewEntry(ctx, ReviewEntry{
+			ID: e.id, Kind: "rematch", Status: e.status, MediaType: "music", Origin: "rematch",
+			AppliedMBID: e.applied, Snapshot: e.snapshot, DecidedAtNS: int64(i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for release, want := range map[string][]string{
+		"":   {`{"pid":"AL1","n":2}`, `{"pid":"AL1"}`},
+		"r1": {`{"pid":"AL1"}`},
+		"r3": nil,
+	} {
+		got, err := d.ApprovalSnapshots(ctx, "own", release, "AL1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("of release %q: %q, want %q", release, got, want)
+		}
+	}
+}
+
+// Of the pending entries, only those a decision stopped on answer, each with
+// what it had recorded.
+func TestStoppedDecisions(t *testing.T) {
+	t.Parallel()
+	d := openTest(t)
+	ctx := t.Context()
+	for i, e := range []struct{ id, status, snapshot string }{
+		{"stopped", "pending", `{"n":1}`},
+		{"later", "pending", `{"n":2}`},
+		{"waiting", "pending", ""},
+		{"own", "pending", `{"n":3}`},
+		{"stands", "auto-applied", `{"n":4}`},
+		{"undone", "reverted", `{"n":5}`},
+	} {
+		if err := d.InsertReviewEntry(ctx, ReviewEntry{
+			ID: e.id, Kind: "rematch", Status: e.status, MediaType: "music", Origin: "rematch",
+			Snapshot: e.snapshot, CreatedAtNS: int64(i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stopped, err := d.StoppedDecisions(ctx, "own")
+	if want := []StoredSnapshot{{"later", `{"n":2}`}, {"stopped", `{"n":1}`}}; err != nil || !slices.Equal(stopped, want) {
+		t.Errorf("stopped = %v (%v), want %v", stopped, err, want)
+	}
+}
+
+// A later decision is in the way of an older one's undo where it stands, came
+// after it, and holds a before-state of one of its tracks.
+func TestALaterDecisionOverTheSameTracks(t *testing.T) {
+	t.Parallel()
+	const over = `{"items":{"a":{}},"asTyped":true}`
+	for _, tc := range []struct {
+		name, status, snapshot string
+		at                     int64
+		want                   bool
+	}{
+		{"an approval", "applied", over, 3, true},
+		{"one applied by itself", "auto-applied", over, 3, true},
+		{"a suggested name", "as-is", over, 3, true},
+		{"an unofficial mark", "unofficial", `{"items":null,"tags":{"a":{"RELEASESTATUS":{}}}}`, 3, true},
+		{"artists alone", "applied", `{"items":{},"artists":{"b":{}}}`, 3, true},
+		{"one undone", "reverted", over, 3, false},
+		{"one that stopped", "pending", over, 0, false},
+		{"one made before", "applied", over, 1, false},
+		{"one that wrote nothing", "as-is", "", 3, false},
+		{"other tracks", "applied", `{"items":{"c":{}}}`, 3, false},
+		{"a track it only names", "applied", `{"items":{"c":{}},"credited":{"a":{}},"left":[{"items":["a"]}]}`, 3, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := openTest(t)
+			for _, e := range []ReviewEntry{
+				{ID: "own", Status: "applied", Snapshot: `{"items":{"a":{},"b":{}}}`, DecidedAtNS: 2},
+				{ID: "other", Status: tc.status, Snapshot: tc.snapshot, DecidedAtNS: tc.at},
+			} {
+				e.Kind, e.MediaType, e.Origin = "rematch", "music", "rematch"
+				if err := d.InsertReviewEntry(t.Context(), e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := d.LaterDecision(t.Context(), "own", 2, []string{"a", "b"}); err != nil || got != tc.want {
+				t.Errorf("later = %v (%v), want %v", got, err, tc.want)
+			}
+		})
+	}
+}

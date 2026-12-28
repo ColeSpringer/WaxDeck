@@ -38,6 +38,19 @@ final albumCurationProvider = FutureProvider.autoDispose
       );
     }, retry: retryUnlessRefused);
 
+/// What the release-group type [type] is called: one this client does not
+/// know as it came, none as not set.
+String releaseGroupTypeLabel(AppLocalizations l10n, String type) =>
+    switch (type) {
+      '' => l10n.musicReleaseGroupTypeUnset,
+      'album' => l10n.musicReleaseGroupTypeAlbum,
+      'ep' => l10n.musicReleaseGroupTypeEp,
+      'single' => l10n.musicReleaseGroupTypeSingle,
+      'compilation' => l10n.musicReleaseGroupTypeCompilation,
+      'audiobook' => l10n.musicReleaseGroupTypeAudiobook,
+      _ => type,
+    };
+
 /// The five edition columns, in the order the editor and the header both
 /// present them. One enumeration, because a field drawn on the header
 /// and missing from the editor is a value nobody can correct.

@@ -132,6 +132,28 @@ test('a download is offered its releases with covers, comes back from a skip, an
       { message: "the track should show the release's cover" },
     )
     .toContain(`/release/${picked.mbid}/`);
+  // And its album says which pressing it is, as the row did.
+  const item = await app.api.get('/items/{pid}', { path: { pid: filed! } });
+  const album = await app.api.get('/albums/{pid}', { path: { pid: item.albumPid! } });
+  expect(picked.barcode, 'the stub gives every release a barcode').toBeTruthy();
+  expect({
+    mbid: album.mbid,
+    barcode: album.barcode,
+    label: album.label,
+    catalogNumber: album.catalogNumber,
+    country: album.country,
+    media: album.media,
+    type: album.releaseType,
+  }).toEqual({
+    mbid: picked.mbid,
+    barcode: picked.barcode,
+    label: picked.label,
+    catalogNumber: picked.catalogNumber,
+    country: picked.country,
+    media: picked.format,
+    type: picked.releaseGroupType,
+  });
+  expect(item.trackTotal, "its disc's tracks").toBe(picked.pairings[0].trackTotal);
 });
 
 test("an unofficial release files a download under its suggested name until undone, and a release with no front shows its group's cover", async ({

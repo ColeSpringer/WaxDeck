@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -93,8 +94,9 @@ type mbLabelInfo struct {
 }
 
 type mbRecording struct {
-	ID     string `json:"id"`
-	Length *int   `json:"length"`
+	ID     string   `json:"id"`
+	Length *int     `json:"length"`
+	ISRCs  []string `json:"isrcs,omitempty"`
 }
 
 type mbTrack struct {
@@ -106,9 +108,13 @@ type mbTrack struct {
 }
 
 type mbMedium struct {
+	Position int `json:"position"`
+	// Title is null or empty for a disc without one.
+	Title string `json:"title,omitempty"`
 	// Format is null for a medium of unknown format.
-	Format string    `json:"format"`
-	Tracks []mbTrack `json:"tracks"`
+	Format     string    `json:"format"`
+	TrackCount int       `json:"track-count"`
+	Tracks     []mbTrack `json:"tracks"`
 }
 
 type mbReleaseGroup struct {
@@ -147,10 +153,16 @@ type mbSearchRelease struct {
 // an id that is no MBID, is a clean miss: (nil, nil).
 func (m *MusicBrainz) ReleaseByMBID(ctx context.Context, mbid string) (*match.Release, error) {
 	q := url.Values{}
-	q.Set("inc", "recordings artist-credits release-groups labels")
+	q.Set("inc", "recordings artist-credits release-groups labels isrcs")
 	q.Set("fmt", "json")
 	u := m.base + "/release/" + url.PathEscape(mbid) + "?" + q.Encode()
-	body, status, err := m.core.get(ctx, u, m.ttl)
+	body, status, err := m.core.getReduced(ctx, u, "", m.ttl, func(b []byte) ([]byte, error) {
+		r, err := reduceBody[mbRelease](b)
+		if err != nil {
+			return nil, fmt.Errorf("providers: decode musicbrainz release %s: %w", mbid, err)
+		}
+		return r, nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +235,7 @@ func (m *MusicBrainz) ReleasesByGroup(ctx context.Context, rgMBID string) ([]*ma
 	// artist-credited compilation ("Greatest Hits") browses in as
 	// Compilation=false and the single-file ranking preference cannot
 	// see it for what it is.
-	q.Set("inc", "recordings artist-credits labels release-groups")
+	q.Set("inc", "recordings artist-credits labels release-groups isrcs")
 	q.Set("fmt", "json")
 	q.Set("limit", strconv.Itoa(mbBrowsePageSize))
 	var out []*match.Release
@@ -233,7 +245,7 @@ func (m *MusicBrainz) ReleasesByGroup(ctx context.Context, rgMBID string) ([]*ma
 		u := m.base + "/release?" + q.Encode()
 		var parsed mbReleasePage
 		body, status, err := m.core.getReduced(ctx, u, "", m.ttl, func(b []byte) ([]byte, error) {
-			r, err := reduceReleasePage(b)
+			r, err := reduceBody[mbReleasePage](b)
 			if err != nil {
 				return nil, fmt.Errorf("providers: decode musicbrainz release group %s: %w", rgMBID, err)
 			}
@@ -276,15 +288,15 @@ type mbReleasePage struct {
 	Releases []mbRelease `json:"releases"`
 }
 
-// reduceReleasePage keeps what a browse reads of a page. A page is up to
-// 500 tracks as MusicBrainz sends it, and the cache it lands in is the one
-// release lookups share.
-func reduceReleasePage(body []byte) ([]byte, error) {
-	var page mbReleasePage
-	if err := json.Unmarshal(body, &page); err != nil {
+// reduceBody keeps what T reads of a body. A browse page is up to 500 tracks
+// as MusicBrainz sends it, a boxed set's lookup hundreds, and both land in one
+// cache.
+func reduceBody[T any](body []byte) ([]byte, error) {
+	var kept T
+	if err := json.Unmarshal(body, &kept); err != nil {
 		return nil, err
 	}
-	return json.Marshal(page)
+	return json.Marshal(kept)
 }
 
 // SearchReleases finds releases by album artist and title text. Search
@@ -688,7 +700,7 @@ func mapMBRelease(rel *mbRelease, groupMBID string) *match.Release {
 		Media:            len(rel.Media),
 		Country:          rel.Country,
 		Barcode:          rel.Barcode,
-		Compilation:      strings.EqualFold(artist, "Various Artists"),
+		VariousArtists:   variousArtists(rel.ArtistCredit),
 		Disambiguation:   rel.Disambiguation,
 		Status:           rel.Status,
 		Format:           mediaFormat(rel.Media),
@@ -704,26 +716,32 @@ func mapMBRelease(rel *mbRelease, groupMBID string) *match.Release {
 		if out.Year == 0 {
 			out.Year = yearFromDate(rel.ReleaseGroup.FirstReleaseDate)
 		}
-		if isCompilation(rel.ReleaseGroup.SecondaryTypes) {
-			out.Compilation = true
+		out.GroupType = groupType(rel.ReleaseGroup)
+		out.Compilation = isCompilation(rel.ReleaseGroup.SecondaryTypes)
+	}
+	var labels, numbers []string
+	for _, li := range rel.LabelInfo {
+		numbers = append(numbers, li.CatalogNumber)
+		if li.Label != nil {
+			labels = append(labels, li.Label.Name)
 		}
 	}
-	if len(rel.LabelInfo) > 0 {
-		out.CatalogNumber = rel.LabelInfo[0].CatalogNumber
-		if rel.LabelInfo[0].Label != nil {
-			out.Label = rel.LabelInfo[0].Label.Name
-		}
-	}
+	out.Label, out.CatalogNumber = joinNamed(labels), joinNamed(numbers)
 	for di, medium := range rel.Media {
+		disc := cmp.Or(medium.Position, di+1)
+		total := cmp.Or(medium.TrackCount, len(medium.Tracks))
 		for _, tr := range medium.Tracks {
 			rt := match.ReleaseTrack{
-				Title:    tr.Title,
-				Disc:     di + 1,
-				Position: tr.Position,
+				Title:        tr.Title,
+				Disc:         disc,
+				Position:     tr.Position,
+				TrackTotal:   total,
+				DiscSubtitle: strings.TrimSpace(medium.Title),
 			}
 			length := tr.Length
 			if tr.Recording != nil {
 				rt.RecordingMBID = tr.Recording.ID
+				rt.ISRCs = tr.Recording.ISRCs
 				if length == nil {
 					length = tr.Recording.Length
 				}
@@ -741,6 +759,51 @@ func mapMBRelease(rel *mbRelease, groupMBID string) *match.Release {
 		}
 	}
 	return out
+}
+
+// variousArtistsMBID is MusicBrainz's own Various Artists, which a release
+// may credit under another name ("Varios Artistas").
+const variousArtistsMBID = "89ad4ac3-39f7-470e-963a-56509c546377"
+
+// variousArtists reports whether a credit is Various Artists alone.
+func variousArtists(credits []mbArtistCredit) bool {
+	if len(credits) == 1 && credits[0].Artist != nil && credits[0].Artist.ID == variousArtistsMBID {
+		return true
+	}
+	return strings.EqualFold(joinCredit(credits), "Various Artists")
+}
+
+// groupType is a release group's type as WaxBin stores one, by the rule of
+// its own MusicBrainz provider (enrich's mapReleaseGroupType, unexported).
+func groupType(rg *mbReleaseGroup) string {
+	for _, s := range rg.SecondaryTypes {
+		switch strings.ToLower(s) {
+		case "compilation":
+			return "compilation"
+		case "audiobook", "audio drama", "spokenword":
+			return "audiobook"
+		}
+	}
+	switch primary := strings.ToLower(rg.PrimaryType); primary {
+	case "", "ep", "single":
+		return primary
+	default:
+		return "album"
+	}
+}
+
+// joinNamed joins a release's labels or catalog numbers with "; ", each once,
+// leaving out MusicBrainz's words for having none.
+func joinNamed(values []string) string {
+	var named []string
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v == "" || strings.EqualFold(v, "[no label]") || strings.EqualFold(v, "[none]") || slices.Contains(named, v) {
+			continue
+		}
+		named = append(named, v)
+	}
+	return strings.Join(named, "; ")
 }
 
 // joinCredit renders an artist-credit list as MusicBrainz displays it:

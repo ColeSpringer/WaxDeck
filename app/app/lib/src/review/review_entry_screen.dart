@@ -1842,6 +1842,7 @@ class _TableProposal {
                     ? _Values.kept(track)
                     : _Values(
                         number: p.position,
+                        total: p.trackTotal,
                         disc: p.disc,
                         title: p.title,
                         artist: _writtenArtist(release, p, track),
@@ -1930,7 +1931,13 @@ final class _Unpaired extends _Proposed {
 
 /// What a file reads once the answer is applied.
 final class _Values extends _Proposed {
-  const _Values({required this.title, this.number, this.disc, this.artist});
+  const _Values({
+    required this.title,
+    this.number,
+    this.total,
+    this.disc,
+    this.artist,
+  });
 
   /// What [track] reads now, unchanged.
   _Values.kept(ReviewTrack track)
@@ -1943,6 +1950,9 @@ final class _Values extends _Proposed {
 
   final String title;
   final int? number;
+
+  /// How many tracks its disc holds, where the release picked says.
+  final int? total;
   final int? disc;
 
   /// Null where the file is drawn with no artist of its own.
@@ -2129,7 +2139,8 @@ class _TrackDiffRow extends StatelessWidget {
   /// [values] as the file would read them, each value against the one it
   /// replaces: a change in the primary text colour, a value kept dimmed,
   /// so the eye goes to what the decision writes. Number, title and
-  /// artist apart, inside the comparison's own wording.
+  /// artist apart, inside the comparison's own wording, which the total
+  /// beside the number is part of: the file's own has nothing to compare.
   Widget _proposedValues(
     AppLocalizations l10n,
     WaxColors colors,
@@ -2139,12 +2150,18 @@ class _TrackDiffRow extends StatelessWidget {
     final kept = WaxType.bodySmall.copyWith(color: colors.textTertiary);
     TextStyle styleOf(bool changes) => changes ? changed : kept;
     final number = _known(values.number);
+    final total = _known(values.total);
     final artist = values.artist;
     // The wording laid out around stand-ins, then each stand-in replaced
     // by its value in its own style: a translation may put them anywhere.
     final numbered = number == null
         ? _titleMark
-        : l10n.reviewTrackNumbered(_numberMark, _titleMark);
+        : l10n.reviewTrackNumbered(
+            total == null
+                ? _numberMark
+                : l10n.reviewTrackOfTotal(_numberMark, '$total'),
+            _titleMark,
+          );
     final shape = artist == null
         ? numbered
         : l10n.reviewTrackWithArtist(numbered, _artistMark);

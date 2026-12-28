@@ -1632,6 +1632,37 @@ void main() {
       });
     }
 
+    testWidgets('and says when a later decision has to be undone first', (
+      tester,
+    ) async {
+      final repo = FakeRepository()
+        ..reviewEntries = [testReviewEntry('rv-1', best: _best)];
+      final container = appContainer(repo: repo);
+      await _pump(tester, container);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.pumpAndSettle();
+
+      repo.reviewError = const WaxDeckApiException(
+        code: 'conflict',
+        message: 'the server says so',
+        statusCode: 409,
+        params: {'reason': 'later-decision'},
+      );
+      container.read(shellMessagesProvider)!.onAction!();
+      await tester.pumpAndSettle();
+      expect(repo.revertedReviewEntryIds, isEmpty);
+      expect(
+        shellMessageText(container.read(shellMessagesProvider)),
+        contains(
+          'A later decision changed some of the same tracks. '
+          'Revert that one first, then try again.',
+        ),
+      );
+    });
+
     testWidgets('with no undo where the server says it cannot be taken back', (
       tester,
     ) async {

@@ -144,6 +144,7 @@ export 'models/library.g.dart'
         SyncedLine;
 export 'models/metadata.g.dart'
     show
+        AlbumFill,
         ArtworkRefresh,
         BulkEditResult,
         CommitCredits,

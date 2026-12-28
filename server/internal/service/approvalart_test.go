@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -912,11 +913,13 @@ const bulkDecisionWork = 500 * time.Millisecond
 const priorRelease = "1f2e3d4c-5b6a-4789-8a7b-6c5d4e3f2a1b"
 
 // approvalTrack is one file of a multi-track fixture; other places it in
-// a second library, and picture is its front picture, none when nil.
+// a second library, picture is its front picture, none when nil, and tags
+// are what it carries beside its title, artist and album.
 type approvalTrack struct {
 	title, album string
 	other        bool
 	picture      []byte
+	tags         map[string]string
 }
 
 type tracksFixture struct {
@@ -954,9 +957,13 @@ func openApprovalTracksWith(t *testing.T, covers *fakeReleaseCovers, with func(*
 			if tr.other {
 				dir = f.other
 			}
+			tags := map[string]string{"TITLE": tr.title, "ARTIST": "Test Ensemble"}
+			if tr.album != "" {
+				tags["ALBUM"] = tr.album
+			}
+			maps.Copy(tags, tr.tags)
 			paths, err := fixtures.Generate(dir, fixtures.Spec{
-				Name: fmt.Sprintf("cut%02d", i), Codec: fixtures.CodecFLAC, Duration: time.Second,
-				Tags: map[string]string{"TITLE": tr.title, "ARTIST": "Test Ensemble", "ALBUM": tr.album},
+				Name: fmt.Sprintf("cut%02d", i), Codec: fixtures.CodecFLAC, Duration: time.Second, Tags: tags,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -1011,12 +1018,17 @@ func candidateOver(release, group string, titles ...string) reviewCandidateDoc {
 
 func mbidCuration(t *testing.T, ctx context.Context, svc *Library, et model.MergeEntity, pid model.PID) *model.EntityCuration {
 	t.Helper()
+	return curationOf(t, ctx, svc, et, pid, "mbid")
+}
+
+func curationOf(t *testing.T, ctx context.Context, svc *Library, et model.MergeEntity, pid model.PID, field string) *model.EntityCuration {
+	t.Helper()
 	rows, err := svc.lib.EntityCuration(ctx, et, pid)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := range rows {
-		if rows[i].Field == "mbid" {
+		if rows[i].Field == field {
 			return &rows[i]
 		}
 	}
@@ -2066,7 +2078,7 @@ func TestARetryAfterAFailedApprovalKeepsTheMarkAndTheArtistBefore(t *testing.T) 
 			artists = append(artists, d)
 		}
 	}
-	if len(artists) != 1 || artists[0].PID != string(artist) || artists[0].MBID != "" || artists[0].Applied != releaseArtistID {
+	if len(artists) != 1 || artists[0].PID != string(artist) || artists[0].Fields["mbid"].Value != "" || artists[0].Fields["mbid"].Applied != releaseArtistID {
 		t.Errorf("snapshot artists = %+v, want the one artist, with no id before", artists)
 	}
 	if mark := snap.Tags[string(f.it.PID)][releaseStatusKey]; !slices.Equal(mark.Values, []string{releaseStatusUnofficial}) || !mark.Locked {
@@ -2399,6 +2411,2134 @@ func TestApprovingAGuestTrackKeepsTheAlbumArtist(t *testing.T) {
 		alone := it.Artist == "Ann Rivers"
 		if album.ArtistKey == "" || (it.ArtistKey == album.ArtistKey) != alone || it.AlbumArtistKey != album.ArtistKey {
 			t.Errorf("%q has the keys %q and %q beside the album's %q", it.Artist, it.ArtistKey, it.AlbumArtistKey, album.ArtistKey)
+		}
+	}
+}
+
+// Edition facts the approval tests approve.
+const (
+	approvedBarcode = "075992749428"
+	fileBarcode     = "5012345678900"
+	approvedISRC    = "GBAYE6700048"
+)
+
+// approved is a release with every fact MusicBrainz knows of one: two
+// discs, the first of two tracks and the second, titled, of five, on which
+// titles are paired in turn.
+func approvedFacts(titles ...string) reviewCandidateDoc {
+	c := candidateOver(approvedRelease, approvedGroup, titles...)
+	c.Barcode, c.Label, c.CatalogNumber = "0-75992-74942-8", "Tidal Works; Breakwater", "TW019D"
+	c.Format, c.Country, c.ReleaseGroupType, c.MediaCount = "2xCD", "XW", "ep", 2
+	for i := range c.Pairings {
+		p := &c.Pairings[i]
+		p.RecordingMBID = fmt.Sprintf("8c3f6e40-ad5f-4071-9c2d-3e4f5a6b7c%02d", i)
+		if i%2 == 0 {
+			p.Disc, p.Position, p.TrackTotal = 1, 2, 2
+			continue
+		}
+		p.Disc, p.Position, p.TrackTotal, p.DiscSubtitle = 2, 3, 5, "Remixes"
+		p.ISRCs = []string{"not a code", "gb-aye-67-00048"}
+	}
+	return c
+}
+
+// albumFacts is what an album holds.
+func albumFacts(t *testing.T, ctx context.Context, svc *Library, pid model.PID) *read.EntityInfo {
+	t.Helper()
+	info, err := svc.lib.EntityByPID(ctx, read.EntityAlbum, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info
+}
+
+// edition is an album's five facts in one line, to compare them by.
+func edition(info *read.EntityInfo) string {
+	return strings.Join([]string{info.Barcode, info.Label, info.CatalogNumber, info.Media, info.Country}, " | ")
+}
+
+const approvedEdition = approvedBarcode + " | Tidal Works; Breakwater | TW019D | 2xCD | XW"
+
+func groupTypeOf(t *testing.T, ctx context.Context, svc *Library, pid model.PID) string {
+	t.Helper()
+	info, err := svc.lib.EntityByPID(ctx, read.EntityReleaseGroup, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Type
+}
+
+func customTag(t *testing.T, ctx context.Context, svc *Library, pid model.PID, key string) []string {
+	t.Helper()
+	tags, err := svc.lib.ItemTags(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tg := range tags {
+		if tg.Key == key {
+			return tg.Values
+		}
+	}
+	return nil
+}
+
+// fieldRow is a field's provenance row, zero with none.
+func fieldRow(t *testing.T, ctx context.Context, svc *Library, pid model.PID, field string) model.FieldProvenance {
+	t.Helper()
+	prov, err := svc.lib.Provenance(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range prov {
+		if p.Field == field {
+			return p
+		}
+	}
+	return model.FieldProvenance{}
+}
+
+// approve opens a pending match of cand over the fixture's items and
+// approves it.
+func (f tracksFixture) approve(t *testing.T, cand reviewCandidateDoc, items ...int) (string, []string) {
+	t.Helper()
+	var its []*model.ItemView
+	for _, i := range items {
+		its = append(its, f.items[i])
+	}
+	e := pendingMatch(t, f.ctx, f.svc, cand, its...)
+	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	return e.ID, said.Warnings
+}
+
+func (f tracksFixture) revert(t *testing.T, id string) {
+	t.Helper()
+	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+		t.Fatalf("revert: %v", err)
+	}
+}
+
+// An approval records what MusicBrainz knows of the release on the album,
+// its group and its tracks, in the files too where a tag holds it, and a
+// forced rescan of those files changes none of it.
+func TestAnApprovalFillsTheAlbumsEditionFacts(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "One", album: "Facts"}, approvalTrack{title: "Two", album: "Facts"})
+	id, warnings := f.approve(t, approvedFacts("One", "Two"), 0, 1)
+	if hasWarning(warnings, "The Release") {
+		t.Errorf("warnings = %v, want none about the release", warnings)
+	}
+	holds := func(when string) {
+		t.Helper()
+		one, two := f.item(t, 0), f.item(t, 1)
+		if got := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)); got != approvedEdition {
+			t.Errorf("%s: album = %s, want %s", when, got, approvedEdition)
+		}
+		if got := groupTypeOf(t, f.ctx, f.svc, one.ReleaseGroupPID); got != "ep" {
+			t.Errorf("%s: group type = %q, want ep", when, got)
+		}
+		if one.TrackTotal != 2 || two.TrackTotal != 5 || one.DiscTotal != 2 || two.DiscTotal != 2 {
+			t.Errorf("%s: totals = %d and %d of %d and %d discs, want each its own disc's, of 2",
+				when, one.TrackTotal, two.TrackTotal, one.DiscTotal, two.DiscTotal)
+		}
+		if one.ISRC != "" || two.ISRC != approvedISRC {
+			t.Errorf("%s: isrc = %q and %q, want none and the first valid one", when, one.ISRC, two.ISRC)
+		}
+		if a, b := customTag(t, f.ctx, f.svc, one.PID, discTitleKey), customTag(t, f.ctx, f.svc, two.PID, discTitleKey); a != nil || !slices.Equal(b, []string{"Remixes"}) {
+			t.Errorf("%s: disc titles = %q and %q, want the second disc's own", when, a, b)
+		}
+	}
+	holds("approved")
+	album := f.item(t, 0).AlbumPID
+	for _, field := range []string{"barcode", "label", "catalog_number", "media", "country", "mbid"} {
+		if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, field); row == nil || !row.Locked ||
+			row.Source != model.SourceEnrichment || row.Provider != reviewMatchProvider {
+			t.Errorf("album %s = %+v, want it MusicBrainz's, locked", field, row)
+		}
+	}
+	for _, field := range []string{"track_total", "disc_total", "isrc", model.TagLockField(discTitleKey)} {
+		if row := fieldRow(t, f.ctx, f.svc, f.items[1].PID, field); !row.Locked || row.Source != model.SourceEnrichment || row.Provider != reviewMatchProvider {
+			t.Errorf("%s = %+v, want it MusicBrainz's, locked", field, row)
+		}
+	}
+	for _, want := range []struct {
+		key   tag.Key
+		value string
+	}{
+		{tag.Barcode, approvedBarcode}, {tag.Label, "Tidal Works; Breakwater"}, {tag.CatalogNumber, "TW019D"},
+		{tag.ReleaseCountry, "XW"}, {tag.TrackTotal, "5"}, {tag.DiscTotal, "2"}, {tag.ISRC, approvedISRC}, {tag.DiscSubtitle, "Remixes"},
+	} {
+		if got := fileTag(t, f.paths[1], want.key); got != want.value {
+			t.Errorf("file %s = %q, want %q", want.key, got, want.value)
+		}
+	}
+	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	holds("after a forced rescan")
+
+	f.revert(t, id)
+	two := f.item(t, 1)
+	if two.TrackTotal != 0 || two.DiscTotal != 0 || two.ISRC != "" || customTag(t, f.ctx, f.svc, two.PID, discTitleKey) != nil {
+		t.Errorf("reverted track = %d of %d discs, isrc %q, disc title %q, want none of them", two.TrackTotal, two.DiscTotal, two.ISRC,
+			customTag(t, f.ctx, f.svc, two.PID, discTitleKey))
+	}
+	if got := lockedFields(t, f.ctx, f.svc, two.PID); len(got) != 0 {
+		t.Errorf("reverted track's locks = %v, want none", got)
+	}
+	for _, key := range []tag.Key{tag.DiscSubtitle, tag.ISRC, tag.TrackTotal, tag.Barcode} {
+		if got := fileTag(t, f.paths[1], key); got != "" {
+			t.Errorf("file %s after the revert = %q, want none", key, got)
+		}
+	}
+}
+
+// A disc numbered past the release's disc count, as MusicBrainz numbers a
+// set with a disc missing from the entry, takes no disc total, and a
+// candidate stored before candidates carried totals takes none.
+func TestAnApprovalWritesOnlyTotalsItKnows(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "One", album: "Gap"}, approvalTrack{title: "Two", album: "Gap"})
+	cand := approvedFacts("One", "Two")
+	cand.Pairings[0].TrackTotal = 0
+	cand.Pairings[1].Disc = 3
+	f.approve(t, cand, 0, 1)
+	if one, two := f.item(t, 0), f.item(t, 1); one.TrackTotal != 0 || one.DiscTotal != 2 || two.TrackTotal != 5 || two.DiscTotal != 0 {
+		t.Errorf("totals = %d of %d discs and %d of %d, want 0 of 2 and 5 of 0", one.TrackTotal, one.DiscTotal, two.TrackTotal, two.DiscTotal)
+	}
+}
+
+// What a person set of the album, its group or a track stands through an
+// approval where the review does not show it changing: typed, locked empty
+// or with the lock button. The release id is what they approve.
+func TestAnApprovalKeepsAnAlbumFactAPersonSet(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "One", album: "Kept"},
+		approvalTrack{title: "Two", album: "Kept", tags: map[string]string{discTitleKey: "Bonus"}})
+	album, group := f.items[0].AlbumPID, f.items[0].ReleaseGroupPID
+	edit := func(et model.MergeEntity, pid model.PID, lock model.LockChange, fields map[string]string) {
+		t.Helper()
+		if _, err := f.svc.lib.EditEntity(f.ctx, et, pid, fields, waxbin.EntityEditOptions{Lock: lock, Force: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit(model.MergeAlbum, album, model.LockOn, map[string]string{"barcode": fileBarcode, "country": "", "mbid": priorRelease})
+	edit(model.MergeAlbum, album, model.LockOff, map[string]string{"label": "My Label"})
+	edit(model.MergeReleaseGroup, group, model.LockOn, map[string]string{"type": "single"})
+	if err := f.svc.lib.EditFields(f.ctx, f.items[1].PID, map[string]string{"isrc": "USRC17607839", "compilation": "true"}, waxbin.EditOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Editor.SetItemLocks(f.ctx, f.uc, apiPID(PrefixTrack, f.items[1].PID), []string{model.TagLockField(discTitleKey)}, true); err != nil {
+		t.Fatal(err)
+	}
+	f.approve(t, approvedFacts("One", "Two"), 0, 1)
+	one, two := f.item(t, 0), f.item(t, 1)
+	if one.AlbumPID != album || one.AlbumMBID != approvedRelease {
+		t.Fatalf("album = %s holding %q, want %s holding the approved release", one.AlbumPID, one.AlbumMBID, album)
+	}
+	if got, want := edition(albumFacts(t, f.ctx, f.svc, album)), fileBarcode+" | My Label | TW019D | 2xCD | "; got != want {
+		t.Errorf("album = %s, want %s", got, want)
+	}
+	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, "barcode"); row.Source != model.SourceUser || !row.Locked {
+		t.Errorf("barcode = %+v, want it still the person's, locked", row)
+	}
+	if got := groupTypeOf(t, f.ctx, f.svc, one.ReleaseGroupPID); got != "single" {
+		t.Errorf("group type = %q, want the person's", got)
+	}
+	if two.ISRC != "USRC17607839" || !two.Compilation {
+		t.Errorf("isrc = %q, compilation %v, want the person's", two.ISRC, two.Compilation)
+	}
+	if got := customTag(t, f.ctx, f.svc, two.PID, discTitleKey); !slices.Equal(got, []string{"Bonus"}) {
+		t.Errorf("disc title = %q, want the one locked by hand", got)
+	}
+}
+
+// Tracks outside the entry on the album or the group: neither takes a
+// fact, whichever release they are of. One holding this release's id
+// already takes what it lacks, but nothing a person locked empty.
+func TestAnApprovalLeavesASharedAlbumsFactsAlone(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) tracksFixture {
+		return openApprovalTracks(t, &fakeReleaseCovers{},
+			approvalTrack{title: "One", album: "The Release", tags: map[string]string{"ALBUMARTIST": "The Release Artist", "LABEL": "Their Label"}},
+			approvalTrack{title: "Two", album: "The Release", tags: map[string]string{"ALBUMARTIST": "The Release Artist", "LABEL": "Their Label"}})
+	}
+	t.Run("of no known release", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		f.approve(t, approvedFacts("One"), 0)
+		one := f.item(t, 0)
+		if one.AlbumPID != f.item(t, 1).AlbumPID {
+			t.Fatal("the approval took the track off the shared album")
+		}
+		if got := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)); got != " | Their Label |  |  | " {
+			t.Errorf("album = %s, want it as the files had it", got)
+		}
+		if got := groupTypeOf(t, f.ctx, f.svc, one.ReleaseGroupPID); got != "album" {
+			t.Errorf("group type = %q, want it untouched", got)
+		}
+		if one.TrackTotal != 2 {
+			t.Errorf("track total = %d, want the approved track's own 2", one.TrackTotal)
+		}
+	})
+	t.Run("of this release", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		album, group := f.items[0].AlbumPID, f.items[0].ReleaseGroupPID
+		if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, album, map[string]string{"mbid": approvedRelease, "country": ""},
+			waxbin.EntityEditOptions{Lock: model.LockOn}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeReleaseGroup, group, map[string]string{"mbid": approvedGroup},
+			waxbin.EntityEditOptions{Lock: model.LockOn}); err != nil {
+			t.Fatal(err)
+		}
+		f.approve(t, approvedFacts("One"), 0)
+		if got, want := edition(albumFacts(t, f.ctx, f.svc, album)), approvedBarcode+" | Their Label | TW019D | 2xCD | "; got != want {
+			t.Errorf("album = %s, want %s", got, want)
+		}
+		if got := groupTypeOf(t, f.ctx, f.svc, group); got != "ep" {
+			t.Errorf("group type = %q, want ep over the catalog's default", got)
+		}
+		if got := fileTag(t, f.paths[1], tag.Barcode); got != approvedBarcode {
+			t.Errorf("the other track's file barcode = %q, want the album's", got)
+		}
+	})
+}
+
+// A barcode or country MusicBrainz has that the catalog takes for none is
+// dropped alone, and the decision names it.
+func TestABadBarcodeCostsOnlyItself(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Bad Barcode"})
+	cand := approvedFacts("One")
+	cand.Barcode = "12345678901234"
+	_, warnings := f.approve(t, cand, 0)
+	one := f.item(t, 0)
+	if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), " | Tidal Works; Breakwater | TW019D | 2xCD | XW"; got != want {
+		t.Errorf("album = %s, want %s", got, want)
+	}
+	if one.AlbumMBID != approvedRelease {
+		t.Errorf("album id = %q, want the release", one.AlbumMBID)
+	}
+	if !hasWarning(warnings, "The Release: ") || !hasWarning(warnings, "12345678901234") {
+		t.Errorf("warnings = %v, want the barcode named", warnings)
+	}
+}
+
+// An album that takes none of its release is named on the decision, with the
+// tracks approved all the same, and a revert has nothing of it to undo.
+func TestAnAlbumThatTakesNothingIsSaid(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Refused"})
+	if _, err := catalogDB(t, f.svc).Exec(`CREATE TRIGGER refuse_label BEFORE UPDATE OF label ON album BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	id, warnings := f.approve(t, approvedFacts("One"), 0)
+	if !hasWarning(warnings, "The Release: the release's details were not recorded") {
+		t.Errorf("warnings = %v, want the album named", warnings)
+	}
+	if it := f.item(t, 0); it.Album != "The Release" || it.TrackTotal != 2 || it.AlbumMBID != "" {
+		t.Errorf("track = on %q, of %d, album id %q; want it approved and the album without its release", it.Album, it.TrackTotal, it.AlbumMBID)
+	}
+	for _, d := range storedSnapshot(t, f.ctx, f.svc, id).Entities {
+		if d.Type == model.MergeAlbum {
+			t.Errorf("the snapshot keeps %+v of an album nothing was written on", d)
+		}
+	}
+}
+
+// A revert gives the album and its group back what they held, attributed
+// and locked as it was, and leaves what a person changed since. A country
+// only a scan can store is not replaced, since it could not go back.
+func TestRevertRestoresTheAlbumsFactsAsTheyWere(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before", tags: map[string]string{
+		"BARCODE": fileBarcode, "RELEASECOUNTRY": "US & Europe", "MEDIA": "CD", "MUSICBRAINZ_ALBUMID": priorRelease,
+	}})
+	album, group := f.items[0].AlbumPID, f.items[0].ReleaseGroupPID
+	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, album, map[string]string{"label": "Deezer Label"},
+		waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: "deezer", Lock: model.LockOff}); err != nil {
+		t.Fatal(err)
+	}
+	before := albumFacts(t, f.ctx, f.svc, album)
+	id, _ := f.approve(t, approvedFacts("One"), 0)
+	if got, want := edition(albumFacts(t, f.ctx, f.svc, album)), approvedBarcode+" | Tidal Works; Breakwater | TW019D | 2xCD | US & Europe"; got != want {
+		t.Fatalf("approved album = %s, want %s", got, want)
+	}
+	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, album, map[string]string{"catalog_number": "MINE 1"},
+		waxbin.EntityEditOptions{Lock: model.LockOn, Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.revert(t, id)
+	after := albumFacts(t, f.ctx, f.svc, album)
+	if got, want := edition(after), fileBarcode+" | Deezer Label | MINE 1 | CD | US & Europe"; got != want || after.MBID != before.MBID {
+		t.Errorf("reverted album = %s holding %q, want %s holding %q", got, after.MBID, want, before.MBID)
+	}
+	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, "label"); row == nil || row.Source != model.SourceEnrichment || row.Provider != "deezer" || row.Locked {
+		t.Errorf("label = %+v, want it Deezer's, unlocked", row)
+	}
+	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, "barcode"); row == nil || row.Source != model.SourceTag || row.Locked {
+		t.Errorf("barcode = %+v, want it the file's, unlocked", row)
+	}
+	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, "catalog_number"); row == nil || row.Source != model.SourceUser || !row.Locked {
+		t.Errorf("catalog number = %+v, want the person's, locked", row)
+	}
+	if got := groupTypeOf(t, f.ctx, f.svc, group); got != "album" {
+		t.Errorf("reverted group type = %q, want the catalog's default", got)
+	}
+	detail, err := f.svc.Reads.Album(f.ctx, f.uc, apiPID(PrefixAlbum, album))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.ReleaseType != "" {
+		t.Errorf("the album page's release type = %q after the revert, want none, as before", detail.ReleaseType)
+	}
+	if got := fileTag(t, f.paths[0], tag.Barcode); got != fileBarcode {
+		t.Errorf("file barcode after the revert = %q, want its own", got)
+	}
+	if got := fileTag(t, f.paths[0], tag.ReleaseCountry); got != "US & Europe" {
+		t.Errorf("file country = %q, want its own throughout", got)
+	}
+}
+
+// A release id another album holds costs the album that id alone.
+func TestAReleaseAnotherAlbumHoldsCostsOnlyTheID(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "Held", album: "Held Album"}, approvalTrack{title: "One", album: "New Album"})
+	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, f.items[0].AlbumPID, map[string]string{"mbid": approvedRelease},
+		waxbin.EntityEditOptions{Lock: model.LockOn}); err != nil {
+		t.Fatal(err)
+	}
+	id, warnings := f.approve(t, approvedFacts("One"), 1)
+	if !hasWarning(warnings, "another album in the library already holds this release") {
+		t.Errorf("warnings = %v, want the held release named", warnings)
+	}
+	one := f.item(t, 1)
+	if got := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)); got != approvedEdition || one.AlbumMBID != "" {
+		t.Errorf("album = %s holding %q, want %s holding no id", got, one.AlbumMBID, approvedEdition)
+	}
+	f.revert(t, id)
+	if got := edition(albumFacts(t, f.ctx, f.svc, f.item(t, 1).AlbumPID)); got != " |  |  |  | " {
+		t.Errorf("reverted album = %s, want it empty again", got)
+	}
+}
+
+// A rematch puts a wrong approval right: what the wrong release brought
+// goes where the right one has nothing for it, and what the files brought
+// stays. The undo of the rematch leaves the wrong approval's locks as
+// MusicBrainz's, so the next edit needs no force, and a person's as theirs.
+func TestARematchTakesTheWrongReleasesFactsAway(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) tracksFixture {
+		return openApprovalTracks(t, &fakeReleaseCovers{},
+			approvalTrack{title: "One", album: "Wrong", tags: map[string]string{"LABEL": "File Label"}},
+			approvalTrack{title: "Two", album: "Wrong", tags: map[string]string{"LABEL": "File Label"}})
+	}
+	wrong := func() reviewCandidateDoc {
+		c := approvedFacts("One", "Two")
+		c.Label, c.Compilation = "", true
+		return c
+	}
+	right := func() reviewCandidateDoc {
+		c := candidateOver(rematchRelease, rematchGroup, "One", "Two")
+		c.Title, c.CatalogNumber, c.MediaCount = "Right Release", "RIGHT 2", 1
+		c.Pairings[1].RecordingMBID = "9c3f6e40-ad5f-4071-9c2d-3e4f5a6b7c01"
+		for i := range c.Pairings {
+			c.Pairings[i].Disc, c.Pairings[i].TrackTotal = 1, 2
+		}
+		return c
+	}
+	t.Run("the right release", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		f.approve(t, wrong(), 0, 1)
+		if two := f.item(t, 1); !two.Compilation || two.ISRC != approvedISRC {
+			t.Fatalf("the wrong approval left compilation %v, isrc %q", two.Compilation, two.ISRC)
+		}
+		f.approve(t, right(), 0, 1)
+		one, two := f.item(t, 0), f.item(t, 1)
+		if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), " | File Label | RIGHT 2 |  | "; got != want {
+			t.Errorf("album = %s, want %s", got, want)
+		}
+		if got := groupTypeOf(t, f.ctx, f.svc, one.ReleaseGroupPID); got != "" {
+			t.Errorf("group type = %q, want the wrong one gone", got)
+		}
+		if one.Compilation || two.Compilation {
+			t.Error("the tracks still read as a compilation's")
+		}
+		if two.ISRC != "" || customTag(t, f.ctx, f.svc, two.PID, discTitleKey) != nil {
+			t.Errorf("isrc = %q, disc title %q, want the wrong recording's gone", two.ISRC, customTag(t, f.ctx, f.svc, two.PID, discTitleKey))
+		}
+		if two.TrackTotal != 2 || two.DiscTotal != 1 || two.TrackNo != 2 {
+			t.Errorf("track = %d of %d, of %d discs, want 2 of 2, of 1", two.TrackNo, two.TrackTotal, two.DiscTotal)
+		}
+		for _, key := range []tag.Key{tag.Barcode, tag.ISRC, tag.DiscSubtitle} {
+			if got := fileTag(t, f.paths[1], key); got != "" {
+				t.Errorf("file %s = %q, want the wrong release's gone", key, got)
+			}
+		}
+	})
+	t.Run("the same recording keeps its code", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		f.approve(t, wrong(), 0, 1)
+		again := right()
+		again.Pairings[1].RecordingMBID = wrong().Pairings[1].RecordingMBID
+		f.approve(t, again, 0, 1)
+		if got := f.item(t, 1).ISRC; got != approvedISRC {
+			t.Errorf("isrc = %q, want the recording's kept", got)
+		}
+	})
+	t.Run("undone", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		f.approve(t, wrong(), 0, 1)
+		id, _ := f.approve(t, right(), 0, 1)
+		f.revert(t, id)
+		one, two := f.item(t, 0), f.item(t, 1)
+		if one.AlbumPID != two.AlbumPID || one.Album != "The Release" {
+			t.Fatalf("albums = %s and %s (%q), want the wrong release's one album back", one.AlbumPID, two.AlbumPID, one.Album)
+		}
+		if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), approvedBarcode+" | File Label | TW019D | 2xCD | XW"; got != want {
+			t.Errorf("album = %s, want %s", got, want)
+		}
+		if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, one.AlbumPID, "barcode"); row == nil || !row.Locked || row.Source != model.SourceEnrichment || row.Provider != reviewMatchProvider {
+			t.Errorf("barcode = %+v, want the first approval's again, locked", row)
+		}
+		for _, field := range []string{"title", "album", "track_total", "isrc", "compilation", model.TagLockField(discTitleKey)} {
+			if row := fieldRow(t, f.ctx, f.svc, two.PID, field); !row.Locked || row.Source != model.SourceEnrichment || row.Provider != reviewMatchProvider {
+				t.Errorf("%s = %+v, want the first approval's again, locked", field, row)
+			}
+		}
+		if two.ISRC != approvedISRC || !slices.Equal(customTag(t, f.ctx, f.svc, two.PID, discTitleKey), []string{"Remixes"}) {
+			t.Errorf("isrc = %q, disc title %q, want the first approval's", two.ISRC, customTag(t, f.ctx, f.svc, two.PID, discTitleKey))
+		}
+		api := apiPID(PrefixTrack, two.PID)
+		if _, err := f.svc.Editor.EditItemMetadata(f.ctx, f.uc, api, map[string]string{"title": "Typed", "artist": "Typed"}, MetadataEditParams{Lock: true}); err != nil {
+			t.Errorf("editing the title and artist without force: %v", err)
+		}
+	})
+}
+
+// A person's lock comes back a person's, an approval's an approval's,
+// where the two sit on one track, whatever the undone approval wrote.
+func TestAnUndoneRematchGivesEachLockBackToWhoSetIt(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Locks"})
+	api := apiPID(PrefixTrack, f.items[0].PID)
+	first := approvedFacts("One")
+	first.Credits = []reviewCreditDoc{{Name: "Ada"}, {Name: "Bo"}}
+	first.Artist, first.Year = "Ada & Bo", 1999
+	f.approve(t, first, 0)
+	if _, err := f.svc.Editor.SetItemLocks(f.ctx, f.uc, api, []string{"year"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Editor.EditItemMetadata(f.ctx, f.uc, api, map[string]string{"title": "Typed"}, MetadataEditParams{Lock: true}); err != nil {
+		t.Fatal(err)
+	}
+	second := candidateOver(rematchRelease, rematchGroup, "Rematched")
+	second.Year = 2005
+	id, _ := f.approve(t, second, 0)
+	f.revert(t, id)
+	if got := artistCredits(t, f.ctx, f.svc, f.items[0].PID); !slices.Equal(got, []string{"Ada", "Bo"}) {
+		t.Fatalf("artists = %q, want the first approval's two", got)
+	}
+	held, err := f.svc.Editor.heldByHand(f.ctx, f.items[0].PID, "title", "year", "artist", "album", "album_artist", "track_no")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(held, []string{"title", "year"}) {
+		t.Errorf("held by hand after the undo = %q, want the title and the year alone", held)
+	}
+	locks := lockedFields(t, f.ctx, f.svc, f.items[0].PID)
+	for _, field := range []string{"album", "album_artist", "track_no"} {
+		if !locks[field] {
+			t.Errorf("%s is not locked after the undo, want the first approval's lock back", field)
+		}
+	}
+	if !locks["artist"] && !locks[model.CreditField(model.RoleArtist)] {
+		t.Error("the artists are not locked after the undo, want the first approval's lock back")
+	}
+}
+
+// An approval stopped between its writes, tried again with another
+// release and then undone, leaves what stood before the first try.
+func TestARetryAfterAStopKeepsTheFactsBefore(t *testing.T) {
+	t.Parallel()
+	for _, stop := range []string{"after the fields", "after everything"} {
+		t.Run(stop, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Stopped", tags: map[string]string{
+				"BARCODE": fileBarcode, "TRACKTOTAL": "9", discTitleKey: "File Disc",
+			}})
+			var stopping atomic.Bool
+			stopping.Store(true)
+			stopped := errors.New("the server stopped")
+			f.svc.Ingest.editFieldsHook = func(ctx context.Context, edits []model.ItemFieldEdit, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
+				res, err := f.svc.lib.EditItemsFields(ctx, edits, opts)
+				if stop == "after the fields" && stopping.Load() {
+					return nil, stopped
+				}
+				return res, err
+			}
+			f.svc.Ingest.appliedWriteHook = func() error {
+				if stopping.Load() {
+					return stopped
+				}
+				return nil
+			}
+			first := approvedFacts("One")
+			first.Pairings[0].DiscSubtitle, first.Pairings[0].ISRCs = "First Disc", []string{approvedISRC}
+			second := candidateOver(rematchRelease, rematchGroup, "One")
+			if stop == "after everything" {
+				second.Title = "Another Release"
+			}
+			second.Label, second.Pairings[0].RecordingMBID = "Second Label", "9c3f6e40-ad5f-4071-9c2d-3e4f5a6b7c00"
+			e := pendingMatch(t, f.ctx, f.svc, first, f.items[0])
+			changeEntry(t, f.ctx, f.svc, e.ID, func(_ *wdb.ReviewEntry, p *reviewPayload) { p.Candidates = append(p.Candidates, second) })
+			if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", approvedRelease, "", nil); err == nil {
+				t.Fatal("the approval succeeded, want it stopped")
+			}
+			stopping.Store(false)
+			if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", rematchRelease, "", nil); err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			one := f.item(t, 0)
+			if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), fileBarcode+" | Second Label |  |  | "; got != want {
+				t.Errorf("album after the retry = %s, want %s, none of the first try's", got, want)
+			}
+			if got := customTag(t, f.ctx, f.svc, one.PID, discTitleKey); !slices.Equal(got, []string{"File Disc"}) {
+				t.Errorf("disc title after the retry = %q, want the file's", got)
+			}
+			if one.ISRC != "" {
+				t.Errorf("isrc after the retry = %q, want the first try's gone", one.ISRC)
+			}
+			f.revert(t, e.ID)
+			one = f.item(t, 0)
+			if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), fileBarcode+" |  |  |  | "; got != want || one.AlbumMBID != "" {
+				t.Errorf("album after the revert = %s holding %q, want %s holding none", got, one.AlbumMBID, want)
+			}
+			if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, one.AlbumPID, "barcode"); row != nil && (row.Locked || row.Source != model.SourceTag) {
+				t.Errorf("barcode after the revert = %+v, want it the file's, unlocked", row)
+			}
+			if one.TrackTotal != 9 || one.DiscTotal != 0 || one.ISRC != "" {
+				t.Errorf("track after the revert = of %d, of %d discs, isrc %q, want of 9 and nothing else", one.TrackTotal, one.DiscTotal, one.ISRC)
+			}
+			if got := customTag(t, f.ctx, f.svc, one.PID, discTitleKey); !slices.Equal(got, []string{"File Disc"}) {
+				t.Errorf("disc title after the revert = %q, want the file's", got)
+			}
+			if got := lockedFields(t, f.ctx, f.svc, one.PID); len(got) != 0 {
+				t.Errorf("locks after the revert = %v, want none", got)
+			}
+		})
+	}
+}
+
+// A field somebody locked with the button and freed by an edit that locks
+// nothing is the approval's once an approval locks it.
+func TestAFreedFieldIsTheApprovalsOnceItLocksIt(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Freed"})
+	api := apiPID(PrefixTrack, f.items[0].PID)
+	f.approve(t, approvedFacts("One"), 0)
+	if _, err := f.svc.Editor.SetItemLocks(f.ctx, f.uc, api, []string{"track_total"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Editor.EditItemMetadata(f.ctx, f.uc, api, map[string]string{"track_total": "7"}, MetadataEditParams{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.approve(t, approvedFacts("One"), 0)
+	if _, err := f.svc.Editor.EditItemMetadata(f.ctx, f.uc, api, map[string]string{"track_total": "8"}, MetadataEditParams{Lock: true}); err != nil {
+		t.Errorf("editing the total without force: %v, want the approval's lock to give way", err)
+	}
+}
+
+// A type the nightly pass gave a group leaves no row to say so: a rematch
+// to a release of no known type clears it as it would an approval's.
+func TestARematchClearsATypeTheNightlyPassGave(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Typed"})
+	group := f.items[0].ReleaseGroupPID
+	plant(t, catalogDB(t, f.svc), 1, "UPDATE release_group SET type = 'single' WHERE pid = ?", string(group))
+	id, _ := f.approve(t, candidateOver(approvedRelease, approvedGroup, "One"), 0)
+	if got := groupTypeOf(t, f.ctx, f.svc, group); got != "" {
+		t.Errorf("group type = %q, want none known", got)
+	}
+	f.revert(t, id)
+	if got := groupTypeOf(t, f.ctx, f.svc, group); got != "single" {
+		t.Errorf("group type after the revert = %q, want the pass's back", got)
+	}
+}
+
+// autoApply runs the matcher's apply of cand over the fixture's items and
+// answers the entry as it left it.
+func (f tracksFixture) autoApply(t *testing.T, cand reviewCandidateDoc, waited bool, items ...int) (string, reviewPayload) {
+	t.Helper()
+	var its []*model.ItemView
+	for _, i := range items {
+		its = append(its, f.items[i])
+	}
+	e := pendingMatch(t, f.ctx, f.svc, cand, its...)
+	_, payload := decidedEntry(t, f.ctx, f.svc, e.ID)
+	if waited {
+		payload.WaitingApply, payload.WaitingAsked, payload.WaitingForCatalog = cand.MBID, true, true
+		payload.WaitingDigest = payload.waitDigest()
+		f.svc.Ingest.applyWaitingEntry(f.ctx, &e, &payload)
+	} else {
+		f.svc.Ingest.autoApplyEntry(f.ctx, &e, &payload, cand.MBID, false)
+	}
+	return decidedEntry(t, f.ctx, f.svc, e.ID)
+}
+
+// An apply nobody asked for changes nothing a person holds: a locked field,
+// the unofficial mark, a release id they typed. It waits instead, saying
+// what and where, whether or not it had waited for the catalog first.
+func TestAnAutoApplyWaitsAtWhatAPersonHolds(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) tracksFixture {
+		return openApprovalTracksWith(t, &fakeReleaseCovers{}, func(c *Config) { c.MatchSource = bestReleases{} },
+			approvalTrack{title: "One", album: "Held"}, approvalTrack{title: "Two", album: "Held"}, approvalTrack{title: "Three", album: "Held"})
+	}
+	type held struct {
+		name string
+		hold func(t *testing.T, f tracksFixture)
+		says []string
+	}
+	lock := func(fields ...string) func(t *testing.T, f tracksFixture) {
+		return func(t *testing.T, f tracksFixture) {
+			for _, it := range f.items[1:] {
+				if _, err := f.svc.Editor.SetItemLocks(f.ctx, f.uc, apiPID(PrefixTrack, it.PID), fields, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	for _, waited := range []bool{false, true} {
+		for _, tc := range []held{
+			{"two fields on two tracks", lock("album_artist", "year"), []string{"cut01.flac and 1 more track", "album artist and year"}},
+			{"the artist, by its credit", lock(model.CreditField(model.RoleArtist)), []string{"cut01.flac", "the artist"}},
+			{"the unofficial mark", func(t *testing.T, f tracksFixture) {
+				if err := f.svc.Ingest.setReleaseStatus(f.ctx, f.items[0].PID, true, false); err != nil {
+					t.Fatal(err)
+				}
+			}, []string{"cut00.flac", "unofficial mark"}},
+			{"a typed release id", func(t *testing.T, f tracksFixture) {
+				if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, f.items[0].AlbumPID, map[string]string{"mbid": priorRelease}, waxbin.EntityEditOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}, []string{"Held: ", "release ID"}},
+		} {
+			t.Run(fmt.Sprintf("%s, waited %v", tc.name, waited), func(t *testing.T) {
+				t.Parallel()
+				f := setup(t)
+				tc.hold(t, f)
+				cand := approvedFacts("One", "Two", "Three")
+				cand.Year, cand.Status = 1999, "Official"
+				status, payload := f.autoApply(t, cand, waited, 0, 1, 2)
+				if status != reviewPending || len(payload.Candidates) != 1 {
+					t.Fatalf("entry = %s with %d candidates, want it pending with them", status, len(payload.Candidates))
+				}
+				for _, want := range tc.says {
+					if !strings.Contains(payload.ApplyFailed, want) {
+						t.Errorf("the entry says %q, want it to name %q", payload.ApplyFailed, want)
+					}
+				}
+				for i := range f.items {
+					if it := f.item(t, i); it.Album != "Held" || it.TrackTotal != 0 {
+						t.Errorf("track %d is on %q, of %d, want nothing written", i, it.Album, it.TrackTotal)
+					}
+				}
+			})
+		}
+	}
+	t.Run("a typed release id other tracks share", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		for et, pid := range map[model.MergeEntity]model.PID{model.MergeAlbum: f.items[0].AlbumPID, model.MergeReleaseGroup: f.items[0].ReleaseGroupPID} {
+			if _, err := f.svc.lib.EditEntity(f.ctx, et, pid, map[string]string{"mbid": priorRelease}, waxbin.EntityEditOptions{Lock: model.LockOn}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cand := approvedFacts("Two")
+		cand.Title, cand.Artist = "Held", "Test Ensemble"
+		status, payload := f.autoApply(t, cand, false, 1)
+		if status != reviewAutoApplied {
+			t.Fatalf("entry = %s (%s), want auto-applied: the approval leaves the id", status, payload.ApplyFailed)
+		}
+		if two := f.item(t, 1); two.AlbumMBID != priorRelease || two.TrackTotal != 2 {
+			t.Errorf("track = of %d on an album holding %q, want it approved and the typed id kept", two.TrackTotal, two.AlbumMBID)
+		}
+	})
+	t.Run("nothing it would change", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		lock("title", model.TagLockField(discTitleKey), "isrc")(t, f)
+		if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, f.items[0].AlbumPID, map[string]string{"mbid": approvedRelease, "label": "My Label"},
+			waxbin.EntityEditOptions{Lock: model.LockOn}); err != nil {
+			t.Fatal(err)
+		}
+		status, payload := f.autoApply(t, approvedFacts("One", "Two", "Three"), false, 0, 1, 2)
+		if status != reviewAutoApplied {
+			t.Fatalf("entry = %s (%s), want auto-applied: the title is equal and the rest is left to the person", status, payload.ApplyFailed)
+		}
+		if two := f.item(t, 1); two.ISRC != "" || albumFacts(t, f.ctx, f.svc, two.AlbumPID).Label != "My Label" {
+			t.Errorf("isrc = %q, label %q, want the person's empty one and their own", two.ISRC, albumFacts(t, f.ctx, f.svc, two.AlbumPID).Label)
+		}
+	})
+}
+
+// releaseState is all that is recorded of the release a track is on: what its
+// album and its group hold, and whose each value is where a file did not
+// bring it.
+func (f tracksFixture) releaseState(t *testing.T, i int) string {
+	t.Helper()
+	it := f.item(t, i)
+	info := albumFacts(t, f.ctx, f.svc, it.AlbumPID)
+	out := []string{it.Album, info.MBID, edition(info), it.ReleaseGroupMBID, groupTypeOf(t, f.ctx, f.svc, it.ReleaseGroupPID)}
+	for _, e := range []struct {
+		et  model.MergeEntity
+		pid model.PID
+	}{{model.MergeAlbum, it.AlbumPID}, {model.MergeReleaseGroup, it.ReleaseGroupPID}} {
+		rows, err := f.svc.lib.EntityCuration(f.ctx, e.et, e.pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			if r.Source != model.SourceTag || r.Locked {
+				out = append(out, fmt.Sprintf("%s %s: %s/%s locked %v", e.et, r.Field, r.Source, r.Provider, r.Locked))
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// carried is every tag a track's file carries, as text to compare.
+func (f tracksFixture) carried(t *testing.T, i int) string {
+	t.Helper()
+	doc, err := waxlabel.ParseFile(f.ctx, f.paths[i])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for k, v := range doc.Tags().All() {
+		out = append(out, fmt.Sprintf("%s=%q", k, v))
+	}
+	slices.Sort(out)
+	return strings.Join(out, "\n")
+}
+
+// A track of an album approved to a release of another name leaves for an
+// album of its own. Its undo, and a rematch to the album it came from, bring
+// it back with nothing of that release: the album, its group and the other
+// tracks' files are as they were, and the track's own file has its tags back.
+func TestAnApprovalTakenBackLeavesNothingOnTheAlbumItLeft(t *testing.T) {
+	t.Parallel()
+	tags := map[string]string{"ALBUMARTIST": "The Release Artist", "LABEL": "File Label", "TRACKNUMBER": "1"}
+	deluxe := func() reviewCandidateDoc {
+		c := approvedFacts("Bonus")
+		c.Title, c.Year = "Household (Deluxe Edition)", 1999
+		return c
+	}
+	setup := func(t *testing.T, elsewhere bool) tracksFixture {
+		return openApprovalTracks(t, &fakeReleaseCovers{},
+			approvalTrack{title: "Bonus", album: "Household", tags: tags},
+			approvalTrack{title: "One", album: "Household", other: elsewhere, tags: tags})
+	}
+	for _, tc := range []struct {
+		name string
+		// elsewhere puts the other track in a folder of its own, so the two
+		// share the group alone.
+		elsewhere bool
+	}{{"a track of a shared album", false}, {"an album of a shared group", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := setup(t, tc.elsewhere)
+			state, bonus, one := f.releaseState(t, 1), f.carried(t, 0), f.carried(t, 1)
+			id, _ := f.approve(t, deluxe(), 0)
+			if it := f.item(t, 0); it.AlbumMBID != approvedRelease || it.AlbumPID == f.item(t, 1).AlbumPID {
+				t.Fatalf("approved track = on %q holding %q, want it on the deluxe edition alone", it.Album, it.AlbumMBID)
+			}
+			f.revert(t, id)
+			if got := f.releaseState(t, 1); got != state {
+				t.Errorf("the album after the undo:\n%s\nwant it as it was:\n%s", got, state)
+			}
+			if !tc.elsewhere && f.item(t, 0).AlbumPID != f.item(t, 1).AlbumPID {
+				t.Error("the track is not back on its album")
+			}
+			if got := f.carried(t, 1); got != one {
+				t.Errorf("the other track's file after the undo:\n%s\nwant:\n%s", got, one)
+			}
+			if got := f.carried(t, 0); got != bonus {
+				t.Errorf("the track's file after the undo:\n%s\nwant:\n%s", got, bonus)
+			}
+		})
+	}
+	t.Run("a rematch to its own album", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t, false)
+		state, bonus, one := f.releaseState(t, 1), f.carried(t, 0), f.carried(t, 1)
+		first, _ := f.approve(t, deluxe(), 0)
+		again := candidateOver(rematchRelease, rematchGroup, "Bonus")
+		again.Title = "Household"
+		second, _ := f.approve(t, again, 0)
+		if f.item(t, 0).AlbumPID != f.item(t, 1).AlbumPID {
+			t.Fatal("the rematch did not bring the track back to its album")
+		}
+		if got := f.releaseState(t, 1); got != state {
+			t.Errorf("the album after the rematch:\n%s\nwant it as it was:\n%s", got, state)
+		}
+		for _, key := range []tag.Key{tag.Barcode, tag.CatalogNumber, tag.ReleaseCountry, tag.MBReleaseID, tag.MBReleaseGroupID} {
+			if got := fileTag(t, f.paths[0], key); got != "" {
+				t.Errorf("file %s after the rematch = %q, want the deluxe edition's gone", key, got)
+			}
+		}
+		f.revert(t, second)
+		f.revert(t, first)
+		if got := f.releaseState(t, 1); got != state {
+			t.Errorf("the album after both undos:\n%s\nwant it as it was:\n%s", got, state)
+		}
+		if got := f.carried(t, 0); got != bonus {
+			t.Errorf("the track's file after both undos:\n%s\nwant:\n%s", got, bonus)
+		}
+		if got := f.carried(t, 1); got != one {
+			t.Errorf("the other track's file after both undos:\n%s\nwant:\n%s", got, one)
+		}
+	})
+}
+
+// A download on no album leaves one behind as it goes back: its file keeps
+// nothing of the release, and has its own label.
+func TestAnUndoneDownloadWithoutAnAlbumIsAsItCame(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", tags: map[string]string{"LABEL": "File Label"}})
+	if got := f.item(t, 0).AlbumPID; got != "" {
+		t.Fatalf("the track is on album %s, want none", got)
+	}
+	file := f.carried(t, 0)
+	id, _ := f.approve(t, approvedFacts("One"), 0)
+	f.revert(t, id)
+	if got := f.item(t, 0).AlbumPID; got != "" {
+		t.Errorf("the track is on album %s after the undo, want none", got)
+	}
+	if got := f.carried(t, 0); got != file {
+		t.Errorf("the file after the undo:\n%s\nwant:\n%s", got, file)
+	}
+}
+
+// The album goes back before the tracks: an undo whose album cannot be
+// written moves nothing, and takes everything back when tried again.
+func TestAnUndoStopsAtAnAlbumItCannotWrite(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before", tags: map[string]string{"LABEL": "File Label"}})
+	before := f.releaseState(t, 0)
+	id, _ := f.approve(t, approvedFacts("One"), 0)
+	approved := f.releaseState(t, 0)
+	db := catalogDB(t, f.svc)
+	if _, err := db.Exec(`CREATE TRIGGER refuse BEFORE UPDATE OF label ON album BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err == nil {
+		t.Fatal("the undo succeeded, want it refused")
+	}
+	if got := f.releaseState(t, 0); got != approved {
+		t.Errorf("after the refused undo:\n%s\nwant the approval whole:\n%s", got, approved)
+	}
+	if _, err := db.Exec(`DROP TRIGGER refuse`); err != nil {
+		t.Fatal(err)
+	}
+	f.revert(t, id)
+	if got := f.releaseState(t, 0); got != before {
+		t.Errorf("after the undo:\n%s\nwant:\n%s", got, before)
+	}
+}
+
+// An id the album had before the approval that another album has taken since
+// stays there, and the approval's goes all the same.
+func TestAnUndoneAlbumKeepsNoApprovedIDWhereItsOwnIsTaken(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "One", album: "Before", tags: map[string]string{"MUSICBRAINZ_ALBUMID": priorRelease}},
+		approvalTrack{title: "Two", album: "Another"})
+	id, _ := f.approve(t, approvedFacts("One"), 0)
+	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, f.items[1].AlbumPID, map[string]string{"mbid": priorRelease}, waxbin.EntityEditOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.revert(t, id)
+	if got := f.item(t, 0).AlbumMBID; got != "" {
+		t.Errorf("album id after the undo = %q, want none", got)
+	}
+	if got := f.item(t, 1).AlbumMBID; got != priorRelease {
+		t.Errorf("the other album's id = %q, want it kept", got)
+	}
+}
+
+// A file names each label and catalog number in a tag of its own, and the
+// catalog reads the first. One the release lists stays, so neither the
+// approval nor its undo costs the file the others.
+func TestAFilesSecondLabelIsKept(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracksWith(t, &fakeReleaseCovers{}, nil, approvalTrack{title: "One", album: "Before"})
+	labels, numbers := []string{"tidal works", "Breakwater"}, []string{"TW 1", "BW 1"}
+	setFileTag(t, f.paths[0], tag.Label, labels...)
+	setFileTag(t, f.paths[0], tag.CatalogNumber, numbers...)
+	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	cand := approvedFacts("One")
+	cand.CatalogNumber = "TW 1; BW 1"
+	id, _ := f.approve(t, cand, 0)
+	check := func(when, want string) {
+		t.Helper()
+		if got := edition(albumFacts(t, f.ctx, f.svc, f.item(t, 0).AlbumPID)); got != want {
+			t.Errorf("%s: album = %s, want %s", when, got, want)
+		}
+		if got := fileTags(t, f.paths[0], tag.Label); !slices.Equal(got, labels) {
+			t.Errorf("%s: file labels = %q, want %q", when, got, labels)
+		}
+		if got := fileTags(t, f.paths[0], tag.CatalogNumber); !slices.Equal(got, numbers) {
+			t.Errorf("%s: file catalog numbers = %q, want %q", when, got, numbers)
+		}
+	}
+	check("approved", approvedBarcode+" | tidal works | TW 1 | 2xCD | XW")
+	f.revert(t, id)
+	check("undone", " | tidal works | TW 1 |  | ")
+}
+
+// A wrong approval, or two, replaced what the files brought, and the right
+// release has nothing for it: the rematch puts the files' own back, under
+// their own source, in the files too, and each undo gives back the approval
+// before it.
+func TestARematchPutsBackWhatAWrongApprovalReplaced(t *testing.T) {
+	t.Parallel()
+	wrong := func() reviewCandidateDoc {
+		c := approvedFacts("One")
+		c.Title, c.Pairings[0].DiscSubtitle = "Before", "Wrong Disc"
+		return c
+	}
+	other := func() reviewCandidateDoc {
+		c := approvedFacts("One")
+		c.MBID, c.ReleaseGroupMBID = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa"
+		c.Title, c.Barcode, c.Label, c.CatalogNumber, c.Pairings[0].DiscSubtitle = "Another", "4006381333931", "Other Label", "", "Other Disc"
+		return c
+	}
+	for name, wrongs := range map[string][]reviewCandidateDoc{"one": {wrong()}, "two": {wrong(), other()}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before", tags: map[string]string{
+				"BARCODE": fileBarcode, "LABEL": "File Label", discTitleKey: "File Disc",
+			}})
+			if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, f.items[0].AlbumPID, map[string]string{"catalog_number": "DEEZER 1"},
+				waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: "deezer", WriteBack: true}); err != nil {
+				t.Fatal(err)
+			}
+			states, files := []string{f.releaseState(t, 0)}, []string{f.carried(t, 0)}
+			var ids []string
+			right := candidateOver(rematchRelease, rematchGroup, "One")
+			right.Country = "GB"
+			for _, c := range append(slices.Clone(wrongs), right) {
+				id, _ := f.approve(t, c, 0)
+				ids = append(ids, id)
+				states, files = append(states, f.releaseState(t, 0)), append(files, f.carried(t, 0))
+			}
+			one := f.item(t, 0)
+			if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), fileBarcode+" | File Label | DEEZER 1 |  | GB"; got != want {
+				t.Errorf("album = %s, want %s", got, want)
+			}
+			for field, provider := range map[string]string{"barcode": "", "label": "", "catalog_number": "deezer"} {
+				if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, one.AlbumPID, field); row == nil || row.Provider != provider || row.Locked {
+					t.Errorf("%s = %+v, want it as it was before the approvals, unlocked", field, row)
+				}
+			}
+			if got := customTag(t, f.ctx, f.svc, one.PID, discTitleKey); !slices.Equal(got, []string{"File Disc"}) {
+				t.Errorf("disc title = %q, want the file's", got)
+			}
+			if row := fieldRow(t, f.ctx, f.svc, one.PID, model.TagLockField(discTitleKey)); row.Source == model.SourceEnrichment || row.Locked {
+				t.Errorf("disc title = %+v, want it the file's, unlocked", row)
+			}
+			for key, want := range map[tag.Key]string{tag.Barcode: fileBarcode, tag.Label: "File Label", tag.DiscSubtitle: "File Disc"} {
+				if got := fileTag(t, f.paths[0], key); got != want {
+					t.Errorf("file %s = %q, want its own %q", key, got, want)
+				}
+			}
+			for i := len(ids) - 1; i >= 0; i-- {
+				f.revert(t, ids[i])
+				if got := f.releaseState(t, 0); got != states[i] {
+					t.Errorf("undo %d left:\n%s\nwant:\n%s", i, got, states[i])
+				}
+				if got := f.carried(t, 0); got != files[i] {
+					t.Errorf("undo %d left in the file:\n%s\nwant:\n%s", i, got, files[i])
+				}
+			}
+		})
+	}
+}
+
+// Two songs, each on an album of its own, approved to one release: whichever
+// is undone last leaves an album with nothing of the release, and the second
+// song's file never loses its own label to the first's.
+func TestTwoSongsOfOneReleaseAreUndoneInEitherOrder(t *testing.T) {
+	t.Parallel()
+	for _, order := range [][]int{{0, 1}, {1, 0}} {
+		t.Run(fmt.Sprint(order), func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{},
+				approvalTrack{title: "One", album: "One", tags: map[string]string{"LABEL": "First Label"}},
+				approvalTrack{title: "Two", album: "Two", tags: map[string]string{"LABEL": "Second Label"}})
+			var ids []string
+			for i, title := range []string{"One", "Two"} {
+				cand := approvedFacts(title)
+				cand.ReleaseGroupType = []string{"ep", "album"}[order[0]]
+				id, _ := f.approve(t, cand, i)
+				ids = append(ids, id)
+			}
+			if f.item(t, 0).AlbumPID != f.item(t, 1).AlbumPID {
+				t.Fatal("the two songs are not on one album")
+			}
+			f.revert(t, ids[order[0]])
+			left := f.item(t, order[1])
+			if got := f.releaseState(t, order[1]); left.AlbumMBID != approvedRelease || !strings.Contains(got, approvedEdition) {
+				t.Errorf("the song still approved is on:\n%s\nwant the release's album", got)
+			}
+			f.revert(t, ids[order[1]])
+			for i, title := range []string{"One", "Two"} {
+				it := f.item(t, i)
+				info := albumFacts(t, f.ctx, f.svc, it.AlbumPID)
+				if it.Album != title || it.AlbumMBID != "" || it.ReleaseGroupMBID != "" || info.Barcode+info.CatalogNumber+info.Media+info.Country != "" ||
+					strings.Contains(info.Label, "Tidal Works") || groupTypeOf(t, f.ctx, f.svc, it.ReleaseGroupPID) != "album" {
+					t.Errorf("song %d after both undos:\n%s\nwant nothing of the release", i, f.releaseState(t, i))
+				}
+				if got := f.releaseState(t, i); strings.Contains(got, "locked true") {
+					t.Errorf("song %d after both undos:\n%s\nwant nothing locked", i, got)
+				}
+			}
+			if got := fileTag(t, f.paths[1], tag.Label); got != "Second Label" {
+				t.Errorf("the second song's file label = %q, want its own", got)
+			}
+		})
+	}
+}
+
+// Two songs wrongly on one release, and one of them matched again to another
+// that lists no barcode or label: its file leaves the wrong release's behind
+// and has its own label back, while the other song keeps what it was given.
+func TestASongMatchedAwayTakesNothingOfTheWrongReleaseAlong(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "One", album: "One", tags: map[string]string{"LABEL": "First Label"}},
+		approvalTrack{title: "Two", album: "Two", tags: map[string]string{"LABEL": "Second Label"}})
+	for i, title := range []string{"One", "Two"} {
+		f.approve(t, approvedFacts(title), i)
+	}
+	state, wrongLabel := f.releaseState(t, 1), fileTag(t, f.paths[0], tag.Label)
+	right := candidateOver(rematchRelease, rematchGroup, "One")
+	right.Title = "The Right One"
+	id, _ := f.approve(t, right, 0)
+	if got, want := edition(albumFacts(t, f.ctx, f.svc, f.item(t, 0).AlbumPID)), " | First Label |  |  | "; got != want {
+		t.Errorf("album = %s, want %s", got, want)
+	}
+	for key, want := range map[tag.Key]string{tag.Barcode: "", tag.CatalogNumber: "", tag.ReleaseCountry: "", tag.Label: "First Label"} {
+		if got := fileTag(t, f.paths[0], key); got != want {
+			t.Errorf("file %s = %q, want %q", key, got, want)
+		}
+	}
+	f.revert(t, id)
+	if got := f.releaseState(t, 0); got != state || f.releaseState(t, 1) != state {
+		t.Errorf("the songs' album after the undo:\n%s\nwant it as it was:\n%s", got, state)
+	}
+	if got := fileTag(t, f.paths[0], tag.Label); got != wrongLabel {
+		t.Errorf("file label after the undo = %q, want the first approval's %q", got, wrongLabel)
+	}
+}
+
+// A rematch to a release of another name first takes the earlier approval's
+// release off the album. One that stops, before its fields, before the album
+// or after everything, and is then skipped leaves the earlier approval as it
+// stood.
+func TestAStoppedRematchLeavesTheEarlierApproval(t *testing.T) {
+	t.Parallel()
+	for _, stop := range []string{"before the fields", "before the album", "after everything"} {
+		t.Run(stop, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before", tags: map[string]string{"LABEL": "File Label"}})
+			before := f.releaseState(t, 0)
+			first, _ := f.approve(t, approvedFacts("One"), 0)
+			state, file := f.releaseState(t, 0), f.carried(t, 0)
+			stopped := errors.New("the server stopped")
+			f.svc.Ingest.appliedWriteHook = func() error { return stopped }
+			switch stop {
+			case "before the fields":
+				f.svc.Ingest.editFieldsHook = func(context.Context, []model.ItemFieldEdit, waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
+					return nil, stopped
+				}
+			case "before the album":
+				if _, err := catalogDB(t, f.svc).Exec(`CREATE TRIGGER not_reached BEFORE UPDATE OF label ON album WHEN NEW.label = 'Second Label'
+					BEGIN SELECT RAISE(ABORT, 'not reached'); END`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			second := candidateOver(rematchRelease, rematchGroup, "Another Song")
+			second.Title, second.Artist, second.Country, second.Label = "Another Release", "Another Artist", "GB", "Second Label"
+			second.Pairings[0].Position = 7
+			e := pendingMatch(t, f.ctx, f.svc, second, f.item(t, 0))
+			if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
+				t.Fatal("the rematch succeeded, want it stopped")
+			}
+			if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "skip", "", "", nil); err != nil {
+				t.Fatalf("skip: %v", err)
+			}
+			if got := f.releaseState(t, 0); got != state {
+				t.Errorf("the album after the skip:\n%s\nwant the earlier approval's:\n%s", got, state)
+			}
+			if got := f.carried(t, 0); got != file {
+				t.Errorf("the file after the skip:\n%s\nwant:\n%s", got, file)
+			}
+			f.revert(t, first)
+			if got := f.releaseState(t, 0); got != before {
+				t.Errorf("the album after the undo:\n%s\nwant:\n%s", got, before)
+			}
+		})
+	}
+}
+
+// ownTags is the barcode and label a song's album holds and its file carries.
+func (f tracksFixture) ownTags(t *testing.T, i int) string {
+	t.Helper()
+	info := albumFacts(t, f.ctx, f.svc, f.item(t, i).AlbumPID)
+	return fmt.Sprintf("album %s | %s, file %s | %s", info.Barcode, info.Label, fileTag(t, f.paths[i], tag.Barcode), fileTag(t, f.paths[i], tag.Label))
+}
+
+// Two bought singles, each with a barcode and label of its own, approved to
+// one wrong release and then each matched to its own, which lists neither:
+// each has its own back, also where the other was undone, and no undo gives
+// one the other's.
+func TestEachOfTwoSongsHasItsOwnTagsBackOnItsOwnRelease(t *testing.T) {
+	t.Parallel()
+	barcodes, labels := []string{fileBarcode, "4006381333931"}, []string{"First Label", "Second Label"}
+	own := func(i int) string {
+		return fmt.Sprintf("album %[1]s | %[2]s, file %[1]s | %[2]s", barcodes[i], labels[i])
+	}
+	setup := func(t *testing.T) (tracksFixture, []string) {
+		f := openApprovalTracks(t, &fakeReleaseCovers{},
+			approvalTrack{title: "One", album: "One", tags: map[string]string{"BARCODE": barcodes[0], "LABEL": labels[0]}},
+			approvalTrack{title: "Two", album: "Two", tags: map[string]string{"BARCODE": barcodes[1], "LABEL": labels[1]}})
+		var ids []string
+		for i, title := range []string{"One", "Two"} {
+			id, _ := f.approve(t, approvedFacts(title), i)
+			ids = append(ids, id)
+		}
+		return f, ids
+	}
+	second := func() reviewCandidateDoc {
+		c := candidateOver("aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa", "Two")
+		c.Title = "Two - Single"
+		return c
+	}
+	t.Run("undone newest first", func(t *testing.T) {
+		t.Parallel()
+		f, ids := setup(t)
+		first := candidateOver(rematchRelease, rematchGroup, "One")
+		first.Title = "One - Single"
+		for i, c := range []reviewCandidateDoc{first, second()} {
+			id, _ := f.approve(t, c, i)
+			ids = append(ids, id)
+		}
+		for i := range 2 {
+			if got := f.ownTags(t, i); got != own(i) {
+				t.Errorf("song %d on its own release: %s, want its own: %s", i, got, own(i))
+			}
+		}
+		for k, id := range slices.Backward(ids) {
+			f.revert(t, id)
+			for i := range 2 {
+				if got := f.ownTags(t, i); strings.Contains(got, labels[1-i]) || strings.Contains(got, barcodes[1-i]) {
+					t.Errorf("undo %d left song %d with the other's: %s", k, i, got)
+				}
+			}
+		}
+		if got := f.ownTags(t, 0); got != own(0) {
+			t.Errorf("the first song after every undo: %s, want its own: %s", got, own(0))
+		}
+	})
+	t.Run("the first undone instead", func(t *testing.T) {
+		t.Parallel()
+		f, ids := setup(t)
+		f.revert(t, ids[0])
+		id, _ := f.approve(t, second(), 1)
+		if got := f.ownTags(t, 1); got != own(1) {
+			t.Errorf("the second song on its own release: %s, want its own: %s", got, own(1))
+		}
+		f.revert(t, id)
+		f.revert(t, ids[1])
+		if got := f.ownTags(t, 1); got != own(1) {
+			t.Errorf("the second song after its undos: %s, want its own: %s", got, own(1))
+		}
+	})
+}
+
+// Two songs of one wrong release matched again together, to one that lists no
+// label, keep the label the one file that had one brought.
+func TestSongsMatchedAgainTogetherKeepTheOneLabelTheyHad(t *testing.T) {
+	t.Parallel()
+	for labelled, title := range []string{"One", "Two"} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+			tracks := []approvalTrack{{title: "One", album: "One"}, {title: "Two", album: "Two"}}
+			tracks[labelled].tags = map[string]string{"LABEL": "File Label"}
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, tracks...)
+			for i, title := range []string{"One", "Two"} {
+				f.approve(t, approvedFacts(title), i)
+			}
+			f.approve(t, candidateOver(rematchRelease, rematchGroup, "One", "Two"), 0, 1)
+			if got, want := f.ownTags(t, labelled), "album  | File Label, file  | File Label"; got != want {
+				t.Errorf("the song that had a label: %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// A wrongly approved song, deleted and sent again as it was tagged, comes back
+// as the same item. The right release, which lists no barcode or label, gives
+// back what the wrong one had replaced, though that approval no longer names
+// the song.
+func TestASongSentAgainHasItsOwnTagsBack(t *testing.T) {
+	t.Parallel()
+	f := openApprovalFixture(t, approvalSetup{origin: model.SourceYouTube, picture: thumbnailPNG(t, 200), managed: true, covers: &fakeReleaseCovers{}})
+	it, err := f.svc.lib.Get(f.ctx, f.it.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setFileTag(t, string(it.Path), tag.Barcode, fileBarcode)
+	setFileTag(t, string(it.Path), tag.Label, "File Label")
+	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	tf := tracksFixture{ctx: f.ctx, svc: f.svc, uc: f.uc, items: []*model.ItemView{it}, paths: []string{string(it.Path)}}
+	tf.approve(t, approvedFacts(it.Title), 0)
+	data, err := os.ReadFile(string(tf.item(t, 0).Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := filepath.Join(t.TempDir(), "approved.flac")
+	if err := os.WriteFile(again, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Tools.DeleteItems(f.ctx, f.uc, []string{itemAPIPID(it)}, "trash", false); err != nil {
+		t.Fatal(err)
+	}
+	entry, _ := downloadedEntry(t, f.ctx, f.svc, f.uc, newReviewID(), map[string]string{again: "https://www.youtube.test/watch?v=abc123"})
+	changeEntry(t, f.ctx, f.svc, entry.ID, func(_ *wdb.ReviewEntry, p *reviewPayload) {
+		p.Candidates = []reviewCandidateDoc{candidateOver(rematchRelease, rematchGroup, it.Title)}
+	})
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, entry.ID, "approve", rematchRelease, "", nil); err != nil {
+		t.Fatalf("approving the file sent again: %v", err)
+	}
+	now := tf.item(t, 0)
+	tf.paths[0] = string(now.Path)
+	if got, want := tf.ownTags(t, 0), fmt.Sprintf("album %[1]s | File Label, file %[1]s | File Label", fileBarcode); got != want || now.AlbumMBID != rematchRelease {
+		t.Errorf("the song sent again, on %q: %s, want the right release and its own: %s", now.AlbumMBID, got, want)
+	}
+}
+
+// A rematch to a release of another name stops once it took the earlier
+// approval's release off the album, and that approval is then undone. The
+// wrong release is gone for good, whether the entry is skipped or approved
+// again and undone.
+func TestAStoppedRematchBringsNoUndoneApprovalBack(t *testing.T) {
+	t.Parallel()
+	stopped := errors.New("the server stopped")
+	for _, tc := range []struct {
+		name  string
+		late  bool
+		tries int
+		then  string
+	}{
+		{"before the fields, skipped", false, 1, "skip"},
+		{"before the fields, approved", false, 1, "approve"},
+		{"twice before the fields, skipped", false, 2, "skip"},
+		{"after everything, skipped", true, 1, "skip"},
+		{"after everything, approved", true, 1, "approve"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before", tags: map[string]string{
+				"BARCODE": fileBarcode, "LABEL": "File Label", "TRACKNUMBER": "3",
+			}})
+			before, file := f.releaseState(t, 0), f.carried(t, 0)
+			wrong := approvedFacts("One")
+			wrong.Pairings[0].DiscSubtitle, wrong.Pairings[0].ISRCs = "Wrong Disc", []string{approvedISRC}
+			first, _ := f.approve(t, wrong, 0)
+			if tc.late {
+				f.svc.Ingest.appliedWriteHook = func() error { return stopped }
+			} else {
+				f.svc.Ingest.editFieldsHook = func(context.Context, []model.ItemFieldEdit, waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
+					return nil, stopped
+				}
+			}
+			right := candidateOver(rematchRelease, rematchGroup, "One")
+			right.Title, right.Country = "Another Release", "GB"
+			e := pendingMatch(t, f.ctx, f.svc, right, f.item(t, 0))
+			for range tc.tries {
+				if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
+					t.Fatal("the rematch succeeded, want it stopped")
+				}
+			}
+			f.svc.Ingest.appliedWriteHook, f.svc.Ingest.editFieldsHook = nil, nil
+			f.revert(t, first)
+			if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, tc.then, "", "", nil); err != nil {
+				t.Fatalf("%s: %v", tc.then, err)
+			}
+			if tc.then == "approve" {
+				f.revert(t, e.ID)
+			}
+			if got := f.releaseState(t, 0); got != before {
+				t.Errorf("the album at the end:\n%s\nwant it as it was:\n%s", got, before)
+			}
+			if got := f.carried(t, 0); got != file {
+				t.Errorf("the file at the end:\n%s\nwant:\n%s", got, file)
+			}
+			if got := lockedFields(t, f.ctx, f.svc, f.items[0].PID); len(got) != 0 {
+				t.Errorf("locks at the end = %v, want none", got)
+			}
+		})
+	}
+}
+
+// What an album was filled in with is no approval's: a rematch that stopped
+// and was skipped gives it back.
+func TestAStoppedRematchKeepsWhatAnAlbumWasFilledInWith(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before", tags: map[string]string{"LABEL": "File Label"}})
+	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, f.items[0].AlbumPID, map[string]string{"barcode": approvedBarcode, "country": "GB"},
+		entityEditAs(model.SourceEnrichment, reviewMatchProvider, true, true)); err != nil {
+		t.Fatal(err)
+	}
+	before, file := f.releaseState(t, 0), f.carried(t, 0)
+	stopped := errors.New("the server stopped")
+	f.svc.Ingest.editFieldsHook = func(context.Context, []model.ItemFieldEdit, waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
+		return nil, stopped
+	}
+	right := candidateOver(rematchRelease, rematchGroup, "One")
+	right.Title = "Another Release"
+	e := pendingMatch(t, f.ctx, f.svc, right, f.items[0])
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
+		t.Fatal("the rematch succeeded, want it stopped")
+	}
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "skip", "", "", nil); err != nil {
+		t.Fatalf("skip: %v", err)
+	}
+	if got := f.releaseState(t, 0); got != before {
+		t.Errorf("the album after the skip:\n%s\nwant it as it was filled in:\n%s", got, before)
+	}
+	if got := f.carried(t, 0); got != file {
+		t.Errorf("the file after the skip:\n%s\nwant:\n%s", got, file)
+	}
+}
+
+// stopRematch opens a pending match of cand over the fixture's items and
+// approves it as if the server stopped before its fields, or, late, after
+// everything.
+func (f tracksFixture) stopRematch(t *testing.T, late bool, cand reviewCandidateDoc, items ...int) string {
+	t.Helper()
+	stopped := errors.New("the server stopped")
+	if late {
+		f.svc.Ingest.appliedWriteHook = func() error { return stopped }
+	} else {
+		f.svc.Ingest.editFieldsHook = func(context.Context, []model.ItemFieldEdit, waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
+			return nil, stopped
+		}
+	}
+	var its []*model.ItemView
+	for _, i := range items {
+		its = append(its, f.item(t, i))
+	}
+	e := pendingMatch(t, f.ctx, f.svc, cand, its...)
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
+		t.Fatal("the rematch succeeded, want it stopped")
+	}
+	f.svc.Ingest.appliedWriteHook, f.svc.Ingest.editFieldsHook = nil, nil
+	return e.ID
+}
+
+// decide finishes a pending entry.
+func (f tracksFixture) decide(t *testing.T, id, action string) {
+	t.Helper()
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, id, action, "", "", nil); err != nil {
+		t.Fatalf("%s: %v", action, err)
+	}
+}
+
+// whole is all a track's fields, its album, its file and its locks hold, and
+// what its file is owed.
+func (f tracksFixture) whole(t *testing.T, i int) string {
+	t.Helper()
+	fields := applyFields(f.item(t, i))
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(fields)) {
+		out = append(out, k+"="+fields[k])
+	}
+	drift, err := f.svc.Ingest.itemWriteDrift(f.ctx, f.item(t, i))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(append(out, f.releaseState(t, i), f.carried(t, i), fmt.Sprintf("owed %v %v", drift.unsynced, drift.owed), fmt.Sprint("locked ", lockedFields(t, f.ctx, f.svc, f.items[i].PID))), "\n")
+}
+
+// An undo under a rematch that stopped part way first takes that back: the
+// tracks are as they were before the approval undone, whatever the rematch
+// had got to, and the rematch waits as before.
+func TestAnUndoFirstTakesBackAStoppedRematch(t *testing.T) {
+	t.Parallel()
+	const third, thirdGroup = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "aaaaaaaa-2222-4222-8222-aaaaaaaaaaaa"
+	for _, late := range []bool{false, true} {
+		for _, then := range []string{"skip", "approve"} {
+			for _, name := range []string{"totals filled in", "two approvals", "a cover"} {
+				t.Run(fmt.Sprintf("%s, stopped late %v, %s", name, late, then), func(t *testing.T) {
+					t.Parallel()
+					covers := &fakeReleaseCovers{front: map[string][]byte{}}
+					if name == "a cover" {
+						covers.front[approvedRelease], covers.front[rematchRelease] = thumbnailPNG(t, 30), thumbnailPNG(t, 60)
+					}
+					f := openApprovalTracks(t, covers, approvalTrack{title: "One", album: "Before", tags: map[string]string{"LABEL": "File Label", "TRACKNUMBER": "3"}})
+					wrong := approvedFacts("One")
+					first := ""
+					if name == "totals filled in" {
+						wrong.Pairings[0].TrackTotal = 0
+					}
+					before := f.whole(t, 0)
+					first, _ = f.approve(t, wrong, 0)
+					switch name {
+					case "totals filled in":
+						if _, err := f.svc.lib.EditItemsFields(f.ctx, []model.ItemFieldEdit{{ItemPID: f.items[0].PID, Fields: map[string]string{"track_total": "9"}}},
+							waxbin.EditOptions{Lock: model.LockOn, Force: true, WriteBack: true, Source: model.SourceEnrichment, Provider: reviewMatchProvider}); err != nil {
+							t.Fatal(err)
+						}
+					case "two approvals":
+						before = f.whole(t, 0)
+						c := candidateOver(third, thirdGroup, "One")
+						c.Title, c.Label, c.Barcode = "Third Release", "Third Label", "4006381333931"
+						first, _ = f.approve(t, c, 0)
+					}
+					right := candidateOver(rematchRelease, rematchGroup, "One")
+					right.Title, right.Country, right.Pairings[0].TrackTotal = "Another Release", "GB", 4
+					id := f.stopRematch(t, late, right, 0)
+					f.revert(t, first)
+					check := func(when string) {
+						t.Helper()
+						got := f.whole(t, 0)
+						if got != before {
+							t.Errorf("%s:\n%s\nwant it as it was:\n%s", when, got, before)
+						}
+						if name == "a cover" && (f.front(t, 0) != nil && f.front(t, 0).SourceHash != "" || filePicture(t, f.paths[0]) != nil) {
+							t.Errorf("%s: front = %+v, want none", when, f.front(t, 0))
+						}
+					}
+					check("after the undo")
+					e, err := f.svc.db.ReviewEntryByID(f.ctx, id)
+					if err != nil || e.Status != reviewPending || !strings.Contains(e.Payload, rematchRelease) {
+						t.Fatalf("the stopped rematch is %s (%v), want it pending with its candidate", e.Status, err)
+					}
+					f.decide(t, id, then)
+					if then == "approve" {
+						if got := f.item(t, 0); got.AlbumMBID != rematchRelease || got.TrackTotal != 4 {
+							t.Errorf("approved then: %q with total %d, want the release", got.AlbumMBID, got.TrackTotal)
+						}
+						f.revert(t, id)
+					}
+					check("at the end")
+				})
+			}
+		}
+	}
+}
+
+// An approval over tracks another entry's stopped attempt left half written
+// takes that back first, so its own undo leaves nothing of either.
+func TestAnApprovalTakesBackWhatAnotherEntryLeftHalfDone(t *testing.T) {
+	t.Parallel()
+	for _, late := range []bool{false, true} {
+		t.Run(fmt.Sprint("stopped late ", late), func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before", tags: map[string]string{"LABEL": "File Label", "TRACKNUMBER": "3"}})
+			before := f.whole(t, 0)
+			stopped := f.stopRematch(t, late, approvedFacts("One"), 0)
+			right := candidateOver(rematchRelease, rematchGroup, "One")
+			right.Title = "Another Release"
+			id, _ := f.approve(t, right, 0)
+			f.revert(t, id)
+			if got := f.whole(t, 0); got != before {
+				t.Errorf("after the undo:\n%s\nwant it as it was:\n%s", got, before)
+			}
+			f.decide(t, stopped, "skip")
+			if got := f.whole(t, 0); got != before {
+				t.Errorf("after the skip:\n%s\nwant it as it was:\n%s", got, before)
+			}
+		})
+	}
+}
+
+// While one entry is being decided over a track, another over the same track
+// neither undoes nor decides.
+func TestATrackBeingDecidedTakesNoOtherEntrysChange(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before"})
+	first, _ := f.approve(t, approvedFacts("One"), 0)
+	right := candidateOver(rematchRelease, rematchGroup, "One")
+	other := pendingMatch(t, f.ctx, f.svc, right, f.items[0]).ID
+	e := pendingMatch(t, f.ctx, f.svc, right, f.items[0])
+	busy := func(what string, err error) {
+		t.Helper()
+		if KindOf(err) != KindConflict || !strings.Contains(err.Error(), "being decided") {
+			t.Errorf("%s during the decision = %v, want a conflict saying so", what, err)
+		}
+	}
+	asked := false
+	f.svc.Ingest.editFieldsHook = func(ctx context.Context, edits []model.ItemFieldEdit, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
+		asked = true
+		_, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, first)
+		busy("an undo", err)
+		_, _, err = f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, other, "approve", "", "", nil)
+		busy("an approval", err)
+		return f.svc.lib.EditItemsFields(ctx, edits, opts)
+	}
+	f.decide(t, e.ID, "approve")
+	if !asked || f.item(t, 0).AlbumMBID != rematchRelease {
+		t.Fatalf("the decision left %q, want its release", f.item(t, 0).AlbumMBID)
+	}
+	f.svc.Ingest.editFieldsHook = nil
+	f.revert(t, e.ID)
+	f.revert(t, first)
+	if got := f.item(t, 0); got.AlbumMBID != "" || got.Album != "Before" {
+		t.Errorf("after both undos: %q on %q, want the album before", got.AlbumMBID, got.Album)
+	}
+}
+
+// Songs of different albums approved to one release and undone: each file and
+// each album has its own barcode, label, catalog number and country again. A
+// label a person typed on the release's album since stays.
+func TestSongsApprovedTogetherHaveTheirOwnTagsBack(t *testing.T) {
+	t.Parallel()
+	tracks := []approvalTrack{
+		{title: "One", album: "One", tags: map[string]string{"BARCODE": fileBarcode, "LABEL": "First Label", "CATALOGNUMBER": "FIRST 1"}},
+		{title: "Two", album: "Two", tags: map[string]string{"BARCODE": "4006381333931", "LABEL": "Second Label", "RELEASECOUNTRY": "GB"}},
+		{title: "Three", album: "Three"},
+	}
+	t.Run("undone", func(t *testing.T) {
+		t.Parallel()
+		f := openApprovalTracks(t, &fakeReleaseCovers{}, tracks...)
+		var before []string
+		for i := range tracks {
+			before = append(before, f.whole(t, i))
+		}
+		id, _ := f.approve(t, approvedFacts("One", "Two", "Three"), 0, 1, 2)
+		if f.item(t, 0).AlbumPID != f.item(t, 1).AlbumPID {
+			t.Fatal("the songs are not on one album")
+		}
+		f.revert(t, id)
+		for i := range tracks {
+			if got := f.whole(t, i); got != before[i] {
+				t.Errorf("song %d after the undo:\n%s\nwant it as it was:\n%s", i, got, before[i])
+			}
+		}
+	})
+	// A re-read gives the album the first label a file has, which is that
+	// file's word alone.
+	t.Run("re-read since, the release naming no label", func(t *testing.T) {
+		t.Parallel()
+		f := openApprovalTracks(t, &fakeReleaseCovers{},
+			approvalTrack{title: "One", album: "One"},
+			approvalTrack{title: "Two", album: "Two", tags: map[string]string{"LABEL": "Second Label", "CATALOGNUMBER": "SECOND 2"}},
+			approvalTrack{title: "Three", album: "Three", tags: map[string]string{"LABEL": "Third Label"}})
+		silent := approvedFacts("One", "Two", "Three")
+		silent.Label, silent.CatalogNumber = "", ""
+		id, _ := f.approve(t, silent, 0, 1, 2)
+		if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{Force: true, ReResolve: true}); err != nil {
+			t.Fatal(err)
+		}
+		f.revert(t, id)
+		for i, want := range [][2]string{{}, {"Second Label", "SECOND 2"}, {"Third Label", ""}} {
+			al := albumFacts(t, f.ctx, f.svc, f.item(t, i).AlbumPID)
+			if got := [2]string{al.Label, al.CatalogNumber}; got != want {
+				t.Errorf("song %d's album = %q, want its own file's %q", i, got, want)
+			}
+		}
+	})
+	t.Run("a label typed since", func(t *testing.T) {
+		t.Parallel()
+		f := openApprovalTracks(t, &fakeReleaseCovers{}, tracks...)
+		id, _ := f.approve(t, approvedFacts("One", "Two", "Three"), 0, 1, 2)
+		if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, f.item(t, 0).AlbumPID, map[string]string{"label": "My Label"},
+			waxbin.EntityEditOptions{Lock: model.LockOn, Force: true, WriteBack: true}); err != nil {
+			t.Fatal(err)
+		}
+		f.revert(t, id)
+		for i, code := range []string{fileBarcode, "4006381333931", ""} {
+			if label, barcode := fileTag(t, f.paths[i], tag.Label), fileTag(t, f.paths[i], tag.Barcode); label != "My Label" || barcode != code {
+				t.Errorf("song %d: file label %q, barcode %q, want the label typed and its own barcode %q", i, label, barcode, code)
+			}
+		}
+	})
+}
+
+// An album in two entries, approved to a wrong release and then matched to
+// another of another name: undoing both matches gives the wrong release's
+// album its values back, and undoing all four leaves the files and the album
+// as they were.
+func TestAnAlbumInTwoEntriesMatchedTwiceIsUndone(t *testing.T) {
+	t.Parallel()
+	for _, order := range [][]int{{3, 2, 1, 0}, {2, 3, 0, 1}} {
+		t.Run(fmt.Sprint(order), func(t *testing.T) {
+			t.Parallel()
+			var tracks []approvalTrack
+			for i, title := range []string{"One", "Two", "Three", "Four"} {
+				tracks = append(tracks, approvalTrack{title: title, album: "Before", tags: map[string]string{
+					"BARCODE": fileBarcode, "LABEL": "File Label", "TRACKNUMBER": fmt.Sprint(i + 1),
+				}})
+			}
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, tracks...)
+			owned := f.ownTags(t, 0)
+			var before []string
+			for i := range tracks {
+				before = append(before, f.whole(t, i))
+			}
+			right := candidateOver(rematchRelease, rematchGroup, "One", "Two")
+			right.Title, right.Country = "Another Release", "GB"
+			var ids []string
+			for _, c := range []reviewCandidateDoc{approvedFacts("One", "Two"), right} {
+				for half := range 2 {
+					id, _ := f.approve(t, c, 2*half, 2*half+1)
+					ids = append(ids, id)
+				}
+			}
+			f.revert(t, ids[order[0]])
+			f.revert(t, ids[order[1]])
+			for i := range tracks {
+				if got := f.item(t, i); got.AlbumMBID != approvedRelease || edition(albumFacts(t, f.ctx, f.svc, got.AlbumPID)) != approvedEdition {
+					t.Errorf("song %d after the matches' undo:\n%s\nwant the wrong release's album again", i, f.releaseState(t, i))
+				}
+				if drift, err := f.svc.Ingest.itemWriteDrift(f.ctx, f.item(t, i)); err != nil || drift.any() {
+					t.Errorf("song %d after the matches' undo: owed %v (%v), want nothing", i, drift.owed, err)
+				}
+			}
+			f.revert(t, ids[order[2]])
+			f.revert(t, ids[order[3]])
+			for i := range tracks {
+				if order[0] == 3 {
+					if got := f.whole(t, i); got != before[i] {
+						t.Errorf("song %d after every undo:\n%s\nwant it as it was:\n%s", i, got, before[i])
+					}
+					continue
+				}
+				if got := f.ownTags(t, i); got != owned || strings.Contains(f.releaseState(t, i), "locked true") {
+					t.Errorf("song %d after every undo: %s\n%s\nwant its own: %s", i, got, f.releaseState(t, i), owned)
+				}
+			}
+		})
+	}
+}
+
+// Two songs of different albums, one still approved to a wrong release, matched
+// together and undone: the one still approved has the whole release again, its
+// id too, which the album they shared had held.
+func TestASongApprovedBeforeAMatchOfTwoHasItsReleaseBack(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "One", album: "One", tags: map[string]string{"LABEL": "First Label"}},
+		approvalTrack{title: "Two", album: "Two", tags: map[string]string{"LABEL": "Second Label"}})
+	f.approve(t, approvedFacts("One"), 0)
+	one, two := f.whole(t, 0), f.whole(t, 1)
+	right := candidateOver(rematchRelease, rematchGroup, "One", "Two")
+	right.Title = "Another Release"
+	id, _ := f.approve(t, right, 0, 1)
+	f.revert(t, id)
+	if got := f.whole(t, 0); got != one {
+		t.Errorf("the song still approved:\n%s\nwant it as it was:\n%s", got, one)
+	}
+	if got := f.whole(t, 1); got != two {
+		t.Errorf("the other song:\n%s\nwant it as it was:\n%s", got, two)
+	}
+}
+
+// A second song of a release whose file names two labels keeps both in the
+// file, and its album the first, where it is matched to a release that lists
+// none, and where it is undone.
+func TestASecondSongsTwoLabelsStay(t *testing.T) {
+	t.Parallel()
+	for _, undone := range []bool{false, true} {
+		t.Run(fmt.Sprint("undone ", undone), func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{},
+				approvalTrack{title: "One", album: "One", tags: map[string]string{"LABEL": "First Label"}},
+				approvalTrack{title: "Two", album: "Two"})
+			setFileTag(t, f.paths[1], tag.Label, "Second Label", "Its Other Label")
+			if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{Force: true}); err != nil {
+				t.Fatal(err)
+			}
+			first, _ := f.approve(t, approvedFacts("One"), 0)
+			second, _ := f.approve(t, approvedFacts("Two"), 1)
+			f.revert(t, first)
+			if undone {
+				f.revert(t, second)
+			} else {
+				right := candidateOver(rematchRelease, rematchGroup, "Two")
+				right.Title = "Two - Single"
+				f.approve(t, right, 1)
+			}
+			if got := albumFacts(t, f.ctx, f.svc, f.item(t, 1).AlbumPID).Label; got != "Second Label" {
+				t.Errorf("the second song's album label = %q, want its file's first", got)
+			}
+			if got := fileTags(t, f.paths[1], tag.Label); !slices.Equal(got, []string{"Second Label", "Its Other Label"}) {
+				t.Errorf("the second song's file labels = %q, want both", got)
+			}
+			if drift, err := f.svc.Ingest.itemWriteDrift(f.ctx, f.item(t, 1)); err != nil || slices.Contains(drift.owed, "album.label") {
+				t.Errorf("the second song's file is owed %v (%v), want no label", drift.owed, err)
+			}
+		})
+	}
+}
+
+// editAlbum edits track i's album in the metadata editor, its files too.
+func (f tracksFixture) editAlbum(t *testing.T, i int, lock bool, fields map[string]string) {
+	t.Helper()
+	if _, err := f.svc.Editor.EditEntity(f.ctx, "album", apiPID(PrefixAlbum, f.item(t, i).AlbumPID), fields, MetadataEditParams{WriteBack: true, Lock: lock}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// retag writes a tag into every file with a tagger, and rescans.
+func (f tracksFixture) retag(t *testing.T, tags map[tag.Key]string) {
+	t.Helper()
+	for _, p := range f.paths {
+		for k, v := range tags {
+			if v == "" {
+				setFileTag(t, p, k)
+			} else {
+				setFileTag(t, p, k, v)
+			}
+		}
+	}
+	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What a person or a scan changed on the album since its approval stays when
+// that is undone, value, source and lock alike, in the catalog and in every
+// file, and what still is as the approval left it goes back.
+func TestAnUndoKeepsWhatTheAlbumWasGivenSince(t *testing.T) {
+	t.Parallel()
+	const none = "/ locked false"
+	const typed, typedLocked = "user/ locked false", "user/ locked true"
+	oneAlbum := func(tags map[string]string) []approvalTrack {
+		return []approvalTrack{{title: "One", album: "Before", tags: tags}, {title: "Two", album: "Before", tags: tags}}
+	}
+	singles := []approvalTrack{
+		{title: "One", album: "One", tags: map[string]string{"BARCODE": fileBarcode, "LABEL": "First Label"}},
+		{title: "Two", album: "Two", tags: map[string]string{"BARCODE": fileBarcode}},
+	}
+	own := map[string]string{"BARCODE": fileBarcode, "LABEL": "File Label"}
+	for _, tc := range []struct {
+		name   string
+		tracks []approvalTrack
+		silent bool
+		change func(t *testing.T, f tracksFixture)
+		// label is the album's and the files', row its attribution.
+		label, row string
+	}{
+		{"nothing", oneAlbum(own), false, func(*testing.T, tracksFixture) {}, "File Label", none},
+		{"a tagger adds a label", oneAlbum(map[string]string{"BARCODE": fileBarcode}), true, func(t *testing.T, f tracksFixture) {
+			f.retag(t, map[tag.Key]string{tag.Label: "Tagger Label"})
+		}, "Tagger Label", none},
+		{"a tagger adds a label to singles", []approvalTrack{
+			{title: "One", album: "One", tags: map[string]string{"BARCODE": fileBarcode}},
+			{title: "Two", album: "Two", tags: map[string]string{"BARCODE": fileBarcode}},
+		}, true, func(t *testing.T, f tracksFixture) {
+			f.retag(t, map[tag.Key]string{tag.Label: "Tagger Label"})
+		}, "Tagger Label", none},
+		{"cleared", oneAlbum(own), false, func(t *testing.T, f tracksFixture) {
+			f.editAlbum(t, 0, false, map[string]string{"label": ""})
+		}, "", typed},
+		{"cleared and locked", oneAlbum(own), false, func(t *testing.T, f tracksFixture) {
+			f.editAlbum(t, 0, true, map[string]string{"label": ""})
+		}, "", typedLocked},
+		{"cleared where the release lists none", oneAlbum(own), true, func(t *testing.T, f tracksFixture) {
+			f.editAlbum(t, 0, true, map[string]string{"label": ""})
+		}, "", typedLocked},
+		{"set back and locked", oneAlbum(own), false, func(t *testing.T, f tracksFixture) {
+			f.editAlbum(t, 0, true, map[string]string{"label": "File Label"})
+		}, "File Label", typedLocked},
+		{"the kept label locked", oneAlbum(own), true, func(t *testing.T, f tracksFixture) {
+			f.editAlbum(t, 0, true, map[string]string{"label": "File Label"})
+		}, "File Label", typedLocked},
+		{"the release's label confirmed", oneAlbum(own), false, func(t *testing.T, f tracksFixture) {
+			f.editAlbum(t, 0, true, map[string]string{"label": "Tidal Works; Breakwater"})
+		}, "Tidal Works; Breakwater", typedLocked},
+		{"singles, typed and locked", singles, false, func(t *testing.T, f tracksFixture) {
+			f.editAlbum(t, 0, true, map[string]string{"label": "My Label"})
+		}, "My Label", typedLocked},
+		{"singles, cleared and locked", singles, false, func(t *testing.T, f tracksFixture) {
+			f.editAlbum(t, 0, true, map[string]string{"label": ""})
+		}, "", typedLocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, tc.tracks...)
+			c := approvedFacts("One", "Two")
+			if tc.silent {
+				c.Label, c.CatalogNumber = "", ""
+			}
+			id, _ := f.approve(t, c, 0, 1)
+			tc.change(t, f)
+			f.revert(t, id)
+			for i := range f.items {
+				it := f.item(t, i)
+				if it.Album != tc.tracks[i].album {
+					t.Errorf("song %d is on %q, want %q", i, it.Album, tc.tracks[i].album)
+				}
+				info := albumFacts(t, f.ctx, f.svc, it.AlbumPID)
+				if info.Label != tc.label || fileTag(t, f.paths[i], tag.Label) != tc.label {
+					t.Errorf("song %d: label %q, in the file %q, want %q", i, info.Label, fileTag(t, f.paths[i], tag.Label), tc.label)
+				}
+				var row model.EntityCuration
+				if r := curationOf(t, f.ctx, f.svc, model.MergeAlbum, it.AlbumPID, "label"); r != nil && r.Source != model.SourceTag {
+					row = *r
+				}
+				if got := fmt.Sprintf("%s/%s locked %v", row.Source, row.Provider, row.Locked); got != tc.row {
+					t.Errorf("song %d: the label is %s, want %s", i, got, tc.row)
+				}
+				if info.Barcode != fileBarcode || fileTag(t, f.paths[i], tag.Barcode) != fileBarcode || info.MBID != "" {
+					t.Errorf("song %d: barcode %q, in the file %q, release %q, want its own barcode and no release", i, info.Barcode, fileTag(t, f.paths[i], tag.Barcode), info.MBID)
+				}
+				if drift, err := f.svc.Ingest.itemWriteDrift(f.ctx, it); err != nil || drift.any() {
+					t.Errorf("song %d is owed %v (%v), want nothing", i, drift.owed, err)
+				}
+			}
+		})
+	}
+}
+
+// A label a tagger changed or took out since stays so in every file where the
+// release lists none, as the approval never wrote it.
+func TestAnUndoLeavesTheFilesALabelTheApprovalNeverWrote(t *testing.T) {
+	t.Parallel()
+	for _, tagged := range []string{"Tagger Label", ""} {
+		for _, albums := range [][]string{{"Before", "Before"}, {"One", "Two"}} {
+			t.Run(fmt.Sprintf("%q on %v", tagged, albums), func(t *testing.T) {
+				t.Parallel()
+				f := openApprovalTracks(t, &fakeReleaseCovers{},
+					approvalTrack{title: "One", album: albums[0], tags: map[string]string{"BARCODE": fileBarcode, "LABEL": "File Label"}},
+					approvalTrack{title: "Two", album: albums[1], tags: map[string]string{"BARCODE": fileBarcode, "LABEL": "File Label"}})
+				c := approvedFacts("One", "Two")
+				c.Label = ""
+				id, _ := f.approve(t, c, 0, 1)
+				f.retag(t, map[tag.Key]string{tag.Label: tagged})
+				f.revert(t, id)
+				for i, p := range f.paths {
+					if label, barcode := fileTag(t, p, tag.Label), fileTag(t, p, tag.Barcode); label != tagged || barcode != fileBarcode {
+						t.Errorf("song %d's file: label %q, barcode %q, want the tagger's %q and its own barcode", i, label, barcode, tagged)
+					}
+				}
+			})
+		}
+	}
+}
+
+// The release type a person sets on the group since stays, their lock too,
+// also where it is the one the group had before.
+func TestAnUndoKeepsTheReleaseTypeSetSince(t *testing.T) {
+	t.Parallel()
+	for _, typed := range []string{"album", "single"} {
+		t.Run(typed, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before"})
+			id, _ := f.approve(t, approvedFacts("One"), 0)
+			if _, err := f.svc.Editor.EditEntity(f.ctx, "release-group", apiPID(PrefixReleaseGroup, f.item(t, 0).ReleaseGroupPID),
+				map[string]string{"type": typed}, MetadataEditParams{WriteBack: true, Lock: true}); err != nil {
+				t.Fatal(err)
+			}
+			f.revert(t, id)
+			group := f.item(t, 0).ReleaseGroupPID
+			row := curationOf(t, f.ctx, f.svc, model.MergeReleaseGroup, group, "type")
+			if got := groupTypeOf(t, f.ctx, f.svc, group); got != typed || row == nil || row.Source != model.SourceUser || !row.Locked {
+				t.Errorf("the group is %q, %+v, want %q as the person's, locked", got, row, typed)
+			}
+		})
+	}
+}
+
+// Two entries on one album: a label typed there since stays with the song
+// whose entry is undone, on the album it goes back to.
+func TestAnUndoOfOneOfTwoEntriesKeepsTheLabelTypedSince(t *testing.T) {
+	t.Parallel()
+	for _, typed := range []string{"My Label", ""} {
+		t.Run(fmt.Sprintf("%q", typed), func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{},
+				approvalTrack{title: "One", album: "One", tags: map[string]string{"BARCODE": fileBarcode, "LABEL": "First Label"}},
+				approvalTrack{title: "Two", album: "Two", tags: map[string]string{"LABEL": "Second Label"}})
+			first, _ := f.approve(t, approvedFacts("One"), 0)
+			f.approve(t, approvedFacts("Two"), 1)
+			f.editAlbum(t, 0, true, map[string]string{"label": typed})
+			f.revert(t, first)
+			info := albumFacts(t, f.ctx, f.svc, f.item(t, 0).AlbumPID)
+			if info.Label != typed || fileTag(t, f.paths[0], tag.Label) != typed {
+				t.Errorf("the undone song: label %q, in the file %q, want %q", info.Label, fileTag(t, f.paths[0], tag.Label), typed)
+			}
+			if info.Barcode != fileBarcode || fileTag(t, f.paths[0], tag.Barcode) != fileBarcode {
+				t.Errorf("the undone song: barcode %q, in the file %q, want its own", info.Barcode, fileTag(t, f.paths[0], tag.Barcode))
+			}
+			if got := albumFacts(t, f.ctx, f.svc, f.item(t, 1).AlbumPID).Label; got != typed {
+				t.Errorf("the other song's album: label %q, want %q", got, typed)
+			}
+		})
+	}
+}
+
+// A label changed on the album after a rematch stopped part way stays when
+// that is taken back and the approval before it undone.
+func TestAnUndoUnderAStoppedRematchKeepsTheLabelChangedSince(t *testing.T) {
+	t.Parallel()
+	for _, late := range []bool{false, true} {
+		for _, typed := range []string{"", "File Label", "My Label"} {
+			t.Run(fmt.Sprintf("stopped late %v, %q", late, typed), func(t *testing.T) {
+				t.Parallel()
+				tags := map[string]string{"BARCODE": fileBarcode, "LABEL": "File Label"}
+				f := openApprovalTracks(t, &fakeReleaseCovers{},
+					approvalTrack{title: "One", album: "Before", tags: tags}, approvalTrack{title: "Two", album: "Before", tags: tags})
+				id, _ := f.approve(t, approvedFacts("One", "Two"), 0, 1)
+				right := candidateOver(rematchRelease, rematchGroup, "One", "Two")
+				right.Title, right.Label = "Another Release", "Another Label"
+				f.stopRematch(t, late, right, 0, 1)
+				f.editAlbum(t, 0, true, map[string]string{"label": typed})
+				f.revert(t, id)
+				for i := range f.items {
+					it := f.item(t, i)
+					info := albumFacts(t, f.ctx, f.svc, it.AlbumPID)
+					row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, it.AlbumPID, "label")
+					if info.Label != typed || fileTag(t, f.paths[i], tag.Label) != typed || row == nil || row.Source != model.SourceUser || !row.Locked {
+						t.Errorf("song %d: label %q (%+v), in the file %q, want %q as the person's, locked", i, info.Label, row, fileTag(t, f.paths[i], tag.Label), typed)
+					}
+					if it.Album != "Before" || info.Barcode != fileBarcode || fileTag(t, f.paths[i], tag.Barcode) != fileBarcode {
+						t.Errorf("song %d on %q: barcode %q, in the file %q, want its own album and barcode", i, it.Album, info.Barcode, fileTag(t, f.paths[i], tag.Barcode))
+					}
+				}
+			})
+		}
+	}
+}
+
+// A disc title and an ISRC a person changed or locked since the approval stay
+// when that is undone. As the approval left them, or only unlocked, they go.
+func TestAnUndoKeepsTheDiscTitleAndCodeSetSince(t *testing.T) {
+	t.Parallel()
+	const otherISRC = "USRC17607839"
+	for _, tc := range []struct {
+		name        string
+		title, isrc []string
+		lock        *bool
+		wantTitle   string
+		wantISRC    string
+		wantLocked  bool
+	}{
+		{name: "nothing", wantTitle: "Bonus"},
+		{name: "typed", title: []string{"My Remixes"}, isrc: []string{otherISRC}, wantTitle: "My Remixes", wantISRC: otherISRC, wantLocked: true},
+		{name: "cleared", title: []string{}, isrc: []string{""}},
+		{name: "locked", lock: new(true), wantTitle: "Remixes", wantISRC: approvedISRC, wantLocked: true},
+		{name: "unlocked", lock: new(false), wantTitle: "Bonus"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{},
+				approvalTrack{title: "One", album: "Before"}, approvalTrack{title: "Two", album: "Before", tags: map[string]string{discTitleKey: "Bonus"}})
+			id, _ := f.approve(t, approvedFacts("One", "Two"), 0, 1)
+			api := itemAPIPID(f.items[1])
+			if tc.title != nil {
+				if _, err := f.svc.Editor.SetItemTag(f.ctx, f.uc, api, discTitleKey, tc.title, MetadataEditParams{WriteBack: true, Lock: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.isrc != nil {
+				if _, err := f.svc.Editor.EditItemMetadata(f.ctx, f.uc, api, map[string]string{"isrc": tc.isrc[0]}, MetadataEditParams{WriteBack: true, Lock: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.lock != nil {
+				if _, err := f.svc.Editor.SetItemLocks(f.ctx, f.uc, api, []string{"isrc", model.TagLockField(discTitleKey)}, *tc.lock); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.revert(t, id)
+			it := f.item(t, 1)
+			title := strings.Join(customTag(t, f.ctx, f.svc, it.PID, discTitleKey), "; ")
+			if title != tc.wantTitle || fileTag(t, f.paths[1], discTitleKey) != tc.wantTitle {
+				t.Errorf("disc title %q, in the file %q, want %q", title, fileTag(t, f.paths[1], discTitleKey), tc.wantTitle)
+			}
+			if it.ISRC != tc.wantISRC || fileTag(t, f.paths[1], tag.ISRC) != tc.wantISRC {
+				t.Errorf("ISRC %q, in the file %q, want %q", it.ISRC, fileTag(t, f.paths[1], tag.ISRC), tc.wantISRC)
+			}
+			rows, err := f.svc.Ingest.itemRowsOf(f.ctx, it.PID)
+			// The catalog drops a cleared tag's lock.
+			if err != nil || rows.held["isrc"] != (tc.wantLocked || tc.name == "cleared") || rows.held[model.TagLockField(discTitleKey)] != tc.wantLocked {
+				t.Errorf("held by a person: %v (%v), want the title %v", rows.held, err, tc.wantLocked)
+			}
+			if it.Album != "Before" || it.TrackTotal != 0 {
+				t.Errorf("the track is on %q of %d, want all else as it was", it.Album, it.TrackTotal)
+			}
+		})
+	}
+}
+
+// An undo that stopped before or after it wrote the tracks, asked for again,
+// ends as one that did not, and keeps what a person set since.
+func TestAStoppedUndoFinishesOnTheNext(t *testing.T) {
+	t.Parallel()
+	tracks := []approvalTrack{
+		{title: "One", album: "One", tags: map[string]string{"BARCODE": fileBarcode, "LABEL": "First Label"}},
+		{title: "Two", album: "Two", tags: map[string]string{"BARCODE": "4006381333931", "LABEL": "Second Label", discTitleKey: "Bonus"}},
+	}
+	for _, written := range []bool{false, true} {
+		for _, typed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("written %v, typed %v", written, typed), func(t *testing.T) {
+				t.Parallel()
+				f := openApprovalTracks(t, &fakeReleaseCovers{}, tracks...)
+				before := []string{f.whole(t, 0), f.whole(t, 1)}
+				id, _ := f.approve(t, approvedFacts("One", "Two"), 0, 1)
+				if typed {
+					f.editAlbum(t, 0, true, map[string]string{"label": "My Label"})
+				}
+				stopped := errors.New("the server stopped")
+				f.svc.Ingest.undoFieldsHook = func(ctx context.Context, edits []model.ItemFieldEdit, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
+					if written {
+						if _, err := f.svc.lib.EditItemsFields(ctx, edits, opts); err != nil {
+							t.Error(err)
+						}
+					}
+					return nil, stopped
+				}
+				if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err == nil {
+					t.Fatal("the undo succeeded, want it stopped")
+				}
+				f.svc.Ingest.undoFieldsHook = nil
+				f.revert(t, id)
+				for i, barcode := range []string{fileBarcode, "4006381333931"} {
+					if !typed {
+						if got := f.whole(t, i); got != before[i] {
+							t.Errorf("song %d:\n%s\nwant it as it was:\n%s", i, got, before[i])
+						}
+						continue
+					}
+					info := albumFacts(t, f.ctx, f.svc, f.item(t, i).AlbumPID)
+					if label := fileTag(t, f.paths[i], tag.Label); label != "My Label" || info.Barcode != barcode || fileTag(t, f.paths[i], tag.Barcode) != barcode {
+						t.Errorf("song %d: label %q in the file, barcode %q, in the file %q, want the label typed and its own barcode", i, label, info.Barcode, fileTag(t, f.paths[i], tag.Barcode))
+					}
+				}
+			})
 		}
 	}
 }

@@ -7,6 +7,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../artwork/art_source_label.dart';
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
+import '../music/album_detail.dart';
 import '../music/music_controllers.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
@@ -23,6 +24,7 @@ import 'artwork_manager.dart';
 import 'edit_refused.dart';
 import 'field_source_chip.dart';
 import 'item_provenance.dart';
+import 'leave_guard.dart';
 import 'rename_section.dart';
 import 'strips_owed.dart';
 import 'tags_owed.dart';
@@ -170,6 +172,12 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
   var _force = false;
   var _busy = false;
 
+  /// What the rename section holds unsaved.
+  var _renameUnsaved = Unsaved.nothing;
+
+  /// The fields the last save was sent, unless it was refused.
+  var _sent = const <String, String>{};
+
   /// Why the last save was refused, said beside Save.
   SheetLine? _note;
 
@@ -238,11 +246,20 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
     return changed;
   }
 
+  Unsaved get _unsaved {
+    final curation = ref.read(entityCurationProvider(_curationKey)).value;
+    return Unsaved.of(
+      curation == null ? const {} : _changed(curation),
+      _sent,
+    ).and(_renameUnsaved);
+  }
+
   Future<void> _save(Map<String, String> changed) async {
     if (_busy) return;
     setState(() {
       _busy = true;
       _note = null;
+      _sent = changed;
     });
     final asked = AskedFrom.of(context);
     final l10n = context.l10n;
@@ -328,6 +345,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
         }
       }
     } on WaxDeckApiException catch (e) {
+      _sent = const {};
       sayEditRefused(
         asked,
         e.code == 'field-locked'
@@ -398,6 +416,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
       ),
       busy: _busy,
       onBusyChanged: (busy) => setState(() => _busy = busy),
+      onDirtyChanged: (dirty) => setState(() => _renameUnsaved = dirty),
       follow: () => EditFollow.of(context, pid: widget.pid),
     );
   }
@@ -410,15 +429,6 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
           : l10n.musicFieldReleaseGroupMbid,
     'type' => l10n.musicFieldReleaseGroupType,
     _ => field,
-  };
-
-  String _typeLabelOf(AppLocalizations l10n, String value) => switch (value) {
-    'album' => l10n.musicReleaseGroupTypeAlbum,
-    'ep' => l10n.musicReleaseGroupTypeEp,
-    'single' => l10n.musicReleaseGroupTypeSingle,
-    'compilation' => l10n.musicReleaseGroupTypeCompilation,
-    'audiobook' => l10n.musicReleaseGroupTypeAudiobook,
-    _ => l10n.musicReleaseGroupTypeUnset,
   };
 
   @override
@@ -469,7 +479,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
             errorTitle: l10n.metadataLoadError,
             onRetry: () => ref.invalidate(entityCardProvider(widget.pid)),
           );
-    return WaxScaffold(
+    final page = WaxScaffold(
       title: named.value?.title ?? l10n.metadataTitle,
       largeTitle: false,
       semanticsId: SemanticsIds.entityEditor,
@@ -498,6 +508,11 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
               ),
               _ => const SkeletonShapes(shape: SkeletonShape.list),
             },
+    );
+    // With the form gone there is nothing to lose.
+    return LeaveGuard(
+      holds: () => unproven == null && _unsaved == Unsaved.typed,
+      child: page,
     );
   }
 
@@ -562,7 +577,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
                     value: _typeStaged ?? _typeSeeded ?? '',
                     semanticsId: SemanticsIds.metadataField(field),
                     options: kReleaseGroupTypes,
-                    labelFor: (value) => _typeLabelOf(l10n, value),
+                    labelFor: (value) => releaseGroupTypeLabel(l10n, value),
                     onChanged: _busy
                         ? null
                         : (v) => setState(() => _typeStaged = v),
@@ -659,7 +674,8 @@ class _EntityFieldRow extends StatelessWidget {
   /// Where the value came from, or null with nothing to say.
   final String? source;
 
-  /// Whether the field is locked, which is what Force overrides.
+  /// Whether the field is locked. Force overrides a lock somebody set, and a
+  /// save needs none for one that came with a match's value.
   final bool locked;
 
   final bool dirty;

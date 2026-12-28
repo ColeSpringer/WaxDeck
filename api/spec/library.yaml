@@ -1560,6 +1560,30 @@ components:
             so this can hold a value an edit would refuse ("US & Europe")
             as well as a plain ISO code.
           example: US
+        releaseType:
+          type: string
+          description: >
+            The kind of release its group is: `album`, `ep`, `single`,
+            `compilation` or `audiobook`. A string, not a closed enum.
+            Absent when the group has none, and for an `album` that no
+            approved match or person set: every group a scan files starts
+            as one.
+          example: ep
+        mayCurate:
+          type: boolean
+          description: >
+            Whether the caller may change the album's `barcode`, `label`,
+            `catalog_number`, `media` and `country` (`editEntity`) and
+            fill them in from its release (`fillAlbumFromRelease`): an
+            administrator, or somebody whose uploads brought in every
+            track on it, those they cannot see counted too. Absent when
+            they may not.
+        mayFill:
+          type: boolean
+          description: >
+            Whether `fillAlbumFromRelease` has something to ask for the
+            caller: they may curate the album, it holds a release id, and
+            the server looks releases up on MusicBrainz. Absent otherwise.
         itemCount:
           type: integer
           description: >

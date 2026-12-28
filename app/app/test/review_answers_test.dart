@@ -1,5 +1,6 @@
 import 'dart:ui' show CheckedState, Tristate;
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/artwork/artwork_providers.dart';
 import 'package:waxdeck/src/review/review_controller.dart';
@@ -10,6 +11,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
+import 'bundled_type.dart';
 import 'fakes.dart';
 import 'review_entry_harness.dart';
 import 'row_nodes.dart';
@@ -355,8 +357,8 @@ void main() {
         of: row(mb1),
         // First, so a phone's two-line cut never takes them.
         matching: find.text(
-          'Bootleg, 2019, Tidal Works, GB, CD, 12 tracks, '
-          'deluxe edition',
+          'Bootleg, 2019, deluxe edition, Tidal Works, GB, CD, '
+          '12 tracks',
         ),
       ),
       findsOneWidget,
@@ -889,6 +891,75 @@ void main() {
       lessThan(tester.getRect(row(mb1)).top),
     );
   });
+
+  for (final (locale, tracks, missing, barcode) in [
+    ('en', '24 tracks', '2 tracks missing', 'barcode 886971234523'),
+    ('es', '24 pistas', 'Faltan 2 pistas', 'código de barras 886971234523'),
+  ]) {
+    testWidgets('a pressing is told by its catalog number and its barcode, '
+        "which push neither MusicBrainz's comment nor each other off a "
+        "phone's row, in $locale", (tester) async {
+      await tester.runAsync(loadBundledType);
+      await pumpReviewEntry(
+        tester,
+        reviewRepoWith(
+          reviewDetail(
+            candidates: const [
+              ReviewCandidate(
+                mbid: 'mb-1',
+                title: 'Long Dive',
+                artist: 'Mono Tides',
+                year: 2004,
+                label: 'Columbia; Legacy',
+                catalogNumber: 'CK 64935; 88697 12345 2',
+                barcode: '886971234523',
+                country: 'US',
+                format: '2xCD',
+                trackCount: 24,
+                disambiguation: 'deluxe edition',
+                similarityPct: 90,
+                components: [
+                  CandidateComponent(name: 'missing', distance: 0.5, weight: 1),
+                ],
+                missingTitles: ['Undertow', 'Shoal'],
+              ),
+            ],
+          ),
+        ),
+        locale: Locale(locale),
+        size: const Size(360, 1600),
+      );
+
+      final edition =
+          '2004, deluxe edition, Columbia; Legacy, CK 64935; 88697 12345 2, '
+          'US, 2xCD, $tracks';
+      final counts = '$missing, $barcode';
+      final drawn = find.descendant(of: row(mb1), matching: find.text(edition));
+      expect(drawn, findsOneWidget);
+      final line = tester.renderObject<RenderParagraph>(
+        find.descendant(of: drawn, matching: find.byType(RichText)),
+      );
+      final comment = edition.indexOf('deluxe edition');
+      for (final box in line.getBoxesForSelection(
+        TextSelection(
+          baseOffset: comment,
+          extentOffset: comment + 'deluxe edition'.length,
+        ),
+      )) {
+        expect(box.bottom, lessThanOrEqualTo(line.size.height));
+      }
+      final note = find.descendant(of: row(mb1), matching: find.text(counts));
+      expect(
+        tester
+            .renderObject<RenderParagraph>(
+              find.descendant(of: note, matching: find.byType(RichText)),
+            )
+            .didExceedMaxLines,
+        isFalse,
+      );
+      expect(spoken(tester, mb1), contains('$edition, $counts'));
+    });
+  }
 
   testWidgets('at a phone width the rows fit', (tester) async {
     await pumpReviewEntry(

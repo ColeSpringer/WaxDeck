@@ -185,8 +185,9 @@ Future<void> confirmSetKind(
   // still showing the old kind does not refetch it and draw its error
   // while the destination loads.
   final destination = await _destination(container, _landedPid(result), to);
-  reread();
   final old = [..._oldPages(result, to), ...pages];
+  final history = WaxHistory.of(router)
+    ?..disown((page) => _isUnder(page.location, old));
   // From the page it was asked on, or one of the items' old pages, which
   // the move leaves behind.
   final on =
@@ -195,13 +196,17 @@ Future<void> confirmSetKind(
         router,
         (page) => page == from || _isUnder(page.location, old),
       );
-  if (on) {
+  // Asked before the listings are read again too, or the page would draw its
+  // error under the question.
+  final goes = on && await router.mayGo(destination);
+  reread();
+  if (goes) {
     final said = notes(here: true);
     if (said.isNotEmpty) messenger.answer(said.join('\n'));
     oweTags(destination);
-    router.go(destination);
+    router.goUnasked(destination);
   } else if (destination != null) {
-    // Elsewhere by now: offered there, not forced on them.
+    // Elsewhere by now, or kept from going: offered, not forced on them.
     messenger.report(
       [
         to == 'audiobook'
@@ -223,6 +228,10 @@ Future<void> confirmSetKind(
       );
     }
     oweTags(_leadsTo(asked, pids, old));
+  }
+  // Kept from going, they are not left on a page of what is gone.
+  if (on && !goes && _isUnder(pageOnTop(router)?.location ?? '', old)) {
+    history?.back(asked: true);
   }
   // After the move, so the visit it leaves goes with the rest.
   _forgetOldPages(router, old);

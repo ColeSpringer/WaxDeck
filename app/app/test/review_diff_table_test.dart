@@ -569,6 +569,72 @@ void main() {
       );
     });
 
+    for (final (locale, of) in [('en', 'of'), ('es', 'de')]) {
+      testWidgets('a number reads beside how many its disc holds, and alone '
+          'carries the emphasis, in $locale', (tester) async {
+        await pumpReviewEntry(
+          tester,
+          reviewRepoWith(
+            reviewDetail(
+              tracks: const [
+                ReviewTrack(
+                  path: '/music/a.flac',
+                  title: 'Opening Tide',
+                  artist: 'Mono Tides',
+                  trackNo: 4,
+                  durationMs: 200000,
+                ),
+                ReviewTrack(
+                  path: '/music/b.flac',
+                  title: 'Undertow',
+                  artist: 'Mono Tides',
+                  trackNo: 2,
+                  durationMs: 200000,
+                ),
+              ],
+              candidates: const [
+                ReviewCandidate(
+                  mbid: 'mb-1',
+                  title: 'Neon Meridian',
+                  artist: 'Mono Tides',
+                  similarityPct: 94,
+                  pairings: [
+                    CandidatePairing(
+                      trackIndex: 0,
+                      position: 3,
+                      trackTotal: 12,
+                      title: 'Opening Tide',
+                      distance: 0.05,
+                    ),
+                    CandidatePairing(
+                      trackIndex: 1,
+                      position: 2,
+                      title: 'Undertow',
+                      distance: 0.05,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          locale: Locale(locale),
+          size: const Size(360, 1600),
+        );
+        final colors = _colors(tester);
+        final proposed = _inRow(0, '3 $of 12. Opening Tide (Mono Tides)');
+        expect(proposed, findsOneWidget);
+        expect(_inRow(0, '4. Opening Tide (Mono Tides)'), findsOneWidget);
+        expect(_colorOf(tester, proposed, '3'), colors.textPrimary);
+        expect(_colorOf(tester, proposed, ' $of 12. '), colors.textTertiary);
+        expect(
+          _inRow(1, '2. Undertow (Mono Tides)'),
+          findsNWidgets(2),
+          reason: 'its pairing names no total',
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets('a renumbered file with its title kept', (tester) async {
       await pumpReviewEntry(
         tester,

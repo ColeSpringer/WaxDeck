@@ -323,16 +323,21 @@ func reorderNearTies(cs []Match, tagged string) {
 		if a, b := official(prefix[i].Release), official(prefix[j].Release); a != b {
 			return a
 		}
-		return !prefix[i].Release.Compilation && prefix[j].Release.Compilation
+		return !gathered(prefix[i].Release) && gathered(prefix[j].Release)
 	})
 }
 
+// gathered reports whether a release gathers recordings from others: typed a
+// compilation, or credited to Various Artists (a soundtrack is often typed
+// otherwise).
+func gathered(r *Release) bool { return r.Compilation || r.VariousArtists }
+
 // headerAgreement counts the album header components (artist, album,
 // year) that were compared and agree. A skipped component counts for
-// nothing: absence of evidence is not agreement. A compilation's
-// artist zero never counts either - Score writes one for an
+// nothing: absence of evidence is not agreement. A various artists
+// release's artist zero never counts either - Score writes one for an
 // album-shaped unit with no album artist tag (differing per-track
-// artists are what a compilation looks like); one-track units no
+// artists are what such a release looks like); one-track units no
 // longer earn it, but the exclusion stays so a fabricated agreement
 // can never beat the plain-release preference right below if this
 // reorder ever widens past singles.
@@ -341,7 +346,7 @@ func headerAgreement(m Match) int {
 	for _, c := range m.Components {
 		switch c.Name {
 		case "artist":
-			if !m.Release.Compilation && c.Distance <= headerAgreeMax {
+			if !m.Release.VariousArtists && c.Distance <= headerAgreeMax {
 				agree++
 			}
 		case "album", "year":
@@ -560,6 +565,7 @@ func (p *Proposal) listedRivals(top *Match) []Match {
 	}
 	j := top.Pairings[0].ReleaseIndex
 	own := top.Release.Tracks[j].RecordingMBID
+	byTrack := isItsTracksArtist(p.judgedUnit, top.Release, j)
 	var out []Match
 	for _, l := range p.listed {
 		if l.MBID == own {
@@ -568,8 +574,13 @@ func (p *Proposal) listedRivals(top *Match) []Match {
 		rel := *top.Release
 		rel.Tracks = []ReleaseTrack{top.Release.Tracks[j]}
 		rt := &rel.Tracks[0]
-		rt.RecordingMBID, rt.Title, rt.DurationSec, rt.Artist = l.MBID, l.Title, l.DurationSec, ""
-		if l.Artist != "" && !rel.Compilation {
+		rt.RecordingMBID, rt.Title, rt.DurationSec = l.MBID, l.Title, l.DurationSec
+		if byTrack && titleDist(l.Artist, rt.Artist) == 0 {
+			out = append(out, Score(p.judgedUnit, &rel, p.weights))
+			continue
+		}
+		rt.Artist = ""
+		if l.Artist != "" && !rel.VariousArtists {
 			rel.Artist = l.Artist
 		} else if l.Artist != rel.Artist {
 			rt.Artist = l.Artist
@@ -616,7 +627,7 @@ func (p *Proposal) comparesArtists(top *Match) bool {
 	if unitAlbumArtist(unit) == "" {
 		return false
 	}
-	if !top.Release.Compilation {
+	if !top.Release.VariousArtists {
 		return top.Release.Artist != ""
 	}
 	for _, pr := range top.Pairings {
@@ -643,16 +654,8 @@ func (p *Proposal) twinTrackWithin(top *Match, margin float64) bool {
 		if k == j || (own.RecordingMBID != "" && rt.RecordingMBID == own.RecordingMBID) || titleDist(rt.Title, own.Title) != 0 {
 			continue
 		}
-		d, weight := pairDist(unit.Tracks[0], rt, k, top.Release.Compilation, p.weights.withDefaults())
-		var num, den float64
-		for _, c := range top.Components {
-			if c.Name == "tracks" {
-				c.Distance, c.Weight = d, weight
-			}
-			num += c.Distance * c.Weight
-			den += c.Weight
-		}
-		if den > 0 && num/den-top.Distance < margin {
+		twin := scoreAs(unit, top.Release, []int{k}, top.Release.VariousArtists, p.weights.withDefaults())
+		if twin.Distance-top.Distance < margin {
 			return true
 		}
 	}

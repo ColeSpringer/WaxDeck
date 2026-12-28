@@ -608,6 +608,33 @@ void main() {
     Finder revert() => find.bySemanticsIdentifier(SemanticsIds.reviewRevert);
     Finder reopen() => find.bySemanticsIdentifier(SemanticsIds.reviewReopen);
 
+    testWidgets('one a later decision stands over says which goes first', (
+      tester,
+    ) async {
+      final repo = reviewRepoWith(
+        reviewDetail(status: 'applied', revertible: true),
+      );
+      await pumpReviewEntry(tester, repo);
+
+      repo.reviewError = const WaxDeckApiException(
+        code: 'conflict',
+        message: 'the server says so',
+        statusCode: 409,
+        params: {'reason': 'later-decision'},
+      );
+      await tester.tap(revert());
+      await tester.pumpAndSettle();
+      expect(repo.revertedReviewEntryIds, isEmpty);
+      expect(
+        shellMessageText(raisedMessage(tester)),
+        contains(
+          'A later decision changed some of the same tracks. '
+          'Revert that one first, then try again.',
+        ),
+      );
+      expect(revert(), findsOneWidget);
+    });
+
     for (final status in ['applied', 'unofficial', 'as-is']) {
       testWidgets(
         'an entry decided $status that can be reverted offers Revert',

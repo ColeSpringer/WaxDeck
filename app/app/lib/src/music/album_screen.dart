@@ -7,7 +7,6 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/art_source_label.dart';
 import '../artwork/artwork_providers.dart';
-import '../auth/auth_controller.dart';
 import '../discovery/discovery_actions.dart';
 import '../home/pin_action.dart';
 import '../l10n/l10n.dart';
@@ -24,6 +23,7 @@ import '../queue/queue_drag.dart';
 import '../queue/queue_state.dart';
 import '../search/search_chrome.dart';
 import '../settings/client_prefs.dart';
+import '../settings/settings_registry.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/commands.dart';
 import '../shell/routes.dart';
@@ -184,16 +184,16 @@ class AlbumScreen extends ConsumerWidget {
   }
 }
 
-/// The release's own identity: barcode, label, catalog number, media,
-/// country.
+/// The release's own identity: its type, barcode, label, catalog number,
+/// media, country.
 ///
 /// Deliberately not behind the technical-details switch that governs the
 /// codec chip above. That switch draws the line between what the *file*
 /// is and what the *release* is, and every one of these is the second: a
 /// catalog number is printed on the sleeve.
 ///
-/// Renders nothing at all when the album carries none of the five, which
-/// is most of them - a header of five blank labels would be worse than
+/// Renders nothing at all when the album carries none of the six, which
+/// is most of them - a header of six blank labels would be worse than
 /// no block, and the absence is not something a listener can act on.
 class _AlbumIdentity extends ConsumerWidget {
   const _AlbumIdentity({required this.pid});
@@ -209,6 +209,14 @@ class _AlbumIdentity extends ConsumerWidget {
     final colors = WaxColors.of(context);
     final sizeClass = WaxSizeClass.of(context);
     final l10n = context.l10n;
+    final facts = <(String, String)>[
+      if (album.releaseType case final type?)
+        (l10n.musicFieldReleaseGroupType, releaseGroupTypeLabel(l10n, type)),
+      for (final field in AlbumIdentityField.values)
+        if (albumIdentityValue(album, field) case final value
+            when value.isNotEmpty)
+          (field.labelOf(l10n), value),
+    ];
     return Padding(
       padding: EdgeInsets.fromLTRB(
         sizeClass.gutter.horizontal / 2,
@@ -224,34 +232,32 @@ class _AlbumIdentity extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             SectionHeader(title: l10n.musicAlbumReleaseTitle),
-            for (final field in AlbumIdentityField.values)
-              if (albumIdentityValue(album, field) case final value
-                  when value.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: WaxSpace.s8),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      SizedBox(
-                        width: 140,
-                        child: Text(
-                          field.labelOf(l10n),
-                          style: WaxType.caption.copyWith(
-                            color: colors.textTertiary,
-                          ),
+            for (final (label, value) in facts)
+              Padding(
+                padding: const EdgeInsets.only(bottom: WaxSpace.s8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    SizedBox(
+                      width: 140,
+                      child: Text(
+                        label,
+                        style: WaxType.caption.copyWith(
+                          color: colors.textTertiary,
                         ),
                       ),
-                      Expanded(
-                        child: Text(
-                          value,
-                          style: WaxType.body.copyWith(
-                            color: colors.textSecondary,
-                          ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        value,
+                        style: WaxType.body.copyWith(
+                          color: colors.textSecondary,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
+              ),
           ],
         ),
       ),
@@ -369,14 +375,9 @@ class _Header extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isAdmin =
-        ref
-            .watch(authControllerProvider)
-            .value
-            ?.user
-            ?.roles
-            .contains('admin') ??
-        false;
+    final album = ref.watch(albumDetailProvider(pid)).value;
+    // An administrator may whatever the read says, one that failed too.
+    final mayCurate = ref.watch(isAdminProvider) || (album?.mayCurate ?? false);
     void play({bool shuffle = false}) => playAlbum(
       ref,
       pid: pid,
@@ -392,13 +393,8 @@ class _Header extends ConsumerWidget {
       // Rides the identity read the header already makes, so the mark
       // costs no request of its own. Silent on failure, like the identity
       // block below: a caption is not worth an error.
-      artworkCaption: artSourceLabelWithBorrow(
-        context.l10n,
-        ref.watch(albumDetailProvider(pid)).value?.artSource,
-      ),
-      artwork: ref
-          .watch(artworkStoreProvider)
-          .source(ref.watch(albumDetailProvider(pid)).value?.artUrl),
+      artworkCaption: artSourceLabelWithBorrow(context.l10n, album?.artSource),
+      artwork: ref.watch(artworkStoreProvider).source(album?.artUrl),
       actions: <WaxAction>[
         WaxAction(
           label: context.l10n.musicPlay,
@@ -443,10 +439,9 @@ class _Header extends ConsumerWidget {
             glyph: WaxIcons.share,
             semanticsId: SemanticsIds.entityShare,
           ),
-          // Administrators only, like every other editing door: the
-          // entity edit endpoint answers 403 to anyone else, and a row
-          // that opens a form nobody can save is worse than no row.
-          if (isAdmin)
+          // Only for who may save what it opens: the edit answers 403 to
+          // anyone else.
+          if (mayCurate)
             WaxMenuItem<String>(
               value: 'edit',
               label: context.l10n.musicAlbumEditDetails,

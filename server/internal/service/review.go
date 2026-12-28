@@ -420,7 +420,8 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 // decider, or the uploader of an entry nobody decided. An approval, or
 // an as-is or unofficial decision that wrote the suggested name or the
 // mark, reverts while it carries the snapshot a revert restores. A
-// skipped entry reopens, an import's while its staged files stand.
+// skipped entry reopens, an import's while its staged files stand. A later
+// decision over the same tracks is not asked after (refuseUnderLater).
 // filesGone is asked only for a skipped import.
 func mayUndo(uc *UserCtx, e *wdb.ReviewEntry, filesGone func() bool) bool {
 	if uc == nil || (!uc.Admin && (e.UploadedBy != uc.ID || (e.DecidedBy != uc.ID && e.DecidedBy != ""))) {
@@ -473,7 +474,8 @@ func (l *Ingest) entryDTO(ctx context.Context, uc *UserCtx, e wdb.ReviewEntry) R
 // claimEntry holds an entry for one change at a time - a decision, a
 // revert, a new search, a discard - so a second does not read the
 // first's half-done state as its own; ok is false while another holds it.
-// A declined import the claim held off goes once it is released.
+// A track is held the same way, by its pid (holdTracks). A declined import
+// the claim held off goes once it is released.
 func (l *Ingest) claimEntry(id string) (release func(), ok bool) {
 	if _, busy := l.deciding.LoadOrStore(id, struct{}{}); busy {
 		return nil, false
@@ -484,6 +486,66 @@ func (l *Ingest) claimEntry(id string) (release func(), ok bool) {
 			l.importLater([]string{id})
 		}
 	}, true
+}
+
+// holdTracks holds the tracks a decision or an undo of an entry writes over,
+// so no other entry's does until release, and first takes back what another
+// entry's stopped decision left on them: written over, that could no longer
+// be told apart and taken off. The other entry then waits as it did. ready,
+// where given, is asked once the tracks are held and nothing is written yet.
+func (l *Ingest) holdTracks(ctx context.Context, entryID string, pids []string, ready func() error) (_ func(), err error) {
+	var held []func()
+	release := func() {
+		for _, r := range held {
+			r()
+		}
+	}
+	hold := func(id string) bool {
+		r, ok := l.claimEntry(id)
+		if ok {
+			held = append(held, r)
+		}
+		return ok
+	}
+	defer func() {
+		if err != nil {
+			release()
+		}
+	}()
+	for _, pid := range distinctIDs(pids) {
+		if !hold(pid) {
+			return nil, errEntryBusy()
+		}
+	}
+	if ready != nil {
+		if err := ready(); err != nil {
+			return nil, err
+		}
+	}
+	stopped, err := l.db.StoppedDecisions(ctx, entryID)
+	if err != nil {
+		return nil, &Error{Kind: KindInternal, Err: err}
+	}
+	for _, s := range stopped {
+		var snap reviewSnapshot
+		if json.Unmarshal([]byte(s.Snapshot), &snap) != nil || !slices.ContainsFunc(pids, snap.names) {
+			continue
+		}
+		if !hold(s.ID) {
+			return nil, errEntryBusy()
+		}
+		e, err := l.db.ReviewEntryByID(ctx, s.ID)
+		if err != nil {
+			return nil, &Error{Kind: KindInternal, Err: err}
+		}
+		if e.Status != reviewPending {
+			continue
+		}
+		if err := l.undoFailedApply(ctx, &e); err != nil {
+			return nil, err
+		}
+	}
+	return release, nil
 }
 
 // errEntryBusy answers a change to an entry another is still making,
@@ -627,6 +689,16 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		}
 		// What landed is stored already (importEntryFiles), so a retry
 		// after this finds it.
+		own := ownLanded(&payload)
+		held := make([]string, len(own))
+		for i, pid := range own {
+			held[i] = string(pid)
+		}
+		free, err := l.holdTracks(ctx, e.ID, held, nil)
+		if err != nil {
+			return wdb.ReviewEntry{}, saidWords(warnings), err
+		}
+		defer free()
 		if err := l.recordDecisionWrites(ctx, &e, &payload, name, action == "unofficial"); err != nil {
 			return wdb.ReviewEntry{}, saidWords(warnings), &Error{Kind: KindInternal, Err: err}
 		}
@@ -933,7 +1005,7 @@ func (l *Ingest) recordDecisionWrites(ctx context.Context, e *wdb.ReviewEntry, p
 	if name == nil && !mark {
 		return nil
 	}
-	snap := reviewSnapshot{Items: map[string]map[string]string{}}
+	snap := reviewSnapshot{Items: map[string]map[string]string{}, AsTyped: true}
 	for _, doc := range payload.Tracks {
 		if doc.PID == "" || doc.heldBefore() {
 			continue
@@ -1006,13 +1078,12 @@ func (l *Ingest) recordDecisionWrites(ctx context.Context, e *wdb.ReviewEntry, p
 // settleDecisionSnapshot keeps, of what an as-is or unofficial decision
 // recorded ahead of its writes, what the items hold now: a write a lock
 // refused, or one that failed, has nothing to restore. The entry is still
-// pending, and nothing is left in progress once it is decided.
+// pending.
 func (l *Ingest) settleDecisionSnapshot(ctx context.Context, e *wdb.ReviewEntry) {
 	if e.Snapshot == "" {
 		return
 	}
 	snap := l.retrySnapshot(ctx, e)
-	snap.Applying = nil
 	e.Snapshot = ""
 	if snap.restorable() {
 		e.Snapshot = marshalJSON(snap)
@@ -1223,8 +1294,9 @@ func (l *Ingest) discardEntryFiles(ctx context.Context, e *wdb.ReviewEntry) ([]s
 
 // RevertReviewEntry restores the snapshot a decision took, an
 // approval's, an unofficial decision's or one that filed the suggested
-// name, or takes a skipped entry back to pending, finishing as a
-// decision does once it starts.
+// name, where no later one stands over its tracks (refuseUnderLater), or
+// takes a skipped entry back to pending, finishing as a decision does once
+// it starts.
 func (l *Ingest) RevertReviewEntry(ctx context.Context, uc *UserCtx, id string) (ReviewEntryDTO, error) {
 	release, ok := l.claimEntry(id)
 	if !ok {

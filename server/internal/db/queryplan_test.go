@@ -61,6 +61,14 @@ func TestRemapItemsSeeksTheListenLog(t *testing.T) {
 	}
 }
 
+// The undo of a decision reads the snapshots of those made after it alone.
+func TestALaterDecisionIsLookedForByTime(t *testing.T) {
+	d := openTest(t)
+	if plan := queryPlan(t, d.r, laterDecision, 1, "rv-1", "[]"); !strings.Contains(plan, "SEARCH e USING INDEX review_entries_decided (decided_at_ns>?)") {
+		t.Errorf("plan:\n%s\nwant the time index searched", plan)
+	}
+}
+
 // The review queue reads an entry's sessions, and every page counts the
 // flagged ones, through the index on the entry rather than a walk of
 // every upload ever made.
@@ -77,6 +85,22 @@ func TestEntryUploadReadsUseTheEntryIndex(t *testing.T) {
 		if plan := queryPlan(t, d.r, q, args...); !strings.Contains(plan, "USING INDEX uploads_entry") {
 			t.Errorf("%s plan:\n%s\nwant a search of uploads_entry", name, plan)
 		}
+	}
+}
+
+// An album page asks who brought in each of its tracks, by the item
+// rather than by a walk of everything the reader ever uploaded.
+func TestAlbumOwnershipReadsUseTheItemIndexes(t *testing.T) {
+	d := openTest(t)
+	args := []any{"IT1", "IT2", "us-1", "IT1", "IT2", "us-1"}
+	plan := queryPlan(t, d.r, ownsItemsQuery(2), args...)
+	for _, index := range []string{"uploads_item", "item_grants"} {
+		if !strings.Contains(plan, index) {
+			t.Errorf("plan:\n%s\nwant a search of %s", plan, index)
+		}
+	}
+	if strings.Contains(plan, "SCAN uploads") || strings.Contains(plan, "SCAN item_grants") {
+		t.Errorf("plan:\n%s\nwant neither table scanned", plan)
 	}
 }
 

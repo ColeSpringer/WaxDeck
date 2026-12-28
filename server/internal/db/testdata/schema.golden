@@ -211,6 +211,10 @@ table gpodder_sub_events
   index gpodder_sub_events_by_show|unique=1|partial=0|(user_id,show_pid)
   index gpodder_sub_events_by_user|unique=0|partial=0|(user_id,id)
   index gpodder_sub_events_removals|unique=0|partial=1|(user_id,removal)
+table hand_locks
+  column field|TEXT|notnull=1|default=<none>|pk=2
+  column item_pid|TEXT|notnull=1|default=<none>|pk=1
+  autoindex pk|unique=1|(item_pid,field)
 table health_index
   column artist|TEXT|notnull=1|default=''|pk=0
   column detail|TEXT|notnull=1|default=''|pk=0
@@ -629,6 +633,7 @@ table review_entries
   column track_count|INTEGER|notnull=1|default=0|pk=0
   column uploaded_by|TEXT|notnull=1|default=''|pk=0
   autoindex pk|unique=1|(id)
+  index review_entries_decided|unique=0|partial=0|(decided_at_ns)
   index review_entries_status|unique=0|partial=0|(status,created_at_ns DESC,id)
   index review_entries_uploader|unique=0|partial=0|(uploaded_by,created_at_ns DESC,id)
 table scrobble_connections

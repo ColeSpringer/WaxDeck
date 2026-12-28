@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
@@ -62,8 +63,8 @@ func (l *Ingest) itemWriteDrift(ctx context.Context, it *model.ItemView) (writeD
 // which their own editors write) as still out of sync. A refusal from a
 // file the item is not graded by, a copy in a read-only library, does
 // not hold back a fill. An item already in sync whose album or release
-// group id this run wrote again was settled by that write, and counts
-// as filled.
+// group this run wrote again was settled by that write, and counts as
+// filled.
 func (l *Ingest) fixWriteDrift(ctx context.Context, it *model.ItemView, sum *healthFixSummary) {
 	drift, err := l.itemWriteDrift(ctx, it)
 	if err != nil {
@@ -79,14 +80,8 @@ func (l *Ingest) fixWriteDrift(ctx context.Context, it *model.ItemView, sum *hea
 		return
 	}
 	for _, key := range drift.owed {
-		var pid model.PID
-		switch key {
-		case model.OwedAlbumMBID:
-			pid = it.AlbumPID
-		case model.OwedReleaseGroupMBID:
-			pid = it.ReleaseGroupPID
-		}
-		if pid != "" {
+		et, _ := owedFact(key)
+		if pid := entityOf(it, et); pid != "" {
 			if sum.paidEntities == nil {
 				sum.paidEntities = map[model.PID]bool{}
 			}
@@ -154,8 +149,8 @@ func creditTwin(k model.Kind, role string) string {
 // payWriteDrift re-asserts each owed value through the verb that owns
 // it, with write-back, under the attribution the value carries so the
 // fix does not turn a source's value into a person's: scalar fields,
-// credits, custom tags, the item's own front cover and its album's and
-// release group's ids. A file that
+// credits, custom tags, the item's own front cover, and what its album and
+// release group hold of their release (owedFact). A file that
 // refused or lost a write, and that nothing else here writes, is
 // rewritten by re-asserting its title.
 func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift writeDrift) error {
@@ -189,12 +184,18 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 		fields[a][key] = value
 	}
 	var roles, tags []string
-	var entities []model.MergeEntity
+	payRole := func(role string) {
+		if !slices.Contains(roles, role) {
+			roles = append(roles, role)
+		}
+	}
+	facts := map[model.MergeEntity][]string{}
 	var art bool
 	for _, key := range drift.owed {
 		role, credit := model.CutCreditPrefix(key)
 		tagKey, custom := model.CutTagPrefix(key)
 		_, hasRow := attribution[key]
+		et, fact := owedFact(key)
 		switch twin := creditTwin(it.Kind, role); {
 		case credit && twin != "" && !hasRow:
 			// A write through the plain twin retired the credit's row, so
@@ -202,16 +203,20 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 			// credit would re-assert the names it replaced, or none.
 			payField(twin, values[twin])
 		case credit:
-			roles = append(roles, role)
+			payRole(role)
 		case custom:
 			tags = append(tags, tagKey)
 		case key == model.OwedArt:
 			art = true
-		case key == model.OwedAlbumMBID:
-			entities = append(entities, model.MergeAlbum)
-		case key == model.OwedReleaseGroupMBID:
-			entities = append(entities, model.MergeReleaseGroup)
+		case fact != "":
+			facts[et] = append(facts[et], fact)
 		case vocabulary[key]:
+			// Its credit has a row while that holds the column: the plain
+			// value would make one name of the several.
+			if _, listed := attribution[model.CreditField(model.ContributorRole(key))]; listed && creditTwin(it.Kind, key) != "" {
+				payRole(key)
+				continue
+			}
 			payField(key, values[key])
 		}
 	}
@@ -274,39 +279,77 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 	if art {
 		errs = append(errs, l.payOwedArt(ctx, it, attributionOf(model.OwedArt)))
 	}
-	for _, et := range entities {
-		errs = append(errs, l.payOwedEntityID(ctx, it, et))
+	for _, et := range []model.MergeEntity{model.MergeAlbum, model.MergeReleaseGroup} {
+		if len(facts[et]) > 0 {
+			errs = append(errs, l.payOwedFacts(ctx, it, et, facts[et]))
+		}
 	}
 	return errors.Join(errs...)
 }
 
-// payOwedEntityID pays what the member files owe of the item's album's or
-// release group's id by making that entity's id edit again, with
-// write-back, under the attribution the id carries. An entity holding an
-// id has it set again, which writes it whole. One holding none has it
-// cleared again, which moves nothing in the catalog and strips what an
-// earlier clear or detach left in the files. An item on no such entity
-// has nothing to pay through, and stays owed.
-func (l *Ingest) payOwedEntityID(ctx context.Context, it *model.ItemView, et model.MergeEntity) error {
-	pid := it.AlbumPID
-	if et == model.MergeReleaseGroup {
-		pid = it.ReleaseGroupPID
+// owedFact is the album's or release group's field an owed key names, ""
+// for any other key: one a release gives them. An album's sort name and
+// cover are their own editors' to write.
+func owedFact(key string) (model.MergeEntity, string) {
+	entity, field, _ := strings.Cut(key, ".")
+	et := model.MergeEntity(entity)
+	if et != model.MergeAlbum && et != model.MergeReleaseGroup || field == "sort" || !model.EntityFieldWritable(et, field) {
+		return "", ""
 	}
+	return et, field
+}
+
+// entityOf is the album or release group an item is on.
+func entityOf(it *model.ItemView, et model.MergeEntity) model.PID {
+	switch et {
+	case model.MergeAlbum:
+		return it.AlbumPID
+	case model.MergeReleaseGroup:
+		return it.ReleaseGroupPID
+	}
+	return ""
+}
+
+// payOwedFacts pays what the member files owe of fields of the item's
+// album or release group by making the entity's edit of them again, with
+// write-back, under the attribution each carries. An entity holding an id
+// has it set again, which writes it whole. One holding none has it cleared
+// again, on its own, which moves nothing in the catalog and strips what an
+// earlier clear or detach left in the files. An item on no such entity has
+// nothing to pay through, and stays owed.
+func (l *Ingest) payOwedFacts(ctx context.Context, it *model.ItemView, et model.MergeEntity, fields []string) error {
+	pid := entityOf(it, et)
 	if pid == "" {
 		return nil
 	}
-	id, ok := l.entityMBID(ctx, et, pid)
-	if !ok {
-		return nil
+	facts, err := l.entityFacts(ctx, et, pid)
+	if err != nil {
+		if KindOf(err) == KindNotFound {
+			return nil
+		}
+		return err
 	}
-	a := model.Attribution{Source: model.SourceTag}
-	if row := l.entityMBIDRow(ctx, et, pid); row != nil {
-		a = model.Attribution{Source: row.Source, Provider: row.Provider}
+	type origin struct {
+		reviewAttribution
+		clearsID bool
 	}
-	_, err := l.lib.EditEntity(ctx, et, pid, map[string]string{"mbid": id}, waxbin.EntityEditOptions{
-		WriteBack: true, Force: true, Lock: model.LockUnchanged, Source: a.Source, Provider: a.Provider,
-	})
-	return err
+	edits := map[origin]map[string]string{}
+	for _, field := range fields {
+		f := facts[field]
+		o := origin{reviewAttribution{Source: f.Source, Provider: f.Provider}, field == "mbid" && f.Value == ""}
+		if edits[o] == nil {
+			edits[o] = map[string]string{}
+		}
+		edits[o][field] = f.Value
+	}
+	var errs []error
+	for o, edit := range edits {
+		_, err := l.lib.EditEntity(ctx, et, pid, edit, waxbin.EntityEditOptions{
+			WriteBack: true, Force: true, Lock: model.LockUnchanged, Source: o.Source, Provider: o.Provider,
+		})
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // payOwedArt embeds the item's own front cover in its files again. A

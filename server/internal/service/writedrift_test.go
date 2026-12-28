@@ -623,3 +623,42 @@ func TestADetachOwingAStripQueuesAHealthSweep(t *testing.T) {
 		t.Fatalf("tags out of sync = %v after the strip, want none", got)
 	}
 }
+
+// What an approval left a read-only library's files owing goes into them
+// once the library takes writes: the tracks' own values and what the
+// release gave their album, which one payment settles for all of them.
+func TestAWriteDriftFixPaysWhatAnApprovalLeftOwed(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "One", album: "Owed", tags: map[string]string{"BARCODE": fileBarcode}},
+		approvalTrack{title: "Two", album: "Owed", tags: map[string]string{"BARCODE": fileBarcode}})
+	setLibrariesReadOnly(t, f.ctx, f.svc, f.uc, true)
+	f.approve(t, approvedFacts("One", "Two"), 0, 1)
+	if got := fileTag(t, f.paths[1], tag.Barcode); got != fileBarcode {
+		t.Fatalf("file barcode in a read-only library = %q, want its own", got)
+	}
+	setLibrariesReadOnly(t, f.ctx, f.svc, f.uc, false)
+	if got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc); len(got) != 2 {
+		t.Fatalf("tags out of sync = %v, want both tracks", got)
+	}
+	start, err := f.svc.Health.StartHealthFix(f.ctx, f.uc, ruleWriteUnsynced, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := fixSummary(t, f.ctx, f.svc, f.uc, start.TaskID); sum.Attempted != 2 || sum.Filled != 2 {
+		t.Fatalf("write fix %+v, want both tracks filled", sum)
+	}
+	for _, path := range f.paths {
+		for key, want := range map[tag.Key]string{
+			tag.Barcode: approvedBarcode, tag.Label: "Tidal Works; Breakwater", tag.CatalogNumber: "TW019D",
+			tag.ReleaseCountry: "XW", tag.MBReleaseID: approvedRelease, tag.DiscTotal: "2",
+		} {
+			if got := fileTag(t, path, key); got != want {
+				t.Errorf("%s %s = %q, want %q", filepath.Base(path), key, got, want)
+			}
+		}
+	}
+	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, f.item(t, 0).AlbumPID, "barcode"); row == nil || !row.Locked || row.Provider != reviewMatchProvider {
+		t.Errorf("barcode = %+v, want it still MusicBrainz's, locked", row)
+	}
+}

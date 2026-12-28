@@ -45,6 +45,20 @@ func (l *Editor) SetItemLocks(ctx context.Context, uc *UserCtx, apiPID string, f
 	if err != nil {
 		return nil, classify(err)
 	}
+	// Noted for a field locked already too, where the catalog writes
+	// nothing.
+	if locked {
+		err = l.db.NoteHandLocks(ctx, string(it.PID), canonical)
+	} else {
+		var names []string
+		for _, f := range canonical {
+			names = append(names, lockNames(f)...)
+		}
+		err = l.db.DropHandLocks(ctx, string(it.PID), names)
+	}
+	if err != nil {
+		return nil, &Error{Kind: KindInternal, Err: err}
+	}
 	if locked && slices.Contains(canonical, "art") {
 		l.forgetApprovalFront(ctx, it.PID)
 	}

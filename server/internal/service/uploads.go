@@ -31,6 +31,8 @@ import (
 	"github.com/colespringer/waxbin/inbox"
 	"github.com/colespringer/waxbin/meta"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/query"
+	"github.com/colespringer/waxbin/read"
 	"github.com/colespringer/waxbin/scan"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -2349,6 +2351,61 @@ func (l *Ingest) MayCurateItem(ctx context.Context, uc *UserCtx, apiItemPID stri
 		return false, nil
 	}
 	return l.db.UploadOwnsItem(ctx, uc.ID, string(pid))
+}
+
+// CanCurateAlbum reports whether the caller may change an album's own
+// facts: administrators always, anyone else when every track on it is
+// theirs by [Ingest.CanCurateItem]'s rule. As there, a lookup that fails
+// reads as no.
+func (l *Ingest) CanCurateAlbum(ctx context.Context, uc *UserCtx, apiAlbumPID string) bool {
+	may, err := l.MayCurateAlbum(ctx, uc, apiAlbumPID)
+	if err != nil {
+		l.log.Warn("checking album ownership", "album", apiAlbumPID, "err", err)
+		return false
+	}
+	return may
+}
+
+// MayCurateAlbum is [Ingest.CanCurateAlbum] with a failed lookup kept, for
+// a read that describes the permission.
+func (l *Ingest) MayCurateAlbum(ctx context.Context, uc *UserCtx, apiAlbumPID string) (bool, error) {
+	if uc.Admin {
+		return true, nil
+	}
+	prefix, pid, ok := parseAPIPID(apiAlbumPID)
+	if !ok || prefix != PrefixAlbum {
+		return false, nil
+	}
+	return l.ownsAlbum(ctx, uc.ID, pid, 200)
+}
+
+// ownsAlbum reports whether an album has tracks and all of them are the
+// user's, reading pageSize at a time. The members are read past the user's
+// own scope, so a track they cannot see counts.
+func (l *Ingest) ownsAlbum(ctx context.Context, userID string, album model.PID, pageSize int) (bool, error) {
+	// Over items rather than tracks: a condition on the kind keeps the
+	// catalog off its album index.
+	q := visibleItems().Where("album_pid", query.OpIs, string(album)).Build()
+	for cursor := read.Cursor(""); ; {
+		page, err := l.lib.QueryPage(ctx, q, cursor, pageSize, false, "")
+		if err != nil {
+			return false, classify(err)
+		}
+		if len(page.Items) == 0 {
+			return cursor != "", nil
+		}
+		pids := make([]string, len(page.Items))
+		for i, it := range page.Items {
+			pids[i] = string(it.PID)
+		}
+		if owns, err := l.db.UploadOwnsItems(ctx, userID, pids); err != nil || !owns {
+			return false, err
+		}
+		if !page.HasMore {
+			return true, nil
+		}
+		cursor = page.Next
+	}
 }
 
 // resolveImportedItem finds the item an applied import produced from a

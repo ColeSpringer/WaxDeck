@@ -20,6 +20,7 @@ import 'package:waxdeck/src/metadata/metadata_screen.dart';
 import 'package:waxdeck/src/music/artist_screen.dart';
 import 'package:waxdeck/src/music/listing_screen.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
+import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
@@ -677,7 +678,8 @@ void main() {
     await _pump(tester, _container(_repo()));
 
     expect(infoTipHolding(l10n.metadataLockHelp), findsOneWidget);
-    expect(infoTipHolding(l10n.metadataForceHelp), findsOneWidget);
+    // An approval's own locks give way without it.
+    expect(infoTipHolding('Overwrites fields somebody locked'), findsOneWidget);
     expect(infoTipHolding(l10n.metadataWriteBackHelp), findsOneWidget);
     expect(infoTipHolding(l10n.artworkLockHelp), findsOneWidget);
     for (final (id, detail) in [
@@ -2194,21 +2196,25 @@ void main() {
   });
 
   group("the rematch message's door to the review entry", () {
-    /// The editor of tr-1 rematched, and the message's Open review.
-    Future<(GoRouter, VoidCallback)> rematched(
-      WidgetTester tester,
-      ProviderContainer container,
-    ) async {
-      await _pump(tester, container, routed: true);
+    /// The editor of tr-1, opened by its link in the whole app and
+    /// rematched, and the message's Open review.
+    Future<(GoRouter, VoidCallback)> rematched(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(800, 3000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = _container(_repo(admin: true));
+      await pumpWholeApp(tester, container: container);
+      container.read(routerProvider).go(WaxRoute.metadata('tr-1'));
+      await tester.pumpAndSettle();
       final rematch = find.bySemanticsIdentifier(SemanticsIds.metadataRematch);
       await tester.ensureVisible(rematch);
       await tester.pumpAndSettle();
+      // The host takes it off the provider as it draws it.
+      ShellMessage? raised;
+      container.listen(shellMessagesProvider, (_, next) => raised ??= next);
       await tester.tap(rematch);
       await tester.pumpAndSettle();
-      return (
-        GoRouter.of(tester.element(find.byType(MetadataScreen))),
-        container.read(shellMessagesProvider)!.onAction!,
-      );
+      return (container.read(routerProvider), raised!.onAction!);
     }
 
     String location(GoRouter router) =>
@@ -2227,7 +2233,7 @@ void main() {
     testWidgets('goes at once from a draft with nothing unsaved', (
       tester,
     ) async {
-      final (router, open) = await rematched(tester, _container(_repo()));
+      final (router, open) = await rematched(tester);
 
       open();
       await frames(tester);
@@ -2239,7 +2245,7 @@ void main() {
     testWidgets('asks before it drops unsaved edits, and goes on a discard', (
       tester,
     ) async {
-      final (router, open) = await rematched(tester, _container(_repo()));
+      final (router, open) = await rematched(tester);
       final at = location(router);
       await tester.enterText(_field('title'), 'Retitled');
       await tester.pumpAndSettle();
@@ -2262,7 +2268,7 @@ void main() {
 
     testWidgets('keeps the edits and the editor when the question is '
         'cancelled', (tester) async {
-      final (router, open) = await rematched(tester, _container(_repo()));
+      final (router, open) = await rematched(tester);
       final at = location(router);
       await tester.enterText(_field('title'), 'Retitled');
       await tester.pumpAndSettle();

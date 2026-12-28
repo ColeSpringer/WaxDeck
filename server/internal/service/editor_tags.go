@@ -77,7 +77,19 @@ func (l *Editor) writeItemTags(ctx context.Context, uc *UserCtx, apiPID string, 
 			return waxbin.TagsResult{}, EditOutcomeDTO{}, err
 		}
 	}
-	res, err := l.lib.SetItemTags(ctx, it.PID, edits, opts)
+	var res waxbin.TagsResult
+	err = pastProviderLocks(opts.Force, func(force bool) (err error) {
+		opts.Force = force
+		res, err = l.lib.SetItemTags(ctx, it.PID, edits, opts)
+		return err
+	}, func() error {
+		fields := make([]string, 0, len(edits))
+		for _, e := range edits {
+			key, _ := model.CanonicalTagKey(e.Key)
+			fields = append(fields, model.TagLockField(key))
+		}
+		return l.refuseHeld(ctx, it.PID, fields...)
+	})
 	outcome, err := editOutcomeFromWriteBack(err)
 	if err != nil {
 		return waxbin.TagsResult{}, EditOutcomeDTO{}, err

@@ -74,11 +74,19 @@ type Release struct {
 	// Media is the number of discs (0 = unknown).
 	Media int
 	// Country, Label, CatalogNumber and Barcode disambiguate editions.
+	// Several labels or catalog numbers are joined with "; ".
 	Country       string
 	Label         string
 	CatalogNumber string
 	Barcode       string
-	// Compilation marks a various artists release.
+	// GroupType is the release group's type as WaxBin stores one ("album",
+	// "ep", "single", "compilation", "audiobook"), "" when unknown.
+	GroupType string
+	// VariousArtists says the release is credited to Various Artists, so its
+	// tracks' artists differ and are compared one by one.
+	VariousArtists bool
+	// Compilation says MusicBrainz types the release a compilation, one
+	// artist's greatest hits included. It only breaks near ties.
 	Compilation bool
 	// Disambiguation is MusicBrainz's comment telling the release from
 	// its siblings ("UDEN", "deluxe boxed edition"), "" when none.
@@ -119,6 +127,12 @@ type ReleaseTrack struct {
 	// Disc and Position locate the track (1 based).
 	Disc     int
 	Position int
+	// TrackTotal is how many tracks this one's disc holds (0 = unknown) and
+	// DiscSubtitle the disc's own title, "" when it has none.
+	TrackTotal   int
+	DiscSubtitle string
+	// ISRCs are the recording's codes as MusicBrainz lists them.
+	ISRCs []string
 	// DurationSec is the track length in seconds (0 = unknown).
 	DurationSec float64
 	// Credits is the track's own artist credit, set exactly where Artist

@@ -49,6 +49,10 @@ const helperFile = "itemquery.go"
 // surfaces about what the catalog holds rather than about what a
 // listener is offered.
 var allowed = map[string]map[string]bool{
+	"editor_handlocks.go": {
+		// A rename writes every member the entity has, archived ones too.
+		"refuseHeldRename": true,
+	},
 	"health.go": {
 		// The health grade (already narrowed to present items), the
 		// lyrics and unofficial-tag sweeps behind it, and the organize

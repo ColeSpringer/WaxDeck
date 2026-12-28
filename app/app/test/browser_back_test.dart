@@ -494,7 +494,7 @@ void main() {
     expect(_location(container), WaxRoute.tasks);
   });
 
-  group('the browser back with something open over the page', () {
+  inEveryTab('the browser back with something open over the page', () {
     /// Notifications, then Tasks with [open] up over it.
     Future<(ProviderContainer, FakeBrowser)> openOverTasks(
       WidgetTester tester,
@@ -546,6 +546,49 @@ void main() {
         await _back(tester);
         expect(find.byType(HomeScreen), findsOneWidget);
       });
+    }
+
+    for (final MapEntry(key: name, value: open) in openers.entries) {
+      for (final (what, presses) in [
+        ('a double press', 2),
+        ('a held key', 6),
+      ]) {
+        const gap = 33;
+        testWidgets('closes $name alone at $what, where the way back '
+            'takes a moment', (tester) async {
+          final (container, browser) = await _pumpTab(tester);
+          for (final to in [
+            WaxRoute.books,
+            WaxRoute.radio,
+            WaxRoute.podcasts,
+            WaxRoute.uploads,
+            WaxRoute.notifications,
+            WaxRoute.tasks,
+          ]) {
+            await _go(tester, container, to);
+          }
+          open(tester.element(find.byType(TasksScreen)));
+          await tester.pumpAndSettle();
+          final index = browser.index;
+          browser.latency = Duration(milliseconds: gap * presses);
+
+          for (var i = 0; i < presses; i++) {
+            browser.goBack();
+            await tester.pump(Duration(milliseconds: gap));
+          }
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+
+          expect(find.text('Sure?'), findsNothing);
+          expect(browser.location, _location(container));
+          // Queued behind the way back, the rest are backs of the page.
+          if (FakeBrowser.racing != TabRacing.queues) {
+            expect(find.byType(TasksScreen), findsOneWidget);
+            expect(browser.index, index);
+          }
+          expect(container.read(waxHistoryProvider)!.stepping, isFalse);
+        });
+      }
     }
 
     // The step forward again lands after a frame, as a browser's may, and
@@ -715,7 +758,8 @@ void main() {
       expect(find.byType(RadioScreen), findsOneWidget);
       expect(browser.location, _location(container), reason: 'the address');
       expect(container.read(waxHistoryProvider)!.stepping, isFalse);
-      await tester.pump(WaxHistory.unansweredStep);
+      // It was asked for more than once, and each lands as late.
+      await tester.pump(browser.latency! * 6);
       expect(
         find.byType(RadioScreen),
         findsOneWidget,
@@ -763,7 +807,7 @@ void main() {
     });
   });
 
-  group('what the app writes while a step it asked of the browser is on '
+  inEveryTab('what the app writes while a step it asked of the browser is on '
       'its way', () {
     // Until the step lands the browser is away from the entry the engine
     // writes to. What the app's own move writes meanwhile goes there once

@@ -158,7 +158,7 @@ info:
       and the write was not made; fixing the folder's ownership or mount
       is what clears it),
       `field-locked`
-      (the edit targets a locked metadata field and did not set
+      (the edit targets a metadata field a person locked and did not set
       `force`), `unsupported-format` (the uploaded file's format
       is not accepted by this server), `drm-protected` (the uploaded
       file is a DRM-encrypted container, such as an Audible aax or
@@ -5664,9 +5664,9 @@ paths:
       description: >
         Applies the same scalar field values to many items in one
         atomic catalog batch (a different value per item needs
-        per-item calls). `skipLocked` skips items with locked target
-        fields and reports them instead of failing the batch;
-        without it a locked item fails the whole batch with
+        per-item calls). `skipLocked` skips items with a target field a
+        person locked and reports them instead of failing the batch;
+        without it such an item fails the whole batch with
         `field-locked`. Write-back failures are reported per item and
         never undo the catalog batch. A track's recording id (`mbid`)
         that another track holds, or that an earlier item of the batch
@@ -6365,8 +6365,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: >
-            `field-locked`: the tag is locked and the request did not set
-            `force`; the message names it. `read-only`: `writeBack` was
+            `field-locked`: a person locked the tag and the request did not
+            set `force`; the message names it. `read-only`: `writeBack` was
             asked while the server, or the item's library, is read-only.
           content:
             application/json:
@@ -6422,7 +6422,8 @@ paths:
       summary: Lock or unlock fields
       description: >
         Locks or unlocks the named fields against scans, enrichment,
-        and organize. Field names are the scalar vocabulary plus the
+        organize and edits without `force`, wherever their values came
+        from. Field names are the scalar vocabulary plus the
         namespaced artifacts: `lyrics`, `chapters`, `art`,
         `art.ROLE`, `acquisition`, `credit.ROLE`, and `tag.KEY`, and
         `kind`.
@@ -6478,6 +6479,12 @@ paths:
         Clearing an `mbid` re-keys the entity, which may merge it into a twin
         (`mergedInto`) or move albums out of a release group (`movedAlbums`).
         `stripsOwed` counts member files that still name a cleared id.
+
+
+        For administrators, and on an album for whoever may curate it
+        (`mayCurate` on the album's own read), who may change its
+        `barcode`, `label`, `catalog_number`, `media` and `country` and
+        nothing else.
       tags: [metadata]
       requestBody:
         required: true
@@ -6502,13 +6509,71 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: >
-            `field-locked`: the field is locked and `force` was not set.
+            `field-locked`: a person locked the field and `force` was not set.
             `conflict`: a merging `mbid` clear came with other fields.
             `read-only`: `writeBack` while the server is read-only.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+
+  /albums/{pid}/fill:
+    parameters:
+      - $ref: "#/components/parameters/Pid"
+    post:
+      operationId: fillAlbumFromRelease
+      summary: Fill an album in from its release
+      description: >
+        Looks up the MusicBrainz release the album's id names and fills
+        in what the album lacks: its barcode, label, catalog number,
+        media and country, and the track and disc totals of its tracks.
+        A field is written where it is empty, or holds another value
+        MusicBrainz gave it earlier, as after a wrong release id is put
+        right. One a person set or locked is not, nor one from the files
+        or another provider. The values are recorded as MusicBrainz's and
+        locked, as an approved match's are.
+
+
+        For whoever may curate the album (`mayCurate` on its own read).
+        An album with no release id answers `conflict`, and a server that
+        looks nothing up on MusicBrainz `feature-unavailable`
+        (`params.feature` `matching`): `mayFill` on the album's read says
+        whether there is anything to ask.
+      tags: [metadata]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlbumFillRequest"
+      responses:
+        "200":
+          description: What was filled in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlbumFill"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >
+            `conflict`: the album holds no release id, or another one than
+            it did when the lookup began. `read-only`: `writeBack` while
+            the server is read-only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "501":
+          $ref: "#/components/responses/FeatureUnavailable"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
@@ -6540,8 +6605,8 @@ paths:
 
 
         The refusals are the cases that would otherwise split the entity
-        silently: an empty name, a member whose keying field is locked
-        (without `force`), an archived member with no primary file,
+        silently: an empty name, a member whose keying field a person
+        locked (without `force`), an archived member with no primary file,
         members that would land on different keys, and a release group
         whose albums are titled apart. `writeBack` also writes the new
         values into every member file's tags, which is what makes the
@@ -6579,7 +6644,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: >
-            `field-locked`: a member's keying field or credit is locked;
+            `field-locked`: a person locked a member's keying field, or a
+            credit the rename would respell is locked;
             `conflict`: the rename would split the entity; `read-only`:
             `writeBack` while the server is read-only. The message says which.
           content:
@@ -12095,7 +12161,21 @@ paths:
         release and its release group on the album, over what an
         earlier approval recorded, and writes both ids into the files
         with the rest; a release another album already
-        holds is not recorded and is named in `warnings`. It records
+        holds is not recorded and is named in `warnings`. The album takes
+        the release's barcode, label, catalog number, media and country
+        with them, the release group its type, and each track its disc's
+        track total, the disc total, the disc's title (the `DISCSUBTITLE`
+        custom tag) and, where it has none, an ISRC. The album's and the
+        group's fields a person set or locked are kept, as are the ISRC and
+        the disc title, and a label or catalog number from the files that is
+        one of those the release lists. What an earlier approval wrote
+        gives way; where this release has nothing for it, what that
+        approval had replaced comes back, or nothing where there was
+        nothing. Any other value stays where the release is silent. An
+        album or group that tracks outside the unit share takes neither
+        ids nor fields, unless it holds this release's id already, when
+        its empty fields are filled; what it held before is not written
+        into the unit's files. It records
         each credited artist's MusicBrainz id (a track's own credit where
         it differs from the release's) on the artist the tracks credit
         under that name (compared ignoring case, accents and
@@ -12163,7 +12243,9 @@ paths:
         applied to the catalog alone. A matching library applying a
         confident match on its own, or an entry taking its best match
         because its submission asked to (`acceptBestMatch`), writes
-        the files and the cover the same way.
+        the files and the cover the same way, but not over a field a
+        person locked: an entry whose match would change one stays
+        pending, and `applyFailed` names the field.
         `skip` dismisses the entry
         without touching anything: staged files stay staged until their
         upload expires, which marks the entry `discarded`, and until
@@ -12171,8 +12253,14 @@ paths:
         `discard` deletes staged files and exists only for entries
         that carry them. Deciding an already-decided entry answers
         `conflict`, as does any decision, revert or new search of an
-        entry while another runs. A decision runs to its end once it
-        starts, whether or not the client waits for the answer.
+        entry while another runs, and an `approve`, `as-is`,
+        `unofficial` or a revert while another entry holding one of the
+        same library tracks is being decided or reverted. A decision
+        runs to its end once it starts, whether or not the client waits
+        for the answer. Where a decision of another pending entry
+        stopped part way over the same tracks, each of those first takes
+        back what it wrote: that entry stays pending with its
+        candidates.
         Administrators may decide anything; other callers
         only entries from their own uploads, acquisitions and rematches.
         A metadata write that
@@ -12256,8 +12344,9 @@ paths:
           description: >
             The decision was refused. `conflict`: the entry is already
             decided (`params.reason` `decided`), another decision, new
-            search or revert of it is still running (`params.reason`
-            `busy`), part of its unit cannot
+            search or revert of it, or of an entry over the same library
+            tracks, is still running (`params.reason` `busy`), part of
+            its unit cannot
             enter the library (the message says why), or the decision
             names a `mediaType` other than the entry's own once part of
             the unit is in the library (`mediumFixed`).
@@ -12363,16 +12452,18 @@ paths:
       operationId: revertReviewEntry
       summary: Revert a decision or reopen a skipped entry
       description: >
-        Restores the metadata snapshot taken before an `applied` or
-        `auto-applied` entry was applied, in the catalog and the files'
+        Restores what an `applied` or `auto-applied` entry's tracks read
+        before it was applied, each value that nobody changed or locked
+        since, in the catalog and the files'
         tags (catalog alone for a file in a read-only library, and for
         a restored recording id another track holds, which stays
         locked), unlocks the fields the apply locked, locking again
         those that were locked before it, puts back the front cover the item
         had where the apply replaced it and removes one the apply added
         to an item that had none, puts back the album's and release
-        group's ids where the album or group holds no other items, in
-        the catalog and the files' tags, takes the artist ids it
+        group's ids and fields where the album or group holds no other
+        items, by the same rule, with what the album was filled in with
+        from the release since, takes the artist ids it
         recorded off again where nothing else in the library credits the
         artist now, puts back an unofficial mark it took off, locked only
         if it was, and marks the entry `reverted`. An `unofficial` decision
@@ -12426,6 +12517,14 @@ paths:
         or a submission that declined identification, writes nothing over
         it, so an earlier decision on it still reverts it. The
         entry's `revertible` says beforehand whether the caller may.
+
+
+        Decisions over the same tracks revert newest first. While a later
+        one that can itself be reverted stands over any of the entry's
+        tracks, reverting the entry changes nothing and answers `conflict`
+        with `params.reason` `later-decision`: revert the later one first.
+        The answer does not name it, as it can be an entry the caller may
+        not see.
       tags: [review]
       responses:
         "200":
@@ -12443,8 +12542,11 @@ paths:
         "409":
           description: >
             The revert was refused (code `conflict`): the entry cannot be
-            reverted or reopened (see above), or a decision, new search or
-            other revert of it is still running (`params.reason` `busy`).
+            reverted or reopened (see above), a later decision stands over
+            some of its tracks (`params.reason` `later-decision`), or a
+            decision, new search or other revert of it, or of an entry over
+            the same library tracks, is still running (`params.reason`
+            `busy`).
           content:
             application/json:
               schema:
@@ -15619,9 +15721,12 @@ components:
 
     FieldLocked:
       description: >
-        The edit targets a metadata field someone locked earlier and
+        The edit targets a metadata field a person locked earlier and
         the request did not set `force` (code `field-locked`). The
-        message names the field.
+        message names the field. A lock that came with a value from a
+        provider, as an approved match's do, holds off scans and
+        enrichment and gives way to a person's edit without `force`,
+        unless somebody locked the field themselves.
       content:
         application/json:
           schema:
@@ -21090,6 +21195,30 @@ components:
             so this can hold a value an edit would refuse ("US & Europe")
             as well as a plain ISO code.
           example: US
+        releaseType:
+          type: string
+          description: >
+            The kind of release its group is: `album`, `ep`, `single`,
+            `compilation` or `audiobook`. A string, not a closed enum.
+            Absent when the group has none, and for an `album` that no
+            approved match or person set: every group a scan files starts
+            as one.
+          example: ep
+        mayCurate:
+          type: boolean
+          description: >
+            Whether the caller may change the album's `barcode`, `label`,
+            `catalog_number`, `media` and `country` (`editEntity`) and
+            fill them in from its release (`fillAlbumFromRelease`): an
+            administrator, or somebody whose uploads brought in every
+            track on it, those they cannot see counted too. Absent when
+            they may not.
+        mayFill:
+          type: boolean
+          description: >
+            Whether `fillAlbumFromRelease` has something to ask for the
+            caller: they may curate the album, it holds a release id, and
+            the server looks releases up on MusicBrainz. Absent otherwise.
         itemCount:
           type: integer
           description: >
@@ -22375,7 +22504,9 @@ components:
         force:
           type: boolean
           default: false
-          description: Override existing locks on the edited fields.
+          description: >
+            Override locks people set on the edited fields. A provider
+            value's own lock gives way without it.
 
     WriteBackFailure:
       type: object
@@ -22578,7 +22709,9 @@ components:
         force:
           type: boolean
           default: false
-          description: Override existing locks.
+          description: >
+            Override locks people set. A provider value's own lock gives way
+            without it.
 
     CommitCredits:
       type: object
@@ -22722,12 +22855,15 @@ components:
           type: boolean
           default: false
           description: >
-            Skip items whose target fields are locked instead of
+            Skip items whose target fields a person locked instead of
             failing the batch.
         force:
           type: boolean
           default: false
-          description: Override locks (mutually exclusive with `skipLocked`).
+          description: >
+            Override locks people set (mutually exclusive with
+            `skipLocked`). A provider value's own lock gives way without
+            either.
 
     BulkEditResult:
       type: object
@@ -22791,7 +22927,9 @@ components:
         force:
           type: boolean
           default: false
-          description: Override an existing lock.
+          description: >
+            Override a lock a person set. A provider value's own lock gives
+            way without it.
 
     LyricsEdit:
       type: object
@@ -22864,7 +23002,9 @@ components:
         force:
           type: boolean
           default: false
-          description: Override an existing lock.
+          description: >
+            Override a lock a person set. A provider value's own lock gives
+            way without it.
         writeBack:
           type: boolean
           default: false
@@ -22951,7 +23091,9 @@ components:
         force:
           type: boolean
           default: false
-          description: Override existing locks.
+          description: >
+            Override locks people set. A provider value's own lock gives
+            way without it.
 
     SetItemKindRequest:
       type: object
@@ -23074,7 +23216,9 @@ components:
         force:
           type: boolean
           default: false
-          description: Override a locked keying field or credit.
+          description: >
+            Override a keying field a person locked, or a locked credit. A
+            provider value's own lock on a keying field gives way without it.
 
     EntityRenameResult:
       type: object
@@ -23157,6 +23301,47 @@ components:
           type: string
           description: The surviving album or release group.
           example: al-01JZX5N8QW3F4V9T2B7KD3M9R7
+
+    AlbumFillRequest:
+      type: object
+      description: How to fill an album in.
+      properties:
+        writeBack:
+          type: boolean
+          default: false
+          description: >
+            Also write the values into the tracks' files, all but the
+            media, which no file carries for its album.
+
+    AlbumFill:
+      type: object
+      description: What filling an album in from its release did.
+      required: [filled, unanswered]
+      properties:
+        filled:
+          type: array
+          description: >
+            The fields that took the release's value: `barcode`, `label`,
+            `catalog_number`, `media`, `country`, and `track_total` and
+            `disc_total` where any track took one. Empty when none did.
+          items:
+            type: string
+        unanswered:
+          type: boolean
+          description: >
+            MusicBrainz did not answer, so nothing was filled in. The same
+            call may work later.
+        unknownRelease:
+          type: boolean
+          description: >
+            MusicBrainz knows no release by the album's id. Absent when it
+            does, or did not answer.
+        writeBackFailures:
+          type: array
+          default: []
+          description: Files whose tags could not be updated.
+          items:
+            $ref: "#/components/schemas/WriteBackFailure"
 
     EntityCuration:
       type: object
@@ -27938,7 +28123,9 @@ components:
             while its staged files are still there. Only for a caller the
             revert permits: an administrator, the person who decided the
             entry, or the uploader of an entry nobody decided. False on
-            every other entry.
+            every other entry. A later decision over the same tracks can
+            still refuse the revert until it is reverted itself
+            (`later-decision`).
         filedName:
           allOf:
             - $ref: "#/components/schemas/ReviewName"
@@ -28098,6 +28285,11 @@ components:
         disc:
           type: integer
           description: Proposed disc number.
+        trackTotal:
+          type: integer
+          description: >
+            How many tracks the disc this one is on holds. Absent when
+            unknown.
         title:
           type: string
           description: Proposed title.
@@ -28149,13 +28341,27 @@ components:
           description: Release country.
         label:
           type: string
-          description: Label name.
+          description: Label name, several joined with `; `.
         catalogNumber:
           type: string
-          description: Label catalog number.
+          description: Label catalog number, several joined with `; `.
+        barcode:
+          type: string
+          description: >
+            The release's barcode as MusicBrainz lists it. Absent when it
+            lists none.
+        releaseGroupType:
+          type: string
+          description: >
+            The kind of release its group is: `album`, `ep`, `single`,
+            `compilation` or `audiobook`. A string, not a closed enum.
+            Absent when MusicBrainz gives none.
         compilation:
           type: boolean
-          description: True for various-artists releases.
+          description: >
+            True where the release is credited to Various Artists. One
+            artist's greatest hits is none, whatever `releaseGroupType`
+            says.
         format:
           type: string
           description: >
@@ -28271,9 +28477,10 @@ components:
             applyFailed:
               type: string
               description: >
-                Why what this entry was to do without review could not be
+                Why what this entry was to do without review was not
                 done, in the server's words: apply its match, or import a
-                submission that declined identification. Present only on
+                submission that declined identification. A match that would
+                change a field a person locked is one it names. Present only on
                 the `pending` entry that left waiting; a new search and a
                 decision clear it.
             identifyDeclined:

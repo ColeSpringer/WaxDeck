@@ -18,6 +18,7 @@ import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'edit_refused.dart';
+import 'leave_guard.dart';
 import 'metadata_form.dart';
 import 'tags_owed.dart';
 
@@ -305,7 +306,7 @@ class EntityRenameSection extends ConsumerStatefulWidget {
 
   /// Reports whether the inputs hold anything unsaved, for a host that
   /// tracks dirtiness across several forms.
-  final ValueChanged<bool>? onDirtyChanged;
+  final ValueChanged<Unsaved>? onDirtyChanged;
 
   @override
   ConsumerState<EntityRenameSection> createState() =>
@@ -320,7 +321,10 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
   final _seeded = <String, String>{};
 
   var _writeBack = false;
-  var _reportedDirty = false;
+  var _reportedDirty = Unsaved.nothing;
+
+  /// The names the last rename was sent, unless it was refused.
+  var _sent = const <String, String>{};
 
   /// What the last rename came to, said here while this is in a sheet, and
   /// what of it was refused wherever it is.
@@ -342,7 +346,10 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
       _seeded[field] = now;
       if (controller.text == was) controller.text = now;
     }
-    _reportDirty();
+    // The host rebuilds for it, and is building now.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reportDirty();
+    });
   }
 
   @override
@@ -380,7 +387,7 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
   void _reportDirty() {
     final onDirty = widget.onDirtyChanged;
     if (onDirty == null) return;
-    final dirty = _staged().isNotEmpty;
+    final dirty = Unsaved.of(_staged(), _sent);
     if (dirty != _reportedDirty) {
       _reportedDirty = dirty;
       onDirty(dirty);
@@ -504,7 +511,11 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
     if (fields.isNotEmpty && !await _confirmed()) return;
     if (!mounted || widget.busy) return;
     widget.onBusyChanged(true);
-    setState(() => _note = null);
+    setState(() {
+      _note = null;
+      _sent = fields;
+    });
+    _reportDirty();
     final asked = AskedFrom.of(context);
     final pid = widget.pid;
     void note(String text, {bool failed = true}) =>
@@ -612,6 +623,8 @@ class _EntityRenameSectionState extends ConsumerState<EntityRenameSection> {
       );
       owe(pid);
     } on WaxDeckApiException catch (e) {
+      _sent = const {};
+      if (mounted) _reportDirty();
       final refusal = explainRefusal(l10n, e);
       if (fields.isEmpty) {
         // With no name typed it refuses none.

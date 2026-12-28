@@ -17,17 +17,19 @@ import (
 // Upstream stores identifier values unvalidated; the spec promises the
 // server format-checks them, so the checks live here.
 var (
-	editorISRCRe    = regexp.MustCompile(`^[A-Za-z]{2}[A-Za-z0-9]{3}[0-9]{7}$`)
-	editorASINRe    = regexp.MustCompile(`^[A-Za-z0-9]{10}$`)
-	editorBarcodeRe = regexp.MustCompile(`^([0-9]{8}|[0-9]{12,14})$`)
-	editorMBIDRe    = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	editorISRCRe = regexp.MustCompile(`^[A-Za-z]{2}[A-Za-z0-9]{3}[0-9]{7}$`)
+	editorASINRe = regexp.MustCompile(`^[A-Za-z0-9]{10}$`)
+	editorMBIDRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 )
 
 func validISRC(s string) bool { return editorISRCRe.MatchString(s) }
 
 func validASIN(s string) bool { return editorASINRe.MatchString(s) }
 
-func validBarcode(s string) bool { return editorBarcodeRe.MatchString(s) }
+func validBarcode(s string) bool {
+	_, ok := model.NormalizeBarcode(s)
+	return ok
+}
 
 func validMBID(s string) bool { return editorMBIDRe.MatchString(s) }
 

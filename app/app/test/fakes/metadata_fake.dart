@@ -900,21 +900,7 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     if (entityType == 'album') {
       final album = albums[entityPid];
       if (album != null) {
-        albums[entityPid] = AlbumDetail(
-          pid: album.pid,
-          title: album.title,
-          sortKey: album.sortKey,
-          mbid: stored['mbid'] ?? album.mbid,
-          year: album.year,
-          releaseGroupPid: album.releaseGroupPid,
-          barcode: stored['barcode'] ?? album.barcode,
-          label: stored['label'] ?? album.label,
-          catalogNumber: stored['catalog_number'] ?? album.catalogNumber,
-          media: stored['media'] ?? album.media,
-          country: stored['country'] ?? album.country,
-          itemCount: album.itemCount,
-          totalDurationMs: album.totalDurationMs,
-        );
+        albums[entityPid] = _albumWith(album, stored);
       }
     }
     final canned = entityEditResult;
@@ -924,6 +910,58 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
       return MetadataEditResult(applied: true, mergedInto: survivor);
     }
     return const MetadataEditResult(applied: true);
+  }
+
+  /// [album] as it reads once [stored] landed on it.
+  static AlbumDetail _albumWith(
+    AlbumDetail album,
+    Map<String, String> stored,
+  ) => AlbumDetail(
+    pid: album.pid,
+    title: album.title,
+    sortKey: album.sortKey,
+    mbid: stored['mbid'] ?? album.mbid,
+    year: album.year,
+    releaseGroupPid: album.releaseGroupPid,
+    barcode: stored['barcode'] ?? album.barcode,
+    label: stored['label'] ?? album.label,
+    catalogNumber: stored['catalog_number'] ?? album.catalogNumber,
+    media: stored['media'] ?? album.media,
+    country: stored['country'] ?? album.country,
+    releaseType: album.releaseType,
+    mayCurate: album.mayCurate,
+    mayFill: album.mayFill,
+    itemCount: album.itemCount,
+    totalDurationMs: album.totalDurationMs,
+  );
+
+  /// Every fill, in call order.
+  final List<({String pid, bool writeBack})> albumFillCalls = [];
+
+  /// The album fields the next [fillAlbumFromRelease] writes, which its
+  /// default answer names.
+  Map<String, String> albumFillValues = const {};
+
+  /// What the next [fillAlbumFromRelease] answers in place of that.
+  AlbumFill? albumFillResult;
+
+  /// Holds [fillAlbumFromRelease] until completed, with the call already
+  /// recorded.
+  Completer<void>? albumFillGate;
+
+  @override
+  Future<AlbumFill> fillAlbumFromRelease(
+    String pid, {
+    bool writeBack = false,
+  }) async {
+    albumFillCalls.add((pid: pid, writeBack: writeBack));
+    await albumFillGate?.future;
+    final error = metadataError;
+    if (error != null) throw error;
+    final album = albums[pid];
+    if (album != null) albums[pid] = _albumWith(album, albumFillValues);
+    return albumFillResult ??
+        AlbumFill(filled: [...albumFillValues.keys], unanswered: false);
   }
 
   final setKindCalls =
@@ -1033,6 +1071,8 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
           catalogNumber: album.catalogNumber,
           media: album.media,
           country: album.country,
+          mayCurate: album.mayCurate,
+          mayFill: album.mayFill,
           itemCount: album.itemCount,
           totalDurationMs: album.totalDurationMs,
         );

@@ -12,8 +12,10 @@ import '../music/entity_facts.dart';
 import '../music/music_controllers.dart';
 import '../notifications/notifications_controller.dart';
 import '../providers.dart';
+import '../settings/settings_registry.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
+import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
@@ -23,6 +25,7 @@ import 'artwork_manager.dart';
 import 'edit_refused.dart';
 import 'field_source_chip.dart';
 import 'item_provenance.dart';
+import 'leave_guard.dart';
 import 'rename_section.dart';
 import 'strips_owed.dart';
 import 'tags_owed.dart';
@@ -69,6 +72,9 @@ final _rewriteSeedProvider = FutureProvider.autoDispose
 /// cover, the title, and what is on it - then the entity's own fields,
 /// and last the rewrite section for the values that live on the tracks.
 ///
+/// Somebody who is no administrator has the release and its edition
+/// fields alone: the rest is not theirs to change.
+///
 /// The entity fields and the track rewrite keep separate Save buttons
 /// deliberately: they write through different endpoints with
 /// independent failure, and one button over both would report success
@@ -92,7 +98,7 @@ class AlbumPane extends ConsumerStatefulWidget {
   /// Reports whether either form on this pane holds anything unsaved,
   /// so a host that replaces the pane can ask before it discards
   /// typing. Fired on the edges only.
-  final ValueChanged<bool>? onDirtyChanged;
+  final ValueChanged<Unsaved>? onDirtyChanged;
 
   @override
   ConsumerState<AlbumPane> createState() => _AlbumPaneState();
@@ -115,10 +121,17 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
   /// What the last save came to, said here while this pane is in a sheet.
   SheetLine? _note;
 
+  /// The same of the last fill, by its own button, and whether one runs.
+  SheetLine? _fillNote;
+  var _filling = false;
+
   /// Whether the rename section below holds anything unsaved. It owns
   /// its own inputs; this is the half of the pane's dirtiness it
   /// reports up.
-  var _rewriteDirty = false;
+  var _rewriteUnsaved = Unsaved.nothing;
+
+  /// The fields the last save was sent, unless it was refused.
+  var _sent = const <String, String>{};
 
   /// Every editable entity field, as the two things the form's
   /// bookkeeping needs: the name the endpoint takes it under, and what
@@ -143,14 +156,18 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
 
   /// The dirtiness last reported, so [AlbumPane.onDirtyChanged] fires
   /// on the edges rather than on every keystroke.
-  var _reportedDirty = false;
+  var _reportedDirty = Unsaved.nothing;
+
+  Unsaved get _unsaved {
+    final album = ref.read(albumDetailProvider(widget.pid)).value;
+    final changed = album == null ? const <String, String>{} : _changed(album);
+    return Unsaved.of(changed, _sent).and(_rewriteUnsaved);
+  }
 
   void _reportDirty() {
     final onDirty = widget.onDirtyChanged;
     if (onDirty == null) return;
-    final album = ref.read(albumDetailProvider(widget.pid)).value;
-    final dirty =
-        (album != null && _changed(album).isNotEmpty) || _rewriteDirty;
+    final dirty = _unsaved;
     if (dirty != _reportedDirty) {
       _reportedDirty = dirty;
       onDirty(dirty);
@@ -210,9 +227,13 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
     final l10n = context.l10n;
     final async = ref.watch(albumDetailProvider(widget.pid));
     ref.listen(albumDetailProvider(widget.pid), (previous, next) {
-      if (next.value case final album?) _adoptStored(album);
+      if (next.value case final album?) {
+        _adoptStored(album);
+        // A field that holds what is stored by now is unsaved no more.
+        _reportDirty();
+      }
     });
-    return switch (async) {
+    final form = switch (async) {
       // Value first here, which is the opposite of the order the hubs
       // use behind AsyncSliverFace, and deliberately: this form holds
       // typing nobody else has a copy of, and replacing it with an
@@ -232,6 +253,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
       ),
       _ => const SkeletonShapes(shape: SkeletonShape.list),
     };
+    return LeaveGuard(holds: () => _unsaved == Unsaved.typed, child: form);
   }
 
   Widget _body(AlbumDetail album) {
@@ -239,6 +261,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
     final curation =
         ref.watch(albumCurationProvider(widget.pid)).value?.fields ?? const {};
     final changed = _changed(album);
+    final admin = ref.watch(isAdminProvider);
     return Semantics(
       container: true,
       explicitChildNodes: true,
@@ -252,20 +275,26 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
                 _AlbumSummary(pid: widget.pid, album: album),
                 // The release group's own editor, one hop up: sort, MBID,
                 // and type live on the group rather than this edition, and
-                // this pane is already administrators-only.
-                if (album.releaseGroupPid case final rgPid?) ...<Widget>[
+                // it is administrators-only.
+                if (album.releaseGroupPid case final rgPid?
+                    when admin) ...<Widget>[
                   const SizedBox(height: WaxSpace.s8),
                   WaxPill(
                     label: context.l10n.musicAlbumEditReleaseGroup,
                     semanticsId: SemanticsIds.albumEditReleaseGroup,
-                    onPressed: () {
+                    onPressed: () async {
                       // On the compact workbench this pane is a bottom
                       // sheet; it closes before the push, or Back from the
                       // editor lands on the still-open sheet. The router is
                       // taken first because the pop unmounts this context.
                       final router = GoRouter.of(context);
-                      if (ModalRoute.of(context) is PopupRoute) {
-                        Navigator.of(context).pop();
+                      if (ModalRoute.of(context)
+                          case final PopupRoute<Object?> sheet) {
+                        if (_unsaved == Unsaved.typed &&
+                            !await confirmDiscardEdits(context)) {
+                          return;
+                        }
+                        closeFinished(sheet);
                       }
                       unawaited(router.push<void>(WaxRoute.metadata(rgPid)));
                     },
@@ -274,42 +303,44 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
               ],
             ),
             const SizedBox(height: WaxSpace.s24),
-            // The cover, through the same grid the item editor uses -
-            // set, clear, the provenance mark, and the pin that
-            // explains a release refusing every cover it is offered.
-            // Write-back rides the switch below, so embedding a cover
-            // into the member files is the same decision as embedding
-            // a barcode.
-            ArtworkManager(
-              pid: widget.pid,
-              title: album.title,
-              // Read off the identity the pane already has: a release
-              // resolves a cover whenever anything answered for it, its
-              // own or a member track's.
-              hasArtwork: album.artSource != null,
-              entityType: 'album',
-              writeBack: _writeBack,
-            ),
-            const SizedBox(height: WaxSpace.s24),
-            _FieldSection(
-              title: l10n.musicAlbumEditorNamesTitle,
-              semanticsId: SemanticsIds.albumEditorNames,
-              children: <Widget>[
-                for (final field in AlbumNameField.values)
-                  _FieldRow(
-                    label: field.labelOf(l10n),
-                    wire: field.wire,
-                    controller: _controllerFor(
-                      field.wire,
-                      albumNameValue(album, field),
+            if (admin) ...<Widget>[
+              // The cover, through the same grid the item editor uses -
+              // set, clear, the provenance mark, and the pin that
+              // explains a release refusing every cover it is offered.
+              // Write-back rides the switch below, so embedding a cover
+              // into the member files is the same decision as embedding
+              // a barcode.
+              ArtworkManager(
+                pid: widget.pid,
+                title: album.title,
+                // Read off the identity the pane already has: a release
+                // resolves a cover whenever anything answered for it, its
+                // own or a member track's.
+                hasArtwork: album.artSource != null,
+                entityType: 'album',
+                writeBack: _writeBack,
+              ),
+              const SizedBox(height: WaxSpace.s24),
+              _FieldSection(
+                title: l10n.musicAlbumEditorNamesTitle,
+                semanticsId: SemanticsIds.albumEditorNames,
+                children: <Widget>[
+                  for (final field in AlbumNameField.values)
+                    _FieldRow(
+                      label: field.labelOf(l10n),
+                      wire: field.wire,
+                      controller: _controllerFor(
+                        field.wire,
+                        albumNameValue(album, field),
+                      ),
+                      stored: albumNameValue(album, field),
+                      curated: curation[field.wire],
+                      dirty: changed.containsKey(field.wire),
                     ),
-                    stored: albumNameValue(album, field),
-                    curated: curation[field.wire],
-                    dirty: changed.containsKey(field.wire),
-                  ),
-              ],
-            ),
-            const SizedBox(height: WaxSpace.s24),
+                ],
+              ),
+              const SizedBox(height: WaxSpace.s24),
+            ],
             _FieldSection(
               title: l10n.musicAlbumEditorSectionTitle,
               children: <Widget>[
@@ -326,6 +357,8 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
                     curated: curation[field.wire],
                     dirty: changed.containsKey(field.wire),
                   ),
+                if (album.mayFill)
+                  _fillButton(idTyped: changed.containsKey('mbid')),
                 _DerivedTotalTracks(pid: widget.pid, album: album),
               ],
             ),
@@ -385,20 +418,149 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
               ],
             ),
             const SizedBox(height: WaxSpace.s32),
-            _rewriteSection(),
-            const SizedBox(height: WaxSpace.s32),
+            if (admin) ...<Widget>[
+              _rewriteSection(),
+              const SizedBox(height: WaxSpace.s32),
+            ],
           ],
         ),
       ),
     );
   }
 
+  /// With [idTyped], a release ID not saved yet, it waits for the save: the
+  /// server looks up the stored one.
+  Widget _fillButton({required bool idTyped}) {
+    final l10n = context.l10n;
+    final why = l10n.musicAlbumFillUnsavedIdHelp;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (_fillNote case final note?) ...<Widget>[
+          SheetNote(note.text, failed: note.failed),
+          const SizedBox(height: WaxSpace.s8),
+        ],
+        WaxButton(
+          label: l10n.musicAlbumFill,
+          kind: WaxButtonKind.tonal,
+          icon: WaxIcons.downloads,
+          detail: idTyped ? why : l10n.musicAlbumFillHelp,
+          semanticsId: SemanticsIds.albumFill,
+          busy: _filling,
+          onPressed: _busy || idTyped ? null : _fill,
+        ),
+        if (idTyped) ...<Widget>[
+          const SizedBox(height: WaxSpace.s4),
+          // The button's own node says it.
+          ExcludeSemantics(
+            child: Text(
+              why,
+              style: WaxType.caption.copyWith(
+                color: WaxColors.of(context).textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// What a fill of [pid] that failed is kept under.
+  static String _fillSubject(String pid) => 'fill:$pid';
+
+  /// Fills the album in from the release its id names: what is empty, and
+  /// what an earlier lookup of MusicBrainz put there. The fields take it as the reads this sweeps come back ([_adoptStored]).
+  Future<void> _fill() async {
+    if (_busy) return;
+    setState(() {
+      _busy = _filling = true;
+      _note = _fillNote = null;
+    });
+    final asked = AskedFrom.of(context);
+    final l10n = context.l10n;
+    void note(String text, {bool failed = true}) =>
+        setState(() => _fillNote = (text: text, failed: failed));
+    final writes = ref.read(catalogWritesProvider);
+    final admin = ref.read(isAdminProvider);
+    final title = ref.read(albumDetailProvider(widget.pid)).value?.title;
+    final writeBack = _writeBack;
+    final pid = widget.pid;
+    final location = WaxRoute.metadata(pid);
+    final subject = _fillSubject(pid);
+    final name = title == null
+        ? null
+        : l10n.bellNameOf(title, l10n.musicAlbumFill);
+    try {
+      final result = await ref
+          .read(repositoryProvider)
+          .fillAlbumFromRelease(pid, writeBack: writeBack);
+      final inSheet = asked.overPage && asked.stillThere;
+      if (result.unknownRelease || result.unanswered) {
+        final why = result.unanswered
+            ? l10n.musicAlbumFillUnanswered
+            : admin
+            ? l10n.musicAlbumFillUnknownAdmin
+            : l10n.musicAlbumFillUnknown;
+        if (inSheet) note(why);
+        asked.failed(
+          why,
+          about: NotificationKind.library,
+          location: location,
+          channel: ShellChannel.metadata,
+          subject: subject,
+          name: name,
+        );
+        return;
+      }
+      writes.landed();
+      asked.settled(ShellChannel.metadata, subject);
+      final failures = result.writeBackFailures;
+      if (writeBack || failures.isNotEmpty) {
+        if (failures.isNotEmpty && inSheet) note(l10n.metadataWriteBackWarning);
+        final owed = sayWriteBack(
+          asked,
+          l10n,
+          parts: tagsOwedOfAll(pid, result.filled),
+          failures: failures,
+          titleOf: (_) => title,
+          location: location,
+        );
+        if (owed) return;
+      }
+      final done = result.filled.isEmpty
+          ? l10n.musicAlbumFillNothing
+          : l10n.musicAlbumFillDone(
+              [for (final field in result.filled) partLabel(l10n, field)]
+                  .join(', '),
+            );
+      if (inSheet) {
+        note(done, failed: false);
+      } else {
+        asked.messenger.answer(done);
+      }
+    } on WaxDeckApiException catch (e) {
+      sayEditRefused(
+        asked,
+        explainRefusal(l10n, e),
+        e,
+        location: location,
+        inline: asked.left ? null : note,
+        subject: subject,
+        name: name,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = _filling = false);
+    }
+  }
+
   Future<void> _save(Map<String, String> changed) async {
     if (_busy) return;
     setState(() {
       _busy = true;
-      _note = null;
+      _note = _fillNote = null;
+      _sent = changed;
     });
+    _reportDirty();
     final asked = AskedFrom.of(context);
     final l10n = context.l10n;
     void note(String text, {bool failed = true}) =>
@@ -452,7 +614,11 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
       // The release's own reads are among those this sweeps, and so are
       // the survivor's where the edit merged it away.
       writes.landed();
-      asked.settled(ShellChannel.metadata, subject);
+      asked.settledAll(ShellChannel.metadata, [
+        subject,
+        // What the last fill came to was about the ID before.
+        if (changed.containsKey('mbid')) _fillSubject(pid),
+      ]);
       if (result.mergedInto != null) settleMerged(asked, pid);
       // Keeps what the files of [now] still owe, and says whether they do:
       // in the sheet too, which hides the bar of the page under it.
@@ -510,6 +676,8 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
         asked.messenger.answer(l10n.musicAlbumEditorSaved);
       }
     } on WaxDeckApiException catch (e) {
+      _sent = const {};
+      if (mounted) _reportDirty();
       // A locked field keeps the server's sentence, which names the
       // field, and gains the half the server cannot know: the switch on
       // this page that overrides it.
@@ -572,7 +740,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
       onBusyChanged: (busy) => setState(() => _busy = busy),
       canApply: members > 0,
       onDirtyChanged: (dirty) {
-        _rewriteDirty = dirty;
+        setState(() => _rewriteUnsaved = dirty);
         _reportDirty();
       },
       follow: widget.follow,
@@ -796,8 +964,9 @@ class _FieldRow extends StatelessWidget {
   /// The value the pane opened on, which is what the chip attributes.
   final String stored;
 
-  /// The curation row, when a user has already set this field. Its lock
-  /// is what Force overrides.
+  /// The field's curation row, where it has one. Force overrides a lock
+  /// somebody set, and a save needs none for one that came with a match's
+  /// value.
   final EntityCuratedField? curated;
 
   final bool dirty;
@@ -824,8 +993,8 @@ class _FieldRow extends StatelessWidget {
         children: <Widget>[
           if (source != null)
             FieldSourceChip(source, field: label, dirty: dirty),
-          // Read-only: the lock is set by the save below (through "Lock
-          // edited fields") and cleared by Force.
+          // Read-only: a lock is set by the save below (through "Lock
+          // edited fields"), or came with a match's value.
           if (row?.locked ?? false)
             Padding(
               padding: const EdgeInsetsDirectional.only(start: WaxSpace.s4),

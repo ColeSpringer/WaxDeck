@@ -2,6 +2,7 @@ package match
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,7 +17,7 @@ type Weights struct {
 	Album         float64 // album title vs release title
 	Year          float64 // tag year vs release year
 	TrackTitle    float64 // per pair title distance
-	TrackArtist   float64 // per pair artist distance, compilations only
+	TrackArtist   float64 // per pair artist distance, where the tracks' artists differ
 	TrackDuration float64 // per pair duration distance
 	TrackPosition float64 // per pair track number distance
 	Missing       float64 // per release track no file matched
@@ -53,7 +54,7 @@ const (
 // weighted match distance with its component breakdown.
 func Score(unit Unit, release *Release, w Weights) Match {
 	w = w.withDefaults()
-	va := release.Compilation
+	byTrack := release.VariousArtists || artistsAreTheTracks(unit, release)
 
 	// Pair distances for the assignment.
 	n, m := len(unit.Tracks), len(release.Tracks)
@@ -61,11 +62,34 @@ func Score(unit Unit, release *Release, w Weights) Match {
 	for i := range cost {
 		cost[i] = make([]float64, m)
 		for j := range cost[i] {
-			d, _ := pairDist(unit.Tracks[i], release.Tracks[j], j, va, w)
+			d, _ := pairDist(unit.Tracks[i], release.Tracks[j], j, byTrack, w)
 			cost[i][j] = d
 		}
 	}
 	assigned := assign(cost)
+	match := scoreAs(unit, release, assigned, byTrack, w)
+	if n != 1 || release.VariousArtists {
+		return match
+	}
+	// A release printing one title by two artists: the file is the one its
+	// artist names.
+	for j, rt := range release.Tracks {
+		if j != assigned[0] && titleDist(rt.Title, release.Tracks[assigned[0]].Title) == 0 && isItsTracksArtist(unit, release, j) {
+			if m := scoreAs(unit, release, []int{j}, byTrack, w); m.Distance < match.Distance {
+				match = m
+			}
+		}
+	}
+	return match
+}
+
+// scoreAs is Score with each file's release track given (-1 for none).
+func scoreAs(unit Unit, release *Release, assigned []int, byTrack bool, w Weights) Match {
+	va := release.VariousArtists
+	n, m := len(unit.Tracks), len(release.Tracks)
+	if n == 1 && assigned[0] >= 0 {
+		byTrack = byTrack || isItsTracksArtist(unit, release, assigned[0])
+	}
 
 	match := Match{Release: release}
 	var num, den float64
@@ -81,11 +105,11 @@ func Score(unit Unit, release *Release, w Weights) Match {
 	// Album header evidence. Untagged sides skip their component rather
 	// than fabricating agreement or disagreement.
 	if va {
-		// Differing per track artists are what a compilation looks
+		// Differing per track artists are what a various artists release looks
 		// like, so only an explicit album artist tag argues with one.
 		// One file cannot exhibit differing artists, so an untagged
 		// single earns no zero here: left in, the free component
-		// dilutes a compilation's distance below every plain release
+		// dilutes such a release's distance below every plain release
 		// carrying the same recording (missing no longer masks it).
 		aa := majorityTag(unit, "ALBUMARTIST")
 		if aa == "" {
@@ -97,7 +121,7 @@ func Score(unit Unit, release *Release, w Weights) Match {
 		} else {
 			component("artist", titleDist(aa, release.Artist), w.Artist)
 		}
-	} else if unitArtist := unitAlbumArtist(unit); unitArtist != "" && release.Artist != "" {
+	} else if unitArtist := unitAlbumArtist(unit); !byTrack && unitArtist != "" && release.Artist != "" {
 		component("artist", titleDist(unitArtist, release.Artist), w.Artist)
 	}
 	if ua := unitAlbum(unit); ua != "" && release.Title != "" {
@@ -123,7 +147,7 @@ func Score(unit Unit, release *Release, w Weights) Match {
 			continue
 		}
 		usedRelease[j] = true
-		d, weight := pairDist(unit.Tracks[i], release.Tracks[j], j, va, w)
+		d, weight := pairDist(unit.Tracks[i], release.Tracks[j], j, byTrack, w)
 		match.Pairings = append(match.Pairings, Pairing{TrackIndex: i, ReleaseIndex: j, Distance: d})
 		pairNum += d * weight
 		pairDen += weight
@@ -157,6 +181,58 @@ func Score(unit Unit, release *Release, w Weights) Match {
 		return match.Pairings[a].TrackIndex < match.Pairings[b].TrackIndex
 	})
 	return match
+}
+
+// artistsAreTheTracks reports whether a release not credited to Various
+// Artists is told by its tracks' artists: most of its tracks carry one of
+// their own, and the unit is files by different artists that state no album
+// artist (a DJ's mix). Files mostly by one artist compare the header: a
+// classical release credits its performer there alone, its tracks to the
+// composer.
+func artistsAreTheTracks(u Unit, r *Release) bool {
+	if aa := majorityTag(u, "ALBUMARTIST"); aa != "" && normalize(aa) != "various artists" {
+		return false
+	}
+	artist, by := majorityTag(u, "ARTIST"), 0
+	for _, t := range u.Tracks {
+		if titleDist(t.Tags["ARTIST"], artist) == 0 {
+			by++
+		}
+	}
+	own := 0
+	for _, rt := range r.Tracks {
+		if rt.Artist != "" {
+			own++
+		}
+	}
+	return by*2 <= len(u.Tracks) && own*2 > len(r.Tracks)
+}
+
+// isItsTracksArtist reports whether a one-file unit is told by the artist of
+// release track j instead of the release's: one song of a DJ's mix. The file
+// states no album artist, names the release as its album, and its artist is the
+// track's own and closer to it than to the release's. Without the album named,
+// every loose download would find the mixes its song is on as near as the song's
+// own release. An artist the release credits too compares the header: a composer
+// is on every performer's disc.
+func isItsTracksArtist(u Unit, r *Release, j int) bool {
+	if aa := majorityTag(u, "ALBUMARTIST"); aa != "" && normalize(aa) != "various artists" {
+		return false
+	}
+	artist, rt := majorityTag(u, "ARTIST"), r.Tracks[j]
+	if artist == "" || rt.Artist == "" {
+		return false
+	}
+	if d := titleDist(artist, rt.Artist); d > headerAgreeMax || d >= titleDist(artist, r.Artist) {
+		return false
+	}
+	if album := unitAlbum(u); album == "" || albumDist(album, r.Title) > headerAgreeMax {
+		return false
+	}
+	uncredited := func(c ArtistCredit) bool {
+		return !slices.ContainsFunc(r.Credits, func(o ArtistCredit) bool { return o.MBID == c.MBID })
+	}
+	return len(rt.Credits) == 0 || slices.ContainsFunc(rt.Credits, uncredited)
 }
 
 // pairDist is the weighted distance between one file and one release

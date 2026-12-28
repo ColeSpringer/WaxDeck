@@ -88,17 +88,13 @@ Every entry carries a gate tag saying what actually blocks it:
   field on the list can still be lost for its operator or value, which
   only the export report answers.
 
-- `[decision]` **Leaving an editor drops what was typed in it, unasked**
-  (2026-12-21). The item editor and the playlist rule editor keep a draft
-  only while their page stands. Their own back arrow, the browser's back,
-  a move that replaces the page, and a tab tap that clears another
-  section's pages off a tab's saved stack all drop an unsaved draft
-  without asking. Only the item editor's own door to a review entry asks
-  first (`confirmDiscardEdits` in `metadata/metadata_screen.dart`).
-  Keeping drafts takes an app-wide guard: editors report unsaved changes
-  to the shell, and back, tab taps and the history's restore ask before
-  they take such a page away. Held at the owner's word; lifts when the
-  owner wants drafts kept.
+- `[decision]` **Leaving the playlist rule editor drops what was typed in
+  it, unasked** (2026-12-21, narrowed 2026-12-28). It keeps a draft only
+  while its page stands: its own back arrow, the browser's back, a move
+  that replaces the page, and a tab tap that clears another section's
+  pages off a tab's saved stack all drop it. The metadata editors ask
+  first, through `LeaveGuard` (`metadata/leave_guard.dart`), which this
+  one could sit in too. Lifts when the owner wants its drafts kept.
 
 - `[in-repo]` **A platform call that never answers wedges the player
   until restart.** `JustAudioEngine` bounds loads, window edits, and a
@@ -481,6 +477,35 @@ Every entry carries a gate tag saying what actually blocks it:
   while a share was away, written later from Health. Wanted: a fix that
   answers which items' files it wrote, so the app takes off the rows
   about those alone.
+
+- `[third-party]` **Swiping a form's sheet down drops unsaved typing
+  without asking** (2026-12-28). On a phone the workbench's album and
+  bulk forms are sheets. Back, and a tap beside the sheet, ask before
+  typing is lost. A swipe down does not: `material_ui` 1.11.1, the pinned
+  version, pops the sheet outright at the end of the drag. 1.14.0 asks
+  the route first, so the question comes once the pin moves, which it
+  does with `go_router` and the whole design system. Until then the
+  swipe closes the form as it always has.
+
+- `[roadmap]` **A song that joins an album already approved is not given
+  the album's tags** (2026-12-28). A song approved to the release its
+  album holds takes its own names, numbers and ISRC, but neither the
+  release ids nor the barcode, label, catalog number and country go into
+  its file: the album holds them, and nothing is written again. The ids
+  were left out so from the start. Real use: an album downloaded song by
+  song from one channel. Its page is complete, while another player, or
+  a catalog rebuilt from the files, finds the release in the first file
+  alone. Writing them wants an undo that takes them out again. Both come
+  with the work that has a song join the album the library holds.
+
+- `[roadmap]` **A song typed back onto its old album brings a wrong
+  release with it** (2026-12-28). Real use: one song of an album is
+  approved to a wrong release, and somebody types its old album and
+  artist back instead of pressing Revert. The whole album then holds the
+  wrong release's MusicBrainz id, locked, and Revert leaves it, since
+  other songs share the album. Clearing the id in the album's editor
+  takes it off the album and its files. Comes with the work that has a song join the album the
+  library holds, which decides what a joining song may bring.
 
 ## Localization
 

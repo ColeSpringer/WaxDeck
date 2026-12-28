@@ -179,8 +179,8 @@ abstract interface class MetadataApi {
   ///
   /// Applies the same scalar field values to many items in one atomic catalog
   /// batch (a different value per item needs per-item calls). `skipLocked`
-  /// skips items with locked target fields and reports them instead of failing
-  /// the batch; without it a locked item fails the whole batch with
+  /// skips items with a target field a person locked and reports them instead
+  /// of failing the batch; without it such an item fails the whole batch with
   /// `field-locked`. Write-back failures are reported per item and never undo
   /// the catalog batch. A track's recording id (`mbid`) that another track
   /// holds, or that an earlier item of the batch takes into its file, is not
@@ -480,10 +480,11 @@ abstract interface class MetadataApi {
 
   /// `PUT /items/{pid}/locks`: Lock or unlock fields.
   ///
-  /// Locks or unlocks the named fields against scans, enrichment, and organize.
-  /// Field names are the scalar vocabulary plus the namespaced artifacts:
-  /// `lyrics`, `chapters`, `art`, `art.ROLE`, `acquisition`, `credit.ROLE`, and
-  /// `tag.KEY`, and `kind`.
+  /// Locks or unlocks the named fields against scans, enrichment, organize and
+  /// edits without `force`, wherever their values came from. Field names are
+  /// the scalar vocabulary plus the namespaced artifacts: `lyrics`, `chapters`,
+  /// `art`, `art.ROLE`, `acquisition`, `credit.ROLE`, and `tag.KEY`, and
+  /// `kind`.
   ///
   /// `kind` pins whether the item is a track or a book: an upload imported
   /// under a media type its file would not get on its own takes the pin, and
@@ -508,6 +509,10 @@ abstract interface class MetadataApi {
   /// Clearing an `mbid` re-keys the entity, which may merge it into a twin
   /// (`mergedInto`) or move albums out of a release group (`movedAlbums`).
   /// `stripsOwed` counts member files that still name a cleared id.
+  ///
+  /// For administrators, and on an album for whoever may curate it (`mayCurate`
+  /// on the album's own read), who may change its `barcode`, `label`,
+  /// `catalog_number`, `media` and `country` and nothing else.
   Future<MetadataEditResult> editEntity(
     String entityType,
     String entityPid, {
@@ -516,6 +521,22 @@ abstract interface class MetadataApi {
     bool lock = true,
     bool force = false,
   });
+
+  /// `POST /albums/{pid}/fill`: Fill an album in from its release.
+  ///
+  /// Looks up the MusicBrainz release the album's id names and fills in what
+  /// the album lacks: its barcode, label, catalog number, media and country,
+  /// and the track and disc totals of its tracks. A field is written where it
+  /// is empty, or holds another value MusicBrainz gave it earlier, as after a
+  /// wrong release id is put right. One a person set or locked is not, nor one
+  /// from the files or another provider. The values are recorded as
+  /// MusicBrainz's and locked, as an approved match's are.
+  ///
+  /// For whoever may curate the album (`mayCurate` on its own read). An album
+  /// with no release id answers `conflict`, and a server that looks nothing up
+  /// on MusicBrainz `feature-unavailable` (`params.feature` `matching`):
+  /// `mayFill` on the album's read says whether there is anything to ask.
+  Future<AlbumFill> fillAlbumFromRelease(String pid, {bool writeBack = false});
 
   /// `POST /entities/{entityType}/{entityPid}/rename`: Rename an entity in
   /// place.
@@ -536,12 +557,12 @@ abstract interface class MetadataApi {
   /// the new key equals the old one (a case-only rename).
   ///
   /// The refusals are the cases that would otherwise split the entity silently:
-  /// an empty name, a member whose keying field is locked (without `force`), an
-  /// archived member with no primary file, members that would land on different
-  /// keys, and a release group whose albums are titled apart. `writeBack` also
-  /// writes the new values into every member file's tags, which is what makes
-  /// the rename survive the next scan; a file that cannot be written is
-  /// reported in `failures` while the rename stands.
+  /// an empty name, a member whose keying field a person locked (without
+  /// `force`), an archived member with no primary file, members that would land
+  /// on different keys, and a release group whose albums are titled apart.
+  /// `writeBack` also writes the new values into every member file's tags,
+  /// which is what makes the rename survive the next scan; a file that cannot
+  /// be written is reported in `failures` while the rename stands.
   ///
   /// An album takes `writeBack` with an empty `fields` too, which renames
   /// nothing: the title and album artist its tracks hold go into the files an

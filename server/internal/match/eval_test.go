@@ -74,10 +74,10 @@ func (s *worldSource) SearchReleases(_ context.Context, artist, album string, _ 
 	var hits []scored
 	for _, r := range s.w.releases {
 		d := albumDist(album, r.Title)
-		if d > 0.5 || (artist != "" && r.Compilation && normalize(artist) != "various artists") {
+		if d > 0.5 || (artist != "" && r.VariousArtists && normalize(artist) != "various artists") {
 			continue
 		}
-		if artist != "" && r.Artist != "" && !r.Compilation {
+		if artist != "" && r.Artist != "" && !r.VariousArtists {
 			d = (d*2 + titleDist(artist, r.Artist)) / 3
 		}
 		if d < 0.6 {
@@ -303,7 +303,7 @@ func buildWorld() *corpusWorld {
 		"Bubblegum Sunrise", "Motorway Heart", "Clocktower", "Dance Alone Together",
 		"Radio Ghost", "Sugar Static", "Neon Rain", "Last Summer Anthem",
 		"Midnight Arcade", "Tiny Revolutions", "Gold Chrome", "Fade Out Forever")
-	va.Compilation = true
+	va.VariousArtists, va.Compilation = true, true
 	vaArtists := []string{
 		"The Prisms", "Motor City Echo", "Bellhaven", "Disco Antler", "Ghostradio",
 		"Sugarcane Riot", "Neon Palms", "The Anthem Society", "Arcade Youth",
@@ -332,7 +332,7 @@ func buildWorld() *corpusWorld {
 	// across the album and the compilation.
 	anthems := mkRelease("rel-anthems", "rg-anthems", "Various Artists", "Big Hits of 2011", 2011,
 		"Signal Fires", "Motor Chrome", "Gold Winter")
-	anthems.Compilation = true
+	anthems.VariousArtists, anthems.Compilation = true, true
 	anthems.Tracks[0].RecordingMBID = "rel-neon-rec-1"
 	anthems.Tracks[0].Artist = "The Cardinal Waves"
 	w.add(anthems)
@@ -360,7 +360,7 @@ func buildWorld() *corpusWorld {
 		r.Tracks[0].RecordingMBID = from.Tracks[track].RecordingMBID
 		r.Tracks[0].DurationSec = from.Tracks[track].DurationSec
 		if comp {
-			r.Artist, r.Compilation = "Various Artists", true
+			r.Artist, r.VariousArtists, r.Compilation = "Various Artists", true, true
 			r.Tracks[0].Artist = from.Artist
 		}
 		w.add(r)
@@ -375,6 +375,43 @@ func buildWorld() *corpusWorld {
 	carry("rel-y2021-chill", "rg-y2021-chill", "Chill Indie 2021", 2021, rerecord, 0, true)
 	carry("rel-y2021-drive", "rg-y2021-drive", "Night Drive 2021", 2021, rerecord, 0, true)
 	carry("rel-y2022-coast", "rg-y2022-coast", "Coastal 2022", 2022, rerecord, 0, true)
+	// The band's own greatest hits, typed a compilation as MusicBrainz types
+	// one, on the album's recordings.
+	best := mkRelease("rel-crest", "rg-zz-crest", "The Cardinal Waves", "Crest: The Best Of", 2017,
+		"Signal Fires", "Meridian", "Half Light", "Afterglow")
+	best.Compilation = true
+	for i, track := range []int{0, 2, 6, 9} {
+		best.Tracks[i].RecordingMBID = neon.Tracks[track].RecordingMBID
+		best.Tracks[i].DurationSec = neon.Tracks[track].DurationSec
+	}
+	w.add(best)
+	// Two volumes of a DJ mix series under one title, each typed a
+	// compilation and credited to its DJ, whose own cut opens it: every other
+	// track is another artist's.
+	mix := func(mbid, dj string, year int, artists, titles []string) {
+		r := mkRelease(mbid, "rg-"+strings.TrimPrefix(mbid, "rel-"), dj, "Night Shift", year, titles...)
+		r.Compilation = true
+		for i, a := range artists {
+			r.Tracks[i+1].Artist = a
+		}
+		w.add(r)
+	}
+	mix("rel-shift-halden", "Ven Halden", 1999,
+		[]string{"Vellum", "Oru Pask", "Tin Fathom", "Sable Union", "Kite Theory", "Marl", "Low Ferns"},
+		[]string{"Opening Hours", "Paper Moth", "Second Skin", "Brass Weather", "Dub for Ines", "Long Exposure", "Quarry", "Homebound"})
+	mix("rel-shift-ostra", "Ostra Lind", 2003,
+		[]string{"Pilot Glass", "Fen Harrow", "Moss Radio", "The Ledgers", "Ada Quill", "Corvane", "Slow Atlas"},
+		[]string{"Ignition", "Copper Wire", "Velour", "Under Glass", "Tramline", "Ninety Degrees", "Hush Money", "Last Bus"})
+	// A classical disc as MusicBrainz credits one: composer and performer on
+	// the release, the composer alone on every track.
+	ballades := mkRelease("rel-ballades", "rg-ballades", "Frederik Solberg; Ines Caldera", "Ballades & Scherzi", 1987,
+		"Ballade no. 1 in G minor, op. 23", "Ballade no. 2 in F major, op. 38", "Ballade no. 3 in A-flat major, op. 47",
+		"Ballade no. 4 in F minor, op. 52", "Scherzo no. 1 in B minor, op. 20", "Scherzo no. 2 in B-flat minor, op. 31",
+		"Scherzo no. 3 in C-sharp minor, op. 39", "Scherzo no. 4 in E major, op. 54")
+	for i := range ballades.Tracks {
+		ballades.Tracks[i].Artist = "Frederik Solberg"
+	}
+	w.add(ballades)
 	// More recordings titled "Undertow" than a recording search hydrates,
 	// tied at the same score, one a session two seconds off the studio cut:
 	// in one index order the studio recording falls past the hydrated hits.
@@ -615,6 +652,7 @@ type evalCase struct {
 
 func corpusCases(w *corpusWorld) []evalCase {
 	neon := w.releases["rel-neon"]
+	best := w.releases["rel-crest"]
 	deluxe := w.releases["rel-neon-dx"]
 	hollow := w.releases["rel-hollow"]
 	harborBootleg := w.releases["rel-harbor-bootleg"]
@@ -682,6 +720,32 @@ func corpusCases(w *corpusWorld) []evalCase {
 			name:       "compilation with per track artists",
 			files:      apply(ripRelease(va, "/rip/nowthat"), dropFingerprints, dropTags("ALBUMARTIST")),
 			shouldAuto: true, wantTop: "rel-nowthat", wantUnits: 1,
+		},
+		{
+			name:       "a DJ's mix with per track artists and no album artist",
+			files:      apply(ripRelease(w.releases["rel-shift-halden"], "/rip/shift"), dropFingerprints, dropTags("ALBUMARTIST")),
+			shouldAuto: true, wantTop: "rel-shift-halden", wantUnits: 1,
+		},
+		{
+			name:       "single tagged with the DJ mix it is on",
+			files:      apply(ripRelease(w.releases["rel-shift-halden"], "/rip/shift"), dropFingerprints, dropTags("ALBUMARTIST"), keepTracks(1)),
+			shouldAuto: true, wantTop: "rel-shift-halden", wantUnits: 1,
+		},
+		{
+			name: "classical disc tagged with its performer and no album artist",
+			files: apply(ripRelease(w.releases["rel-ballades"], "/rip/ballades"), dropFingerprints, dropTags("ALBUMARTIST"),
+				setTag("ARTIST", "Ines Caldera")),
+			shouldAuto: true, wantTop: "rel-ballades", wantUnits: 1,
+		},
+		{
+			name:       "an artist's own greatest hits",
+			files:      apply(ripRelease(best, "/rip/crest"), dropFingerprints),
+			shouldAuto: true, wantTop: "rel-crest", wantUnits: 1,
+		},
+		{
+			name:       "single tagged with the greatest hits it came from",
+			files:      apply(ripRelease(best, "/rip/crest"), dropFingerprints, keepTracks(0)),
+			shouldAuto: true, wantTop: "rel-crest", wantUnits: 1,
 		},
 		{
 			name:       "classical multi movement stays one unit",

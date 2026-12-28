@@ -46,9 +46,9 @@
   "@metadataBulkLockedHint": {
     "description": "Appended to the server's field-locked refusal after a bulk save: names the choice on this form that gets past the locks, which the server cannot know about."
   },
-  "metadataBulkLockedPolicy": "Locked fields",
+  "metadataBulkLockedPolicy": "Fields somebody locked",
   "@metadataBulkLockedPolicy": {
-    "description": "Accessible name of the choice deciding what a bulk edit does when a target field is already locked on a track."
+    "description": "Accessible name of the choice deciding what a bulk edit does when somebody locked a target field on a track. A lock that came with a match's value gives way without asking."
   },
   "metadataBulkLockedSkip": "Skip those tracks",
   "@metadataBulkLockedSkip": {
@@ -108,17 +108,30 @@
   "@metadataDerivedChip": {
     "description": "Chip on a read-only value the server computes rather than stores, such as an album's track count."
   },
+  "metadataDiscardBehindBody": "An editor behind this page has edits you have not saved. They will be lost.",
+  "@metadataDiscardBehindBody": {
+    "description": "Body of the same confirmation where the editor is under the page on screen in the same tab, and the page somebody is going to takes both away."
+  },
   "metadataDiscardBody": "The edits you have not saved here will be lost.",
   "@metadataDiscardBody": {
-    "description": "Body of the confirmation asked before unsaved edits are dropped: the workbench replacing a pane that holds them, or the editor leaving for a review entry from its Open review."
+    "description": "Body of the confirmation asked before unsaved edits are dropped: the workbench replacing a pane that holds them, or a move away from the editor on screen."
   },
   "metadataDiscardConfirm": "Discard",
   "@metadataDiscardConfirm": {
     "description": "The confirming button on that dialog; Cancel keeps the pane or the editor, and the typing."
   },
+  "metadataDiscardTabBody": "An editor open in {tab} has edits you have not saved. They will be lost.",
+  "@metadataDiscardTabBody": {
+    "description": "Body of the same confirmation where the editor is not on screen: it is open in another tab, and the page somebody is going to takes its place there. {tab} is that tab's name as the navigation shows it.",
+    "placeholders": {
+      "tab": {
+        "type": "String"
+      }
+    }
+  },
   "metadataDiscardTitle": "Discard unsaved edits?",
   "@metadataDiscardTitle": {
-    "description": "Title of the confirmation asked before unsaved edits are dropped: the workbench replacing a pane that holds them, or the editor leaving for a review entry from its Open review."
+    "description": "Title of the confirmation asked before unsaved edits are dropped: the workbench replacing a pane that holds them, or a move away from the editor on screen."
   },
   "metadataEnrichApplied": "Applied: {fields}",
   "@metadataEnrichApplied": {
@@ -327,9 +340,9 @@
       }
     }
   },
-  "metadataForceHelp": "Overwrites fields that are already locked",
+  "metadataForceHelp": "Overwrites fields somebody locked",
   "@metadataForceHelp": {
-    "description": "Info tip beside the Force switch."
+    "description": "Info tip beside the Force switch. Somebody: a lock that came with a match's value gives way without it."
   },
   "metadataForceTitle": "Force",
   "@metadataForceTitle": {

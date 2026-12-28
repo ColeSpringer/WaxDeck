@@ -33,7 +33,9 @@ never touched at all.
 
 Confident matches apply themselves and appear in the queue as
 auto-applied, with a revert button. One that could not be applied waits
-with the rest, and its entry says why. What a decision could not do (a
+with the rest, and its entry says why. So does one that would change a
+field somebody locked: no match applies itself over that. What a
+decision could not do (a
 file whose tags were not written, a cover that could not be fetched)
 stays on its entry under **What this decision could not do**, for a match
 that applied itself too, which also leaves an unread notification.
@@ -44,10 +46,11 @@ differs from the one the track carries, then the tags as delivered. A
 switch under the rows marks the entry an unofficial release. A
 candidate row shows the release's cover, a match percentage and its
 edition facts: a release MusicBrainz lists as
-a bootleg or promotional says so first, then come its year, label,
-country, format as MusicBrainz names it ("2xCD"), track count and
-MusicBrainz's own comment, so two editions of one album can be told
-apart. A track carved from a CUE rip has no fingerprint of its own and
+a bootleg or promotional says so first, then come its year,
+MusicBrainz's own comment, label, catalog number, country, format as
+MusicBrainz names it ("2xCD") and track count, with the barcode under
+them, so two editions of one album can be told apart. A track carved
+from a CUE rip has no fingerprint of its own and
 goes by its tags and length. Where fingerprints point at a release
 group, identification reads every edition in it (a hundred to a paced
 request, up to ten requests) so that the right edition can rank among
@@ -56,7 +59,8 @@ an entry keeps, and among editions that score alike the one the files
 are already tagged with ranks first and an official release ranks
 ahead of the others. Picking a row previews it in
 a side-by-side table of current against proposed track metadata, the
-values it would change standing out from those it keeps, and the
+values it would change standing out from those it keeps and each track's
+number given out of its disc's total, and the
 table's heading carries an "Unofficial" tag while the switch is on.
 Under the rows, **Search for something else** searches again for a typed
 artist and album, and for a single file a title. A decided entry shows the row
@@ -70,9 +74,10 @@ and the rest of the release is shown as context, not counted against
 it. It rounds down, so only an identical match reads 100%. The
 picked candidate shows what the score is made of as labelled bars
 (Artist, Album, Year, and Track or Tracks by how many files the unit
-holds), and its detail line ends with counts: the release's tracks no
-file matched, where the score counts them ("2 tracks missing"), and
-the files the release has no track for ("1 extra file"). A download's
+holds), and the line under its edition facts opens with counts: the
+release's tracks no file matched, where the score counts them ("2 tracks
+missing"), and the files the release has no track for ("1 extra
+file"). A download's
 upload date only says the recording existed by then: a release dated
 later is charged for the gap, and one dated that year or earlier is
 not compared on year at all, which keeps an original ahead of a later
@@ -81,7 +86,23 @@ release. Decisions:
 
 - **Approve** applies the picked row. A candidate, the ranked best
   unless another is picked, is written into the files' tags, and the
-  applied fields are locked so a rescan cannot undo the acceptance. The release and
+  applied fields are locked so a rescan cannot undo the acceptance (a
+  lock of this kind keeps nobody from editing the field, see below).
+  Beside the names and numbers each track takes its disc's track total,
+  the disc total, the disc's title where it has one, and an ISRC where
+  the track has none. The album takes the release's barcode, label,
+  catalog number, media and country, several labels or catalog numbers
+  joined with a semicolon, and the release group its type. All but the
+  media and the type go into the files. An album's field or a disc title
+  somebody typed or locked stays, and one the release has nothing for
+  keeps what it held, unless an earlier approval wrote it: a rematch that
+  corrects a wrong approval takes the wrong release's barcode away with
+  it, and brings back what the files said before where the right release
+  is silent. A label or catalog number the files state stays where the
+  release lists it among several. An approval marks tracks as part of a
+  compilation only where the release is credited to Various Artists, so
+  one artist's greatest hits stay that artist's; a mark the files bring
+  stays. The release and
   release group ids go into the files too, and so does the recording
   id, unless another track in the library already holds it - a
   download of a song the library has as a CD rip, say: written into
@@ -91,7 +112,12 @@ release. Decisions:
   tracks' files alone, for the same reason. The release ids are not
   recorded on an album or release group that tracks outside the unit
   share, nor on one when another already holds the release, which the
-  decision's warnings name. An approval also fetches
+  decision's warnings name. A shared album takes none of the release's
+  other fields either, unless it holds this release's id already: then
+  the ones it lacks are filled in. What such an album holds already is
+  not written into the files of a track that joins it, neither the ids
+  nor the other fields: the album shows them, that track's file does not
+  carry them. An approval also fetches
   the release's cover (its front, else its release group's, else a
   cover provider's) where an item has none, a download's thumbnail,
   or an earlier approval's cover, and writes it into the files,
@@ -146,20 +172,38 @@ release. Decisions:
   partway had already moved into the library stay there, and the
   discard says how many.
 - **Revert** undoes an approval, or a decision that filed the tracks
-  under the suggested name or marked them unofficial: it restores
-  what they read before it, in the files as well, the recording id
-  included, and the locks the fields had. The release ids come back too
-  where the tracks were an album of their own before and no other track
-  has joined it since. Otherwise a file can keep the approved ones: that
-  of a download that had no album, or of a song whose release another
-  was approved to later. A rescan with
+  under the suggested name or marked them unofficial: each field it
+  wrote that nobody changed since reads as before it, in the files as
+  well, the recording id included, with the locks the fields had. A
+  value somebody changed, cleared or locked after the approval stays, in
+  the files too, such as a corrected title or a renamed album, and goes
+  along with a song that returns to an album of its own. Where the
+  tracks are an album of their own and no other track has joined it
+  since, the release ids go back too, and so do the other fields of the
+  album and its release group. What the album was filled in with from
+  that release since goes with its id. A MusicBrainz id in the files
+  that is not one, such as two joined with a semicolon, is not put back.
+  Decisions over the same tracks are reverted newest first: while a later
+  approval, suggested name or unofficial mark stands over any of an
+  entry's tracks, its Revert changes nothing and asks to revert the later
+  one first. Each then gives back what the tracks read before it. A song
+  whose release
+  another song was approved to later keeps the approved ids in its file,
+  and a rescan with
   **Re-read unchanged files** then gives that track the release again.
   Revert puts back the cover the approval
   replaced, or removes one it added, and takes off an artist id the
   approval gave wherever no other track credits that artist. An artist
   the approval renamed gets back the id it held under its old name,
   attributed and locked as it was, unless someone changed that id
-  since. An approval that wrote its tags into the files took out the
+  since. A second label or catalog number a file stated beside the first
+  is gone from it once an approval wrote another, since the catalog keeps
+  the first alone. Files of different labels approved as one album get
+  their own back where the songs go back to different albums, else the
+  first one's. Where a decision of another entry stopped part way over the
+  same tracks, Revert and any decision but Skip and Discard first take
+  back what it left, and that entry waits as before. An approval that wrote its tags into
+  the files took out the
   MusicBrainz artist and album artist ids they listed beside an artist
   it replaced, and Revert does not write those back, so a catalog
   rebuilt from the files lacks them. A track
@@ -181,7 +225,8 @@ release. Decisions:
 Revert and Reopen are an administrator's, and an uploader's on their
 own entry where they made the decision themselves or it applied
 itself. The confirmation of a decision offers **Undo** wherever the
-decided entry can be reverted or reopened: a decided entry leaves the
+decided entry can be reverted or reopened, and says so where a later
+decision has to be reverted first: a decided entry leaves the
 list and the screen at once, so that is where it is taken back.
 
 An uploaded or downloaded entry whose files are not yet in the library
@@ -674,10 +719,12 @@ Everything on the screen stages into one draft, and the sticky save
 bar at the bottom is the only thing that writes: fields, credits,
 tags, lyrics (emptying the lyrics field removes them on save),
 chapters, and the release status go in one press, with the bar
-counting what is unsaved. Write-back failures are reported beside
-that bar, where the next save is decided. Artwork is the exception: a
-cover applies when it is chosen, and with Write tags to files on it is
-embedded in the track's file too. An episode's picture is the feed's:
+counting what is unsaved. Going back or anywhere else that would drop
+something unsaved asks first, here and in the album, artist and release
+group editors. Write-back failures are reported beside that bar, where
+the next save is decided. Artwork is the exception: a cover applies when
+it is chosen, and with Write tags to files on it is embedded in the
+track's file too. An episode's picture is the feed's:
 the editor shows it and offers nothing to change it.
 
 On a single-file audiobook the chapter list is part of that draft: a
@@ -689,8 +736,14 @@ tool's contract, not the editor's to redraw.
 
 The catalog database is the working copy: edits land there first and
 touch files only when the request opts into write-back. Edits lock
-their fields by default so scans and enrichment respect curation;
-locks are visible and reversible in the editor, and each field and
+their fields by default so scans and enrichment respect curation.
+A lock somebody set, by an edit or with the lock button, holds against
+other edits too, which take **Force** to pass it. A lock that came with
+an approved match keeps out scans and enrichment alone, over a field
+somebody had locked too: the next edit of the field goes through, and is
+locked as that person's, and so is the match's value once the lock button
+is pressed on it again.
+Locks are visible and reversible in the editor, and each field and
 credit role names where its value came from: the file's tags, a hand
 edit, the provider by name, or the organizer. The header says how long
 the item is. A write-back that fails after the catalog committed
@@ -807,8 +860,14 @@ vocabulary had a word for it.
 ### Editing a release: the workbench
 
 An album opens the release workbench, reached from the album's
-overflow (administrators only, because barcodes and labels are shared
-by everyone who can see the release). Where there is room it is two
+overflow, for administrators and for somebody whose uploads brought in
+every track on it. One track of somebody else's on the album, in a
+library the uploader cannot see too, and it is an administrator's again:
+a later download approved to the same release can do that. An uploader
+finds the edition fields there and their tracks' own editors. The
+album's name, sort name, release ID, cover and release group, and the
+bulk form, are an administrator's, since those reach past the album or
+can merge it into another. Where there is room it is two
 panes with a draggable seam the client remembers: the release and its
 member tracks on the left, and an editor for whatever is selected on
 the right. The album row opens the release's own form; a track row
@@ -816,7 +875,9 @@ opens that track's full item editor - the same typed form, staged
 draft, and save bar it has at its own location; checking several
 tracks opens a bulk form over the selection. On a phone the workbench
 is the track list: a track pushes its own editor, and the album and
-bulk forms open as sheets. The list drives from the keyboard - j/k and
+bulk forms open as sheets. A window made too narrow for both panes keeps
+a form with unsaved changes in the list's place, and back returns to the
+list. The list drives from the keyboard - j/k and
 the arrows move, space checks, e opens, Escape backs out -
 and never while a text field has focus.
 
@@ -825,7 +886,14 @@ editor uses (set, clear, the source mark, and the pin), the release's
 own name and handle (**Sort name** and the **MusicBrainz release
 ID**), and its edition columns (barcode, label, catalog number, media,
 country), each showing where its current value came from and whether
-it is locked. Behind the write-back switch the sort name, the release
+it is locked. On a release with an ID, **Fill in from the release** asks
+MusicBrainz for that release and fills in the edition columns that are
+empty, and its tracks' missing track and disc totals: for an album
+approved before approvals wrote these, or whose release ID was typed by
+hand. It writes over nothing but what MusicBrainz gave earlier, so it can
+be pressed again once a wrong ID is put right. A field somebody cleared
+and locked stays empty. The values go into the files with the write-back
+switch on. Behind the write-back switch the sort name, the release
 ID and every edition column but media reach the member files' tags,
 the release ID only when every file can take it. Clearing the release
 ID with write-back off leaves it in the member files: the form counts
@@ -892,7 +960,7 @@ take it; the sort name and type are database-only overrides. Clearing the
 ID with write-back off leaves it in those files, and the editor counts
 the files that still name it and offers to write the clear, as the
 album form does. Its picture is its releases' and is not managed here.
-Both are administrators-only, like every entity edit. The ID and the
+Both are administrators-only. The ID and the
 type open on what the catalog holds, whoever set it, so a wrong ID out
 of a file's tags can be cleared here. A sort name nobody has set opens
 empty rather than echoing the derived one. An artist's ID with no source
@@ -959,9 +1027,10 @@ an edit changed a value in the catalog without writing it; a value the
 genre clean-up rewrote is the catalog's alone by design and does not
 count. Fixing that rule writes each lagging value through the editor
 that owns it (fields, credits, custom tags, the item's own cover, its
-release's and release group's MusicBrainz ids), keeping who set it,
-and counts an item only once nothing is left owed; an album's other
-values and an origin are written by their own editors. A release or
+release's and release group's MusicBrainz ids, and its album's barcode,
+label, catalog number and country), keeping who set it,
+and counts an item only once nothing is left owed; an album's sort name
+and cover and an origin are written by their own editors. A release or
 release group id cleared in the catalog alone, or a track detached
 without writing its file, counts too: the fix strips the old id
 through the album or release group the files sit under now, clearing

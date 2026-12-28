@@ -48,6 +48,43 @@ const _admin = SessionState(
   user: WaxDeckUser(id: 'us-1', username: 'admin', roles: <String>['admin']),
 );
 
+const _refusedHeading =
+    'Only administrators and whoever uploaded all of its tracks can edit a '
+    'release';
+
+/// The release as somebody who uploaded all of it finds it, or, without
+/// [mayCurate], part of it.
+FakeRepository _uploaders({bool mayCurate = true}) {
+  final repo = _seeded(
+    FakeRepository(
+      sessionState: const SessionState(
+        authenticated: true,
+        user: WaxDeckUser(
+          id: 'us-2',
+          username: 'wren',
+          roles: <String>['member'],
+          uploadEnabled: true,
+        ),
+      ),
+      items: [
+        testItem('tr-A', title: 'Salt Harbour'),
+        testItem('tr-B', title: 'Nightjar'),
+      ],
+    ),
+  );
+  repo.albums[_album] = AlbumDetail(
+    pid: _album,
+    title: 'Long Exposure',
+    year: 1975,
+    itemCount: 2,
+    mbid: 'cc197bad-dc9c-440d-a5b5-d52ba2e14234',
+    releaseGroupPid: 'rg-01JZX5N8QW3F4V9T2B7KDGROUP0',
+    mayCurate: mayCurate,
+    mayFill: mayCurate,
+  );
+  return repo;
+}
+
 /// One member's metadata refused while it is named in [refused], with
 /// every read counted by pid.
 class _MetadataRefused extends FakeRepository {
@@ -609,12 +646,231 @@ void main() {
     await _mount(tester, repo);
     await tester.pump();
 
-    expect(find.text('Only administrators can edit a release'), findsNothing);
+    expect(find.text(_refusedHeading), findsNothing);
     expect(find.byType(SkeletonShapes), findsOneWidget);
 
     repo.getSessionGate!.complete();
     await tester.pumpAndSettle();
     expect(_byId(SemanticsIds.metadataWorkbench), findsOneWidget);
+  });
+
+  group('somebody who is no administrator', () {
+    testWidgets('waits for the album before they are refused it', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final repo = _uploaders(mayCurate: false)
+        ..getAlbumGate = Completer<void>();
+      await _mount(tester, repo);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text(_refusedHeading), findsNothing);
+      expect(find.byType(SkeletonShapes), findsOneWidget);
+      expect(_byId(SemanticsIds.metadataWorkbench), findsNothing);
+
+      repo.getAlbumGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text(_refusedHeading), findsOneWidget);
+      expect(_byId(SemanticsIds.metadataWorkbench), findsNothing);
+    });
+
+    testWidgets('reads a failed album read as one, with its retry', (
+      tester,
+    ) async {
+      final repo = _uploaders()
+        ..getAlbumError = const WaxDeckApiException(
+          code: 'forbidden',
+          message: 'not now',
+          statusCode: 403,
+        );
+      await _pump(tester, repo);
+      expect(find.text(_refusedHeading), findsNothing);
+      expect(find.text('Could not load this album'), findsOneWidget);
+
+      repo.getAlbumError = null;
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.metadataWorkbench), findsOneWidget);
+    });
+
+    testWidgets('gets the edition of an album they uploaded and nothing of '
+        "an administrator's", (tester) async {
+      final repo = _uploaders();
+      await _pump(tester, repo);
+
+      for (final field in [
+        'barcode',
+        'label',
+        'catalog_number',
+        'media',
+        'country',
+      ]) {
+        expect(_byId(SemanticsIds.metadataField(field)), findsOneWidget);
+      }
+      for (final id in [
+        SemanticsIds.metadataWriteback,
+        SemanticsIds.metadataLock,
+        SemanticsIds.metadataForce,
+        SemanticsIds.metadataSave,
+        SemanticsIds.albumFill,
+        SemanticsIds.albumEditorTracks,
+      ]) {
+        expect(_byId(id), findsOneWidget, reason: id);
+      }
+      for (final id in [
+        SemanticsIds.artSlot('front'),
+        SemanticsIds.artLock,
+        SemanticsIds.albumEditorNames,
+        SemanticsIds.metadataField('sort'),
+        SemanticsIds.metadataField('mbid'),
+        SemanticsIds.albumEditReleaseGroup,
+        SemanticsIds.albumRewrite,
+        SemanticsIds.workbenchSelectToggle,
+      ]) {
+        expect(_byId(id), findsNothing, reason: id);
+      }
+
+      final label = _byId(SemanticsIds.metadataField('label'));
+      await tester.enterText(label, 'Harbour');
+      await tester.pumpAndSettle();
+      final save = _byId(SemanticsIds.metadataSave);
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(repo.entityEdits.single.edits, {'label': 'Harbour'});
+      expect(_byId(SemanticsIds.metadataWorkbench), findsOneWidget);
+    });
+
+    // Somebody else's track joined the album, so it is no longer theirs.
+    Future<void> joined(WidgetTester tester, FakeRepository repo) async {
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ReleaseWorkbench)),
+      );
+      repo.albums[_album] = _uploaders(mayCurate: false).albums[_album]!;
+      container.invalidate(albumDetailProvider(_album));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> save(WidgetTester tester) async {
+      await tester.ensureVisible(_byId(SemanticsIds.metadataSave));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.metadataSave));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('keeps what they typed on a track of theirs once the album is '
+        'not theirs alone, and is refused after the save', (tester) async {
+      final repo = _uploaders();
+      await _pump(tester, repo);
+      await tester.tap(_trackRow('tr-A'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        _byId(SemanticsIds.metadataField('title')),
+        'Salt Harbor',
+      );
+      await tester.pumpAndSettle();
+
+      await joined(tester, repo);
+      expect(find.text(_refusedHeading), findsNothing);
+      expect(find.text('Salt Harbor'), findsOneWidget);
+      await save(tester);
+      expect(repo.itemFieldsByPid['tr-A']!['title'], 'Salt Harbor');
+      expect(find.text(_refusedHeading), findsOneWidget);
+    });
+
+    testWidgets('keeps an edition they typed, whose save says why not, and is '
+        'refused once it is taken back', (tester) async {
+      final repo = _uploaders();
+      await _pump(tester, repo);
+      final label = _byId(SemanticsIds.metadataField('label'));
+      await tester.enterText(label, 'Harbour');
+      await tester.pumpAndSettle();
+
+      await joined(tester, repo);
+      expect(find.text(_refusedHeading), findsNothing);
+      repo.metadataError = const WaxDeckApiException(
+        code: 'forbidden',
+        message: 'no',
+        statusCode: 403,
+      );
+      await save(tester);
+      expect(find.text('Harbour'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SheetNote),
+          matching: find.textContaining('not allowed'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.enterText(label, '');
+      await tester.pumpAndSettle();
+      expect(find.text(_refusedHeading), findsOneWidget);
+    });
+
+    testWidgets('is refused at once with nothing typed, an edition saved '
+        'before included', (tester) async {
+      final repo = _uploaders();
+      await _pump(tester, repo);
+      await tester.enterText(
+        _byId(SemanticsIds.metadataField('label')),
+        'Harbour',
+      );
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(find.text(_refusedHeading), findsNothing);
+
+      await joined(tester, repo);
+      expect(find.text(_refusedHeading), findsOneWidget);
+    });
+
+    testWidgets('opens their tracks one at a time, and selects none', (
+      tester,
+    ) async {
+      await _pump(tester, _uploaders());
+
+      await tester.longPress(_trackRow('tr-A'));
+      await tester.pumpAndSettle();
+      // With nothing of its own to do, a long press is a press.
+      expect(_byId(SemanticsIds.workbenchBulkPane), findsNothing);
+      expect(_byId(SemanticsIds.metadataField('title')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.workbenchBulkPane), findsNothing);
+      expect(_byId(SemanticsIds.albumEditor), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.metadataField('title')), findsOneWidget);
+      await tester.tap(_trackRow('tr-B'));
+      await tester.pumpAndSettle();
+      expect(find.text('Nightjar'), findsWidgets);
+      expect(_byId(SemanticsIds.metadataField('title')), findsOneWidget);
+    });
+  });
+
+  testWidgets('an administrator has the workbench before the album is read', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = _repo()..getAlbumGate = Completer<void>();
+    await _mount(tester, repo);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(_byId(SemanticsIds.metadataWorkbench), findsOneWidget);
+    expect(_byId(SemanticsIds.workbenchSelectToggle), findsOneWidget);
+    repo.getAlbumGate!.complete();
+    await tester.pumpAndSettle();
   });
 
   testWidgets(
@@ -695,6 +951,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(_byId(SemanticsIds.workbenchBulkPane), findsOneWidget);
+    // An approval's own locks give way without being asked about.
+    expect(find.text('Fields somebody locked'), findsOneWidget);
     // The selection agrees on the artist, so the field opens on it.
     expect(find.text('The Casket Girls'), findsOneWidget);
     // It disagrees on the title and the year, so those fields open
@@ -1414,6 +1672,8 @@ void main() {
     final raised = _raised(tester);
 
     router.go(WaxRoute.metadata(_regrouped));
+    await tester.pumpAndSettle();
+    await tester.tap(_byId(SemanticsIds.workbenchDiscardConfirm));
     await tester.pump();
     // The sheet, still drawn, answers its Save as the workbench that
     // opened it has gone.
@@ -2006,11 +2266,246 @@ void main() {
     expect(_byId(SemanticsIds.metadataField('title')), findsOneWidget);
   });
 
+  group('a window made too narrow for the pane', () {
+    Future<void> resize(WidgetTester tester, double width) async {
+      tester.view.physicalSize = Size(width, 1200);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> typeInTrack(WidgetTester tester) async {
+      await tester.tap(_trackRow('tr-A'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        _byId(SemanticsIds.metadataField('title')),
+        'Salt Harbor',
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> back(WidgetTester tester) async {
+      await tester.tap(_byId(SemanticsIds.navBack));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> discard(WidgetTester tester) async {
+      await back(tester);
+      await tester.tap(_byId(SemanticsIds.workbenchDiscardConfirm));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> save(WidgetTester tester) async {
+      await tester.ensureVisible(_byId(SemanticsIds.metadataSave));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.metadataSave));
+      await tester.pumpAndSettle();
+    }
+
+    // Somebody else's track joins the album, so it is no longer theirs.
+    Future<void> joined(WidgetTester tester, FakeRepository repo) async {
+      repo.albums[_album] = _uploaders(mayCurate: false).albums[_album]!;
+      _containerOf(tester).invalidate(albumDetailProvider(_album));
+      await tester.pumpAndSettle();
+    }
+
+    for (final width in [360.0, 700.0]) {
+      testWidgets("shows a track's unsaved typing alone at $width, and beside "
+          'the list once wide again', (tester) async {
+        final repo = _repo();
+        await _openInApp(tester, repo);
+        await typeInTrack(tester);
+
+        await resize(tester, width);
+        expect(find.text('Salt Harbor'), findsOneWidget);
+        expect(_byId(SemanticsIds.workbenchList), findsNothing);
+
+        await resize(tester, 1600);
+        expect(find.text('Salt Harbor'), findsOneWidget);
+        expect(_byId(SemanticsIds.workbenchList), findsOneWidget);
+        await save(tester);
+        expect(repo.itemFieldsByPid['tr-A']!['title'], 'Salt Harbor');
+      });
+    }
+
+    testWidgets("shows an edition's unsaved typing alone, and the list's keys "
+        'wait', (tester) async {
+      await _openInApp(tester, _repo());
+      await tester.enterText(
+        _byId(SemanticsIds.metadataField('label')),
+        'Harbour',
+      );
+      await tester.pumpAndSettle();
+
+      await resize(tester, 360);
+      expect(find.text('Harbour'), findsOneWidget);
+      // Off the field, onto a control under the page's keys.
+      for (var i = 0; i < 12; i++) {
+        final on = FocusManager.instance.primaryFocus!.context!;
+        if (on.findAncestorWidgetOfExactType<WaxSwitch>() != null) break;
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(
+        FocusManager.instance.primaryFocus!.context!
+            .findAncestorWidgetOfExactType<WaxSwitch>(),
+        isNotNull,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+    });
+
+    testWidgets("shows the bulk form's unsaved typing alone, and the "
+        'selection once it is dropped', (tester) async {
+      await _openInApp(tester, _repo());
+      await tester.longPress(_trackRow('tr-A'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        _byId(SemanticsIds.workbenchBulkField('artist')),
+        'Wren',
+      );
+      await tester.pumpAndSettle();
+
+      await resize(tester, 500);
+      expect(find.text('Wren'), findsOneWidget);
+      expect(_byId(SemanticsIds.workbenchBulkBar), findsNothing);
+      await discard(tester);
+      expect(_byId(SemanticsIds.workbenchBulkPane), findsNothing);
+      expect(_byId(SemanticsIds.workbenchBulkBar), findsOneWidget);
+    });
+
+    testWidgets('asks before back drops the typing for the list', (
+      tester,
+    ) async {
+      final router = await _openInApp(tester, _repo());
+      await typeInTrack(tester);
+      await resize(tester, 700);
+
+      await back(tester);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Salt Harbor'), findsOneWidget);
+
+      await discard(tester);
+      expect(_byId(SemanticsIds.workbenchPane), findsNothing);
+      expect(_byId(SemanticsIds.workbenchList), findsOneWidget);
+      await resize(tester, 1600);
+      expect(find.text('Salt Harbor'), findsNothing);
+
+      await resize(tester, 700);
+      expect(_byId(SemanticsIds.workbenchList), findsOneWidget);
+      await back(tester);
+      expect(_top(router), WaxRoute.music);
+    });
+
+    testWidgets('keeps the form up once saved, and back is the list unasked', (
+      tester,
+    ) async {
+      final repo = _repo();
+      await _openInApp(tester, repo);
+      await typeInTrack(tester);
+      await resize(tester, 700);
+      await save(tester);
+      expect(repo.itemFieldsByPid['tr-A']!['title'], 'Salt Harbor');
+      expect(_byId(SemanticsIds.workbenchPane), findsOneWidget);
+
+      await back(tester);
+      expect(_byId(SemanticsIds.workbenchDiscardConfirm), findsNothing);
+      expect(_byId(SemanticsIds.workbenchPane), findsNothing);
+      expect(_byId(SemanticsIds.workbenchList), findsOneWidget);
+    });
+
+    testWidgets('turned upright over the question, drops the typing for the '
+        'list', (tester) async {
+      await _openInApp(tester, _repo());
+      await typeInTrack(tester);
+      await tester.tap(_byId(SemanticsIds.workbenchAlbumRow));
+      await tester.pumpAndSettle();
+      await resize(tester, 700);
+      await tester.tap(_byId(SemanticsIds.workbenchDiscardConfirm));
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.workbenchPane), findsNothing);
+      expect(_byId(SemanticsIds.workbenchList), findsOneWidget);
+    });
+
+    testWidgets('widened over the question, drops the typing and asks about '
+        'what is typed next', (tester) async {
+      await _openInApp(tester, _repo());
+      await typeInTrack(tester);
+      await resize(tester, 700);
+      await back(tester);
+      await resize(tester, 1600);
+      await tester.tap(_byId(SemanticsIds.workbenchDiscardConfirm));
+      await tester.pumpAndSettle();
+      expect(find.text('Salt Harbor'), findsNothing);
+      expect(_byId(SemanticsIds.workbenchList), findsOneWidget);
+
+      await tester.enterText(
+        _byId(SemanticsIds.metadataField('title')),
+        'Salt Harbors',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(_trackRow('tr-B'));
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.workbenchDiscardConfirm), findsOneWidget);
+    });
+
+    testWidgets('is the list again once a bulk save has moved its tracks off '
+        'the album', (tester) async {
+      final repo = _repo();
+      await _openInApp(tester, repo);
+      await tester.longPress(_trackRow('tr-A'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        _byId(SemanticsIds.workbenchBulkField('album')),
+        'Elsewhere',
+      );
+      await tester.pumpAndSettle();
+      await resize(tester, 500);
+      repo.facetItems['album ${_album.substring(3)}'] = [
+        testItem('tr-B', title: 'Nightjar'),
+      ];
+      await tester.tap(_byId(SemanticsIds.workbenchBulkSave));
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.workbenchPane), findsNothing);
+      expect(_byId(SemanticsIds.workbenchList), findsOneWidget);
+    });
+
+    testWidgets('is the list alone with nothing typed', (tester) async {
+      await _openInApp(tester, _repo());
+      await tester.tap(_trackRow('tr-A'));
+      await tester.pumpAndSettle();
+      await resize(tester, 700);
+      expect(_byId(SemanticsIds.workbenchPane), findsNothing);
+      expect(_byId(SemanticsIds.workbenchList), findsOneWidget);
+    });
+
+    for (final saves in [true, false]) {
+      testWidgets('refuses whoever the album is no longer theirs alone for as '
+          'soon as the typing is ${saves ? 'saved' : 'dropped'}', (
+        tester,
+      ) async {
+        final repo = _uploaders();
+        await _openInApp(tester, repo);
+        await typeInTrack(tester);
+        await joined(tester, repo);
+
+        await resize(tester, 700);
+        expect(find.text(_refusedHeading), findsNothing);
+        expect(find.text('Salt Harbor'), findsOneWidget);
+        await (saves ? save(tester) : discard(tester));
+        expect(
+          repo.itemFieldsByPid['tr-A']!['title'],
+          saves ? 'Salt Harbor' : 'Salt Harbour',
+        );
+        expect(find.text(_refusedHeading), findsOneWidget);
+      });
+    }
+  });
+
   testWidgets("a rematch message's door asks about the edits of the pane on "
       'screen, not of the pane that offered it', (tester) async {
-    final repo = _repo();
-    await _pump(tester, repo);
-    final router = GoRouter.of(tester.element(find.byType(ReleaseWorkbench)));
+    final router = await _linkedInApp(tester, _repo());
     String location() => router.routerDelegate.currentConfiguration.uri.path;
     final at = location();
 
@@ -2020,9 +2515,10 @@ void main() {
     final rematch = _byId(SemanticsIds.metadataRematch);
     await tester.ensureVisible(rematch);
     await tester.pumpAndSettle();
+    final raised = _raised(tester);
     await tester.tap(rematch);
     await tester.pumpAndSettle();
-    final open = raisedMessage(tester)!.onAction!;
+    final open = raised.single.onAction!;
     await tester.tap(_trackRow('tr-B'));
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -2710,6 +3206,85 @@ void main() {
       });
     }
 
+    for (final (admin, unknown) in [
+      (
+        true,
+        "MusicBrainz knows no release by this album's ID. Check the "
+            'MusicBrainz release ID.',
+      ),
+      (
+        false,
+        "MusicBrainz knows no release by this album's ID. An administrator "
+            'can correct it.',
+      ),
+    ]) {
+      testWidgets('what filling the album in came to is said in the sheet to '
+          '${admin ? 'an administrator' : 'its uploader'}', (tester) async {
+        final repo = _uploaders();
+        if (admin) repo.sessionState = _admin;
+        await _pump(tester, repo, size: const Size(500, 900));
+        await tester.tap(_byId(SemanticsIds.workbenchAlbumRow));
+        await tester.pumpAndSettle();
+        final raised = _raised(tester);
+
+        Future<void> fill(AlbumFill answer) async {
+          repo.albumFillResult = answer;
+          await press(tester, SemanticsIds.albumFill);
+          await tester.pumpAndSettle();
+        }
+
+        await fill(
+          const AlbumFill(filled: [], unanswered: false, unknownRelease: true),
+        );
+        expectSaidIn(tester, albumSheet(), unknown);
+        await fill(const AlbumFill(filled: [], unanswered: true));
+        expectSaidIn(
+          tester,
+          albumSheet(),
+          'MusicBrainz did not answer, so nothing was filled in. Try again '
+          'later.',
+        );
+        expect(raised, hasLength(2));
+
+        await fill(const AlbumFill(filled: [], unanswered: false));
+        expectSaidIn(tester, albumSheet(), 'MusicBrainz had nothing to add');
+        await fill(const AlbumFill(filled: ['label'], unanswered: false));
+        expectSaidIn(tester, albumSheet(), 'Filled in: Label');
+        expect(raised, hasLength(2), reason: 'good news stays in the sheet');
+
+        await fill(
+          const AlbumFill(
+            filled: ['label'],
+            unanswered: false,
+            writeBackFailures: unwritten,
+          ),
+        );
+        expectSaidIn(tester, albumSheet(), en.metadataWriteBackWarning);
+        expect(raised, hasLength(3));
+      });
+    }
+
+    testWidgets('a fill that lands once its workbench was left says what it '
+        'filled where the visitor is', (tester) async {
+      final repo = _uploaders();
+      await _pump(tester, repo, pushed: true);
+      final router = GoRouter.of(tester.element(find.byType(ReleaseWorkbench)));
+      final album = _watchedAlbum(tester);
+      final gate = repo.albumFillGate = Completer<void>();
+      repo.albumFillValues = const {'label': 'Harbour'};
+      await press(tester, SemanticsIds.albumFill);
+      final raised = _raised(tester);
+
+      router.pop();
+      await tester.pumpAndSettle();
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(raised.map(shellMessageText), ['Filled in: Label']);
+      expect(album()?.label, 'Harbour');
+    });
+
     testWidgets('a rewrite refused or landed is said in the sheet', (
       tester,
     ) async {
@@ -2937,9 +3512,8 @@ void main() {
       await tester.tap(_byId(SemanticsIds.workbenchSelectToggle));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.tap(_byId(SemanticsIds.workbenchDiscardConfirm));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
+      // What is typed was sent, so nothing is asked.
+      expect(_byId(SemanticsIds.workbenchDiscardConfirm), findsNothing);
       expect(_byId(SemanticsIds.workbenchBulkPane), findsNothing);
       gate.complete();
       await tester.pumpAndSettle();

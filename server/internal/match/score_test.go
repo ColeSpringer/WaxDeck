@@ -1,6 +1,10 @@
 package match
 
-import "testing"
+import (
+	"context"
+	"slices"
+	"testing"
+)
 
 func release(artist, title string, year int, titles ...string) *Release {
 	r := &Release{MBID: "rel-" + title, Title: title, Artist: artist, Year: year}
@@ -153,7 +157,7 @@ func TestScoreCompilationUsesTrackArtists(t *testing.T) {
 		{PID: "2", Path: "/c/02.mp3", Tags: map[string]string{"ARTIST": "Two", "ALBUM": "Hits", "TITLE": "Song B", "TRACKNUMBER": "2"}, DurationSec: 181},
 	}}
 	r := &Release{
-		MBID: "va", Title: "Hits", Artist: "Various Artists", Compilation: true,
+		MBID: "va", Title: "Hits", Artist: "Various Artists", VariousArtists: true, Compilation: true,
 		Tracks: []ReleaseTrack{
 			{Title: "Song A", Artist: "One", Disc: 1, Position: 1, DurationSec: 180},
 			{Title: "Song B", Artist: "Two", Disc: 1, Position: 2, DurationSec: 181},
@@ -164,7 +168,7 @@ func TestScoreCompilationUsesTrackArtists(t *testing.T) {
 		t.Fatalf("clean compilation match should be zero, got %v (components %+v)", m.Distance, m.Components)
 	}
 	swapped := &Release{
-		MBID: "va2", Title: "Hits", Artist: "Various Artists", Compilation: true,
+		MBID: "va2", Title: "Hits", Artist: "Various Artists", VariousArtists: true, Compilation: true,
 		Tracks: []ReleaseTrack{
 			{Title: "Song A", Artist: "Two", Disc: 1, Position: 1, DurationSec: 180},
 			{Title: "Song B", Artist: "One", Disc: 1, Position: 2, DurationSec: 181},
@@ -272,5 +276,205 @@ func TestScoreReleaseDateComparedBothWays(t *testing.T) {
 		if !ok || yc.Distance != want {
 			t.Fatalf("release %d: year component %+v (present %v), want %v", year, yc, ok, want)
 		}
+	}
+}
+
+// One artist's greatest hits, which MusicBrainz types a compilation, is
+// scored as that artist's release: its artist is compared, and another
+// artist's file pays for it.
+func TestScoreComparesAGreatestHitsArtist(t *testing.T) {
+	hits := release("Artist", "The Best Of", 0, "One", "Two")
+	hits.Compilation = true
+	for _, c := range []struct {
+		artist string
+		agrees bool
+	}{{"Artist", true}, {"Someone Else", false}} {
+		m := Score(unitFor(c.artist, "The Best Of", "One", "Two"), hits, Weights{})
+		i := slices.IndexFunc(m.Components, func(c Component) bool { return c.Name == "artist" })
+		if i < 0 || (m.Components[i].Distance == 0) != c.agrees {
+			t.Errorf("%s: components %+v, want the artist compared, agreeing %v", c.artist, m.Components, c.agrees)
+		}
+	}
+}
+
+// Files naming each track's artist and no album artist are held against the
+// release's own track artists where most of its tracks have one (a DJ's mix
+// typed a compilation and credited to the DJ), and its header is not compared.
+// "Various Artists" states no album artist. Files mostly by one artist are held
+// against the header.
+func TestIdentifyAMixByItsTracksArtists(t *testing.T) {
+	mix := func(dj string, artists ...string) *Release {
+		r := release(dj, "Night Shift", 0, "One", "Two", "Three", "Four")
+		r.Compilation = true
+		for i, a := range artists {
+			r.Tracks[i+1].Artist = a
+		}
+		return r
+	}
+	files := func(artists ...string) Unit {
+		u := unitFor("", "Night Shift", "One", "Two", "Three", "Four")
+		for i, a := range artists {
+			u.Tracks[i].Tags["ARTIST"] = a
+		}
+		return u
+	}
+	albumArtist := func(name string, u Unit) Unit {
+		for i := range u.Tracks {
+			u.Tracks[i].Tags["ALBUMARTIST"] = name
+		}
+		return u
+	}
+	named := files("Halden Creek", "Vellum", "Oru Pask", "Marl")
+	stated := albumArtist("Halden Creek", files("Halden Creek", "Vellum", "Oru Pask", "Marl"))
+	recital := mix("Solberg; Ines Caldera", "Solberg", "Solberg", "Solberg")
+	recital.Tracks[0].Artist, recital.Compilation = "Solberg", false
+	for _, c := range []struct {
+		name     string
+		unit     Unit
+		rel      *Release
+		decision Decision
+		header   bool
+	}{
+		{"the mix", files("Zed Halden", "Vellum", "Oru Pask", "Marl"), mix("Zed Halden", "Vellum", "Oru Pask", "Marl"), DecisionAutoApply, false},
+		{"another DJ's mix, the same titles by other artists", named, mix("Ostra Lind", "Corvane", "Fen Harrow", "The Ledgers"), DecisionReview, false},
+		{"an album artist stated", stated, mix("Halden Creek", "Vellum", "Oru Pask", "Marl"), DecisionAutoApply, true},
+		{
+			"duets tagged with the singer alone",
+			files("Tony Vane", "Tony Vane", "Tony Vane", "Tony Vane"),
+			mix("Tony Vane", "Tony Vane & Lena Marsh", "Tony Vane & Bo Castle", "Tony Vane & The Ledgers"), DecisionAutoApply, true,
+		},
+		{
+			"a mix tagged Various Artists",
+			albumArtist("Various Artists", files("Zed Halden", "Vellum", "Oru Pask", "Marl")),
+			mix("Zed Halden", "Vellum", "Oru Pask", "Marl"), DecisionAutoApply, false,
+		},
+		{
+			"a recital tagged with its performer, its tracks credited to the composer",
+			files("Ines Caldera", "Ines Caldera", "Ines Caldera", "Ines Caldera"), recital, DecisionAutoApply, true,
+		},
+		{
+			"an album with a guest on most tracks, tagged with them",
+			files("Marl", "Marl feat. Vellum", "Marl feat. Oru Pask", "Marl feat. Tin Fathom"),
+			mix("Marl", "Marl feat. Vellum", "Marl feat. Oru Pask", "Marl feat. Tin Fathom"), DecisionAutoApply, true,
+		},
+		{
+			"the same tagged with the artist alone",
+			files("Marl", "Marl", "Marl", "Marl"),
+			mix("Marl", "Marl feat. Vellum", "Marl feat. Oru Pask", "Marl feat. Tin Fathom"), DecisionAutoApply, true,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := NewEngine(&fakeSource{searchHits: []*Release{c.rel}}, Config{}).Identify(context.Background(), c.unit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := p.Best()
+			t.Logf("distance %.3f, %v, header agreement %d", m.Distance, p.Decision, headerAgreement(*m))
+			header := slices.ContainsFunc(m.Components, func(c Component) bool { return c.Name == "artist" })
+			if p.Decision != c.decision || header != c.header {
+				t.Errorf("%v at %.3f, artist header compared %v; want %v, %v", p.Decision, m.Distance, header, c.decision, c.header)
+			}
+		})
+	}
+}
+
+// One song kept from a DJ's mix and tagged with the mix as its album is judged
+// by its track's artist, not the DJ. Anything short of the track's own artist on
+// the album the file names is held against the release's.
+func TestIdentifyOneSongTaggedWithItsMix(t *testing.T) {
+	const dj = "Zed Halden"
+	id := func(names ...string) (out []ArtistCredit) {
+		for _, n := range names {
+			out = append(out, ArtistCredit{Name: n, MBID: "id-" + n})
+		}
+		return out
+	}
+	// mix is a release whose tracks are given as title and artist, an empty
+	// artist being the release's.
+	mix := func(mbid, artist, title string, tracks ...[2]string) *Release {
+		r := &Release{MBID: mbid, Title: title, Artist: artist, Compilation: true, Credits: id(artist)}
+		for i, tr := range tracks {
+			rt := ReleaseTrack{RecordingMBID: mbid + itoa(i+1), Title: tr[0], Artist: tr[1], Disc: 1, Position: i + 1, DurationSec: 200}
+			if tr[1] != "" {
+				rt.Credits = id(tr[1])
+			}
+			r.Tracks = append(r.Tracks, rt)
+		}
+		return r
+	}
+	song := func(artist, album, albumArtist string) Unit {
+		u := looseSong(artist, "Paper Moth", 200)
+		for k, v := range map[string]string{"ALBUM": album, "ALBUMARTIST": albumArtist} {
+			if v != "" {
+				u.Tracks[0].Tags[k] = v
+			}
+		}
+		return u
+	}
+	shift := mix("shift", dj, "Night Shift", [2]string{"Opening Hours"}, [2]string{"Paper Moth", "Vellum"}, [2]string{"Second Skin", "Oru Pask"})
+	other := mix("other", "Ostra Lind", "Night Shift", [2]string{"Paper Moth", "Corvane"}, [2]string{"Velour", "Fen Harrow"})
+	twice := mix("twice", dj, "Night Shift", [2]string{"Paper Moth"}, [2]string{"Paper Moth", "Vellum"})
+	takes := mix("takes", dj, "Night Shift", [2]string{"Paper Moth", "Vellum"}, [2]string{"Paper Moth", "Vellum"})
+	single := songOn("a-single", "Vellum", "Paper Moth", "shift2", 200)
+	single.Title = "Paper Moth"
+	album := songOn("b-album", "Vellum", "Paper Moth", "shift2", 200)
+	near := songOn("near", "Vellum", "Paper Moth", "studio", 203)
+	// The song by somebody else on the mix, and another song by its own artist.
+	cover := mix("cover", dj, "Night Shift", [2]string{"Paper Moth", "Corvane"}, [2]string{"Second Skin", "Vellum"})
+	// MusicBrainz credits the composer on the tracks and beside the performer on
+	// the release, under whichever spelling the sleeve has.
+	piano := mix("piano", "Solberg; Ines Caldera", "Night Shift", [2]string{"Paper Moth", "Frederik Solberg"})
+	piano.Credits = []ArtistCredit{{Name: "Solberg", MBID: "id-Frederik Solberg"}, {Name: "Ines Caldera", MBID: "id-Ines Caldera"}}
+
+	for _, c := range []struct {
+		name     string
+		unit     Unit
+		rels     []*Release
+		listed   []ListedRecording
+		top      string
+		track    int
+		decision Decision
+		verdict  BestVerdict
+		header   bool
+	}{
+		{"the mix", song("Vellum", "Night Shift", ""), []*Release{shift}, nil, "shift", 1, DecisionAutoApply, BestAcceptable, false},
+		{"tagged Various Artists", song("Vellum", "Night Shift", "Various Artists"), []*Release{shift}, nil, "shift", 1, DecisionAutoApply, BestAcceptable, false},
+		{"beside the song's single and album", song("Vellum", "Night Shift", ""), []*Release{single, album, shift}, nil, "shift", 1, DecisionAutoApply, BestAcceptable, false},
+		{"beside another mix of that title", song("Vellum", "Night Shift", ""), []*Release{other, shift}, nil, "shift", 1, DecisionAutoApply, BestAcceptable, false},
+		{"the DJ's track of that title on the mix too", song("Vellum", "Night Shift", ""), []*Release{twice}, nil, "twice", 1, DecisionAutoApply, BestAcceptable, false},
+		{"two takes of it on the mix", song("Vellum", "Night Shift", ""), []*Release{takes}, nil, "takes", 0, DecisionReview, BestAmbiguous, false},
+		{
+			"another of its recordings listed", song("Vellum", "Night Shift", ""), []*Release{shift},
+			[]ListedRecording{{MBID: "session", Title: "Paper Moth", Artist: "Vellum", DurationSec: 203}}, "shift", 1, DecisionReview, BestAmbiguous, false,
+		},
+		{"no album named, the single and album beside it", song("Vellum", "", ""), []*Release{shift, single, album}, nil, "a-single", 0, DecisionAutoApply, BestAcceptable, true},
+		{"no album named, its own album a few seconds off", song("Vellum", "", ""), []*Release{shift, near}, nil, "near", 0, DecisionAutoApply, BestAcceptable, true},
+		{"another artist's cover on the mix itself", song("Vellum", "Night Shift", ""), []*Release{cover}, nil, "cover", 0, DecisionReview, BestBelowFloor, true},
+		{"no album named, the mix alone", song("Vellum", "", ""), []*Release{shift}, nil, "shift", 1, DecisionReview, BestBelowFloor, true},
+		{"an album artist stated", song("Vellum", "Night Shift", "Vellum"), []*Release{shift}, nil, "shift", 1, DecisionReview, BestBelowFloor, true},
+		{"another artist's cover on another mix", song("Vellum", "Night Shift", ""), []*Release{other}, nil, "other", 0, DecisionReview, BestBelowFloor, true},
+		{"the DJ's own track, another artist's of that title beside it", song(dj, "Night Shift", ""), []*Release{twice}, nil, "twice", 0, DecisionReview, BestAmbiguous, true},
+		{"the composer on every pianist's disc", song("Frederik Solberg", "Night Shift", ""), []*Release{piano}, nil, "piano", 0, DecisionReview, BestBelowFloor, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := &fakeSource{searchHits: c.rels}
+			if c.unit.Tracks[0].Tags["ALBUM"] == "" || c.listed != nil {
+				src = &fakeSource{recordingHits: map[string][]*Release{"": c.rels}, recordingListed: c.listed}
+			}
+			p, err := NewEngine(src, Config{}).Identify(context.Background(), c.unit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := p.Best()
+			_, v := p.JudgeBest(Config{})
+			for _, r := range p.Candidates {
+				t.Logf("%s at %.3f, header agreement %d", r.Release.MBID, r.Distance, headerAgreement(r))
+			}
+			header := slices.ContainsFunc(m.Components, func(c Component) bool { return c.Name == "artist" })
+			if m.Release.MBID != c.top || m.Pairings[0].ReleaseIndex != c.track || p.Decision != c.decision || v != c.verdict || header != c.header {
+				t.Errorf("%s track %d at %.3f, %v, accept-best %v, header compared %v; want %s track %d, %v, %v, %v",
+					m.Release.MBID, m.Pairings[0].ReleaseIndex, m.Distance, p.Decision, v, header, c.top, c.track, c.decision, c.verdict, c.header)
+			}
+		})
 	}
 }

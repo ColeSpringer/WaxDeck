@@ -458,7 +458,7 @@ func TestIdentifySingleCompilationEarnsNoFreeArtist(t *testing.T) {
 	album.MBID = "rel-zzz"
 	comp := release("Various Artists", "Hits of the Year", 0, "One", "Zed")
 	comp.MBID = "rel-aaa"
-	comp.Compilation = true
+	comp.VariousArtists, comp.Compilation = true, true
 	comp.Tracks[0].Artist = "Artist"
 	u := Unit{Tracks: []Track{{
 		PID: "1", Path: "/x/One.flac",
@@ -530,7 +530,7 @@ func TestIdentifySingleNearTiePrefersAlbumOverCompilation(t *testing.T) {
 	album.MBID = "rel-zzz"
 	comp := release("Various Artists", "Hits of the Year", 0, "One", "Zed")
 	comp.MBID = "rel-aaa"
-	comp.Compilation = true
+	comp.VariousArtists = true
 	comp.Tracks[0].Artist = "Artist"
 	u := Unit{Tracks: []Track{{
 		PID: "1", Path: "/x/One.flac",
@@ -547,6 +547,39 @@ func TestIdentifySingleNearTiePrefersAlbumOverCompilation(t *testing.T) {
 	}
 	if p.Best().Release.MBID != "rel-zzz" {
 		t.Fatalf("plain release should top a tied compilation, got %v", p.Best().Release.MBID)
+	}
+}
+
+// A song on an artist's album and on their greatest hits is that artist's on
+// both: the two tie, accept-best has an artist to judge by on each, and the
+// plain album wins the tie.
+func TestIdentifyAGreatestHitsLosesANearTieToTheAlbum(t *testing.T) {
+	album := songOn("z-album", "Band", "Song", "rec-1", 200)
+	hits := songOn("a-hits", "Band", "Song", "rec-1", 200)
+	hits.Compilation = true
+	for _, c := range []struct {
+		name     string
+		releases []*Release
+		want     string
+	}{
+		{"both", []*Release{hits, album}, "z-album"},
+		{"the greatest hits alone", []*Release{hits}, "a-hits"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := &fakeSource{recordingHits: map[string][]*Release{"": c.releases}}
+			p, err := NewEngine(src, Config{}).Identify(context.Background(), looseSong("Band", "Song", 200))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range p.Candidates {
+				if headerAgreement(m) != 1 {
+					t.Errorf("%s's artist agreement = %d, want it counted (components %+v)", m.Release.MBID, headerAgreement(m), m.Components)
+				}
+			}
+			if m, v := p.JudgeBest(Config{}); v != BestAcceptable || m.Release.MBID != c.want {
+				t.Fatalf("top %s, verdict %v; want %s taken", p.Best().Release.MBID, v, c.want)
+			}
+		})
 	}
 }
 
@@ -611,7 +644,7 @@ func TestIdentifySingleNearTiePrefersAnOfficialEdition(t *testing.T) {
 				r := songOn(e.mbid, "Band", "Song", "r1", e.dur)
 				r.Status = e.status
 				if e.compilation {
-					r.Artist, r.Compilation = "Various Artists", true
+					r.Artist, r.VariousArtists, r.Compilation = "Various Artists", true, true
 					r.Tracks[0].Artist = "Band"
 				}
 				rels = append(rels, r)
@@ -1435,7 +1468,7 @@ func TestAcceptBestNeedsAnArtistOnBothSides(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			rel := songOn("rel-x", c.credit, "Xylophone Dreams", "rec-x", 200)
-			rel.Compilation = c.compilation
+			rel.VariousArtists, rel.Compilation = c.compilation, c.compilation
 			rel.Tracks[0].Artist = c.trackArtist
 			u := looseSong(c.artist, "Xylophone Dreams", 200)
 			if c.artist == "" {

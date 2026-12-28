@@ -1,7 +1,9 @@
 package service
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -930,4 +932,63 @@ func TestAWriteFixPayingReleaseIDsKeepsTheFetchedCovers(t *testing.T) {
 			t.Errorf("%s art after the fix = %+v, want %+v", ref.Type, got, before[ref])
 		}
 	}
+}
+
+// An album of more tracks than one membership test of the catalog takes, each
+// with a recording id, is approved and undone. All but its first file are in
+// a read-only library, for the time writing them takes.
+func TestAnAlbumPastTheCatalogsSetCapIsApprovedAndUndone(t *testing.T) {
+	t.Parallel()
+	const n = catalogSetCap + 120
+	recording := func(kind, i int) string { return fmt.Sprintf("%08x-1111-4111-8111-%012x", kind, i) }
+	var f tracksFixture
+	var titles []string
+	f.ctx, f.svc, f.uc = openEnrichFixture(t, func(c *Config) {
+		c.ReleaseCovers = &fakeReleaseCovers{}
+		dir := c.Roots[0].Path
+		f.other = t.TempDir()
+		c.Roots = append(c.Roots, Root{Name: "other", Path: f.other})
+		for i := range n {
+			titles = append(titles, fmt.Sprintf("Cut %03d", i))
+			paths, err := fixtures.Generate(dir, fixtures.Spec{
+				Name: fmt.Sprintf("cut%03d", i), Codec: fixtures.CodecFLAC, Duration: 20 * time.Millisecond, SampleRate: 8000, Channels: 1,
+				Tags: map[string]string{"TITLE": titles[i], "ARTIST": "Test Ensemble", "ALBUM": "Before", "MUSICBRAINZ_TRACKID": recording(1, i)},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.paths, dir = append(f.paths, paths[0]), f.other
+		}
+	})
+	if err := f.svc.Settings.LibraryReadOnlySet(f.ctx, f.uc, libraryAt(t, f.ctx, f.svc, f.other).PID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.svc.lib.Query(f.ctx, visibleItems().Build(), "")
+	if err != nil || len(items) != n {
+		t.Fatalf("%d tracks (%v), want %d", len(items), err, n)
+	}
+	slices.SortFunc(items, func(a, b *model.ItemView) int { return cmp.Compare(a.Title, b.Title) })
+	c := candidateOver(approvedRelease, approvedGroup, titles...)
+	var order []int
+	for i := range items {
+		c.Pairings[i].RecordingMBID = recording(2, i)
+		order = append(order, i)
+	}
+	f.items = items
+	holds := func(when, album string, kind int) {
+		t.Helper()
+		if it := f.item(t, n-1); it.Album != album || it.MBID != recording(kind, n-1) {
+			t.Fatalf("%s: the last track is on %q with recording %q, want %q and %q", when, it.Album, it.MBID, album, recording(kind, n-1))
+		}
+		if got := fileTag(t, f.paths[0], tag.MBRecordingID); got != recording(kind, 0) {
+			t.Fatalf("%s: the first file has recording %q, want %q", when, got, recording(kind, 0))
+		}
+	}
+	id, _ := f.approve(t, c, order...)
+	holds("approved", c.Title, 2)
+	f.revert(t, id)
+	holds("undone", "Before", 1)
 }

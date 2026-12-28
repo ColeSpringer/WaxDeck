@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:ui' show Tristate;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/metadata/release_workbench.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/sync/catalog_reads.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
@@ -43,6 +47,17 @@ FakeRepository _repo({
   repo.entityCurationByKey['album/$_album'] = curation;
   return repo;
 }
+
+/// Somebody who may upload and is no administrator.
+const _uploader = SessionState(
+  authenticated: true,
+  user: WaxDeckUser(
+    id: 'us-2',
+    username: 'wren',
+    roles: <String>['member'],
+    uploadEnabled: true,
+  ),
+);
 
 /// The cover pin's read refused, counted.
 class _PinRefused extends FakeRepository {
@@ -550,19 +565,150 @@ void main() {
   testWidgets('a member gets the refusal rather than an editable form', (
     tester,
   ) async {
-    final repo = _repo()
-      ..sessionState = const SessionState(
-        authenticated: true,
-        user: WaxDeckUser(
-          id: 'us-2',
-          username: 'listener',
-          roles: <String>['member'],
-        ),
-      );
+    final repo = _repo()..sessionState = _uploader;
     await _pump(tester, repo);
 
     expect(_byId(SemanticsIds.albumEditor), findsNothing);
-    expect(find.text('Only administrators can edit a release'), findsOneWidget);
+    expect(
+      find.text(
+        'Only administrators and whoever uploaded all of its tracks can edit '
+        'a release',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  group('filled in from its release', () {
+    const release = AlbumDetail(
+      pid: _album,
+      title: 'Long Exposure',
+      mbid: 'cc197bad-dc9c-440d-a5b5-d52ba2e14234',
+      country: 'GB',
+      mayCurate: true,
+      mayFill: true,
+    );
+    Finder fill() => _byId(SemanticsIds.albumFill);
+
+    String? said(WidgetTester tester) => shellMessageText(
+      ProviderScope.containerOf(tester.element(find.byType(ReleaseWorkbench)))
+          .read(shellMessagesProvider)!,
+    );
+
+    TextEditingController typed(WidgetTester tester, String field) => tester
+        .widget<EditableText>(
+          find.descendant(
+            of: _byId(SemanticsIds.metadataField(field)),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .controller;
+
+    testWidgets('is offered only where the server has something to ask', (
+      tester,
+    ) async {
+      // One that looks nothing up says so of an album with an ID too.
+      const unasked = AlbumDetail(
+        pid: _album,
+        title: 'Long Exposure',
+        mbid: 'cc197bad-dc9c-440d-a5b5-d52ba2e14234',
+        mayCurate: true,
+      );
+      await _pump(tester, _repo(album: unasked));
+      expect(_byId(SemanticsIds.albumEditor), findsOneWidget);
+      expect(fill(), findsNothing);
+    });
+
+    testWidgets('shows what it filled in the fields, beside what is being '
+        'typed, and names it', (tester) async {
+      final repo = _repo(album: release)
+        ..albumFillValues = const {
+          'label': 'Meridian Sound',
+          'barcode': '036000291452',
+        }
+        ..albumFillResult = const AlbumFill(
+          filled: ['label', 'barcode', 'track_total'],
+          unanswered: false,
+        );
+      await _pump(tester, repo);
+      await tester.enterText(
+        _byId(SemanticsIds.metadataField('media')),
+        '2xVinyl',
+      );
+      await tester.pumpAndSettle();
+
+      final gate = repo.albumFillGate = Completer<void>();
+      await tester.ensureVisible(fill());
+      await tester.tap(fill());
+      await tester.pump();
+      // Busy as for a save: neither this nor Save takes a press.
+      await tester.tap(fill(), warnIfMissed: false);
+      await tester.tap(_byId(SemanticsIds.metadataSave), warnIfMissed: false);
+      await tester.pump();
+      expect(repo.albumFillCalls, [(pid: _album, writeBack: false)]);
+      expect(repo.entityEdits, isEmpty);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(typed(tester, 'label').text, 'Meridian Sound');
+      expect(typed(tester, 'barcode').text, '036000291452');
+      expect(typed(tester, 'media').text, '2xVinyl');
+      expect(find.text('Save 1 change'), findsOneWidget);
+      expect(said(tester), 'Filled in: Label, Barcode, Track total');
+    });
+
+    testWidgets('waits for a typed release ID to be saved, and says so', (
+      tester,
+    ) async {
+      const why = 'Save the release ID first';
+      final repo = _repo(album: release);
+      await _pump(tester, repo);
+      node() => tester.getSemantics(fill()).getSemanticsData();
+      expect(node().flagsCollection.isEnabled, Tristate.isTrue);
+      expect(find.text(why), findsNothing);
+
+      await tester.enterText(
+        _byId(SemanticsIds.metadataField('mbid')),
+        '11111111-dc9c-440d-a5b5-d52ba2e14234',
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(fill());
+      await tester.pumpAndSettle();
+      await tester.tap(fill(), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(repo.albumFillCalls, isEmpty, reason: 'it looks up the stored ID');
+      expect(node().flagsCollection.isEnabled, Tristate.isFalse);
+      expect(node().hint, why);
+      expect(find.text(why), findsOneWidget);
+
+      final save = _byId(SemanticsIds.metadataSave);
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text(why), findsNothing);
+      await tester.ensureVisible(fill());
+      await tester.pumpAndSettle();
+      await tester.tap(fill());
+      await tester.pumpAndSettle();
+      expect(repo.albumFillCalls, hasLength(1));
+    });
+
+    testWidgets('takes the write-back switch along', (tester) async {
+      final repo = _repo(album: release);
+      await _pump(tester, repo);
+      final writeBack = _byId(SemanticsIds.metadataWriteback);
+      await tester.ensureVisible(writeBack);
+      await tester.pumpAndSettle();
+      await tester.tap(writeBack);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(fill());
+      await tester.pumpAndSettle();
+      await tester.tap(fill());
+      await tester.pumpAndSettle();
+
+      expect(repo.albumFillCalls, [(pid: _album, writeBack: true)]);
+      expect(said(tester), 'MusicBrainz had nothing to add');
+    });
   });
 
   testWidgets('an album that will not load says so and offers a retry', (

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -254,6 +255,77 @@ func (d *DB) RewriteRevertSnapshots(ctx context.Context, except string, needles 
 		return fail(err)
 	}
 	return uploaders, nil
+}
+
+// ApprovalSnapshots answers the snapshots of the approvals that stand but
+// except, newest decision first, that name pid: of those that applied the
+// release, or of all where it is empty, which reads every one.
+func (d *DB) ApprovalSnapshots(ctx context.Context, except, release, pid string) ([]string, error) {
+	rows, err := d.r.QueryContext(ctx, `SELECT snapshot FROM review_entries
+		WHERE status IN ('applied', 'auto-applied') AND id != ? AND (? = '' OR applied_mbid = ?)
+			AND instr(snapshot, ?) > 0
+		ORDER BY decided_at_ns DESC, id DESC`, except, release, release, pid)
+	if err != nil {
+		return nil, fmt.Errorf("db: listing approvals of an entity: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, fmt.Errorf("db: scanning approvals of an entity: %w", err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// StoredSnapshot is an entry's snapshot under its id.
+type StoredSnapshot struct{ ID, Snapshot string }
+
+// LaterDecision reports whether a decision made after ns, but except's, stands
+// over any of items with a snapshot a revert restores. The plus keeps the
+// planner on the time index: the older entries' snapshots are not read.
+func (d *DB) LaterDecision(ctx context.Context, except string, ns int64, items []string) (bool, error) {
+	pids, err := json.Marshal(items)
+	if err != nil {
+		return false, fmt.Errorf("db: looking for a later decision: %w", err)
+	}
+	var later bool
+	err = d.r.QueryRowContext(ctx, laterDecision, ns, except, string(pids)).Scan(&later)
+	if err != nil {
+		return false, fmt.Errorf("db: looking for a later decision: %w", err)
+	}
+	return later, nil
+}
+
+const laterDecision = `SELECT EXISTS (SELECT 1 FROM review_entries AS e
+	WHERE e.decided_at_ns > ? AND e.id != ? AND +e.status IN ('applied', 'auto-applied', 'as-is', 'unofficial')
+		AND EXISTS (
+			SELECT 1 FROM json_each(coalesce(nullif(e.snapshot, ''), '{}')) AS part, json_each(part.value) AS held
+			WHERE part.key IN ('items', 'tags', 'artists') AND held.key IN (SELECT value FROM json_each(?))))`
+
+// StoppedDecisions lists the pending entries but except that a decision
+// stopped on part way, with the before-state it had recorded, newest first.
+// The length is read off a row's header, which passes over all the others
+// without reading what they store.
+func (d *DB) StoppedDecisions(ctx context.Context, except string) ([]StoredSnapshot, error) {
+	rows, err := d.r.QueryContext(ctx, `SELECT id, snapshot FROM review_entries
+		WHERE status = 'pending' AND octet_length(snapshot) > 0 AND id != ?
+		ORDER BY created_at_ns DESC, id DESC`, except)
+	if err != nil {
+		return nil, fmt.Errorf("db: listing stopped decisions: %w", err)
+	}
+	defer rows.Close()
+	var out []StoredSnapshot
+	for rows.Next() {
+		var s StoredSnapshot
+		if err := rows.Scan(&s.ID, &s.Snapshot); err != nil {
+			return nil, fmt.Errorf("db: scanning stopped decisions: %w", err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }
 
 // UpdateReviewEntry rewrites a stored entry (same id), all but its

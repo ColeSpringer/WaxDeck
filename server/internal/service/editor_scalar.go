@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
@@ -24,14 +26,20 @@ func (l *Editor) EditItemMetadata(ctx context.Context, uc *UserCtx, apiPID strin
 			return EditOutcomeDTO{}, err
 		}
 	}
-	opts := waxbin.EditOptions{WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock), Force: p.Force}
+	opts := waxbin.EditOptions{WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock)}
+	refuse := func() error { return l.refuseHeld(ctx, it.PID, slices.Sorted(maps.Keys(fields))...) }
 	if p.WriteBack && it.Kind == model.KindTrack {
 		held, err := recordingHeldElsewhere(ctx, l.lib, it.PID, fields[recordingIDField])
 		if err != nil {
 			return EditOutcomeDTO{}, classify(err)
 		}
 		if held {
-			res, err := l.editKeepingRecordingIDs(ctx, []model.PID{it.PID}, map[model.PID]*model.ItemView{it.PID: it}, fields, opts)
+			var res *waxbin.BatchEditResult
+			err := pastProviderLocks(p.Force, func(force bool) (err error) {
+				opts.Force = force
+				res, err = l.editKeepingRecordingIDs(ctx, []model.PID{it.PID}, map[model.PID]*model.ItemView{it.PID: it}, fields, opts)
+				return err
+			}, refuse)
 			if err != nil {
 				return EditOutcomeDTO{}, classify(err)
 			}
@@ -42,13 +50,16 @@ func (l *Editor) EditItemMetadata(ctx context.Context, uc *UserCtx, apiPID strin
 			return out, nil
 		}
 	}
-	return editOutcomeFromWriteBack(l.lib.EditFields(ctx, it.PID, fields, opts))
+	return editOutcomeFromWriteBack(pastProviderLocks(p.Force, func(force bool) error {
+		opts.Force = force
+		return l.lib.EditFields(ctx, it.PID, fields, opts)
+	}, refuse))
 }
 
 // BulkEditMetadata applies the same scalar edits to many items in one
-// atomic catalog batch. With skipLocked, items whose target fields are
-// locked are reported instead of failing the batch; write-back failures
-// are per item and never undo the catalog batch.
+// atomic catalog batch. With skipLocked, items whose target fields a
+// person locked are reported instead of failing the batch; write-back
+// failures are per item and never undo the catalog batch.
 func (l *Editor) BulkEditMetadata(ctx context.Context, uc *UserCtx, apiPIDs []string, fields map[string]string, writeBack, skipLocked, force bool) (BulkEditOutcomeDTO, error) {
 	if len(apiPIDs) == 0 {
 		return BulkEditOutcomeDTO{}, errInvalid("at least one item is required")
@@ -92,17 +103,44 @@ func (l *Editor) BulkEditMetadata(ctx context.Context, uc *UserCtx, apiPIDs []st
 		pids = append(pids, it.PID)
 		apiByBare[it.PID] = apiPID
 	}
-	opts := waxbin.EditOptions{
-		WriteBack: writeBack, Force: force, SkipLocked: skipLocked,
-		Lock: model.LockOn,
-	}
+	opts := waxbin.EditOptions{WriteBack: writeBack, Lock: model.LockOn}
 	edit := l.lib.EditManyFields
 	if len(held) > 0 {
 		edit = func(ctx context.Context, pids []model.PID, fields map[string]string, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
 			return l.editKeepingRecordingIDs(ctx, pids, held, fields, opts)
 		}
 	}
-	res, err := edit(ctx, pids, fields, opts)
+	var res *waxbin.BatchEditResult
+	var skipped []model.PID
+	names := slices.Sorted(maps.Keys(fields))
+	err := pastProviderLocks(force, func(force bool) (err error) {
+		if len(pids) == 0 {
+			res = &waxbin.BatchEditResult{}
+			return nil
+		}
+		opts.Force = force
+		res, err = edit(ctx, pids, fields, opts)
+		return err
+	}, func() error {
+		locks, err := l.handLocks(ctx, pids)
+		if err != nil {
+			return err
+		}
+		rest := make([]model.PID, 0, len(pids))
+		for _, pid := range pids {
+			i := slices.IndexFunc(names, func(f string) bool { return locks[pid][f] })
+			switch {
+			case i < 0:
+				rest = append(rest, pid)
+			case skipLocked:
+				skipped = append(skipped, pid)
+			default:
+				return lockRefusal(names[i])
+			}
+		}
+		pids = rest
+		return nil
+	})
 	if err != nil {
 		return BulkEditOutcomeDTO{}, classify(err)
 	}
@@ -110,7 +148,7 @@ func (l *Editor) BulkEditMetadata(ctx context.Context, uc *UserCtx, apiPIDs []st
 	for _, pid := range res.Edited {
 		out.Edited = append(out.Edited, apiByBare[pid])
 	}
-	for _, pid := range res.Skipped {
+	for _, pid := range skipped {
 		out.Skipped = append(out.Skipped, apiByBare[pid])
 	}
 	for _, wbe := range res.WriteBackErrors {

@@ -985,6 +985,86 @@ void main() {
       expect(find.text('Catalog number'), findsNothing);
     });
 
+    for (final (type, says) in [
+      ('ep', 'EP'),
+      ('compilation', 'Compilation'),
+      ('mixtape', 'mixtape'),
+    ]) {
+      testWidgets('the kind of release alone is an identity: $type', (
+        tester,
+      ) async {
+        final repository = FakeRepository()
+          ..facetItems['album 1'] = <ItemSummary>[_track('One', track: 1)]
+          ..albums['al-1'] = AlbumDetail(
+            pid: 'al-1',
+            title: 'Gullwing',
+            releaseType: type,
+          );
+
+        await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+        final block = _byId(SemanticsIds.albumIdentity);
+        expect(
+          find.descendant(of: block, matching: find.text('Type')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: block, matching: find.text(says)),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets('the kind of release stands over the edition', (tester) async {
+      final repository = FakeRepository()
+        ..facetItems['album 1'] = <ItemSummary>[_track('One', track: 1)]
+        ..albums['al-1'] = const AlbumDetail(
+          pid: 'al-1',
+          title: 'Gullwing',
+          releaseType: 'single',
+          barcode: '036000291452',
+        );
+
+      await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+
+      expect(
+        tester.getTopLeft(find.text('Type')).dy,
+        lessThan(tester.getTopLeft(find.text('Barcode')).dy),
+      );
+    });
+
+    for (final mayCurate in <bool>[true, false]) {
+      testWidgets('an uploader ${mayCurate ? 'opens' : 'is not offered'} the '
+          'editor of an album whose tracks are '
+          '${mayCurate ? 'all' : 'not all'} theirs', (tester) async {
+        final repository = FakeRepository(
+          sessionState: const SessionState(
+            authenticated: true,
+            user: WaxDeckUser(
+              id: 'us-2',
+              username: 'wren',
+              roles: <String>['member'],
+              uploadEnabled: true,
+            ),
+          ),
+        )..facetItems['album 1'] = <ItemSummary>[_track('One', track: 1)];
+        repository.albums['al-1'] = AlbumDetail(
+          pid: 'al-1',
+          title: 'Gullwing',
+          mayCurate: mayCurate,
+        );
+
+        await _pump(tester, const AlbumScreen(pid: 'al-1'), repository);
+        await tester.tap(_byId(SemanticsIds.entityOverflow));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Edit album details'),
+          mayCurate ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+
     testWidgets('the header draws the cover the album read hands out', (
       tester,
     ) async {

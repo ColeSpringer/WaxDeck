@@ -2725,6 +2725,33 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     );
   });
 
+  Future<Response<Object?>> _fillAlbumFromRelease(
+    String pid, {
+    AlbumFillRequest? body,
+  }) => _send(
+    'POST',
+    '/albums/${Uri.encodeComponent(pid)}/fill',
+    body: body == null ? null : encodeAlbumFillRequest(body),
+    contentType: 'application/json',
+    extra: const {_longOperation: true},
+  );
+
+  @override
+  Future<AlbumFill> fillAlbumFromRelease(
+    String pid, {
+    bool writeBack = false,
+  }) => _guard(() async {
+    final response = await _fillAlbumFromRelease(
+      pid,
+      body: AlbumFillRequest(writeBack: writeBack),
+    );
+    return _decode(
+      response,
+      'fillAlbumFromRelease',
+      (v, at) => decodeAlbumFill(wireObject(v, at), _wire),
+    );
+  });
+
   Future<Response<Object?>> _renameEntity(
     String entityType,
     String entityPid, {

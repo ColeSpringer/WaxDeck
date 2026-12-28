@@ -35,10 +35,12 @@ func TestIdentifierValidators(t *testing.T) {
 		{"asin", "B000002L5R2", false}, // 11 chars
 		{"barcode", "12345670", true},
 		{"barcode", "123456789012", true},
-		{"barcode", "1234567890123", true},
-		{"barcode", "12345678901234", true},
-		{"barcode", "123456789", false}, // 9 digits
-		{"barcode", "1234567a", false},  // non-digit
+		{"barcode", "1234567890128", true},
+		{"barcode", "0-12345-67890-5", true},
+		{"barcode", "12345678901234", false}, // 14 digits, a trade item number
+		{"barcode", "123456789013", false},   // bad check digit
+		{"barcode", "123456789", false},      // 9 digits
+		{"barcode", "1234567a", false},       // non-digit
 		{"mbid", "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d", true},
 		{"mbid", "B10BBBFC-CF9E-42E0-BE17-E2C3E1D2600D", true},
 		{"mbid", "b10bbbfc-cf9e-42e0-be17", false},
@@ -46,6 +48,7 @@ func TestIdentifierValidators(t *testing.T) {
 		// The empty string always passes: it clears the field.
 		{"isrc", "", true},
 		{"isbn", "", true},
+		{"barcode", "", true},
 		{"mbid", "", true},
 		// Non-identifier fields are never format-checked here.
 		{"title", "anything at all", true},

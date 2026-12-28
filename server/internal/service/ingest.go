@@ -35,8 +35,9 @@ type Ingest struct {
 	// nothing in the server sets it.
 	applyImportHook func(context.Context, *inbox.Plan) (*inbox.Report, error)
 	// editFieldsHook stands in for the catalog's field edit an approval
-	// applies, in a test; nothing in the server sets it.
-	editFieldsHook func(context.Context, []model.ItemFieldEdit, waxbin.EditOptions) (*waxbin.BatchEditResult, error)
+	// applies, and undoFieldsHook for the one an undo does, in a test;
+	// nothing in the server sets them.
+	editFieldsHook, undoFieldsHook func(context.Context, []model.ItemFieldEdit, waxbin.EditOptions) (*waxbin.BatchEditResult, error)
 	// resolveArtHook stands in for the catalog's read of the front an
 	// approval replaces, in a test; nothing in the server sets it.
 	resolveArtHook func(context.Context, model.EntityRef, model.ArtRole, int) (*model.ArtBlob, error)
@@ -71,6 +72,11 @@ type Ingest struct {
 	// engine is the release matching engine; nil when no candidate
 	// source is configured (review entries then hold no candidates).
 	engine *match.Engine
+	// releases looks releases up by id for an album's fill; nil with the
+	// engine. fillLookupBound bounds one lookup; zero is albumFillLookup. A
+	// test shortens it.
+	releases        match.CandidateSource
+	fillLookupBound time.Duration
 	// stagingDir holds upload staging; uploadFormats is the accepted
 	// extension set (uploadFormatsList the sorted health-payload form,
 	// deny-list subtracted); uploadRetention bounds staged-byte

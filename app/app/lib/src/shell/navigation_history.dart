@@ -66,6 +66,10 @@ class WaxHistory {
   @visibleForTesting
   static const unansweredStep = Duration(seconds: 2);
 
+  /// How often a way back (see [_undo]) is asked for again before it is given
+  /// up, evenly over [unansweredStep] where nothing lands at all.
+  static const _backAgains = 5;
+
   static final _byRouter = Expando<WaxHistory>('WaxHistory');
 
   /// The history built with [router], or null.
@@ -105,6 +109,17 @@ class WaxHistory {
 
   final BrowserHistoryPort? _browser;
   VoidCallback? _unlisten;
+
+  /// The browser move a page holds, one at a time: any other made before the
+  /// page is asked is undone and forgotten.
+  _HeldMove? _held;
+
+  /// How often the way back [_undo] asked of the browser was asked for again;
+  /// null with none on its way.
+  int? _wayBack;
+
+  /// Whether the next browser move is one a page let go.
+  var _letGo = false;
 
   /// Set at a browser back or forward, until the change it makes is read.
   _BrowserMove? _browserMove;
@@ -336,12 +351,225 @@ class WaxHistory {
   /// apart by where it is (see [PageId]).
   PageId? get topPage => pageOnTop(_router);
 
+  final _guards = <PageGuard>[];
+
+  /// Has back ask [guard] while its page is on top, before any guarding it
+  /// later, until [unguard].
+  void guard(PageGuard guard) => _guards.add(guard);
+
+  void unguard(PageGuard guard) => _guards.remove(guard);
+
+  /// The guards a pop of the page on top has to ask, if any.
+  List<PageGuard> get popGuards {
+    final top = topPage;
+    return _inTurn(_guards.where((guard) => guard.page == top && guard.held));
+  }
+
+  /// The guards a move to [to] has to ask: of a page on screen, or under the
+  /// one on top, that holds something and that the move takes away. A page
+  /// stays where [to] has it too, or shows another tab: the tab left keeps
+  /// its pages. The shared branch has no tab to come back by. With null, the
+  /// branch on screen goes to its root. The tab [to] shows loses what it was
+  /// left with, unless the move is what [brought] that back. One [step] back
+  /// asks a [PageGuard.stepOnly] on screen too.
+  List<PageGuard> _guardsAgainst(
+    _Visit? to, {
+    bool brought = false,
+    bool step = false,
+  }) {
+    if (_guards.isEmpty) return const [];
+    final here = _visitOf(_config);
+    if (here == null) return const [];
+    final (branch, shown) = (here.branch, to?.branch);
+    final stays =
+        branch != null &&
+        branch < _branchRoots.length &&
+        shown != null &&
+        shown != branch;
+    final going = [
+      if (!stays) here,
+      if (shown != null && shown < _branchRoots.length && !brought)
+        ?_lastIn[shown],
+    ];
+    return _inTurn(
+      _guards.where(
+        (guard) =>
+            (!guard.stepOnly || step && _has(here, guard)) &&
+            going.any((visit) => _has(visit, guard)) &&
+            !(to != null && _has(to, guard)) &&
+            guard.held,
+      ),
+    );
+  }
+
+  /// [guards] in the order they are asked: the page on top first, those
+  /// behind it next, those in another tab last. One that
+  /// takes the step itself is asked alone, as nothing else goes.
+  List<PageGuard> _inTurn(Iterable<PageGuard> guards) {
+    final found = guards.toList();
+    if (found.where((guard) => guard.stepOnly).firstOrNull case final only?) {
+      return [only];
+    }
+    if (found.length < 2) return found;
+    final places = [for (final guard in found) _placeOf(guard)];
+    return [
+      for (final (i, guard) in found.indexed)
+        if (places[i] == onTop) guard,
+      for (final (i, guard) in found.indexed)
+        if (places[i].behind) guard,
+      for (final (i, guard) in found.indexed)
+        if (places[i].tab != null) guard,
+    ];
+  }
+
+  /// Where [guard]'s page is, for the question to say.
+  GuardPlace _placeOf(PageGuard guard) {
+    if (guard.page == topPage) return onTop;
+    final here = _visitOf(_config);
+    if (here != null && _has(here, guard)) return (tab: null, behind: true);
+    for (final MapEntry(key: branch, value: last) in _lastIn.entries) {
+      if (branch < _branchRoots.length && last != null && _has(last, guard)) {
+        return (tab: branch, behind: false);
+      }
+    }
+    return onTop;
+  }
+
+  static bool _has(_Visit visit, PageGuard guard) => visit.pages.any(
+    (it) =>
+        it.key == guard.page?.key &&
+        Uri.parse(it.location).path == guard.page?.location,
+  );
+
+  /// The guards to ask before a `go` to [location], or before the tab whose
+  /// root that is is [brought] back as it was left.
+  List<PageGuard> guardsOfGo(String location, {bool brought = false}) {
+    if (_guards.isEmpty) return const [];
+    final list = _router.configuration.findMatch(Uri.parse(location));
+    return _guardsAgainst(_visitOf(list), brought: brought);
+  }
+
+  /// Has no page [gone] picks out asked again: what is typed there is about
+  /// something that is no more.
+  void disown(bool Function(PageId page) gone) {
+    for (final guard in _guards) {
+      if (guard.page case final page? when gone(page)) guard.gone = page;
+    }
+  }
+
+  /// Whether a move is being made that has been asked, or is not to be: this
+  /// history's own, or a choice on the chrome (see [tabTap]).
+  bool get moving => _tabTap || _moving != null;
+
+  /// Counts the moves asked for, so that an answer knows of a later one.
+  var _moves = 0;
+
+  /// The move being asked about, the last asked for.
+  _WantedMove? _wanted;
+
+  /// Whoever waits to hear whether a move was made, while one is asked about.
+  final _undecided = <_WantedMove>[];
+
+  /// Makes [move], at once where there are no [guards], else once each has
+  /// let go in turn while the page on top is still there: one that does not
+  /// ends it, and nothing is dropped. Another asked for while a question is
+  /// up takes this one's place, and what has let go is not asked again.
+  /// Completes with whether [move] was made.
+  Future<bool> whenLetGo(List<PageGuard> guards, VoidCallback move) {
+    _moves++;
+    if (guards.isEmpty) {
+      _wanted = null;
+      move();
+      return Future<bool>.value(true);
+    }
+    final asking = _undecided.isNotEmpty;
+    final wanted = _wanted = _WantedMove(guards, topPage, move);
+    _undecided.add(wanted);
+    if (!asking) unawaited(_askInTurn());
+    return wanted.made.future;
+  }
+
+  Future<void> _askInTurn() async {
+    final let = <PageGuard>{};
+    _WantedMove? made;
+    try {
+      while (true) {
+        final wanted = _wanted;
+        if (wanted == null || topPage != wanted.page) break;
+        final next = wanted.guards
+            .where(
+              (guard) =>
+                  !let.contains(guard) && _guards.contains(guard) && guard.held,
+            )
+            .firstOrNull;
+        if (next == null) {
+          made = wanted;
+          break;
+        }
+        if (!await next.mayLeave(_placeOf(next))) break;
+        let.add(next);
+      }
+    } finally {
+      _wanted = null;
+      final undecided = [..._undecided];
+      _undecided.clear();
+      made?.move();
+      for (final wanted in undecided) {
+        wanted.made.complete(identical(wanted, made));
+      }
+    }
+  }
+
+  /// The guards [step] has to ask, if any.
+  List<PageGuard> _guardsOf(_BackStep step) => switch (step) {
+    _PopTo() || _PopUp() => popGuards,
+    _RestoreTo(:final list) => _guardsAgainst(_visitOf(list), step: true),
+    _GoUp() => _guardsAgainst(null, step: true),
+  };
+
+  /// The guards a browser move [by] entries to the one [browser] is on has to
+  /// ask. One that will be passed lands who knows where, so every page counts.
+  List<PageGuard> _guardsOfEntry(
+    BrowserHistoryPort browser, {
+    required int by,
+  }) {
+    if (_guards.isEmpty) return const [];
+    final list = _isForgotten(browser) ? null : _listAt(browser);
+    return _guardsAgainst(list == null ? null : _visitOf(list), step: by == -1);
+  }
+
+  /// The match list of the entry [browser] is on, as the table has it.
+  RouteMatchList? _listAt(BrowserHistoryPort browser) {
+    final (locations, keys) = (browser.pushes, browser.pushKeys);
+    if (keys.length != locations.length) return null;
+    return _rebuild(
+      _Visit(
+        root: Uri.parse(browser.location),
+        extra: null,
+        pushes: [
+          for (final (i, location) in locations.indexed)
+            _Push(
+              location: location,
+              extra: null,
+              pageKey: ValueKey<String>(keys[i]),
+              navigator: _router.routerDelegate.navigatorKey,
+              completer: null,
+            ),
+        ],
+        branch: null,
+        pages: const <_Page>[],
+        tabTap: false,
+      ),
+    );
+  }
+
   /// Closes every dialog, sheet and menu on screen, the top one first, as
-  /// a back each would; completes once none is up, or once one refuses.
+  /// a back each would; completes once none is up, or once one refuses,
+  /// which may have opened a question over itself.
   Future<void> closePageless() async {
     for (var top = _pagelessTop(); top != null; top = _pagelessTop()) {
       await _router.routerDelegate.popRoute();
-      if (identical(_pagelessTop(), top)) return;
+      if (top.isActive) return;
     }
   }
 
@@ -509,7 +737,9 @@ class WaxHistory {
   /// awaited push hears back, and by restoring the visit otherwise. With
   /// nowhere recorded it leaves as `leave` does: it pops a page with one
   /// under it, and otherwise goes up to [fallback], the branch root, home.
-  void back({String? fallback}) {
+  /// A page the step takes away with something unsaved is asked first, unless
+  /// it was [asked] already.
+  void back({String? fallback, bool asked = false}) {
     // Unless a browser back is closing it already, once it is back.
     if (_returning == null && pagelessOnTop) {
       unawaited(_router.routerDelegate.popRoute());
@@ -523,13 +753,17 @@ class WaxHistory {
       final page = topPage;
       unawaited(
         landing.then((_) {
-          if (topPage == page) back(fallback: fallback);
+          if (topPage == page) back(fallback: fallback, asked: asked);
         }),
       );
       return;
     }
     final step = _stepFrom(_visitOf(_config), fallback);
     if (step == null) return;
+    if (_guardsOf(step) case final guards when guards.isNotEmpty && !asked) {
+      unawaited(whenLetGo(guards, () => back(fallback: fallback, asked: true)));
+      return;
+    }
     // A location with no screen has no browser entry: the router reports
     // nothing for it, so the browser's back would pass the visit before.
     if (_config.isError) {
@@ -1126,12 +1360,16 @@ class WaxHistory {
   /// off as [forget] takes a page, with everything opened from it above,
   /// and they leave unseen; the root again where none stays. False,
   /// having done nothing, where no visit was recorded there, for
-  /// go_router's own restore.
+  /// go_router's own restore. Nothing is taken off where a page of it holds
+  /// something unsaved.
   bool showBranch(int branch, {bool Function(String path)? keeps}) {
     if (!_lastIn.containsKey(branch)) return false;
     if (_lastIn[branch] case final last?) {
       var list = _rebuild(last);
-      if (list != null && keeps != null) {
+      final holds = _guards.any(
+        (guard) => !guard.stepOnly && _has(last, guard) && guard.held,
+      );
+      if (list != null && keeps != null && !holds) {
         final kept = _peeled(
           last,
           keeps,
@@ -1518,6 +1756,8 @@ class WaxHistory {
     final (returning, closing) = (_returning, _closing);
     _returning = null;
     _closing = null;
+    final letGo = _letGo;
+    _letGo = false;
     if (returning == at || (_navigated && at == shown)) {
       // On the entry the engine writes to, where what it wrote while the
       // browser was away goes, in order. A move it had not been told of
@@ -1529,6 +1769,18 @@ class WaxHistory {
       _returned(closing);
       return true;
     }
+    // Another before the way back has landed, or before the page that holds
+    // one shows its question, which back then closes.
+    final held = _held;
+    if (_wayBack != null && returning != null ||
+        held != null && held.page == topPage && !pagelessOnTop) {
+      _closing = closing;
+      _undo(at: at, to: returning ?? shown);
+      return true;
+    }
+    final guards = at == shown || letGo || stepping
+        ? const <PageGuard>[]
+        : _guardsOfEntry(browser, by: at - shown);
     // The app moved the router while a pop the browser makes was on its
     // way: as natively, where the pop lands first, it lands here and the
     // move goes past it.
@@ -1549,10 +1801,17 @@ class WaxHistory {
     // forward again to the entry the page beneath is on, and the dialog
     // closes once it is there. Until then the browser is one behind the
     // entry the engine writes to, which never heard of the back.
-    if (at < shown && !stepping && pagelessOnTop) {
-      _returning = shown;
+    // Forward too, where the page beneath would have to be asked.
+    if ((at < shown || guards.isNotEmpty) && !stepping && pagelessOnTop) {
       _closing = _pagelessTop();
-      _ask(shown - at);
+      _undo(at: at, to: shown);
+      return true;
+    }
+    // One that takes a page away with something unsaved goes back the same
+    // way, and is made again from there if the page lets it.
+    if (guards.isNotEmpty) {
+      _held = _HeldMove(guards, topPage, by: at - shown, move: ++_moves);
+      _undo(at: at, to: shown);
       return true;
     }
     // Elsewhere instead, or a step's own landing: the router follows the
@@ -1703,14 +1962,76 @@ class WaxHistory {
   }
 
   /// Closes [closing] now the browser is back on the entry of the page
-  /// under it, where it is still on top, and ends a pop the app's own move
-  /// overtook.
+  /// under it, where it is still on top, has the page that holds a move
+  /// asked, and ends a pop the app's own move overtook.
   void _returned(Route<Object?>? closing) {
+    _wayBack = null;
     if (closing != null && identical(_pagelessTop(), closing)) {
       unawaited(_router.routerDelegate.popRoute());
     }
     _walked();
     _settled();
+    if (_held case final held? when !held.asked) {
+      held.asked = true;
+      unawaited(_letGoOf(held));
+    }
+  }
+
+  /// Sends the browser from [at] back [to] the entry the router is on, after
+  /// a move this history takes. After one more made before that lands, it is
+  /// asked for again only once nothing has landed for a third of a second,
+  /// from where the browser then stands: Chromium drops the step for that
+  /// move, and Firefox queues them, so one asked at once could pass another.
+  void _undo({required int at, required int to}) {
+    _returning = to;
+    if (_wayBack == null) {
+      _wayBack = 0;
+      _ask(to - at);
+      return;
+    }
+    _holding = true;
+    _backLater();
+  }
+
+  /// In two turns, so that a landing kept waiting by one long frame is heard
+  /// before the second.
+  void _backLater() {
+    const last = Duration(milliseconds: 50);
+    _answer?.cancel();
+    _answer = Timer(unansweredStep ~/ (_backAgains + 1) - last, () {
+      _answer = Timer(last, _backAgain);
+    });
+  }
+
+  void _backAgain() {
+    final again = _wayBack!;
+    if (again == _backAgains) return _giveUp();
+    _wayBack = again + 1;
+    final by = _returning! - _browser!.position;
+    // A step of none would load the document again.
+    if (by != 0) _ask(by);
+    _backLater();
+  }
+
+  /// Asks the pages that hold [held], and makes that move if they let go
+  /// while the one on top still is: as a step back of the app's own where the
+  /// browser never came back to make it from ([stranded]).
+  Future<void> _letGoOf(_HeldMove held, {bool stranded = false}) async {
+    while (landing != null) {
+      await landing;
+    }
+    final turn = topPage == held.page && held.move == _moves
+        ? whenLetGo(held.guards, () {})
+        : null;
+    final move = _moves;
+    final may = await turn ?? false;
+    if (may && landing != null) await landing;
+    if (!identical(_held, held)) return;
+    _held = null;
+    if (!may || move != _moves || topPage != held.page) return;
+    if (stranded) return back(asked: true);
+    _letGo = true;
+    _ask(held.by);
   }
 
   /// Marks the browser move to the entry at [at], which the router is
@@ -1764,18 +2085,23 @@ class WaxHistory {
   /// closes first, as back closes it, so the move is made on the page and
   /// a pop's caller goes on only once that page has gone; one that stays
   /// open is waited out again.
-  void _giveUp() {
+  ///
+  /// A way back (see [_undo]) given up over something unsaved, on the page or
+  /// in what stays open over it, takes neither away: the page's address is
+  /// written over the entry the browser is on.
+  void _giveUp({bool closed = false}) {
     _answer = null;
-    if (pagelessOnTop) {
+    final undoing = _wayBack != null;
+    if (pagelessOnTop && !closed) {
       final heard = _heard;
       unawaited(
         closePageless().then((_) {
           // A landing heard meanwhile was the step's own.
           if (_heard != heard || !stepping || _answer != null) return;
-          if (pagelessOnTop) {
+          if (pagelessOnTop && !undoing) {
             _answer = Timer(unansweredStep, _giveUp);
           } else {
-            _giveUp();
+            _giveUp(closed: true);
           }
         }),
       );
@@ -1787,12 +2113,19 @@ class WaxHistory {
     // again: the visitor's own move stands.
     final handOn = _passed != null || _returning != null;
     final navigated = _navigated;
+    final held = _held;
+    final stays =
+        undoing &&
+        (pagelessOnTop || _guardsAgainst(null, step: true).isNotEmpty);
     _popping = null;
     _arrowBack = null;
     _passed = null;
     _landedOn = null;
     _returning = null;
     _closing = null;
+    _held = null;
+    _wayBack = null;
+    _letGo = false;
     _holding = false;
     _navigated = false;
     _strayShown = null;
@@ -1855,6 +2188,9 @@ class WaxHistory {
         // As a landing does, for a push the move took off.
         _settle(departed, _config);
       }
+    } else if (stays && !released) {
+      _report(inPlace: true);
+      _sample();
     } else if (handOn && !released) {
       _mark(browser.position);
       if (browser.handOn()) {
@@ -1869,6 +2205,10 @@ class WaxHistory {
         : _visits.indexWhere((visit) => identical(visit, departure));
     if (left >= 0 && left != _cursor) _drop(left);
     _settled();
+    if (stays && held != null && !held.asked && held.by < 0) {
+      _held = held..asked = true;
+      unawaited(_letGoOf(held, stranded: true));
+    }
   }
 
   /// Runs [move], a router move the browser keeps on the entry it is on
@@ -2761,6 +3101,48 @@ class PageRoutes extends NavigatorObserver {
 /// the key alone any two books are one page.
 typedef PageId = ({String location, LocalKey key});
 
+/// Where a page that is asked about is: on top, [behind] the one on top, or
+/// in the branch whose [tab] brings it back.
+typedef GuardPlace = ({int? tab, bool behind});
+
+const GuardPlace onTop = (tab: null, behind: false);
+
+/// What a page has a move ask before it is taken away: while [holds] says it
+/// has something to lose, [mayLeave] answers whether it may.
+class PageGuard {
+  PageGuard({
+    required this.holds,
+    required this.mayLeave,
+    this.stepOnly = false,
+  });
+
+  /// Whether only one step back asks, for a page that takes the step itself.
+  final bool stepOnly;
+
+  PageId? page;
+
+  /// The page this was of when what it shows went (see [WaxHistory.disown]).
+  PageId? gone;
+
+  final bool Function() holds;
+
+  /// Asked with where the page is, so the question can say so. Drops nothing
+  /// itself: another page may still say no.
+  final Future<bool> Function(GuardPlace place) mayLeave;
+
+  bool get held => (gone == null || gone != page) && holds();
+}
+
+/// A move [guards] are asked about, off [page], the one on top.
+final class _WantedMove {
+  _WantedMove(this.guards, this.page, this.move);
+
+  final List<PageGuard> guards;
+  final PageId? page;
+  final VoidCallback move;
+  final made = Completer<bool>();
+}
+
 /// The page on top of [router]'s screen, under whatever is open over it.
 PageId? pageOnTop(GoRouter router) =>
     switch (router.routerDelegate.currentConfiguration.lastOrNull) {
@@ -3112,6 +3494,21 @@ final class _ArrowBack {
   /// The same step with [strays] left.
   _ArrowBack withStrays(int strays) =>
       _ArrowBack(index, strays: strays, from: from);
+}
+
+/// A browser move of [by] entries [guards] hold, off [page].
+final class _HeldMove {
+  _HeldMove(this.guards, this.page, {required this.by, required this.move});
+
+  final List<PageGuard> guards;
+  final PageId? page;
+  final int by;
+
+  /// Which of the moves asked for it is.
+  final int move;
+
+  /// Whether the page has been asked.
+  var asked = false;
 }
 
 /// A browser back or forward, and which it was.

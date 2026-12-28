@@ -527,6 +527,7 @@ export const SemanticsIds = {
   albumEditorNames: 'album-editor-names',
   albumEditorTotalTracks: 'album-editor-total-tracks',
   albumEditorTracks: 'album-editor-tracks',
+  albumFill: 'album-fill',
   albumIdentity: 'album-identity',
   albumRewrite: 'album-rewrite',
   albumRewriteApply: 'album-rewrite-apply',

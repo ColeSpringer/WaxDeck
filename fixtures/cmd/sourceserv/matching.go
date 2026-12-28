@@ -25,12 +25,17 @@ import (
 // stubArtist is the one performer the table knows.
 var stubArtist = mbArtistRef{ID: "0b1d5d4e-6a8f-4c3e-9f21-6d0e7a5b3c11", Name: "Mono Tides", SortName: "Mono Tides"}
 
-// stubLabel issues every release in the table.
-var stubLabel = mbLabelRef{ID: "3f9c1a7e-2d4b-4e8f-b6a1-9c5e2d7f0a33", Name: "Tidal Works"}
+// stubLabel issues every release in the table, and stubCoLabel the remixes
+// with it.
+var (
+	stubLabel   = mbLabelRef{ID: "3f9c1a7e-2d4b-4e8f-b6a1-9c5e2d7f0a33", Name: "Tidal Works"}
+	stubCoLabel = mbLabelRef{ID: "6d1e8b3c-9a4f-4c7d-8e25-1f7b3a9c5d44", Name: "Breakwater Recordings"}
+)
 
 type stubTrack struct {
 	recording, title string
 	lengthMS         int
+	isrc             string
 }
 
 type stubGroup struct {
@@ -43,7 +48,10 @@ type stubGroup struct {
 
 type stubRelease struct {
 	id, title, date, country, status, format, catalogNumber, barcode string
-	group                                                            stubGroup
+	// coLabelNumber is the release's catalog number at stubCoLabel, "" where
+	// it did not issue it, and discTitle its one disc's title.
+	coLabelNumber, discTitle string
+	group                    stubGroup
 	// front is the release's `cover-art-archive.front` and whether the
 	// archive serves its front, drawn from cover.
 	front  bool
@@ -55,6 +63,7 @@ type stubRelease struct {
 const (
 	longDiveRecording = "8e2f6a1c-4d9b-4b3e-a7c5-9d1e3f6b2a97"
 	undertowRecording = "1c5a9e3f-6b2d-4f8a-b4e1-7a3c5d9f2e08"
+	longDiveISRC      = "GBTDW1900141"
 )
 
 // stubReleases is the table. A group's front is the archive's pick among
@@ -64,23 +73,24 @@ const (
 var stubReleases = []stubRelease{
 	{
 		id: "7d4c2a90-3b1e-4f6a-8c2d-5e9b1a0f4d21", title: "Long Dive", date: "2019-03-08",
-		country: "GB", status: "Official", format: "CD", catalogNumber: "TW014", barcode: "5056321640142",
+		country: "GB", status: "Official", format: "CD", catalogNumber: "TW014", barcode: "5056321640147",
 		group:  stubGroup{id: "2a6f9c13-8e4d-4b7a-a5f0-3c1d7e9b6a42", primaryType: "Single", firstDate: "2019-03-08", front: true, cover: 1},
 		front:  true,
 		cover:  1,
-		tracks: []stubTrack{{longDiveRecording, "Long Dive", 4000}},
+		tracks: []stubTrack{{longDiveRecording, "Long Dive", 4000, longDiveISRC}},
 	},
 	{
 		id: "c3e8b5f1-9a2d-4e6c-b7f4-1d0a6c8e2b53", title: "Long Dive (Remixes)", date: "2020-06-12",
-		country: "US", status: "Official", format: "Digital Media", catalogNumber: "TW019D",
+		country: "US", status: "Official", format: "Digital Media", catalogNumber: "TW019D", barcode: "859723640198",
+		coLabelNumber: "BWR 007", discTitle: "Remixes",
 		group: stubGroup{id: "9f1b4e7a-2c5d-4a8e-8b3f-6e2c9d1a7f64", primaryType: "EP", firstDate: "2020-06-12", front: true, cover: 2},
 		front: true,
 		cover: 2,
 		tracks: []stubTrack{
-			{longDiveRecording, "Long Dive", 4000},
-			{"5b8d2f4a-1e7c-4a9b-8d3e-2c6f9a1b4e75", "Long Dive (Low Tide Remix)", 6200},
-			{"a7c3e9b1-4f2d-4b6a-9e8c-5d1a3f7b2c86", "Long Dive (Breakwater Dub)", 7100},
-			{"d2f6b8a4-9c1e-4d3b-a5f7-8e2c4a6d1b97", "Long Dive (Instrumental)", 4000},
+			{longDiveRecording, "Long Dive", 4000, longDiveISRC},
+			{"5b8d2f4a-1e7c-4a9b-8d3e-2c6f9a1b4e75", "Long Dive (Low Tide Remix)", 6200, "GBTDW2000191"},
+			{"a7c3e9b1-4f2d-4b6a-9e8c-5d1a3f7b2c86", "Long Dive (Breakwater Dub)", 7100, "GBTDW2000192"},
+			{"d2f6b8a4-9c1e-4d3b-a5f7-8e2c4a6d1b97", "Long Dive (Instrumental)", 4000, ""},
 		},
 	},
 	{
@@ -88,7 +98,7 @@ var stubReleases = []stubRelease{
 		country: "XW", status: "Official", format: "Digital Media", catalogNumber: "TW023D",
 		group:  stubGroup{id: "4b7e1c9d-5a3f-4e2b-9c8d-2f6a4e7b1d86", primaryType: "Single", firstDate: "2021-09-17", front: true, cover: 3},
 		front:  false,
-		tracks: []stubTrack{{undertowRecording, "Undertow", 5000}},
+		tracks: []stubTrack{{undertowRecording, "Undertow", 5000, "GBTDW2100231"}},
 	},
 }
 
@@ -205,6 +215,8 @@ type mbRecording struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
 	Length int    `json:"length"`
+	// ISRCs is an empty list where the recording has none.
+	ISRCs []string `json:"isrcs"`
 }
 
 type mbTrack struct {
@@ -218,6 +230,7 @@ type mbTrack struct {
 
 type mbMedium struct {
 	Position   int       `json:"position"`
+	Title      string    `json:"title"`
 	Format     string    `json:"format"`
 	TrackCount int       `json:"track-count"`
 	Tracks     []mbTrack `json:"tracks"`
@@ -255,24 +268,32 @@ func (r stubRelease) groupJSON() mbGroup {
 }
 
 func (r stubRelease) lookup() mbRelease {
-	medium := mbMedium{Position: 1, Format: r.format, TrackCount: len(r.tracks)}
+	medium := mbMedium{Position: 1, Title: r.discTitle, Format: r.format, TrackCount: len(r.tracks)}
 	for i, t := range r.tracks {
+		isrcs := []string{}
+		if t.isrc != "" {
+			isrcs = append(isrcs, t.isrc)
+		}
 		medium.Tracks = append(medium.Tracks, mbTrack{
 			// A track id of its own, derived so the table stays one list.
 			ID: t.recording[:24] + r.id[24:], Position: i + 1, Number: fmt.Sprint(i + 1),
 			Title: t.title, Length: t.lengthMS,
-			Recording: mbRecording{ID: t.recording, Title: t.title, Length: t.lengthMS},
+			Recording: mbRecording{ID: t.recording, Title: t.title, Length: t.lengthMS, ISRCs: isrcs},
 		})
 	}
 	art := mbCoverArt{Front: r.front}
 	if r.front {
 		art.Artwork, art.Count = true, 1
 	}
+	labels := []mbLabelInfo{{CatalogNumber: r.catalogNumber, Label: stubLabel}}
+	if r.coLabelNumber != "" {
+		labels = append(labels, mbLabelInfo{CatalogNumber: r.coLabelNumber, Label: stubCoLabel})
+	}
 	return mbRelease{
 		ID: r.id, Title: r.title, Status: r.status, Date: r.date, Country: r.country, Barcode: r.barcode,
 		ArtistCredit: credit(),
 		ReleaseGroup: r.groupJSON(),
-		LabelInfo:    []mbLabelInfo{{CatalogNumber: r.catalogNumber, Label: stubLabel}},
+		LabelInfo:    labels,
 		Media:        []mbMedium{medium},
 		CoverArt:     art,
 	}

@@ -32,6 +32,7 @@ class CandidatePairing {
     required this.title,
     required this.distance,
     this.disc,
+    this.trackTotal,
     this.artist,
     this.durationMs,
     this.recordingMbid,
@@ -45,6 +46,9 @@ class CandidatePairing {
 
   /// Proposed disc number.
   final int? disc;
+
+  /// How many tracks the disc this one is on holds. Absent when unknown.
+  final int? trackTotal;
 
   /// Proposed title.
   final String title;
@@ -211,6 +215,8 @@ class ReviewCandidate {
     this.country,
     this.label,
     this.catalogNumber,
+    this.barcode,
+    this.releaseGroupType,
     this.compilation,
     this.format,
     this.disambiguation,
@@ -245,13 +251,22 @@ class ReviewCandidate {
   /// Release country.
   final String? country;
 
-  /// Label name.
+  /// Label name, several joined with `; `.
   final String? label;
 
-  /// Label catalog number.
+  /// Label catalog number, several joined with `; `.
   final String? catalogNumber;
 
-  /// True for various-artists releases.
+  /// The release's barcode as MusicBrainz lists it. Absent when it lists none.
+  final String? barcode;
+
+  /// The kind of release its group is: `album`, `ep`, `single`, `compilation`
+  /// or `audiobook`. A string, not a closed enum. Absent when MusicBrainz gives
+  /// none.
+  final String? releaseGroupType;
+
+  /// True where the release is credited to Various Artists. One artist's
+  /// greatest hits is none, whatever `releaseGroupType` says.
   final bool? compilation;
 
   /// The release's media as MusicBrainz names them, each format counted where
@@ -487,7 +502,8 @@ class ReviewEntry {
   /// entry, an upload's or acquisition's only while its staged files are still
   /// there. Only for a caller the revert permits: an administrator, the person
   /// who decided the entry, or the uploader of an entry nobody decided. False
-  /// on every other entry.
+  /// on every other entry. A later decision over the same tracks can still
+  /// refuse the revert until it is reverted itself (`later-decision`).
   final bool revertible;
 
   /// On an entry whose decision filed its track under the suggested name
@@ -583,10 +599,11 @@ class ReviewEntryDetail extends ReviewEntry {
   /// pending and once the decision is reverted.
   final List<String> warnings;
 
-  /// Why what this entry was to do without review could not be done, in the
-  /// server's words: apply its match, or import a submission that declined
-  /// identification. Present only on the `pending` entry that left waiting; a
-  /// new search and a decision clear it.
+  /// Why what this entry was to do without review was not done, in the server's
+  /// words: apply its match, or import a submission that declined
+  /// identification. A match that would change a field a person locked is one
+  /// it names. Present only on the `pending` entry that left waiting; a new
+  /// search and a decision clear it.
   final String? applyFailed;
 
   /// The submission asked not to be identified, so the entry never entered the

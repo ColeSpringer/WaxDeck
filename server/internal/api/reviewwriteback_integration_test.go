@@ -34,8 +34,14 @@ func tagOnDisk(t *testing.T, path string, key tag.Key) string {
 // canned release, and answers the first track and its file.
 func nightfallLibrary(t *testing.T, mutate func([]fixtures.Spec)) (*harness, string, string) {
 	t.Helper()
+	return nightfallLibraryOf(t, nightfallRelease(), mutate)
+}
+
+// nightfallLibraryOf is nightfallLibrary answering release.
+func nightfallLibraryOf(t *testing.T, release *match.Release, mutate func([]fixtures.Spec)) (*harness, string, string) {
+	t.Helper()
 	h := newHarnessWith(t, func(cfg *service.Config) {
-		cfg.MatchSource = &cannedSource{releases: []*match.Release{nightfallRelease()}}
+		cfg.MatchSource = &cannedSource{releases: []*match.Release{release}}
 	})
 	specs := messyNightfallSpecs()
 	if mutate != nil {
@@ -109,6 +115,31 @@ func TestRevertWritesTheSnapshotBackWithAFilesOwnMBID(t *testing.T) {
 	}
 	if item := decode[Item](t, get(t, h.ts, "/api/v1/items/"+pid, h.token)); item.Mbid == nil || *item.Mbid != own {
 		t.Fatalf("catalog recording id after the revert = %v, want the file's own", item.Mbid)
+	}
+}
+
+// Two approvals of a track are reverted newest first: the older answers which
+// to revert, in params a client words itself, and changes nothing.
+func TestAnOlderApprovalAsksForTheLaterOneToBeReverted(t *testing.T) {
+	t.Parallel()
+	h, pid, path := nightfallLibrary(t, nil)
+	older, later := h.rematchAndWait(t, pid), h.rematchAndWait(t, pid)
+	approved := tagOnDisk(t, path, tag.Artist)
+	e := refusedAs(t, h.postJSON(t, "/api/v1/review/queue/"+older+"/revert", nil), 409, "conflict", "revert of the older one")
+	if e.Params == nil || (*e.Params)["reason"] != "later-decision" || strings.Contains(e.Message, later) {
+		t.Errorf("refusal = %q %v, want a later decision's, which it does not name", e.Message, e.Params)
+	}
+	if got := tagOnDisk(t, path, tag.Artist); got != approved {
+		t.Errorf("artist on disk after the refusal = %q, want %q", got, approved)
+	}
+	if r := getReview(t, h, older).Revertible; r == nil || !*r {
+		t.Error("the older entry is not revertible, want it left to its caller to revert")
+	}
+	for _, id := range []string{later, older} {
+		wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+id+"/revert", nil), 200, "revert")
+	}
+	if got := tagOnDisk(t, path, tag.Artist); got != "The Cardnal Waves" {
+		t.Errorf("artist on disk after both reverts = %q, want the tag it had", got)
 	}
 }
 
@@ -243,27 +274,131 @@ func TestARevertLeavesAFieldTheApprovalDidNotTouch(t *testing.T) {
 	}
 }
 
-// A total the approval's numbering cleared is the approval's doing, and
-// the revert puts it back.
+// A total the approval replaced, or its numbering cleared where the
+// candidate was stored without totals, is the approval's doing, and the
+// revert puts it back.
 func TestARevertRestoresATotalTheApprovalCleared(t *testing.T) {
 	t.Parallel()
-	h, pid, _ := nightfallLibrary(t, func(specs []fixtures.Spec) {
-		specs[2].Tags["TRACKTOTAL"] = "2"
+	for name, tc := range map[string]struct {
+		total    int
+		approved string
+	}{
+		"the disc's count":      {3, "3"},
+		"stored without totals": {0, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			release := nightfallRelease()
+			for i := range release.Tracks {
+				release.Tracks[i].TrackTotal = tc.total
+			}
+			h, pid, _ := nightfallLibraryOf(t, release, func(specs []fixtures.Spec) {
+				specs[2].Tags["TRACKTOTAL"] = "2"
+			})
+			third := h.itemTitled(t, h.token, "Meridian Line").Pid
+			read := func() string { return h.itemMeta(t, third).Fields["track_total"] }
+			if got := read(); got != "2" {
+				t.Fatalf("track total before = %q, want the file's 2", got)
+			}
+			entry := h.rematchAndWait(t, pid)
+			if got := read(); got != tc.approved {
+				t.Fatalf("track total after the approval = %q, want %q", got, tc.approved)
+			}
+			wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+entry+"/revert", nil), 200, "revert")
+			if got := read(); got != "2" {
+				t.Fatalf("track total after the revert = %q, want 2 back", got)
+			}
+		})
+	}
+}
+
+// A match applies itself over nothing a person locked: one that would
+// change such a field waits for review and says which, and nothing of it is
+// written. A field that reads as the match has it already is no change, and
+// an earlier approval's lock is no person's.
+func TestARematchOverAHandLockedTitleWaitsForReview(t *testing.T) {
+	t.Parallel()
+	const own = "Harbor Lights (My Mix)"
+	t.Run("another title", func(t *testing.T) {
+		t.Parallel()
+		h, pid, path := nightfallLibrary(t, nil)
+		wantStatus(t, editFields(t, h, pid, map[string]any{"fields": map[string]string{"title": own}}), 200, "typing a title")
+		id := h.rematchAndWait(t, pid)
+		e := getReview(t, h, id)
+		if e.Status != "pending" || len(e.Candidates) == 0 {
+			t.Fatalf("entry = %s with %d candidates, want it pending with them", e.Status, len(e.Candidates))
+		}
+		if e.ApplyFailed == nil || !strings.Contains(*e.ApplyFailed, filepath.Base(path)) || !strings.Contains(*e.ApplyFailed, "title") ||
+			strings.Contains(*e.ApplyFailed, "artist") {
+			t.Fatalf("applyFailed = %v, want the title named, on its file, and no field nobody locked", e.ApplyFailed)
+		}
+		if md := h.itemMeta(t, pid); md.Fields["title"] != own || md.Fields["artist"] != "The Cardnal Waves" {
+			t.Fatalf("fields = %v, want nothing written", md.Fields)
+		}
+		if second := h.itemTitled(t, h.token, "Copper Sky"); second.Artist == nil || *second.Artist != "The Cardnal Waves" {
+			t.Fatalf("the next track's artist = %v, want nothing written there either", second.Artist)
+		}
+		// Somebody looking at it approves over their own title.
+		wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+id+"/decide", map[string]any{"action": "approve"}), 200, "approve")
+		if md := h.itemMeta(t, pid); md.Fields["title"] != "Harbor Lights" {
+			t.Fatalf("title = %q after a person's approval, want the release's", md.Fields["title"])
+		}
+		if e := getReview(t, h, id); e.ApplyFailed != nil {
+			t.Fatalf("applyFailed = %q on the decided entry, want none", *e.ApplyFailed)
+		}
 	})
-	third := h.itemTitled(t, h.token, "Meridian Line").Pid
-	read := func() string {
-		return decode[ItemMetadata](t, get(t, h.ts, "/api/v1/items/"+third+"/metadata", h.token)).Fields["track_total"]
+	t.Run("the same title", func(t *testing.T) {
+		t.Parallel()
+		h, pid, _ := nightfallLibrary(t, nil)
+		setLocks(t, h, pid, true, "title")
+		if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
+			t.Fatalf("entry = %s (%v), want auto-applied", e.Status, e.ApplyFailed)
+		}
+	})
+	t.Run("an approval's lock", func(t *testing.T) {
+		t.Parallel()
+		release := nightfallRelease()
+		h, pid, _ := nightfallLibraryOf(t, release, nil)
+		if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
+			t.Fatalf("entry = %s, want auto-applied", e.Status)
+		}
+		release.Tracks[0].Title = "Harbour Lights"
+		if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
+			t.Fatalf("second entry = %s (%v), want auto-applied over the first's lock", e.Status, e.ApplyFailed)
+		}
+		if md := h.itemMeta(t, pid); md.Fields["title"] != "Harbour Lights" {
+			t.Fatalf("title = %q, want the second match's", md.Fields["title"])
+		}
+	})
+}
+
+// One artist's greatest hits, a compilation to MusicBrainz, leaves its
+// tracks' compilation flag unset, and takes one a wrong approval of a
+// Various Artists release set off again.
+func TestApprovingAOneArtistGreatestHitsLeavesTheFlagUnset(t *testing.T) {
+	t.Parallel()
+	release := nightfallRelease()
+	release.Compilation, release.GroupType = true, "compilation"
+	h, pid, path := nightfallLibraryOf(t, release, nil)
+	flag := func() bool { return h.itemMeta(t, pid).Fields["compilation"] == "true" }
+	if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
+		t.Fatalf("entry = %s, want auto-applied", e.Status)
 	}
-	if got := read(); got != "2" {
-		t.Fatalf("track total before = %q, want the file's 2", got)
+	if artist := h.itemMeta(t, pid).Fields["artist"]; flag() || artist != "The Cardinal Waves" {
+		t.Fatalf("compilation = %v, artist %q; want the flag unset and the release's artist", flag(), artist)
 	}
-	entry := h.rematchAndWait(t, pid)
-	if got := read(); got != "" {
-		t.Fatalf("track total after the approval = %q, want it cleared by the new number 3", got)
+	release.VariousArtists = true
+	h.rematchAndWait(t, pid)
+	if !flag() {
+		t.Fatal("compilation is unset after a Various Artists release")
 	}
-	wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+entry+"/revert", nil), 200, "revert")
-	if got := read(); got != "2" {
-		t.Fatalf("track total after the revert = %q, want 2 back", got)
+	release.VariousArtists = false
+	h.rematchAndWait(t, pid)
+	if flag() {
+		t.Fatal("compilation is still set after the rematch, want it taken off again")
+	}
+	if got := tagOnDisk(t, path, tag.Compilation); got == "1" {
+		t.Fatalf("compilation on disk = %q, want it taken off there too", got)
 	}
 }
 

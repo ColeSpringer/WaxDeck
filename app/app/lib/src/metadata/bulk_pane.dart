@@ -17,6 +17,7 @@ import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'edit_refused.dart';
 import 'field_source_chip.dart';
+import 'leave_guard.dart';
 import 'metadata_controller.dart';
 import 'metadata_form.dart';
 import 'rename_section.dart';
@@ -49,8 +50,9 @@ final _bulkSeedProvider = FutureProvider.autoDispose.family<BulkSeed, String>((
   return (kindFields: kind, items: items);
 }, retry: retryUnlessRefused);
 
-/// What a bulk edit does when a target field is already locked on a
-/// track. The server's three answers, offered as one choice because
+/// What a bulk edit does when somebody locked a target field on a
+/// track. A lock that came with a match's value gives way whatever this
+/// says. The server's three answers, offered as one choice because
 /// `skipLocked` and `force` are mutually exclusive on the wire.
 enum BulkLockedPolicy { fail, skip, force }
 
@@ -89,7 +91,7 @@ class WorkbenchBulkPane extends ConsumerStatefulWidget {
 
   /// Reports whether the form holds anything unsaved; the host asks
   /// before a selection change re-keys this pane and drops it.
-  final ValueChanged<bool>? onDirtyChanged;
+  final ValueChanged<Unsaved>? onDirtyChanged;
 
   @override
   ConsumerState<WorkbenchBulkPane> createState() => _WorkbenchBulkPaneState();
@@ -129,7 +131,10 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
   SheetLine? _note;
 
   /// The dirtiness last reported, so the callback fires on the edges.
-  var _reportedDirty = false;
+  var _reportedDirty = Unsaved.nothing;
+
+  /// The fields the last save was sent, unless it was refused.
+  var _sent = const <String, String>{};
 
   String get _seedKey => widget.pids.join(' ');
 
@@ -150,11 +155,15 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
   static bool _isMixed(BulkSeed seed, String field) =>
       _common(seed.items, field) == null;
 
+  Unsaved get _unsaved {
+    final seed = ref.read(_bulkSeedProvider(_seedKey)).value;
+    return Unsaved.of(seed == null ? const {} : _staged(seed), _sent);
+  }
+
   void _reportDirty() {
     final onDirty = widget.onDirtyChanged;
     if (onDirty == null) return;
-    final seed = ref.read(_bulkSeedProvider(_seedKey)).value;
-    final dirty = seed != null && _staged(seed).isNotEmpty;
+    final dirty = _unsaved;
     if (dirty != _reportedDirty) {
       _reportedDirty = dirty;
       onDirty(dirty);
@@ -245,7 +254,7 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     ref.watch(canonicalGenresProvider);
     final seed = seedAsync.value;
     final staged = seed == null ? null : _staged(seed);
-    return Semantics(
+    final form = Semantics(
       container: true,
       explicitChildNodes: true,
       identifier: SemanticsIds.workbenchBulkPane,
@@ -281,6 +290,7 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
               ),
       ),
     );
+    return LeaveGuard(holds: () => _unsaved == Unsaved.typed, child: form);
   }
 
   Widget _form(BulkSeed seed, Map<String, String> staged) {
@@ -478,7 +488,9 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     setState(() {
       _busy = true;
       _note = null;
+      _sent = staged;
     });
+    _reportDirty();
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
     final follow = widget.follow();
@@ -575,6 +587,8 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
       writes.landed();
       container.invalidate(_bulkSeedProvider(seedKey));
     } on WaxDeckApiException catch (e) {
+      _sent = const {};
+      if (mounted) _reportDirty();
       // A locked refusal gains the half the server cannot know: the
       // choice on this form that gets past it.
       sayEditRefused(

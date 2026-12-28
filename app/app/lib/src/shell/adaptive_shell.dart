@@ -855,18 +855,32 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
   /// The visit it makes is the chrome's: the arrow walks back through it,
   /// while Android's system back climbs out of it instead of undoing it,
   /// so a run of taps is not as many presses on the way out of the app.
+  ///
+  /// A page it takes away with something unsaved is asked first.
   void _select(WaxNavTarget target, {required WaxNavTarget? lit}) {
-    void navigate() => _navigateTo(target, lit: lit);
-    final history = WaxHistory.of(GoRouter.of(context));
-    if (history == null) {
-      navigate();
-    } else {
-      history.tabTap(navigate);
-    }
+    final branch = waxShellBranches.indexOf(target);
+    final elsewhere = branch >= 0 && branch != widget.shell.currentIndex;
+    final drawnLit = lit == target || lit?.parent == target;
+    void navigate() =>
+        _navigateTo(target, branch, elsewhere: elsewhere, drawnLit: drawnLit);
+    final history = WaxHistory.of(_router);
+    if (history == null) return navigate();
+    unawaited(
+      history.whenLetGo(
+        history.guardsOfGo(target.location, brought: elsewhere && !drawnLit),
+        () {
+          if (mounted) history.tabTap(navigate);
+        },
+      ),
+    );
   }
 
-  void _navigateTo(WaxNavTarget target, {required WaxNavTarget? lit}) {
-    final branch = waxShellBranches.indexOf(target);
+  void _navigateTo(
+    WaxNavTarget target,
+    int branch, {
+    required bool elsewhere,
+    required bool drawnLit,
+  }) {
     if (branch < 0) {
       // Everything else shares one branch, so a plain `go` puts it there
       // and the domain a visitor came from keeps the stack it had.
@@ -879,8 +893,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     // visitor is on as far as they can tell, so it goes to its root;
     // restoring the branch it names would swap the page they are looking
     // at for one they left.
-    final drawnLit = lit == target || lit?.parent == target;
-    if (drawnLit && branch != widget.shell.currentIndex) {
+    if (drawnLit && elsewhere) {
       context.go(target.location);
       return;
     }
@@ -889,7 +902,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     // a page that belongs to another tab (an album opened from Home and
     // left by the sidebar) or anything opened from it, which would show
     // under this tab's name.
-    if (branch != widget.shell.currentIndex) {
+    if (elsewhere) {
       final visible = ref.read(shellChromeProvider).visible;
       final shown = WaxHistory.of(_router)?.showBranch(
         branch,
@@ -899,10 +912,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     }
     // Tapping the tab you are already on returns to its root, which is
     // the convention every tabbed app shares.
-    widget.shell.goBranch(
-      branch,
-      initialLocation: branch == widget.shell.currentIndex,
-    );
+    widget.shell.goBranch(branch, initialLocation: !elsewhere);
   }
 
   /// What a system back press does from here: the one answer the handler
@@ -926,6 +936,78 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     if (_router.canPop()) return SystemBackAnswer.routerPop;
     if (widget.shell.currentIndex == 0) return SystemBackAnswer.leave;
     return SystemBackAnswer.ladder;
+  }
+
+  /// Acts on a system back press, or says false where the router is to. A
+  /// page that holds something unsaved is asked first, unless it was [asked]
+  /// already.
+  bool _systemBack({bool asked = false}) {
+    final history = WaxHistory.of(_router);
+    final answer = _systemBackAnswer();
+    final guards = switch (answer) {
+      // The step asks for itself.
+      SystemBackAnswer.closeOverlay || SystemBackAnswer.historyStep => null,
+      _ => history?.popGuards,
+    };
+    if (guards != null && guards.isNotEmpty && !asked) {
+      unawaited(
+        history!.whenLetGo(guards, () {
+          if (mounted) _systemBack(asked: true);
+        }),
+      );
+      return true;
+    }
+    switch (answer) {
+      case SystemBackAnswer.closeOverlay:
+        return false;
+      case SystemBackAnswer.routerPop:
+        if (!asked) return false;
+        _router.pop();
+      case SystemBackAnswer.historyStep:
+        history?.back();
+      case SystemBackAnswer.leave:
+        // Out of the app ourselves wherever a press still arrives (an
+        // Android without predictive back): the router would answer
+        // it, because go_router wraps every branch navigator in a
+        // PopScope that refuses while its branch is drilled in,
+        // mounted or not. A refusal is reported as the binding
+        // reports its own.
+        unawaited(
+          SystemNavigator.pop().catchError((Object error, StackTrace stack) {
+            FlutterError.reportError(
+              FlutterErrorDetails(
+                exception: error,
+                stack: stack,
+                library: 'waxdeck shell',
+              ),
+            );
+          }),
+        );
+      case SystemBackAnswer.ladder:
+        // Home as a tab tap shows it, without a page deleted since or
+        // one that belongs to another tab and what was opened from it.
+        void home() {
+          final visible = ref.read(shellChromeProvider).visible;
+          final shown = history?.showBranch(
+            0,
+            keeps: (path) =>
+                _belongsToTab(_router, WaxNavTarget.home, path, visible, 0),
+          );
+          if (!(shown ?? false)) {
+            widget.shell.goBranch(0);
+          }
+        }
+
+        // A climb, not a visit: recorded as one, the next press would
+        // return to the tab it climbed from, and back would alternate
+        // between two tabs and never reach the platform.
+        if (history == null) {
+          home();
+        } else {
+          history.climb(home, outward: true);
+        }
+    }
+    return true;
   }
 
   @override
@@ -1003,60 +1085,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
     // consulted before any of that walk, and `canPop` is read when the
     // press happens rather than during a build that may not run again.
     return BackButtonListener(
-      onBackButtonPressed: () async {
-        final history = WaxHistory.of(_router);
-        switch (_systemBackAnswer()) {
-          case SystemBackAnswer.closeOverlay || SystemBackAnswer.routerPop:
-            return false;
-          case SystemBackAnswer.historyStep:
-            history?.back();
-          case SystemBackAnswer.leave:
-            // Out of the app ourselves wherever a press still arrives (an
-            // Android without predictive back): the router would answer
-            // it, because go_router wraps every branch navigator in a
-            // PopScope that refuses while its branch is drilled in,
-            // mounted or not. A refusal is reported as the binding
-            // reports its own.
-            unawaited(
-              SystemNavigator.pop().catchError((
-                Object error,
-                StackTrace stack,
-              ) {
-                FlutterError.reportError(
-                  FlutterErrorDetails(
-                    exception: error,
-                    stack: stack,
-                    library: 'waxdeck shell',
-                  ),
-                );
-              }),
-            );
-          case SystemBackAnswer.ladder:
-            // Home as a tab tap shows it, without a page deleted since or
-            // one that belongs to another tab and what was opened from it.
-            void home() {
-              final visible = ref.read(shellChromeProvider).visible;
-              final shown = history?.showBranch(
-                0,
-                keeps: (path) =>
-                    _belongsToTab(_router, WaxNavTarget.home, path, visible, 0),
-              );
-              if (!(shown ?? false)) {
-                widget.shell.goBranch(0);
-              }
-            }
-
-            // A climb, not a visit: recorded as one, the next press would
-            // return to the tab it climbed from, and back would alternate
-            // between two tabs and never reach the platform.
-            if (history == null) {
-              home();
-            } else {
-              history.climb(home, outward: true);
-            }
-        }
-        return true;
-      },
+      onBackButtonPressed: () async => _systemBack(),
       child: frame,
     );
   }

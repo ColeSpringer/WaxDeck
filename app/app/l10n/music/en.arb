@@ -28,9 +28,9 @@
       }
     }
   },
-  "musicAlbumEditorForbiddenTitle": "Only administrators can edit a release",
+  "musicAlbumEditorForbiddenTitle": "Only administrators and whoever uploaded all of its tracks can edit a release",
   "@musicAlbumEditorForbiddenTitle": {
-    "description": "Empty state shown where the album editor would be, to an account that may not write it."
+    "description": "Heading of the refusal shown where the album editor would be, to an account that may not write it, naming who may: an administrator, or the account whose uploads brought in every track on the release."
   },
   "musicAlbumEditorNamesTitle": "Name and identifier",
   "@musicAlbumEditorNamesTitle": {
@@ -81,6 +81,44 @@
   "musicAlbumEmptyTitle": "Nothing in this album",
   "@musicAlbumEmptyTitle": {
     "description": "Empty state of an album whose tracks have all gone."
+  },
+  "musicAlbumFill": "Fill in from the release",
+  "@musicAlbumFill": {
+    "description": "Button beside the album editor's five fields, on an album that holds a MusicBrainz release ID: looks that release up and writes what the album lacks, and what MusicBrainz gave it earlier."
+  },
+  "musicAlbumFillDone": "Filled in: {fields}",
+  "@musicAlbumFillDone": {
+    "description": "Message after the album was filled in from its release: which fields took a value, one that replaced an earlier MusicBrainz value included. {fields} is the fields' own labels, joined with commas.",
+    "placeholders": {
+      "fields": {
+        "type": "String",
+        "example": "Label, Barcode, Track total"
+      }
+    }
+  },
+  "musicAlbumFillHelp": "Fills empty fields and totals, and updates earlier MusicBrainz values",
+  "@musicAlbumFillHelp": {
+    "description": "Tip on the button that fills an album in from its release: what is empty is written, and what MusicBrainz gave earlier is replaced. Nothing a person set or a file holds is."
+  },
+  "musicAlbumFillNothing": "MusicBrainz had nothing to add",
+  "@musicAlbumFillNothing": {
+    "description": "Message after the button that fills an album in changed nothing: no field was empty or MusicBrainz's to replace, or the release lists nothing new for the ones that are."
+  },
+  "musicAlbumFillUnanswered": "MusicBrainz did not answer, so nothing was filled in. Try again later.",
+  "@musicAlbumFillUnanswered": {
+    "description": "Said, and kept on the bell, when an album could not be filled in as MusicBrainz gave no answer."
+  },
+  "musicAlbumFillUnknown": "MusicBrainz knows no release by this album's ID. An administrator can correct it.",
+  "@musicAlbumFillUnknown": {
+    "description": "Said, and kept on the bell, when the ID an album holds names no MusicBrainz release, to somebody who may not change the ID."
+  },
+  "musicAlbumFillUnknownAdmin": "MusicBrainz knows no release by this album's ID. Check the MusicBrainz release ID.",
+  "@musicAlbumFillUnknownAdmin": {
+    "description": "The same, to an administrator, who can correct the ID: it names the album editor's own field (musicFieldMbid). A release group's or a recording's ID is the usual slip."
+  },
+  "musicAlbumFillUnsavedIdHelp": "Save the release ID first",
+  "@musicAlbumFillUnsavedIdHelp": {
+    "description": "Under the button that fills an album in, and its tip, while it takes no press: the release ID typed in the field above is not saved yet."
   },
   "musicAlbumLoadError": "Could not load this album",
   "@musicAlbumLoadError": {
