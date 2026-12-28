@@ -23,3 +23,9 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [12-23-26] When adding a playlist from url, the "Make a playlist from it" should appear at the bottom instead of right underneath the text entry box. Putting it right underneath causes the entire popup to shift downward repeatedly depending on what you select. Looks better if everything just appears from the bottom.
 
 [12-26-26] Undoing an approval can leave the release's MusicBrainz ids in a song's file, and a rescan with "Re-read unchanged files" then puts the song back on that release. It happens to a download that had no album of its own, to a song whose release another song was approved to afterwards, and to songs of different albums approved together.
+
+[12-27-26] Playlist entries should not have the visible x icon that users can click. It would be too easy to accidentally press. Remove from playlist should be in the "More for" dot menu.
+
+[12-27-26] Playlist entries should have the ability to move by long pressing the track. That would allow us to remove the drag to move icon for each track which just adds visual clutter. It is also simply more intuitive this way.
+
+[12-27-26] The playlist search currently has "Search the library" when it should be "Search the playlist". Unless it's meant to be for adding tracks? That should not be what its being used for. It should just be for filtering tracks already in the playlist. Can also remove the little plus sign in the playlist search bar because this should not be for adding anything.
