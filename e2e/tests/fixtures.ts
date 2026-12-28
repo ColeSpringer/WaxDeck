@@ -29,6 +29,7 @@ import {
 } from './accounts';
 import { App, createApp } from './driver';
 import { asReader, holdSemantics } from './support/automation';
+import { askAgainWhenLost } from './support/webkit-navigation';
 import { Api } from './driver/api';
 import { T } from './driver/budgets';
 
@@ -77,10 +78,11 @@ async function checkMotionMode(page: Page, testInfo: TestInfo) {
 }
 
 /// What every page a test drives is given, the `page` fixture's and each
-/// `tab()`'s alike: the heartbeat, buffered console and errors, and, once
-/// the test failed or timed out, the hang evidence under [name]. The
-/// evidence of all of a test's pages is taken together by
-/// `takeHangEvidence` at the first teardown, in one budget.
+/// `tab()`'s alike: the heartbeat, buffered console and errors, in WebKit
+/// a second try at a navigation it lost, and, once the test failed or
+/// timed out, the hang evidence under [name]. The evidence of all of a
+/// test's pages is taken together by `takeHangEvidence` at the first
+/// teardown, in one budget.
 async function instrument(page: Page, testInfo: TestInfo, name = 'hang'): Promise<void> {
   // Not in the perf specs: a self-rescheduling rAF loop requests a
   // frame every frame, defeating idle throttling and adding a
@@ -94,6 +96,9 @@ async function instrument(page: Page, testInfo: TestInfo, name = 'hang'): Promis
   // separator because `testInfo.file` is an absolute platform path.
   if (!isPerfSpec(testInfo.file)) {
     await page.addInitScript(HEARTBEAT_INIT);
+  }
+  if (page.context().browser()?.browserType().name() === 'webkit') {
+    askAgainWhenLost(page, T.nav);
   }
   const buffers = attachBuffers(page);
   // Bounded per test rather than per page: teardown shares the test's

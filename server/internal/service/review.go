@@ -556,6 +556,12 @@ func errEntryBusy() error {
 		Params: map[string]string{"reason": "busy"}}
 }
 
+// isEntryBusy reports whether err is errEntryBusy's.
+func isEntryBusy(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Params["reason"] == "busy"
+}
+
 // errEntryDecided refuses a change to an entry already decided, with the
 // reason a client words itself: the sentence names nothing of the entry.
 func errEntryDecided() error {
@@ -689,12 +695,7 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		}
 		// What landed is stored already (importEntryFiles), so a retry
 		// after this finds it.
-		own := ownLanded(&payload)
-		held := make([]string, len(own))
-		for i, pid := range own {
-			held[i] = string(pid)
-		}
-		free, err := l.holdTracks(ctx, e.ID, held, nil)
+		free, err := l.holdTracks(ctx, e.ID, ownTracks(&payload), nil)
 		if err != nil {
 			return wdb.ReviewEntry{}, saidWords(warnings), err
 		}
@@ -817,6 +818,15 @@ func ownLanded(payload *reviewPayload) []model.PID {
 		if doc.PID != "" && !doc.heldBefore() {
 			out = append(out, model.PID(doc.PID))
 		}
+	}
+	return out
+}
+
+// ownTracks is ownLanded as holdTracks takes them.
+func ownTracks(payload *reviewPayload) []string {
+	var out []string
+	for _, pid := range ownLanded(payload) {
+		out = append(out, string(pid))
 	}
 	return out
 }

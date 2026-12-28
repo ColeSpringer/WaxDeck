@@ -726,6 +726,39 @@ void main() {
         await tester.pumpAndSettle();
       });
 
+      testWidgets('$whose save, with more typed since, swiped back from the '
+          "edge as in Safari's installed app", (tester) async {
+        final gate = Completer<void>();
+        final repo = _repo()
+          ..editEntityGate = gate
+          ..editItemMetadataGate = gate;
+        final (router, _) = await _open(tester, repo, pid);
+        await _type(tester, field, 'Half typed');
+        await _save(tester);
+        await tester.pump();
+        await tester.enterText(_field(field), 'Half typed more');
+        await tester.pump();
+        Future<void> swipe() async {
+          final page = tester.getRect(find.byType(Navigator).last);
+          await tester.dragFrom(
+            page.centerLeft + const Offset(4, 0),
+            Offset(page.width * 0.9, 0),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+        }
+
+        await swipe();
+        expect(_top(router), WaxRoute.metadata(pid));
+        expect(find.text('Half typed more'), findsOneWidget);
+        gate.complete();
+        await tester.pumpAndSettle();
+        // Back to what was saved, there is nothing to hold it for.
+        await _type(tester, field, 'Half typed');
+        await swipe();
+        expect(_top(router), WaxRoute.music);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
       testWidgets('$whose save, refused', (tester) async {
         final repo = _repo();
         final (_, browser) = await _open(tester, repo, pid);

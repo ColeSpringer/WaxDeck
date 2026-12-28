@@ -212,6 +212,11 @@ which CI's `e2e-engines` job and the soak set, and need the browsers and
 their system libraries first (`npx playwright install --with-deps webkit
 firefox`).
 
+WebKit loses a page load now and then to a bug of its own, so its pages
+ask once more for a document that has not committed in thirty seconds and
+print `never committed` when they do
+(`tests/support/webkit-navigation.ts`, `docs/deferred-work.md`).
+
 Neither engine has a mute switch, and neither plays without an audio
 output: they send audio to the PulseAudio server
 `WAXDECK_E2E_PULSE_SERVER` names, and to none when it is unset, which

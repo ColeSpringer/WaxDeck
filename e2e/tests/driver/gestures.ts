@@ -406,8 +406,21 @@ async function aimWheel(
   return y;
 }
 
+// Where every semantics node stands: the same answer twice around a wheel
+// means that wheel moved nothing.
+function drawnAt(page: Page): Promise<string> {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll('flt-semantics'), (node) => {
+      const { x, y } = node.getBoundingClientRect();
+      return `${node.id} ${Math.round(x)} ${Math.round(y)}`;
+    }).join('\n'),
+  );
+}
+
 // Wheel a Flutter list until the target enters the viewport. A row the
-// sliver has not laid out publishes no semantics node to scroll to.
+// sliver has not laid out publishes no semantics node to scroll to, so
+// the wheel starts the way `by` points and turns round where the list
+// ends: a row that was only late to be drawn is by then above.
 // Supply `settled` to wait for a particular state on the visible row.
 export async function wheelIntoView(
   page: Page,
@@ -422,6 +435,7 @@ export async function wheelIntoView(
   const step = Math.abs(by);
   const deadline = Date.now() + within;
   let delta = by;
+  let before: string | null = null;
   await expect(async () => {
     // Use the same intersection signal as toBeInViewport so ancestor
     // clipping counts even when the box is inside the window.
@@ -444,7 +458,10 @@ export async function wheelIntoView(
     if (!position?.inView) {
       // A refresh can move the row either way. Keep the observed
       // direction if Flutter culls the row on the next frame.
+      const drawn = position === null ? await drawnAt(page) : null;
       if (position !== null) delta = position.centerY < wheelY ? -step : step;
+      else if (drawn === before) delta = -delta;
+      before = drawn;
       if (Date.now() >= deadline) throw new Error('out of time to wheel');
       await page.mouse.wheel(0, delta);
     }

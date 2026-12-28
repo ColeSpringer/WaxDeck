@@ -559,6 +559,19 @@ Every entry carries a gate tag saying what actually blocks it:
   `engines.spec.ts` holds Safari to the JavaScript build. Lifted by a
   WebKit whose footprint at a ratio of 2 drops, measured the same way, or
   by a measurement on a real iPhone that contradicts this one.
+- `[third-party]` **WebKit loses about one first load in three hundred.**
+  The app shell is served with `Cross-Origin-Opener-Policy: same-origin`,
+  which has WebKit change web processes as the answer arrives, and
+  sometimes the page then never commits: the answer is whole on the wire,
+  no error is said, and the old document stays until the visitor loads it
+  again. Measured 2026-12-28 on Playwright's WebKit against a page of a
+  few bytes: 4 of 1,485 loads lost on 26.6 and 7 of 1,176 on 27.2 with the
+  header, none of 6,985 and 1,960 without it. WebKitGTK does the same and
+  Safari is untested (https://bugs.webkit.org/show_bug.cgi?id=327297,
+  open). Meanwhile the e2e suite asks once more for a document WebKit has
+  not committed in thirty seconds, and prints a line when it does
+  (`e2e/tests/support/webkit-navigation.ts`); the app does nothing. Lifted
+  by a Playwright whose WebKit has the fix, which takes that file out.
 - `[third-party]` **In Firefox, every web frame is read back to the CPU
   before it is shown.** Firefox visitors run the wasm build, whose
   renderer draws on a worker into an OffscreenCanvas and hands each

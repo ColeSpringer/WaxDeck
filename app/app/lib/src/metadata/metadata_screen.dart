@@ -139,13 +139,14 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
   /// Why the last save was refused, said beside Save.
   SheetLine? _note;
 
+  late final _edited = Listenable.merge([_draft.changeCount, _draft.edits]);
+
   @override
   void initState() {
     super.initState();
     // The rows, the sections and the save bar listen to the draft
     // themselves; the pane only passes the dirtiness on to its host.
-    _draft.changeCount.addListener(_reportDirty);
-    _draft.edits.addListener(_reportDirty);
+    _edited.addListener(_reportDirty);
   }
 
   /// The dirtiness last reported, so [MetadataPane.onDirtyChanged]
@@ -176,10 +177,8 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
 
   @override
   void dispose() {
-    _draft
-      ..changeCount.removeListener(_reportDirty)
-      ..edits.removeListener(_reportDirty)
-      ..dispose();
+    _edited.removeListener(_reportDirty);
+    _draft.dispose();
     super.dispose();
   }
 
@@ -570,7 +569,9 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       },
     );
     return ListenableBuilder(
-      listenable: _draft.changeCount,
+      // Every edit, not only the count: typing on in a field a save on its
+      // way has sent is typing to ask about again.
+      listenable: _edited,
       builder: (context, child) =>
           LeaveGuard(holds: () => _unsaved == Unsaved.typed, child: child!),
       child: pane,

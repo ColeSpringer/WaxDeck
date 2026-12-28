@@ -101,9 +101,10 @@ type Ingest struct {
 	// search or discard is changing, one at a time.
 	deciding sync.Map
 	// waitingForCatalog holds the declined submissions whose import met
-	// another job holding the catalog, tried again when a job ends or the
-	// follower finds none running; heldOff those whose entry another
-	// change held, tried again when it lets go.
+	// another job holding the catalog, and the auto-applies that met that
+	// or another entry being decided over their tracks, tried again when a
+	// job ends or the follower finds none running; heldOff those whose
+	// entry another change held, tried again when it lets go.
 	waitingForCatalog sync.Map
 	heldOff           sync.Map
 	// openedNS is when this process opened the service: a declined entry

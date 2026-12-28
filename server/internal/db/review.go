@@ -517,7 +517,7 @@ func (d *DB) ListPendingCandidates(ctx context.Context, beforeNS int64, beforeID
 }
 
 // ReviewEntriesWaitingForCatalog lists the pending entries whose declined
-// import waits for the catalog to free.
+// import or auto-apply waits its turn.
 func (d *DB) ReviewEntriesWaitingForCatalog(ctx context.Context) ([]string, error) {
 	return d.reviewEntryIDs(ctx, "entries waiting for the catalog", `SELECT id FROM review_entries
 		WHERE status = 'pending' AND json_extract(payload, '$.waitingForCatalog') = 1`)

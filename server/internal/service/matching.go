@@ -260,8 +260,9 @@ type reviewPayload struct {
 	Filed *reviewName `json:"filed,omitempty"`
 	// WaitingForCatalog records that a declined import, or an auto-apply
 	// of WaitingApply (WaitingAsked: the submission asked for it), met
-	// another job holding the catalog, so the next start takes the wait
-	// up again. WaitingDigest is the payload as the apply left it, so
+	// another job holding the catalog, or for an auto-apply another entry
+	// being decided over its tracks, so the next start takes the wait up
+	// again. WaitingDigest is the payload as the apply left it, so
 	// the retry applies only to an entry nobody changed since.
 	WaitingForCatalog bool   `json:"waitingForCatalog,omitempty"`
 	WaitingApply      string `json:"waitingApply,omitempty"`
@@ -1271,7 +1272,8 @@ func (l *Ingest) resolveIdentify(ctx context.Context, userID string, asked *bool
 }
 
 // importDeclinedEntry files a declined submission as-is, as the button
-// would; an import that refuses leaves it pending for a person. Called
+// would; an import that refuses leaves it pending for a person. An entry an
+// auto-apply waits on is applied instead (applyWaitingEntry). Called
 // after the caller links its upload rows, which settling keys on.
 //
 // The review marker is raised here and only here, on the three paths
@@ -1300,7 +1302,7 @@ func (l *Ingest) importDeclinedEntry(ctx context.Context, entryID string) {
 		l.log.Warn("reading a declined entry to import", "entry", entryID, "err", err)
 		return
 	}
-	if entry.Status != reviewPending || entry.Kind != reviewKindImport {
+	if entry.Status != reviewPending {
 		return
 	}
 	var payload reviewPayload
@@ -1308,12 +1310,13 @@ func (l *Ingest) importDeclinedEntry(ctx context.Context, entryID string) {
 		l.log.Warn("decoding a declined entry", "entry", entryID, "err", err)
 		return
 	}
+	// A rematch's too, which has nothing to import.
 	if payload.WaitingApply != "" {
 		l.applyWaitingEntry(ctx, &entry, &payload)
 		return
 	}
 	// A stalled entry waits for a person's decision, not another try.
-	if !payload.IdentifyDeclined || payload.ImportStalled {
+	if entry.Kind != reviewKindImport || !payload.IdentifyDeclined || payload.ImportStalled {
 		return
 	}
 	if payload.WaitingForCatalog {
@@ -2408,19 +2411,19 @@ func (l *Ingest) autoApplyEntry(ctx context.Context, entry *wdb.ReviewEntry, pay
 }
 
 // applyClaimed applies mbid to a claimed pending entry for the matcher or
-// the submission's ask. One that meets another job holding the catalog
-// waits for it, as a declined import does (importDeclinedEntry takes it
-// up again); one that would change what a person holds (refuseOverLocks),
-// and any other failure, leaves the entry for a person, saying why, its
-// evidence stored either way.
+// the submission's ask. One that meets another job holding the catalog, or
+// another entry being decided over its tracks, waits for it, as a declined
+// import does (importDeclinedEntry takes it up again); one that would
+// change what a person holds (refuseOverLocks), and any other failure,
+// leaves the entry for a person, saying why, its evidence stored either way.
 func (l *Ingest) applyClaimed(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload, mbid string, asked bool) {
 	was := entry.AcceptedBest
 	entry.AcceptedBest = asked
 	readers := l.decisionReadersOf(ctx, nil, entry)
 	_, err := l.applyEntry(ctx, entry, payload, mbid, readers, true)
 	switch {
-	case KindOf(err) == KindCatalogBusy:
-		l.log.Info("auto-apply waits for the catalog", "entry", entry.ID)
+	case KindOf(err) == KindCatalogBusy || isEntryBusy(err):
+		l.log.Info("auto-apply waits its turn", "entry", entry.ID, "why", err)
 		entry.AcceptedBest = was
 		payload.WaitingApply, payload.WaitingAsked = mbid, asked
 		payload.WaitingDigest = payload.waitDigest()
@@ -2654,9 +2657,10 @@ func creditDocs(credits []match.ArtistCredit) []reviewCreditDoc {
 
 // applyEntry applies one candidate's metadata to the unit. For import
 // entries the staged file enters the library first. An auto one that would
-// change what a person holds is refused before anything is written, as
-// KindLocked (refuseOverLocks). Returns non-fatal
-// warnings, which the entry keeps; the entry is decided on return.
+// change what a person holds is refused as KindLocked (refuseOverLocks)
+// before anything lands, or, over an item its files brought back, before
+// anything is written on it. Returns non-fatal warnings, which the entry
+// keeps; the entry is decided on return.
 func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload, candidateMBID string, readers decisionReaders, auto bool) ([]decisionWarning, error) {
 	var cand *reviewCandidateDoc
 	for i := range payload.Candidates {
@@ -2669,12 +2673,7 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 		return nil, errInvalid("no such candidate on this entry")
 	}
 
-	var own []string
-	for _, doc := range payload.Tracks {
-		if doc.PID != "" && !doc.heldBefore() {
-			own = append(own, doc.PID)
-		}
-	}
+	own := ownTracks(payload)
 	release, err := l.holdTracks(ctx, entry.ID, own, nil)
 	if err != nil {
 		return nil, err
@@ -2720,8 +2719,22 @@ func (l *Ingest) applyEntry(ctx context.Context, entry *wdb.ReviewEntry, payload
 			l.persistDecideProgress(ctx, entry, payload)
 			return warnings, err
 		}
+		// An item a file brought back may be on another entry too, and is
+		// known only now the file landed.
+		landed := slices.DeleteFunc(ownTracks(payload), func(pid string) bool { return slices.Contains(own, pid) })
+		free, err := l.holdTracks(ctx, entry.ID, landed, nil)
+		if err != nil {
+			return stop(err)
+		}
+		defer free()
 		snapshot = l.retrySnapshot(ctx, entry)
 		edits, unread = l.approvalEdits(ctx, cand, payload, records, readers)
+		if auto {
+			// It came back with its locks.
+			if err := l.refuseOverLocks(ctx, cand, edits); err != nil {
+				return stop(err)
+			}
+		}
 	}
 	warn(unread...)
 	order := edits.order

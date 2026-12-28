@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/colespringer/waxbin/model"
 
 	"github.com/colespringer/waxdeck/fixtures"
 	"github.com/colespringer/waxdeck/server/internal/match"
@@ -92,10 +94,17 @@ func sendForBest(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx) s
 	if err != nil {
 		t.Fatal(err)
 	}
+	return sendAsking(t, ctx, svc, uc, data, true)
+}
+
+// sendAsking uploads data to be identified, best saying whether it asks to
+// take its best match, and answers its entry.
+func sendAsking(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, data []byte, best bool) string {
+	t.Helper()
 	yes := true
 	up, err := svc.Ingest.CreateUpload(ctx, uc, UploadCreateParams{
-		FileName: filepath.Base(paths[0]), SizeBytes: int64(len(data)), MediaType: "music",
-		Identify: &yes, AcceptBest: &yes,
+		FileName: "quiet.mp3", SizeBytes: int64(len(data)), MediaType: "music",
+		Identify: &yes, AcceptBest: &best,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -344,4 +353,122 @@ func TestANewSearchDropsADeclinedImportsWait(t *testing.T) {
 	if f.svc.Ingest.waitingImports() {
 		t.Error("the wait held in memory outlived the new search")
 	}
+}
+
+// goneBest is a "Quiet Wire" the matcher applied, the title typed over and
+// locked where given, whose file then went: the track, and a copy of the
+// file, which carries the recording id that brings the track back.
+func goneBest(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, title string) (*model.ItemView, []byte) {
+	t.Helper()
+	id := sendForBest(t, ctx, svc, uc)
+	waitFor(t, func() bool {
+		svc.Ingest.DrainMatchQueue(ctx)
+		e, err := svc.db.ReviewEntryByID(ctx, id)
+		return err == nil && e.Status == reviewAutoApplied
+	}, "the upload should be applied")
+	it := entryItem(t, ctx, svc, id)
+	copied, err := os.ReadFile(string(it.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title != "" {
+		if _, err := svc.Editor.EditItemMetadata(ctx, uc, itemAPIPID(it), map[string]string{"title": title}, MetadataEditParams{Lock: true, Force: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.Tools.DeleteItems(ctx, uc, []string{itemAPIPID(it)}, "trash", false); err != nil {
+		t.Fatal(err)
+	}
+	return it, copied
+}
+
+// A file sent again for a track whose own is gone brings the track back with
+// what a person locked on it, which only shows once it landed: the apply
+// nobody asked for waits there too, saying so, and a person's own goes on.
+func TestAnAutoApplyWaitsAtWhatAPersonHoldsOnATrackItBringsBack(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := managedUploadFixtureWith(t, func(cfg *Config) { cfg.MatchSource = bestReleases{} })
+	it, copied := goneBest(t, ctx, svc, uc, "My Title")
+	id := sendAsking(t, ctx, svc, uc, copied, true)
+	waitFor(t, func() bool {
+		svc.Ingest.DrainMatchQueue(ctx)
+		status, p := decidedEntry(t, ctx, svc, id)
+		return status != reviewPending || p.ApplyFailed != ""
+	}, "the second upload's apply should end")
+	stillForAPerson(t, ctx, svc, id)
+	if _, p := decidedEntry(t, ctx, svc, id); !strings.Contains(p.ApplyFailed, "title") || !p.Tracks[0].Imported {
+		t.Errorf("the entry says %q, landed %v; want it landed and the title named", p.ApplyFailed, p.Tracks[0].Imported)
+	}
+	if now := entryItem(t, ctx, svc, id); now.PID != it.PID || now.Title != "My Title" {
+		t.Errorf("track = %s %q, want %s brought back under the locked title", now.PID, now.Title, it.PID)
+	}
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "approve", "", "", nil); err != nil {
+		t.Fatalf("a person's approval of it: %v", err)
+	}
+	if now := entryItem(t, ctx, svc, id); now.PID != it.PID || now.Title != "Quiet Wire" {
+		t.Errorf("approved: %s %q, want the same track under the release's title", now.PID, now.Title)
+	}
+}
+
+// An auto-apply over tracks another entry is being decided on waits its turn,
+// where they were the library's and where its own file brings one back.
+func TestAnAutoApplyWaitsForTheTracksAnotherEntryHolds(t *testing.T) {
+	t.Parallel()
+	hold := func(t *testing.T, svc *Library, it *model.ItemView) func() {
+		t.Helper()
+		release, ok := svc.Ingest.claimEntry(string(it.PID))
+		if !ok {
+			t.Fatal("the track is held already")
+		}
+		return release
+	}
+	waits := func(t *testing.T, ctx context.Context, svc *Library, id string) {
+		t.Helper()
+		status, p := decidedEntry(t, ctx, svc, id)
+		if status != reviewPending || p.ApplyFailed != "" || p.WaitingApply == "" || !p.WaitingForCatalog {
+			t.Fatalf("entry = %s, waiting to apply %q, saying %q; want it waiting", status, p.WaitingApply, p.ApplyFailed)
+		}
+	}
+	applied := func(t *testing.T, ctx context.Context, svc *Library, id string) {
+		t.Helper()
+		waitFor(t, func() bool {
+			e, err := svc.db.ReviewEntryByID(ctx, id)
+			return err == nil && e.Status == reviewAutoApplied
+		}, "the apply should go once the track is let go")
+	}
+	t.Run("a rematch", func(t *testing.T) {
+		t.Parallel()
+		f := openApprovalTracksWith(t, &fakeReleaseCovers{}, func(c *Config) { c.MatchSource = bestReleases{} },
+			approvalTrack{title: "One", album: "Held"})
+		release := hold(t, f.svc, f.items[0])
+		cand := approvedFacts("One")
+		e := pendingMatch(t, f.ctx, f.svc, cand, f.items[0])
+		_, payload := decidedEntry(t, f.ctx, f.svc, e.ID)
+		f.svc.Ingest.autoApplyEntry(f.ctx, &e, &payload, cand.MBID, true)
+		waits(t, f.ctx, f.svc, e.ID)
+		release()
+		applied(t, f.ctx, f.svc, e.ID)
+	})
+	t.Run("a file sent again", func(t *testing.T) {
+		t.Parallel()
+		ctx, svc, uc := managedUploadFixtureWith(t, func(cfg *Config) { cfg.MatchSource = bestReleases{} })
+		it, copied := goneBest(t, ctx, svc, uc, "")
+		release := hold(t, svc, it)
+		id := sendAsking(t, ctx, svc, uc, copied, true)
+		waitFor(t, func() bool {
+			svc.Ingest.DrainMatchQueue(ctx)
+			status, p := decidedEntry(t, ctx, svc, id)
+			return status != reviewPending || p.Tracks[0].Imported
+		}, "the file should land")
+		waitFor(t, func() bool {
+			status, p := decidedEntry(t, ctx, svc, id)
+			return status != reviewPending || p.ApplyFailed != "" || p.WaitingApply != ""
+		}, "the apply should end or wait")
+		waits(t, ctx, svc, id)
+		release()
+		applied(t, ctx, svc, id)
+		if now := entryItem(t, ctx, svc, id); now.PID != it.PID {
+			t.Errorf("landed on %s, want %s brought back", now.PID, it.PID)
+		}
+	})
 }

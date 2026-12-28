@@ -400,6 +400,49 @@ func TestADecisionHoldsItsTracks(t *testing.T) {
 			t.Errorf("asked again: %s, %q, want the same item under the suggested name", now.PID, now.Title)
 		}
 	})
+	t.Run("an approval, on what landed", func(t *testing.T) {
+		t.Parallel()
+		ctx, svc, uc := managedUploadFixtureWith(t, func(cfg *Config) { cfg.MatchSource = bestReleases{} })
+		it, copied := goneBest(t, ctx, svc, uc, "")
+		again := searchedAgain(t, ctx, svc, uc, copied)
+		release, ok := svc.Ingest.claimEntry(string(it.PID))
+		if !ok {
+			t.Fatal("the item is held already")
+		}
+		_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, again, "approve", "rel-other", "", nil)
+		wantBusy(t, err)
+		if now := entryItem(t, ctx, svc, again); now.PID != it.PID || now.Title != "Quiet Wire" {
+			t.Errorf("landed as %s, %q, want it landed on the item it brought back and nothing written", now.PID, now.Title)
+		}
+		release()
+		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, again, "approve", "rel-other", "", nil); err != nil {
+			t.Fatalf("asked again: %v", err)
+		}
+		if now := entryItem(t, ctx, svc, again); now.PID != it.PID || now.Title != "Loud Copper" {
+			t.Errorf("asked again: %s, %q, want the same item approved", now.PID, now.Title)
+		}
+	})
+}
+
+// searchedAgain is data uploaded and identified, its best left for a person.
+func searchedAgain(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, data []byte) string {
+	t.Helper()
+	libs, err := svc.Roots.Libraries(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lib := range libs {
+		if err := svc.Ingest.SetLibraryMatching(ctx, uc, lib.PID, LibraryMatching{Mode: matchingReview}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := sendAsking(t, ctx, svc, uc, data, false)
+	waitFor(t, func() bool {
+		svc.Ingest.DrainMatchQueue(ctx)
+		status, p := decidedEntry(t, ctx, svc, id)
+		return status == reviewPending && len(p.Candidates) > 0
+	}, "the file sent again should be identified")
+	return id
 }
 
 func wantBusy(t *testing.T, err error) {
