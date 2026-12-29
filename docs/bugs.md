@@ -19,3 +19,5 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [12-27-26] Playlist entries should have the ability to move by long pressing the track. That would allow us to remove the drag to move icon for each track which just adds visual clutter. It is also simply more intuitive this way.
 
 [12-27-26] The playlist search currently has "Search the library" when it should be "Search the playlist". Unless it's meant to be for adding tracks? That should not be what its being used for. It should just be for filtering/finding tracks already in the playlist. Can also remove the little plus sign in the playlist search bar because this should not be for adding anything.
+
+[12-27-26] Remove the "Clear username" from admin creation and login if it is there. Unnecessary

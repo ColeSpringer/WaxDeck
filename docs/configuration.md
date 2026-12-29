@@ -525,7 +525,9 @@ root).
   open, 1.7.1 warns that an older zone name such as `US/Central`
   runs the browser in UTC, which it does not, and before 1.7.3 the
   sidecar refuses a video that opens on an ad, as most music videos do:
-  `docker compose pull waxseal`.
+  `docker compose pull waxseal`. The image is public, so a pull that
+  answers `denied` sent a saved `ghcr.io` login that no longer works:
+  `docker logout ghcr.io` removes it, and the pull needs none.
 - `WAXDECK_SOURCE_STUB_URL`: base URL of a `sourceserv` fixture host to
   use as the acquisition source. Test stacks only - the end-to-end
   suite drives acquisition and playlist syncing against it - and never

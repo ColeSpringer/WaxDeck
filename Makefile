@@ -400,12 +400,18 @@ preflight: deploy/.env seal-tz
 	 if printf '%s\n' "$$vars" | grep -q '^WAXDECK_BACKUPS=.'; then folder WAXDECK_BACKUPS backups; fi
 
 # The stack from this checkout's images, and WaxSeal's latest, which a
-# cached image never becomes on its own. Docker Desktop, macOS runtimes,
-# rootless Docker and a userns-remapped daemon cannot share the host's
-# network: there the stdin override puts the stack on the project network.
+# cached image never becomes on its own. That image is public, and ghcr.io
+# denies it to a stale saved login, so the pull runs under a config with no
+# login: its empty entry keeps Docker from asking the system's credential
+# store, and --host keeps the current context. Docker Desktop, macOS
+# runtimes, rootless Docker and a userns-remapped daemon cannot share the
+# host's network: there the stdin override puts the stack on the project
+# network.
 up: deploy/.env preflight images
 	@$(COMPOSE) config --environment | grep -qx 'WAXDECK_SEAL=0' || \
-	 $(COMPOSE) pull --quiet waxseal || echo "make up: WaxSeal did not pull; running the image already here"
+	 docker --config tools/docker-no-login --host "$$(docker context inspect --format '{{.Endpoints.docker.Host}}')" \
+	   pull --quiet "$$($(COMPOSE) config --images waxseal)" >/dev/null || \
+	 echo "make up: WaxSeal did not pull; the stack starts with the image already here, if there is one"
 	@ids=; case "$$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) ids="WAXDECK_UID=$$(id -u) WAXDECK_GID=$$(id -g)" ;; esac; \
 	 if [ "$$(uname -s)" = Darwin ] || docker info --format '{{.OperatingSystem}} {{.SecurityOptions}}' 2>/dev/null | grep -q 'Docker Desktop\|name=rootless\|name=userns'; then \
 	   echo "make up: this Docker cannot share the host network; the stack runs on the project network (no cast discovery)"; \
