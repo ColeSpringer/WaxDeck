@@ -42,9 +42,10 @@ type plug struct {
 
 var plugs sync.Map
 
-// plugIn has each connection opened from here on ask its server's plug ahead of
-// each commit.
-var plugIn = sync.OnceFunc(func() {
+// Each connection asks its server's plug, where it has one, ahead of each commit.
+// Before any test runs: the driver reads its hooks unlocked as it opens a
+// connection, which the tests do in parallel.
+func init() {
 	sqlite.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, dsn string) error {
 		plugs.Range(func(_, v any) bool {
 			p := v.(*plug)
@@ -56,7 +57,7 @@ var plugIn = sync.OnceFunc(func() {
 		})
 		return nil
 	})
-})
+}
 
 // commit is SQLite's question whether to commit, which anything but 0 refuses.
 func (p *plug) commit() int32 {
@@ -101,7 +102,6 @@ type stopRig struct {
 
 func newStopRig(t *testing.T) *stopRig {
 	t.Helper()
-	plugIn()
 	r := &stopRig{joinRig: &joinRig{t: t, ctx: t.Context(), pid: map[string]model.PID{}, covers: &fakeReleaseCovers{}, root: t.TempDir()}, data: t.TempDir()}
 	r.plug = &plug{dir: r.data, seal: func(mode fs.FileMode) {
 		_ = filepath.WalkDir(r.root, func(path string, d fs.DirEntry, err error) error {

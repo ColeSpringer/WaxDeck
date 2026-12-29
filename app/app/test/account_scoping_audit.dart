@@ -110,14 +110,15 @@ const Map<String, String> _sameForEveryAccount = <String, String>{
   // Whether the server takes the compound save: a capability of the server.
   'compoundSaveProvider': _serverVocabulary,
   // Commands, routes, the forget action, what carries a play to the
-  // queue and what looks the queue up when a write lands, which read
-  // only when they run.
+  // queue, what takes a bulk decision back and what looks the queue up
+  // when a write lands, which read only when they run.
   'catalogWritesProvider': _readsWhenRun,
   'commandRegistryProvider': _readsWhenRun,
   'connectBinderProvider': _readsWhenRun,
   'connectControllerProvider': _readsWhenRun,
   'forgetServerProvider': _readsWhenRun,
   'queueGatewayProvider': _readsWhenRun,
+  'reviewRevertsProvider': _readsWhenRun,
   'routerProvider': _readsWhenRun,
   // A track's waveform, held while that track plays.
   'trackWaveformProvider': _serverWide,

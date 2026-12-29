@@ -85,30 +85,50 @@ const _settles = {'withdraw', 'withdrawAll', 'settled', 'settledAll'};
 /// The lists that name what a write could not do.
 const _notDone = {'warnings', 'writeBackFailures'};
 
-/// Good news said in a `catch`: the words, where they are said, and why
-/// they are no problem.
+/// Good news the rule would take for a problem: the words, where they are
+/// said, and why they are no problem. Said in a `catch`; or, with a `keptBy`,
+/// only picked by whether a write was whole, where that function, called
+/// beside it with what the write answered, keeps what was not.
 const _goodNews = <_GoodNews>[
   (
     file: 'lib/src/health/catalog_check_section.dart',
     member: 'CatalogCheckSection._repair',
     words: 'healthCatalogRepairRunning',
+    keptBy: null,
     why: 'the repair that was asked for is running already',
   ),
   (
     file: 'lib/src/health/folds_section.dart',
     member: '_FoldGroups._unfold',
     words: 'adminFoldsAlreadyUnfolded',
+    keptBy: null,
     why: 'the fold is gone already, which is what was asked for',
   ),
   (
     file: 'lib/src/health/health_screen.dart',
     member: '_startFix',
     words: 'healthFixRunning',
+    keptBy: null,
     why: 'the fix that was asked for is running already',
+  ),
+  (
+    file: 'lib/src/review/review_entry_screen.dart',
+    member: '_takeBack',
+    words: 'reviewUndoneShortImport',
+    keptBy: '_warnDecided',
+    why:
+        'the import was taken back and is still in the library, which is all '
+        'it says where some of its tags or its cover could not be put back',
   ),
 ];
 
-typedef _GoodNews = ({String file, String member, String words, String why});
+typedef _GoodNews = ({
+  String file,
+  String member,
+  String words,
+  String? keptBy,
+  String why,
+});
 
 /// The rule on `lib/` and on fixtures, over the host [host] returns.
 void keptProblemsAudit(AnalysisHost Function() host) {
@@ -123,7 +143,8 @@ void keptProblemsAudit(AnalysisHost Function() host) {
           'about a subject, and what goes well after it settles that pair: '
           'an answer or a say naming both, or settled. A refusal of what '
           'was just typed goes to AskedFrom.refused. Good news said in a '
-          'catch is named in _goodNews with why.\n\n${found.join('\n')}',
+          'catch, or worded by what a call beside it keeps, is named in '
+          '_goodNews with why.\n\n${found.join('\n')}',
     );
   }, timeout: const Timeout(Duration(minutes: 5)));
 }
@@ -198,6 +219,7 @@ Future<void> work() async {}
             file: '$folder/${entry.file}',
             member: entry.member,
             words: entry.words,
+            keptBy: entry.keptBy,
             why: entry.why,
           ),
       ]);
@@ -501,6 +523,7 @@ Future<void> unfold(ShellMessenger messenger, AppLocalizations l10n) async {
         file: 'a.dart',
         member: 'Folds.unfold',
         words: 'adminFoldsAlreadyUnfolded',
+        keptBy: null,
         why: 'a reason',
       );
       expect(await check(source, goodNews: const [named]), [
@@ -520,12 +543,74 @@ Future<void> unfold(ShellMessenger messenger, AppLocalizations l10n) async {
               file: 'a.dart',
               member: 'run',
               words: 'healthFixRunning',
+              keptBy: null,
               why: 'a reason',
             ),
           ],
         ),
         [at('', 'no catch there says it (any more): drop the entry')],
       );
+    });
+
+    test('passes good news worded by whether a write was whole only where '
+        'what was not is kept beside it', () async {
+      const source = """
+const on = ShellChannel.review;
+
+void keep(AskedFrom asked, ReviewDecideResult undone) => asked.failed(
+  undone.warnings.join(', '),
+  about: about,
+  channel: on,
+  subject: 'undone',
+);
+
+String told(AppLocalizations l10n, {required bool short}) =>
+    short ? l10n.commonOpen : l10n.commonRetry;
+
+void undo(
+  AskedFrom asked,
+  AppLocalizations l10n,
+  ReviewDecideResult undone,
+  Object error,
+) {
+  final short = undone.warnings.isNotEmpty;
+  asked.say(told(l10n, short: short), about: about, channel: on, subject: 'undone');
+  asked.say('\${told(l10n, short: short)} \${explainError(l10n, error)}', about: about);
+  asked.say('\${told(l10n, short: short)} \${undone.warnings.first}', about: about);
+  keep(asked, undone);
+}
+
+void other(
+  AskedFrom asked,
+  AppLocalizations l10n,
+  ReviewDecideResult undone,
+  ReviewDecideResult earlier,
+) {
+  asked.say(told(l10n, short: undone.warnings.isNotEmpty), about: about);
+  keep(asked, earlier);
+}
+
+void forget(AskedFrom asked, AppLocalizations l10n, ReviewDecideResult undone) {
+  asked.say(told(l10n, short: undone.warnings.isNotEmpty), about: about);
+}
+""";
+      _GoodNews entry(String member) => (
+        file: 'a.dart',
+        member: member,
+        words: 'commonOpen',
+        keptBy: 'keep',
+        why: 'a reason',
+      );
+      final named = [entry('undo'), entry('other'), entry('forget')];
+      const stale = 'keep, called beside it, keeps (any more)';
+      expect(await check(source, goodNews: named), [
+        at('explainError(l10n, error)', 'explainError'),
+        at('undone.warnings.first', 'undone.warnings'),
+        at('short: undone.warnings.isNotEmpty)', 'undone.warnings'),
+        at('short: undone.warnings.isNotEmpty)', 'undone.warnings'),
+        at('', 'in other of'),
+        at('', stale),
+      ]);
     });
 
     test('reports a problem nothing settles, by its channel and the text of '
@@ -641,14 +726,20 @@ Future<List<String>> _forgottenIn(
     ];
     if (reasons.isEmpty) continue;
     final (path, line) = code.placeOf(call.node);
-    if (call.sources.isEmpty) {
+    if (!call.explains) {
       final member = _memberOf(call.node);
       final excuse = goodNews
           .where(
             (entry) =>
                 entry.file == path &&
                 entry.member == member &&
-                call.words.contains(entry.words),
+                call.words.contains(entry.words) &&
+                switch (entry.keptBy) {
+                  null => call.sources.isEmpty,
+                  final keeper =>
+                    !call.inCatch &&
+                        _keptBeside(call.node, keeper, call.notDone),
+                },
           )
           .firstOrNull;
       if (excuse != null) {
@@ -683,7 +774,11 @@ Future<List<String>> _forgottenIn(
     for (final entry in goodNews)
       if (!used.contains(entry))
         '${entry.words} in ${entry.member} of ${entry.file} is named good '
-            'news, but no catch there says it (any more): drop the entry',
+            'news, but ${switch (entry.keptBy) {
+              null => 'no catch there says it',
+              final keeper => 'nothing there is picked by what $keeper, called beside it, '
+                  'keeps',
+            }} (any more): drop the entry',
   ];
 }
 
@@ -925,6 +1020,13 @@ typedef _Call = ({
   /// Where a failure comes into it.
   Set<String> sources,
 
+  /// The lists of what a write could not do among those, as written.
+  Set<String> notDone,
+
+  /// Whether it says what failed, rather than only being picked by whether
+  /// anything did.
+  bool explains,
+
   /// The app's strings its text is made of.
   Set<String> words,
 
@@ -994,6 +1096,16 @@ class _Said {
         for (final MapEntry(:key, :value) in facts.entries)
           if (key is String && value) '$key is not empty',
       },
+      notDone: {
+        ...?known?.notDone,
+        for (final source in trace.sources.keys)
+          if (facts[source] != false) source,
+        for (final MapEntry(:key, :value) in facts.entries)
+          if (key is String && value) key,
+      },
+      explains:
+          (known?.explains ?? false) ||
+          trace.said.any((source) => facts[source] != false),
       words: {...?known?.words, ...trace.words},
       keeper: keeper,
     );
@@ -1115,6 +1227,28 @@ String _memberOf(AstNode node) {
     break;
   }
   return names.reversed.join('.');
+}
+
+/// Whether the member or the function that holds [node] hands [keeper] each
+/// of [lists], or what it is read from.
+bool _keptBeside(AstNode node, String keeper, Set<String> lists) {
+  final index = _Index();
+  node
+      .thisOrAncestorMatching(
+        (at) =>
+            at is MethodDeclaration ||
+            at is FunctionDeclaration && at.parent is CompilationUnit,
+      )
+      ?.accept(index);
+  final given = {
+    for (final call in index.invocations)
+      if (call.methodName.name == keeper)
+        for (final argument in call.argumentList.arguments)
+          argument.argumentExpression.toSource(),
+  };
+  return lists.every(
+    (list) => given.any((what) => list == what || list.startsWith('$what.')),
+  );
 }
 
 /// Whether [function]'s body holds [node].
@@ -1246,6 +1380,10 @@ class _Trace {
   /// Where a failure comes into it, by how it is written.
   final sources = <String, String>{};
 
+  /// Those of [sources] whose words are in it: all but a list only asked
+  /// whether it is empty.
+  final said = <String>{};
+
   /// The app's strings in it.
   final words = <String>{};
 
@@ -1272,11 +1410,24 @@ class _Reads extends RecursiveAstVisitor<void> {
   final _Trace trace;
   final follow = <Element>{};
 
+  /// Notes [list], one of what a write could not do.
+  void _reads(Expression list) {
+    final source = _sourceOf(list)!;
+    trace.sources[source] = 'its text reads $source';
+    final asked = switch (list.parent) {
+      PropertyAccess(:final target, :final propertyName) when target == list =>
+        propertyName.name,
+      PrefixedIdentifier(:final prefix, :final identifier)
+          when prefix == list =>
+        identifier.name,
+      _ => null,
+    };
+    if (asked != 'isEmpty' && asked != 'isNotEmpty') trace.said.add(source);
+  }
+
   @override
   void visitIndexExpression(IndexExpression node) {
-    if (_sourceOf(node) case final source?) {
-      trace.sources[source] = 'its text reads $source';
-    }
+    if (_sourceOf(node) != null) _reads(node);
     super.visitIndexExpression(node);
   }
 
@@ -1285,12 +1436,11 @@ class _Reads extends RecursiveAstVisitor<void> {
     final element = node.element?.baseElement;
     if (element == null) return;
     if (_namesNotDone(node)) {
-      final source = _sourceOf(switch (node.parent) {
+      _reads(switch (node.parent) {
         final PropertyAccess whole when whole.propertyName == node => whole,
         final PrefixedIdentifier whole when whole.identifier == node => whole,
         _ => node,
-      })!;
-      trace.sources[source] = 'its text reads $source';
+      });
       return;
     }
     final library = element.library?.uri.toString();
@@ -1298,6 +1448,7 @@ class _Reads extends RecursiveAstVisitor<void> {
         element is TopLevelFunctionElement &&
         element.isPublic) {
       if (_isText(element.returnType)) {
+        trace.said.add(element.displayName);
         trace.sources[element.displayName] =
             'its text is from ${element.displayName}';
       }
