@@ -42,11 +42,16 @@ type ReviewEntry struct {
 	// AcceptedBest marks an auto apply the submission asked for, which
 	// the calibration counters leave out.
 	AcceptedBest bool
-	Payload      string
-	Snapshot     string
-	CreatedAtNS  int64
-	DecidedAtNS  int64
-	DecidedBy    string
+	// Undone marks an entry a decision of which was taken back, and
+	// AutoUndone one the matcher had applied at its own threshold,
+	// whatever the entry reads now. A reopened skip is neither.
+	Undone      bool
+	AutoUndone  bool
+	Payload     string
+	Snapshot    string
+	CreatedAtNS int64
+	DecidedAtNS int64
+	DecidedBy   string
 	// ArtRef names the unit's picture, a reference the service layer
 	// owns: empty for none. Only the insert, UpdateReviewEntryArt and
 	// SwapReviewEntryArt write it.
@@ -55,7 +60,7 @@ type ReviewEntry struct {
 
 const reviewCols = `id, kind, status, media_type, origin, library_pid, uploaded_by,
 	title, artist, track_count, identifying, identify_failure, best_mbid, best_title, best_artist,
-	best_year, best_similarity, applied_mbid, auto, accepted_best, payload, snapshot,
+	best_year, best_similarity, applied_mbid, auto, accepted_best, undone, auto_undone, payload, snapshot,
 	created_at_ns, decided_at_ns, decided_by, art_ref`
 
 func scanReview(row interface{ Scan(...any) error }) (ReviewEntry, error) {
@@ -63,7 +68,7 @@ func scanReview(row interface{ Scan(...any) error }) (ReviewEntry, error) {
 	err := row.Scan(&e.ID, &e.Kind, &e.Status, &e.MediaType, &e.Origin, &e.LibraryPID,
 		&e.UploadedBy, &e.Title, &e.Artist, &e.TrackCount, &e.Identifying, &e.IdentifyFailure, &e.BestMBID,
 		&e.BestTitle, &e.BestArtist, &e.BestYear, &e.BestSimilarity, &e.AppliedMBID,
-		&e.Auto, &e.AcceptedBest, &e.Payload, &e.Snapshot, &e.CreatedAtNS, &e.DecidedAtNS, &e.DecidedBy, &e.ArtRef)
+		&e.Auto, &e.AcceptedBest, &e.Undone, &e.AutoUndone, &e.Payload, &e.Snapshot, &e.CreatedAtNS, &e.DecidedAtNS, &e.DecidedBy, &e.ArtRef)
 	return e, err
 }
 
@@ -89,10 +94,10 @@ func identifyFailureOf(e ReviewEntry) string {
 func insertReviewEntry(ctx context.Context, x execer, e ReviewEntry) error {
 	_, err := x.ExecContext(ctx, `
 		INSERT INTO review_entries (`+reviewCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.ID, e.Kind, e.Status, e.MediaType, e.Origin, e.LibraryPID, e.UploadedBy,
 		e.Title, e.Artist, e.TrackCount, e.Identifying, identifyFailureOf(e), e.BestMBID, e.BestTitle,
-		e.BestArtist, e.BestYear, e.BestSimilarity, e.AppliedMBID, e.Auto, e.AcceptedBest, e.Payload,
+		e.BestArtist, e.BestYear, e.BestSimilarity, e.AppliedMBID, e.Auto, e.AcceptedBest, e.Undone, e.AutoUndone, e.Payload,
 		e.Snapshot, e.CreatedAtNS, e.DecidedAtNS, e.DecidedBy, e.ArtRef)
 	if err != nil {
 		return fmt.Errorf("db: inserting review entry: %w", err)
@@ -280,6 +285,54 @@ func (d *DB) ApprovalSnapshots(ctx context.Context, except, release, pid string)
 	return out, rows.Err()
 }
 
+// ApprovedTo reports whether an approval of release but except stands over pid
+// with no later decision over it.
+func (d *DB) ApprovedTo(ctx context.Context, except, release, pid string) (bool, error) {
+	pids, err := json.Marshal([]string{pid})
+	if err != nil {
+		return false, fmt.Errorf("db: looking for an approval of an item: %w", err)
+	}
+	var ns int64
+	err = d.r.QueryRowContext(ctx, approvedTo, except, release, string(pids)).Scan(&ns)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("db: looking for an approval of an item: %w", err)
+	}
+	later, err := d.LaterDecision(ctx, except, ns, []string{pid})
+	return !later, err
+}
+
+const approvedTo = `SELECT e.decided_at_ns FROM review_entries AS e
+	WHERE e.status IN ('applied', 'auto-applied') AND e.id != ? AND e.applied_mbid = ? AND ` + holdsAny + `
+	ORDER BY e.decided_at_ns DESC LIMIT 1`
+
+// EntriesOver lists the entries with a snapshot that restores something of any of
+// items, newest first, those a decision stopped on part way among them.
+func (d *DB) EntriesOver(ctx context.Context, items []string) ([]string, error) {
+	pids, err := json.Marshal(items)
+	if err != nil {
+		return nil, fmt.Errorf("db: listing the entries over items: %w", err)
+	}
+	rows, err := d.r.QueryContext(ctx, `SELECT e.id FROM review_entries AS e
+		WHERE octet_length(e.snapshot) > 0 AND `+holdsAny+`
+		ORDER BY e.created_at_ns DESC, e.id DESC`, string(pids))
+	if err != nil {
+		return nil, fmt.Errorf("db: listing the entries over items: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("db: scanning the entries over items: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // StoredSnapshot is an entry's snapshot under its id.
 type StoredSnapshot struct{ ID, Snapshot string }
 
@@ -301,9 +354,12 @@ func (d *DB) LaterDecision(ctx context.Context, except string, ns int64, items [
 
 const laterDecision = `SELECT EXISTS (SELECT 1 FROM review_entries AS e
 	WHERE e.decided_at_ns > ? AND e.id != ? AND +e.status IN ('applied', 'auto-applied', 'as-is', 'unofficial')
-		AND EXISTS (
+		AND ` + holdsAny + `)`
+
+// holdsAny is for a snapshot that restores something of one of the items listed.
+const holdsAny = `EXISTS (
 			SELECT 1 FROM json_each(coalesce(nullif(e.snapshot, ''), '{}')) AS part, json_each(part.value) AS held
-			WHERE part.key IN ('items', 'tags', 'artists') AND held.key IN (SELECT value FROM json_each(?))))`
+			WHERE part.key IN ('items', 'tags', 'artists') AND held.key IN (SELECT value FROM json_each(?)))`
 
 // StoppedDecisions lists the pending entries but except that a decision
 // stopped on part way, with the before-state it had recorded, newest first.
@@ -391,10 +447,10 @@ func updateReviewEntry(ctx context.Context, x execer, e ReviewEntry, withArt boo
 			library_pid = ?, uploaded_by = ?, title = ?, artist = ?, track_count = ?,
 			identifying = ?, identify_failure = ?, best_mbid = ?, best_title = ?, best_artist = ?,
 			best_year = ?, best_similarity = ?, applied_mbid = ?, auto = ?,
-			accepted_best = ?, payload = ?, snapshot = ?, decided_at_ns = ?, decided_by = ?`
+			accepted_best = ?, undone = ?, auto_undone = ?, payload = ?, snapshot = ?, decided_at_ns = ?, decided_by = ?`
 	args := []any{e.Kind, e.Status, e.MediaType, e.Origin, e.LibraryPID, e.UploadedBy, e.Title,
 		e.Artist, e.TrackCount, e.Identifying, identifyFailureOf(e), e.BestMBID, e.BestTitle, e.BestArtist,
-		e.BestYear, e.BestSimilarity, e.AppliedMBID, e.Auto, e.AcceptedBest, e.Payload, e.Snapshot,
+		e.BestYear, e.BestSimilarity, e.AppliedMBID, e.Auto, e.AcceptedBest, e.Undone, e.AutoUndone, e.Payload, e.Snapshot,
 		e.DecidedAtNS, e.DecidedBy}
 	if withArt {
 		set += `, art_ref = ?`
@@ -565,7 +621,8 @@ func (d *DB) reviewEntryIDs(ctx context.Context, what, query string, args ...any
 }
 
 // ReviewStats aggregates entry counts by status plus the auto-apply
-// calibration counters.
+// calibration counters. Reverted and RevertedAutoApplied count the entries
+// with a decision taken back, whatever they read now.
 type ReviewStats struct {
 	Pending             int
 	Identifying         int
@@ -595,8 +652,8 @@ func (d *DB) ReviewStatsNow(ctx context.Context, uploader string) (ReviewStats, 
 			COUNT(*) FILTER (WHERE status = 'as-is'),
 			COUNT(*) FILTER (WHERE status = 'unofficial'),
 			COUNT(*) FILTER (WHERE status = 'skipped'),
-			COUNT(*) FILTER (WHERE status = 'reverted'),
-			COUNT(*) FILTER (WHERE status = 'reverted' AND auto = 1 AND accepted_best = 0),
+			COUNT(*) FILTER (WHERE undone = 1),
+			COUNT(*) FILTER (WHERE auto_undone = 1),
 			COUNT(*) FILTER (WHERE status != 'pending')
 		FROM review_entries`
 	var args []any

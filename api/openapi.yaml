@@ -243,8 +243,12 @@ info:
       review decide or a new search of an entry already decided carries
       `reason: decided`, and a review decide, new search or revert of an
       entry, or a delete of its upload, while another of these still
-      runs on it carries `reason: busy`, as does that entry's outcome in
-      a bulk decision either way. Under `join-refused`, `reason` is
+      runs on it carries `reason: busy`. A revert under a later decision
+      over the same tracks carries `reason: later-decision`, one of a
+      skipped entry whose files are gone `reason: staged-files-gone`, and
+      a bulk approve of an entry whose album has one of its songs already
+      `reason: track-held`. An entry's outcome in a bulk decision or a
+      bulk revert carries them the same way. Under `join-refused`, `reason` is
       `requests-off` (the server takes nobody without an invite),
       `requests-full` (as many wait as it takes; try again later),
       `invite-unknown` (no invite of this server's has that token),
@@ -6814,9 +6818,12 @@ paths:
       summary: Requeue an item for matching
       description: >
         Rebuilds the album unit containing the item (its album
-        siblings ride along; a unit is always matched whole) and runs
+        siblings ride along; a unit is always matched whole, as far as
+        its songs are in the library) and runs
         the identify pipeline on it, opening a fresh pending review
-        entry. Items marked unofficial are eligible here (an explicit
+        entry. It is never applied automatically, whatever the library's
+        matching mode: it waits with its candidates for whoever asked.
+        Items marked unofficial are eligible here (an explicit
         rematch is the way back from that state). The entry id
         returns immediately; candidates fill in asynchronously and
         the entry updates over the event channel. A caller who is not
@@ -12149,8 +12156,9 @@ paths:
       summary: Decide a review entry
       description: >
         Applies one decision to a pending entry. `approve` applies the
-        chosen candidate's metadata to the whole unit (the ranked best
-        when `candidateMbid` is absent), locking the applied fields so a
+        chosen candidate's metadata to the whole unit (the entry's `best`
+        as it stands then when `candidateMbid` is absent), locking the
+        applied fields so a
         rescan cannot undo the acceptance, and writes them into each
         file's tags, the recording id with the rest unless another track
         holds it or an earlier track of the unit takes it: that one stays
@@ -12160,8 +12168,27 @@ paths:
         the files enter the library first. The approval records the
         release and its release group on the album, over what an
         earlier approval recorded, and writes both ids into the files
-        with the rest; a release another album already
-        holds is not recorded and is named in `warnings`. The album takes
+        with the rest. Where another album of the same library holds this
+        release already (a `candidates` entry whose `inLibrary.match` is
+        `release`), the tracks join that album: they take the title, album
+        artist and year its own tracks state, where it has tracks besides
+        the entry's, and its ids and fields are written into their files,
+        but for a field its own files say otherwise or lack, and for the
+        ids unless its other files name them already, are of tracks
+        approved to this release too, which then get them as well, or
+        enrichment writes tags, which `warnings` says once. No file but
+        the entry's, and those of tracks approved to the same release, is
+        written: what the album lacks of the release is filled in in the
+        catalog alone. They stay apart where it has one of the
+        entry's songs already, a file gone from disk not counted, or where
+        it is in another library: the
+        release is then not recorded on the tracks' own album, and
+        `warnings` says so, naming the songs. A track that its names and
+        folder put on that album is on it all the same, and `warnings` says
+        which songs the album then has twice. Tracks that the id in
+        their files holds on another release's album, with others on it,
+        leave it. Tracks of the entry that lie
+        on several albums are put on one. The album takes
         the release's barcode, label, catalog number, media and country
         with them, the release group its type, and each track its disc's
         track total, the disc total, the disc's title (the `DISCSUBTITLE`
@@ -12172,10 +12199,13 @@ paths:
         gives way; where this release has nothing for it, what that
         approval had replaced comes back, or nothing where there was
         nothing. Any other value stays where the release is silent. An
-        album or group that tracks outside the unit share takes neither
+        album or group shared with tracks outside the unit that are not
+        approved to this release takes neither
         ids nor fields, unless it holds this release's id already, when
-        its empty fields are filled; what it held before is not written
-        into the unit's files. It records
+        its empty fields are filled in the catalog and what it holds is
+        written into the unit's files as above. `warnings` says of an album
+        that it took nothing. A track that is deleted or gone from disk is
+        not one that shares it. It records
         each credited artist's MusicBrainz id (a track's own credit where
         it differs from the release's) on the artist the tracks credit
         under that name (compared ignoring case, accents and
@@ -12377,7 +12407,10 @@ paths:
         searching for values the reviewer typed rather than the ones
         the files claim. The body **replaces** whatever override the
         entry already carried, so an empty body (or one with every
-        field blank) clears it and runs the plain derivation again.
+        field blank) clears it and runs the plain derivation again. The
+        search asks the lookup service anew, not the answers kept of
+        earlier searches, and what it asked and found is the entry's
+        `lastSearch` once it ends.
 
 
         The typed values stand in for the unit's own for the search
@@ -12461,12 +12494,20 @@ paths:
         those that were locked before it, puts back the front cover the item
         had where the apply replaced it and removes one the apply added
         to an item that had none, puts back the album's and release
-        group's ids and fields where the album or group holds no other
-        items, by the same rule, with what the album was filled in with
+        group's ids and fields where the album or group holds no items
+        that another standing approval put to the release or that were
+        there before, by the same rule, with what the album was filled in with
         from the release since, takes the artist ids it
         recorded off again where nothing else in the library credits the
-        artist now, puts back an unofficial mark it took off, locked only
-        if it was, and marks the entry `reverted`. An `unofficial` decision
+        artist now, and puts back an unofficial mark it took off, locked only
+        if it was. Tracks that share the release's album with tracks of
+        other entries, whichever of them began it, come off it and go back
+        to the album they were on, with the release's ids
+        and fields out of their files; what the approval filled in on the
+        album they leave stays there, and an album title or album artist
+        its other tracks state too goes back whoever set it. A track that
+        its own names and folder keep on that album stays, with the
+        release out of its file, which `warnings` says. An `unofficial` decision
         (which files an acquisition imported as music that offers a
         suggestion under the suggested name unless `useSuggested` is
         false), and an `as-is` one that filed the tracks under the
@@ -12475,7 +12516,7 @@ paths:
         artist, title, album and album artist it wrote, locked only if
         they were, and
         the unofficial mark (`RELEASESTATUS`) as it was, locked only if
-        it was, and the entry reads `reverted`. A music acquisition's track
+        it was. A music acquisition's track
         left with a title and no album is then given the `<Title> - Single`
         album a download kept as it is gets: a reverted download is
         unmatched again. A track that credited several artists before
@@ -12491,13 +12532,29 @@ paths:
         keeping an id it held before the decision.
 
 
-        A `skipped` entry goes back to `pending` instead, with its
+        An entry over files the library held already (`kind` `match`)
+        then goes back to `pending` with its candidates and waits in the
+        queue again, `appliedMbid`, `decidedAt` and `decidedBy` cleared. So
+        does its plain `as-is`, or an `unofficial` over tracks marked so
+        already, which changed nothing. Only a person
+        decides it from then on: identifying it again applies nothing by
+        itself. An `import` entry reads `reverted`, since its files stay in
+        the library, and `rematchItem` on one of its tracks opens a new
+        entry over them. A decision whose every value was changed since is
+        taken back all the same, with nothing left to restore. What a track
+        made an audiobook since has no place for is left out, which
+        `warnings` says.
+
+
+        A `skipped` entry goes back to `pending` too, with its
         candidates, search and evidence, `decidedAt` and `decidedBy`
         cleared, and counts in the queue again. One skipped while it was
         `identifying` is identified again with the search it was
-        running: it reads `identifying` until that search ends, and
+        running, as any other entry whose decision cut a search short is: it
+        reads `identifying` until that search ends, and
         counts in the queue from then. An upload's or acquisition's
-        entry whose staged files are gone answers `conflict`.
+        entry whose staged files are gone answers `conflict` with
+        `params.reason` `staged-files-gone`.
 
 
         Reverts of entries the matcher applied at its own threshold feed
@@ -12508,7 +12565,8 @@ paths:
         `decidedBy`). One somebody else decided answers `forbidden`.
         Any other entry answers `conflict`: a `pending`, `discarded` or
         `reverted` one, and a decided one whose decision changed nothing
-        a revert puts back, such as `as-is` without `useSuggested`, or
+        a revert puts back, such as an `import` entry's `as-is` without
+        `useSuggested`, or
         whose every track a later decision wrote as its own. An item
         deleted since that a later entry's file brought back as that
         entry's own (`decideReviewEntry`) is the later entry's alone once
@@ -12528,11 +12586,13 @@ paths:
       tags: [review]
       responses:
         "200":
-          description: The entry, reverted or pending again.
+          description: >
+            The entry, reverted or pending again, with what could not be
+            put back.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ReviewEntry"
+                $ref: "#/components/schemas/ReviewDecideResult"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -12542,8 +12602,9 @@ paths:
         "409":
           description: >
             The revert was refused (code `conflict`): the entry cannot be
-            reverted or reopened (see above), a later decision stands over
-            some of its tracks (`params.reason` `later-decision`), or a
+            reverted or reopened (see above), its staged files are gone
+            (`params.reason` `staged-files-gone`), a later decision stands
+            over some of its tracks (`params.reason` `later-decision`), or a
             decision, new search or other revert of it, or of an entry over
             the same library tracks, is still running (`params.reason`
             `busy`).
@@ -12561,8 +12622,12 @@ paths:
       description: >
         Applies one decision to many pending entries in a single call,
         for keyboard-driven bulk triage. `approve` uses each entry's
-        own ranked best candidate (a per-entry candidate choice needs
-        the single-entry endpoint), and each entry imports as its own
+        own `best` as it stands when its turn comes, so the songs of one
+        album follow the first of them onto it (a per-entry candidate
+        choice needs the single-entry endpoint), and leaves an entry
+        undecided whose `best` is an album the library holds with one of
+        its songs on it (`conflict` with `params.reason` `track-held`).
+        Each entry imports as its own
         `mediaType` (choosing another needs the single-entry endpoint
         too; so does `useSuggested`). `unofficial` files each music
         acquisition that offers a suggestion under its own suggested
@@ -12580,6 +12645,37 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/ReviewBulkDecision"
+      responses:
+        "200":
+          description: Per-entry outcomes, in request order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewBulkResult"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+
+  /review/revert:
+    post:
+      operationId: revertReviewBulk
+      summary: Take many decisions back
+      description: >
+        Reverts or reopens many entries in a single call, each as
+        `revertReviewEntry` does, for taking back a bulk decision. Entries
+        are taken back newest decision first, whatever order they are
+        named in, independently: one refusal does not stop the rest, and
+        the response reports each outcome.
+      tags: [review]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewBulkRevert"
       responses:
         "200":
           description: Per-entry outcomes, in request order.
@@ -28090,7 +28186,17 @@ components:
             when a new search starts.
             A string, not a closed enum.
         best:
-          $ref: "#/components/schemas/CandidateSummary"
+          allOf:
+            - $ref: "#/components/schemas/CandidateSummary"
+          description: >
+            The candidate `approve` applies when it names none: the ranked
+            best, or a release of the library's own (`inLibrary`) where the
+            entry's files fit it as well. For files not in the library yet
+            that holds though its album has one of their songs already
+            (`inLibrary.heldTracks`): such an entry is applied by nobody but
+            a person, and a bulk approve leaves it. Worked out as the entry is read,
+            so it follows what the library holds. On a decided entry, the
+            ranked best or the candidate applied.
         appliedMbid:
           type: string
           description: >
@@ -28118,7 +28224,8 @@ components:
             (`revertReviewEntry`): an `applied`, `auto-applied` or
             `unofficial` entry, or an `as-is` one that filed its tracks
             under the suggested name, whose decision changed its tracks
-            and left one no later decision wrote as its own, and a
+            and left one no later decision wrote as its own, any `as-is` or
+            `unofficial` entry over files the library held already, and a
             `skipped` entry, an upload's or acquisition's only
             while its staged files are still there. Only for a caller the
             revert permits: an administrator, the person who decided the
@@ -28186,6 +28293,38 @@ components:
           type: number
           format: double
           description: Match quality in percent (0 to 100).
+        inLibrary:
+          $ref: "#/components/schemas/CandidateInLibrary"
+
+    CandidateInLibrary:
+      type: object
+      description: >
+        That the library an entry's files are in, or can land in, holds a
+        candidate's album already, as far as the caller may see it. Read off
+        the library as the entry is read, never stored, on pending music
+        entries. The entry's own tracks do not count. `edition` and `album`
+        are left out where another candidate of the same release group is
+        `release`.
+      required: [match, trackCount]
+      properties:
+        match:
+          type: string
+          description: >
+            `release`: an album recorded as this very release, which
+            approving the candidate joins. `edition`: an album of its
+            release group recorded as another release. `album`: an album of
+            its release group that names no release. The last two stay
+            apart from what is approved. A string, not a closed enum.
+          example: release
+        trackCount:
+          type: integer
+          description: How many of that album's tracks the caller can see.
+        heldTracks:
+          type: integer
+          default: 0
+          description: >
+            How many of the entry's files pair to a track that album has
+            already.
 
     ReviewEntryPage:
       type: object
@@ -28245,6 +28384,13 @@ components:
             part of, an item that already existed, or brought back an
             item whose file was gone that the decision may not edit;
             that item's metadata and who may edit it were not touched.
+        gone:
+          type: boolean
+          default: false
+          description: >
+            The song this file became is in the library no more: somebody
+            deleted it since, to the trash or for good, or made it part of
+            an audiobook.
 
     CandidateComponent:
       type: object
@@ -28404,6 +28550,8 @@ components:
           description: The distance breakdown.
           items:
             $ref: "#/components/schemas/CandidateComponent"
+        inLibrary:
+          $ref: "#/components/schemas/CandidateInLibrary"
         pairings:
           type: array
           description: Proposed track pairings.
@@ -28450,7 +28598,10 @@ components:
                 unit, near-tied candidates are ordered by preference
                 (header agreement, then a plain release over a
                 compilation), so the list is not strictly sorted by
-                `similarityPct` inside a tie band.
+                `similarityPct` inside a tie band. A release the library
+                holds that the search did not offer is added once
+                somebody opens the entry. `best` names the one to pick
+                first, which need not be the first.
               items:
                 $ref: "#/components/schemas/ReviewCandidate"
             uploadedByName:
@@ -28470,8 +28621,9 @@ components:
                 stayed as it was): what `ReviewDecideResult` answered as
                 `warnings` when it was made, and an auto-apply's, which
                 answered nobody. A sentence the entry's submitter may not
-                read is left out, whoever reads the entry. Empty while the
-                entry is pending and once the decision is reverted.
+                read is left out, whoever reads the entry. On a `reverted`
+                entry, what the revert could not put back, likewise. Empty
+                while the entry is pending.
               items:
                 type: string
             applyFailed:
@@ -28538,6 +28690,13 @@ components:
                 library, or was already in it: a decide naming a
                 `mediaType` other than the entry's own is then refused
                 with `conflict`. Absent while every file is staged.
+            lastSearch:
+              allOf:
+                - $ref: "#/components/schemas/ReviewSearch"
+              description: >
+                What the last search of the entry asked and what came of
+                it. Absent before one ended, and where the last one failed
+                (`identifyFailure`).
             identifyOverride:
               allOf:
                 - $ref: "#/components/schemas/ReviewIdentifyRequest"
@@ -28629,6 +28788,50 @@ components:
             Correct a multi-file unit with `artist` and `album`,
             which are properties of the unit.
 
+    ReviewSearch:
+      type: object
+      description: One finished search for an entry's release.
+      required: [outcome, count, unchanged, endedAt]
+      properties:
+        provider:
+          type: string
+          description: The service asked, as an id. Absent where none was.
+          example: musicbrainz
+        providerName:
+          type: string
+          description: Its display name.
+          example: MusicBrainz
+        artist:
+          type: string
+          description: >
+            The artist asked for, typed or read off the files, as the
+            search had it. Absent where it named none.
+        album:
+          type: string
+          description: The album asked for, likewise.
+        title:
+          type: string
+          description: The title asked for, likewise, on a single file.
+        outcome:
+          type: string
+          description: >
+            `found`, `none` for nothing found, or `off` where nothing was
+            asked, matching being off for the entry's library or its
+            medium not music. A string, not a closed enum.
+          example: found
+        count:
+          type: integer
+          description: How many candidates the entry has from it.
+        unchanged:
+          type: boolean
+          description: >
+            The candidates are the releases the entry had before the
+            search, none more and none fewer.
+        endedAt:
+          type: string
+          format: date-time
+          description: When it ended.
+
     ReviewDecision:
       type: object
       description: A decision for one review entry.
@@ -28641,7 +28844,7 @@ components:
         candidateMbid:
           type: string
           description: >
-            The candidate to approve; the ranked best when absent.
+            The candidate to approve; the entry's `best` when absent.
             Only meaningful with `approve`.
         mediaType:
           allOf:
@@ -28703,7 +28906,7 @@ components:
 
     ReviewDecideResult:
       type: object
-      description: The outcome of a single-entry decision.
+      description: The outcome of a single-entry decision, or of taking one back.
       required: [entry]
       properties:
         entry:
@@ -28714,7 +28917,8 @@ components:
           description: >
             What the decision could not do (a file whose tags were not
             written, one the library held already, so nothing was added),
-            a sentence each. The decision itself stood.
+            or its revert could not put back, a sentence each. The decision
+            itself, or the revert, stood.
           items:
             type: string
         notes:
@@ -28745,16 +28949,29 @@ components:
           type: string
           enum: [approve, as-is, unofficial, skip, discard]
           description: >
-            The decision. `approve` uses each entry's ranked best
-            candidate, and fetches covers as the single-entry
+            The decision. `approve` uses each entry's `best`,
+            and fetches covers as the single-entry
             `approve` does, within one time bound on cover fetches
             shared by every entry in the call: an entry it did not reach
             keeps its cover and, left with none or a download's
             thumbnail, carries the warning.
 
+    ReviewBulkRevert:
+      type: object
+      description: Many decisions to take back.
+      required: [entryIds]
+      properties:
+        entryIds:
+          type: array
+          minItems: 1
+          maxItems: 200
+          description: The entries to revert or reopen.
+          items:
+            type: string
+
     ReviewBulkResult:
       type: object
-      description: Per-entry outcomes of a bulk decision.
+      description: Per-entry outcomes of a bulk decision or a bulk revert.
       required: [results]
       properties:
         results:
@@ -28765,7 +28982,7 @@ components:
 
     ReviewBulkOutcome:
       type: object
-      description: One entry's outcome in a bulk decision.
+      description: One entry's outcome in a bulk decision or a bulk revert.
       required: [entryId, ok]
       properties:
         entryId:
@@ -28773,11 +28990,22 @@ components:
           description: The entry.
         ok:
           type: boolean
-          description: Whether the decision applied.
+          description: Whether the decision applied, or was taken back.
+        status:
+          type: string
+          description: >
+            The entry's `status` now, when `ok` is true: a revert leaves
+            some entries `pending` and others `reverted`.
+        revertible:
+          type: boolean
+          default: false
+          description: >
+            The caller may take it back now, as `ReviewEntry.revertible`
+            says. Only when `ok` is true.
         code:
           type: string
           description: >
-            The error code the single-entry decide would have answered
+            The error code the single-entry call would have answered
             (`not-found`, `conflict`, `catalog-busy`, `read-only`, ...),
             when `ok` is false. `catalog-busy` clears on its own, so
             those entries can be sent again.
@@ -28789,19 +29017,22 @@ components:
           additionalProperties:
             type: string
           description: >
-            The detail the single-entry decide's refusal carries under
+            The detail the single-entry call's refusal carries under
             `params`, when `ok` is false and it carries some: `reason`
-            `decided` under `conflict` for an entry already decided, and
+            `decided` under `conflict` for an entry already decided,
             `busy` for one another decision, new search or revert of it
-            still holds.
+            still holds, `later-decision` and `staged-files-gone` as
+            `revertReviewEntry` answers them, and `track-held` for an
+            `approve` whose album has one of the entry's songs already.
             Values are strings, best-effort, and a client ignores keys it
             does not know.
         warnings:
           type: array
           default: []
           description: >
-            What the single-entry decide reports under `warnings`, when
-            `ok` is true: the decision stood, with these problems.
+            What the single-entry call reports under `warnings`, when
+            `ok` is true: the decision, or the revert, stood, with these
+            problems.
           items:
             type: string
         notes:
@@ -28855,14 +29086,15 @@ components:
         reverted:
           type: integer
           description: >
-            Entries later reverted, total: approvals, `unofficial`
-            decisions and `as-is` decisions that filed the tracks under
-            the suggested name. A reopened `skipped` entry is `pending`
-            again and counts there.
+            Entries a decision of which was taken back, whatever they read
+            now: approvals, `unofficial` and `as-is` decisions. One that is
+            `pending` again counts there too. A reopened `skipped` entry
+            does not count here.
         revertedAutoApplied:
           type: integer
           description: >
-            Auto-applied entries later reverted; with `autoApplied` this
+            Entries the engine applied at its own threshold whose decision
+            was taken back, whatever they read now; with `autoApplied` this
             is the observed auto-apply revert rate, the trust signal the
             queue surfaces. An entry applied because its submission
             asked to take its best match counts in neither.

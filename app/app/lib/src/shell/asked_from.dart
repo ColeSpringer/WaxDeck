@@ -112,6 +112,12 @@ class AskedFrom {
     };
   }
 
+  /// Whether the page the visitor is on by now is the one at [location].
+  bool isAt(String location) => switch (_router) {
+    final router? => pageOnTop(router)?.location == location,
+    null => false,
+  };
+
   bool _onTop(PageId? top) => switch (_within) {
     final within? when top != null => LocalNotifications.under(
       top.location,

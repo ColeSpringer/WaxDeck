@@ -854,6 +854,7 @@ operations:
       removeItemPids: {default: []}
       removeFilePids: {default: []}
   # Restoring the snapshot retags every file before it answers.
+  revertReviewBulk: {long: true, positional: [entryIds], unwrap: results}
   revertReviewEntry: {long: true}
   revokeAppPassword:
     params:

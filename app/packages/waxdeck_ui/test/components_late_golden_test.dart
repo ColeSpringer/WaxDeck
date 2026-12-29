@@ -172,6 +172,7 @@ Widget _pickRow(
   String value, {
   required String name,
   String? figure,
+  String? badge,
   String? detail,
   String? note,
   bool bars = false,
@@ -186,6 +187,7 @@ Widget _pickRow(
   ),
   figure: figure,
   name: name,
+  badge: badge,
   detail: detail,
   note: note,
   footer: bars ? _bars() : null,
@@ -215,6 +217,7 @@ List<Widget> _candidates({
     'second',
     figure: '71%',
     name: 'Long Dive (Remixes), Mono Tides',
+    badge: 'Album in your library, edition unknown',
     detail: '2020, Tidal Works, US, Digital Media, 6 tracks',
     bars: true,
     picture: pictures,
@@ -1500,11 +1503,14 @@ void main() {
     );
 
     goldenTest(
-      'a message bar floats in its inset, its action at the end and a long '
-      'message wrapping beside it',
+      'a message bar floats in its inset, its action at the end, or under a '
+      'long message where it is wide',
       fileName: 'message_bar',
       builder: () => GoldenTestGroup(
         columns: 2,
+        // The bar measures its action against its width, which an intrinsic
+        // column width asks: the cell is the scenario's width.
+        columnWidthBuilder: (_) => const FixedColumnWidth(392),
         children: <Widget>[
           for (final (name, bar) in <(String, WaxMessageBar)>[
             ('alone', const WaxMessageBar(message: 'Scan started')),

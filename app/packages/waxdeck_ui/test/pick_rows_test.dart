@@ -1,5 +1,6 @@
 import 'dart:ui' show CheckedState, SemanticsRole, Tristate;
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,8 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 const _long =
     'Long Dive (Extended Remixes and Rarities from the Harbour Sessions), '
     'Mono Tides';
+
+const _badge = 'Album in your library, edition unknown';
 
 const _keys = <String>['a', 'b', 'c', 'd'];
 
@@ -59,6 +62,7 @@ class _PickerState extends State<_Picker> {
     String key, {
     required String name,
     String? figure,
+    String? badge,
     String? detail,
     String? note,
     bool footer = false,
@@ -68,6 +72,7 @@ class _PickerState extends State<_Picker> {
     leading: const ArtworkImage(size: 48, monogram: ''),
     figure: figure,
     name: name,
+    badge: badge,
     detail: detail,
     note: note,
     footer: footer
@@ -89,6 +94,7 @@ class _PickerState extends State<_Picker> {
         'a',
         figure: '96%',
         name: 'Long Dive, Mono Tides',
+        badge: _badge,
         detail: '2019, Tidal Works, GB, CD, 1 track',
         note: '2 tracks missing',
         footer: true,
@@ -215,6 +221,69 @@ void main() {
         }
       });
     }
+  });
+
+  group('a badge', () {
+    Finder icon(String key) => find.descendant(
+      of: _row(key),
+      matching: find.byWidgetPredicate(
+        (w) => w is WaxIcon && w.glyph == WaxIcons.library,
+      ),
+    );
+
+    for (final scale in const <double>[1, 2]) {
+      testWidgets('wraps on a line of its own between the name and the facts, '
+          'never cut, at ${scale}x text', (tester) async {
+        tester.view.physicalSize = const Size(800, 2000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(_host(const _Picker(), scale: scale));
+        expect(tester.takeException(), isNull);
+
+        final badge = tester.getRect(find.text(_badge));
+        expect(
+          badge.top,
+          greaterThanOrEqualTo(
+            tester
+                .getRect(
+                  find.descendant(
+                    of: _row('a'),
+                    matching: find.text('Long Dive, Mono Tides'),
+                  ),
+                )
+                .bottom,
+          ),
+        );
+        expect(
+          badge.bottom,
+          lessThanOrEqualTo(
+            tester.getRect(find.textContaining('2019, Tidal Works')).top,
+          ),
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(_badge),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(paragraph.text.style!.fontWeight!.value, greaterThan(500));
+        expect(tester.getRect(icon('a')).right, lessThan(badge.left));
+      });
+    }
+
+    testWidgets('is none of a row without one', (tester) async {
+      await tester.pumpWidget(_host(const _Picker()));
+      expect(icon('a'), findsOneWidget);
+      expect(icon('b'), findsNothing);
+    });
+
+    testWidgets('is no button: a tap on it picks the row', (tester) async {
+      await tester.pumpWidget(_host(const _Picker(initial: 'b')));
+      await tester.tap(find.text(_badge));
+      await tester.pump();
+      expect(_checked(tester, 'a'), CheckedState.isTrue);
+    });
   });
 
   group('the keyboard', () {

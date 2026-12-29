@@ -21,7 +21,8 @@ type Config struct {
 	// the album threshold because a lone track carries a fraction of
 	// an album's evidence; defaults to half AutoApplyThreshold.
 	SinglesAutoApplyThreshold float64
-	// MaxCandidates caps the ranked candidates a proposal keeps.
+	// MaxCandidates caps the ranked candidates a proposal keeps; a release
+	// the library holds is kept past it (maxHeldOffers).
 	MaxCandidates int
 	// MaxFingerprintLookups caps AcoustID lookups per unit; consensus
 	// usually stops the spend well before the cap.
@@ -111,6 +112,10 @@ func (e *Engine) Identify(ctx context.Context, unit Unit) (*Proposal, error) {
 			firstErr = err
 		}
 		keep(r)
+		// One merged into another answers under the other's id.
+		if r != nil && r.MBID != "" {
+			tagged = r.MBID
+		}
 	}
 
 	// Fingerprint consensus across the unit's members.
@@ -184,59 +189,234 @@ func (e *Engine) Identify(ctx context.Context, unit Unit) (*Proposal, error) {
 
 	// One ranking serves the stored candidates, the matcher's decision and
 	// accept-best: all score the unit as judgedUnit reads it.
-	proposal := &Proposal{Unit: unit, judgedUnit: judgedUnit(unit), capped: capped, listed: listed, unlisted: unlisted, pageEnd: pageEnd, weights: e.cfg.Weights, incomplete: firstErr}
-	for _, r := range candidates {
-		proposal.Candidates = append(proposal.Candidates, Score(proposal.judgedUnit, r, e.cfg.Weights))
-	}
-	rankMatches(proposal.Candidates, tagged)
-	minDist := 0.0
-	if len(proposal.Candidates) > 0 {
-		minDist = proposal.Candidates[0].Distance
-	}
-	if len(unit.Tracks) == 1 {
-		reorderNearTies(proposal.Candidates, tagged)
-	}
-	// Accept-best reads the whole ranking; what is stored stops at the cut.
-	proposal.found = proposal.Candidates
-	if limit := e.cfg.MaxCandidates; len(proposal.Candidates) > limit {
-		proposal.Candidates = proposal.Candidates[:limit:limit]
-	}
-
-	threshold := e.cfg.AutoApplyThreshold
-	if len(unit.Tracks) == 1 {
-		threshold = e.cfg.SinglesAutoApplyThreshold
-	}
-	switch {
-	case len(proposal.Candidates) == 0:
-		proposal.Decision = DecisionNoMatch
-	case proposal.incomplete == nil && proposal.Candidates[0].Distance <= threshold && proposal.Candidates[0].Distance == minDist &&
-		proposal.loneTopAcceptable(e.cfg):
-		// The minDist term guards the reorder: a candidate promoted
-		// past a strictly closer one is a display preference, and
-		// applying it unseen would spend precision on a tiebreak. An
-		// exact tie still auto-applies - the promoted candidate is as
-		// close as any.
-		proposal.Decision = DecisionAutoApply
-	default:
-		proposal.Decision = DecisionReview
-	}
+	proposal := &Proposal{Unit: unit, judgedUnit: judgedUnit(unit), Tagged: tagged, capped: capped, listed: listed, unlisted: unlisted, pageEnd: pageEnd, cfg: e.cfg, incomplete: firstErr}
+	proposal.found = proposal.rank(candidates, tagged)
+	proposal.Decision = proposal.decide(proposal.found, false)
+	// What is stored stops at the cut, and what the library holds is beside
+	// it: an offer, on which nothing above was judged.
+	e.offerHeld(ctx, proposal)
 	return proposal, nil
 }
 
-// loneTopAcceptable reports whether the matcher may apply a one-track unit's
-// top unseen. Not while accept-best's identity checks leave another recording
-// possible (identityAmbiguous): a lone track's distance cannot tell its
-// recording from a session, a re-recording or a twin track at the same
-// length. Nor where the titles mark another cut (namesMarkedCut: a live take,
-// a remix, a demo, an edit). A note naming no cut ("(Explicit)", "(Album
-// Version)", "[Bonus Track]") is the distance's to judge here, though
-// accept-best waits on it. Any other unit passes.
-func (p *Proposal) loneTopAcceptable(cfg Config) bool {
+// rank scores candidates for the unit and orders them.
+func (p *Proposal) rank(candidates []*Release, tagged string) []Match {
+	var ranked []Match
+	for _, r := range candidates {
+		ranked = append(ranked, Score(p.judgedUnit, r, p.cfg.Weights))
+	}
+	rankMatches(ranked, tagged)
+	if len(p.Unit.Tracks) == 1 {
+		reorderNearTies(ranked, tagged)
+	}
+	return ranked
+}
+
+// offerHeld stores the head of the ranking, and beside it at most
+// maxHeldOffers releases the library holds that have the song (OffersSong):
+// those ranked past the cut, then, fetched, those heldMissing lists. A fetched
+// one stands by its distance, never on top, and stays out of the ranking
+// everything is judged on. One that cannot be fetched is left out, and the
+// gather stays as complete as it was.
+//
+// A release MusicBrainz merged into another since the album was filed answers
+// under the other's id. The library's stands, which MusicBrainz goes on
+// answering: for a fetched one, and for a candidate the lookups found under
+// the other.
+func (e *Engine) offerHeld(ctx context.Context, p *Proposal) {
+	cut := min(len(p.found), e.cfg.MaxCandidates)
+	p.Candidates = p.found[:cut:cut]
+	held := p.Unit.Held
+	if held == nil || cut == 0 {
+		return
+	}
+	hasSong := p.songOf()
+	past := func() []Match {
+		var out []Match
+		for i := cut; i < len(p.found) && len(out) < maxHeldOffers; i++ {
+			if m := &p.found[i]; held.Holds(m.Release.MBID) && hasSong(lonePair(m)) {
+				out = append(out, *m)
+			}
+		}
+		return out
+	}
+	at := make(map[string]int)
+	for i, m := range p.found {
+		at[m.Release.MBID] = i
+	}
+	asked := make(map[string]bool)
+	var offers []Match
+	for _, id := range p.heldMissing(maxHeldOffers-len(past()), hasSong) {
+		r, err := e.source.ReleaseByMBID(ctx, id)
+		if err != nil || r == nil || len(r.Tracks) == 0 || r.MBID != id && (held.Holds(r.MBID) || asked[r.MBID]) {
+			continue
+		}
+		asked[r.MBID] = true
+		if i, ok := at[r.MBID]; ok {
+			p.found[i].Release = withMBID(p.found[i].Release, id)
+			if p.Tagged == r.MBID {
+				p.Tagged = id
+			}
+			continue
+		}
+		if m := Score(p.judgedUnit, withMBID(r, id), p.cfg.Weights); hasSong(lonePair(&m)) {
+			offers = append(offers, m)
+		}
+	}
+	p.Candidates = append(p.Candidates, past()...)
+	for _, m := range offers {
+		i := 1
+		for i < len(p.Candidates) && p.Candidates[i].Distance <= m.Distance {
+			i++
+		}
+		p.Candidates = slices.Insert(p.Candidates, i, m)
+	}
+}
+
+// heldMissing lists at most limit releases the library holds that no lookup
+// fetched: those a recording search listed the song on, the ones carrying most
+// of the recordings the top pairs first, then those of the ranking's groups,
+// the closest candidate's first.
+func (p *Proposal) heldMissing(limit int, hasSong func(PairedTrack) bool) []string {
+	held := p.Unit.Held
+	var ids []string
+	add := func(id string) {
+		if !slices.Contains(ids, id) && !slices.ContainsFunc(p.found, func(m Match) bool { return m.Release.MBID == id }) {
+			ids = append(ids, id)
+		}
+	}
+	own := make(map[string]bool)
+	for _, rec := range pairedRecordings(&p.found[0]) {
+		own[rec] = true
+	}
+	carries := make(map[string]int)
+	for _, l := range p.listed {
+		if !hasSong(PairedTrack{Recording: l.MBID, Title: l.Title}) {
+			continue
+		}
+		for _, id := range l.Releases {
+			if !held.Holds(id) {
+				continue
+			}
+			add(id)
+			if own[l.MBID] {
+				carries[id]++
+			}
+		}
+	}
+	slices.SortStableFunc(ids, func(a, b string) int { return carries[b] - carries[a] })
+	for _, m := range p.found {
+		if group := m.Release.ReleaseGroupMBID; group != "" {
+			for _, id := range held.OfGroup(group) {
+				add(id)
+			}
+		}
+	}
+	return ids[:min(len(ids), limit)]
+}
+
+// ListedOn is every release a recording search listed a lone file's song on,
+// held or not, for whoever asks later which of them the library has by then. It
+// is nil for several files, which go by their album.
+func (p *Proposal) ListedOn() []string {
+	if len(p.Unit.Tracks) != 1 || len(p.found) == 0 {
+		return nil
+	}
+	hasSong, seen := p.songOf(), map[string]bool{}
+	var ids []string
+	for _, l := range p.listed {
+		if !hasSong(PairedTrack{Recording: l.MBID, Title: l.Title}) {
+			continue
+		}
+		for _, id := range l.Releases {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+// songOf is OffersSong over the ranking, for the track a release or a listing
+// has the file on. Several files go by the whole album, and any passes.
+func (p *Proposal) songOf() func(PairedTrack) bool {
+	if len(p.Unit.Tracks) != 1 {
+		return func(PairedTrack) bool { return true }
+	}
+	var gathered []PairedTrack
+	for i := range p.found {
+		gathered = append(gathered, lonePair(&p.found[i]))
+	}
+	return func(t PairedTrack) bool { return OffersSong(gathered, t) }
+}
+
+// lonePair is the release track a match pairs its one file to, zero for none.
+func lonePair(m *Match) PairedTrack {
+	if len(m.Pairings) != 1 {
+		return PairedTrack{}
+	}
+	rt := m.Release.Tracks[m.Pairings[0].ReleaseIndex]
+	return PairedTrack{Recording: rt.RecordingMBID, Title: rt.Title}
+}
+
+// withMBID is a copy of r under another id.
+func withMBID(r *Release, mbid string) *Release {
+	c := *r
+	c.MBID = mbid
+	return &c
+}
+
+// DecisionFor is the decision with the stored candidate mbid, which PreferHeld
+// chose over the top, in the top's place, judged against what the lookups
+// gathered. An mbid that is the top or is not stored answers Decision.
+func (p *Proposal) DecisionFor(mbid string) Decision {
+	i := slices.IndexFunc(p.Candidates, func(m Match) bool { return m.Release.MBID == mbid })
+	if i <= 0 {
+		return p.Decision
+	}
+	ranked := []Match{p.Candidates[i]}
+	for _, m := range p.ranking() {
+		if m.Release.MBID != mbid {
+			ranked = append(ranked, m)
+		}
+	}
+	return p.decide(ranked, true)
+}
+
+// decide is the matcher's decision on a ranking's top. A top that is not the
+// closest is held back unless it was chosen: a candidate promoted past a
+// strictly closer one is a display preference, and applying it unseen would
+// spend precision on a tiebreak, while a chosen one is near tied and names the
+// top's own recording (PreferHeld). An exact tie applies either way.
+func (p *Proposal) decide(ranked []Match, chosen bool) Decision {
+	if len(ranked) == 0 {
+		return DecisionNoMatch
+	}
+	threshold := p.cfg.AutoApplyThreshold
+	if len(p.Unit.Tracks) == 1 {
+		threshold = p.cfg.SinglesAutoApplyThreshold
+	}
+	top := ranked[0].Distance
+	closer := func(m Match) bool { return m.Distance < top }
+	if p.incomplete == nil && top <= threshold && (chosen || !slices.ContainsFunc(ranked, closer)) && p.loneTopAcceptable(ranked) {
+		return DecisionAutoApply
+	}
+	return DecisionReview
+}
+
+// loneTopAcceptable reports whether the matcher may apply the top of a
+// one-track unit's ranking unseen. Not while accept-best's identity checks
+// leave another recording possible (identityAmbiguous): a lone track's
+// distance cannot tell its recording from a session, a re-recording or a twin
+// track at the same length. Nor where the titles mark another cut
+// (namesMarkedCut: a live take, a remix, a demo, an edit). A note naming no
+// cut ("(Explicit)", "(Album Version)", "[Bonus Track]") is the distance's to
+// judge here, though accept-best waits on it. Any other unit passes.
+func (p *Proposal) loneTopAcceptable(ranked []Match) bool {
 	if len(p.Unit.Tracks) != 1 {
 		return true
 	}
-	ranked := p.ranking()
-	return !p.oneTrackTitles(&ranked[0], namesMarkedCut) && !p.identityAmbiguous(ranked, cfg)
+	return !p.oneTrackTitles(&ranked[0], namesMarkedCut) && !p.identityAmbiguous(ranked, p.cfg)
 }
 
 // rankMatches orders by distance. An exact tie (editions sharing one
@@ -576,7 +756,7 @@ func (p *Proposal) listedRivals(top *Match) []Match {
 		rt := &rel.Tracks[0]
 		rt.RecordingMBID, rt.Title, rt.DurationSec = l.MBID, l.Title, l.DurationSec
 		if byTrack && titleDist(l.Artist, rt.Artist) == 0 {
-			out = append(out, Score(p.judgedUnit, &rel, p.weights))
+			out = append(out, Score(p.judgedUnit, &rel, p.cfg.Weights))
 			continue
 		}
 		rt.Artist = ""
@@ -585,7 +765,7 @@ func (p *Proposal) listedRivals(top *Match) []Match {
 		} else if l.Artist != rel.Artist {
 			rt.Artist = l.Artist
 		}
-		out = append(out, Score(p.judgedUnit, &rel, p.weights))
+		out = append(out, Score(p.judgedUnit, &rel, p.cfg.Weights))
 	}
 	return out
 }
@@ -654,7 +834,7 @@ func (p *Proposal) twinTrackWithin(top *Match, margin float64) bool {
 		if k == j || (own.RecordingMBID != "" && rt.RecordingMBID == own.RecordingMBID) || titleDist(rt.Title, own.Title) != 0 {
 			continue
 		}
-		twin := scoreAs(unit, top.Release, []int{k}, top.Release.VariousArtists, p.weights.withDefaults())
+		twin := scoreAs(unit, top.Release, []int{k}, top.Release.VariousArtists, p.cfg.Weights.withDefaults())
 		if twin.Distance-top.Distance < margin {
 			return true
 		}

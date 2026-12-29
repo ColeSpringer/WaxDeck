@@ -16,11 +16,13 @@ import '../notifications/notifications_controller.dart';
 import '../player/play_progress.dart';
 import '../playlists/playlists_controller.dart';
 import '../providers.dart';
+import '../review/review_controller.dart';
 import '../settings/settings_registry.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_sliver_face.dart';
 import '../shell/in_flight.dart';
 import '../shell/paged_scroll.dart';
+import '../shell/pending_actions.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
@@ -824,24 +826,35 @@ class _TaskRow extends ConsumerWidget {
         results.length == _imported &&
         !(sync && results.isEmpty)) {
       final playlist = sync ? task.itemPid : madePlaylist(task);
-      if (playlist == null) return null;
       // Only one on the caller's own list: an administrator sees every
       // account's tasks, and a playlist can be deleted since.
-      final held =
-          ref.watch(playlistsProvider).value?.any((p) => p.pid == playlist) ??
-          false;
-      if (!held) return null;
-      return (
-        go: () => context.go(WaxRoute.playlist(playlist)),
-        name: l10n.uploadsAcquirePlaylistOpen,
-      );
+      if (playlist != null) {
+        final playlists = ref.watch(playlistsProvider);
+        if (playlists.value?.any((p) => p.pid == playlist) ?? false) {
+          return (
+            go: () => context.go(WaxRoute.playlist(playlist)),
+            name: l10n.uploadsAcquirePlaylistOpen,
+          );
+        }
+        // Nowhere until the list is read, rather than somewhere else first.
+        if (!playlists.hasValue && !playlists.hasError) return null;
+      }
+      if (results.isEmpty) return null;
     }
-    // An acquisition's results are review entries, so the review queue
-    // is where they went.
+    // A download's results are review entries: one is opened, decided or
+    // not, and several are where they went.
     if (task.type == 'acquire' || results.any((pid) => pid.startsWith('rv-'))) {
+      if (results.length == 1) {
+        return (
+          go: () => context.go(WaxRoute.reviewEntry(results.single)),
+          name: l10n.toolsOpenReviewEntry,
+        );
+      }
       return (
-        go: () => context.go(WaxRoute.review),
-        name: l10n.toolsOpenReviewQueue,
+        go: () => unawaited(_openEntries(context, ref, results.toSet())),
+        name: results.length == _imported
+            ? l10n.toolsOpenReviewDecided
+            : l10n.toolsOpenReviewQueue,
       );
     }
     final summary = _report;
@@ -859,6 +872,41 @@ class _TaskRow extends ConsumerWidget {
       name: l10n.toolsOpenResult(results.length),
     );
   }
+
+  /// What opening its entries runs as.
+  String get _opening => 'task-open-${task.id}';
+
+  /// Opens the review queue on what waits while one of [entries] does, and
+  /// on Decided where none is left. By one read of what waits, newest first:
+  /// it tells unless more came since than it holds, and then, or where it
+  /// fails, the queue opens on what waits.
+  Future<void> _openEntries(
+    BuildContext context,
+    WidgetRef ref,
+    Set<String> entries,
+  ) => ref.read(pendingActionsProvider.notifier).run(_opening, () async {
+    final asked = AskedFrom.of(context);
+    var waits = false;
+    if (entries.length != _imported) {
+      try {
+        final page = await ref
+            .read(repositoryProvider)
+            .listReviewQueue(status: ReviewFilter.pending.status, limit: 200);
+        waits =
+            page.entries.any((entry) => entries.contains(entry.id)) ||
+            page.nextCursor != null &&
+                !(page.entries.lastOrNull?.createdAt.isBefore(task.createdAt) ??
+                    false);
+      } on WaxDeckApiException {
+        waits = true;
+      }
+      if (!context.mounted || asked.left) return;
+    }
+    ref
+        .read(reviewFilterProvider.notifier)
+        .select(waits ? ReviewFilter.pending : ReviewFilter.decided);
+    context.go(WaxRoute.review);
+  });
 
   /// Resolves one produced item and opens it the way a home card does:
   /// per medium, playing a track into the dock.
@@ -1331,12 +1379,14 @@ class _TaskRow extends ConsumerWidget {
                   ),
                   // Named, so the row's node says where a tap goes, as
                   // the glyph says it to a sighted reader.
-                  child: WaxIcon(
-                    WaxIcons.forward,
-                    size: 16,
-                    color: colors.textTertiary,
-                    semanticLabel: open.name,
-                  ),
+                  child: ref.watch(pendingActionsProvider).contains(_opening)
+                      ? const WaxSpinner()
+                      : WaxIcon(
+                          WaxIcons.forward,
+                          size: 16,
+                          color: colors.textTertiary,
+                          semanticLabel: open.name,
+                        ),
                 ),
               if (_finished(task)) ...<Widget>[
                 const SizedBox(width: WaxSpace.s8),

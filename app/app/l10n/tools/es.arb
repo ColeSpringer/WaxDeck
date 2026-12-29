@@ -99,6 +99,8 @@
   "toolsLoadErrorUnderJobs": "No se han podido cargar las tareas de herramientas",
   "toolsOpenReport": "Abrir el informe",
   "toolsOpenResult": "{count, plural, =1{Abrir el resultado} other{Abrir los resultados}}",
+  "toolsOpenReviewDecided": "Abrir las entradas decididas",
+  "toolsOpenReviewEntry": "Abrir la entrada de revisión",
   "toolsOpenReviewQueue": "Abrir la cola de revisión",
   "toolsProduced": "ha producido {pids}",
   "toolsReadyForReview": "{count, plural, =1{1 lista para revisar} other{{count} listas para revisar}}",

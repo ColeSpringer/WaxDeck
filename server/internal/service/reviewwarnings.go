@@ -7,6 +7,9 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
+
+	"github.com/colespringer/waxbin/model"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
@@ -129,6 +132,79 @@ func (l *Ingest) errorWarning(r decisionReaders, opening string, err error) deci
 // as the one that keeps an id off a whole album, does not name it.
 func (l *Ingest) failureWordsTo(reader *UserCtx, s string) string {
 	return l.Jobs.failureWordsFor(cmp.Or(reader, &UserCtx{AllLibraries: true}), s)
+}
+
+// undoWords collects what taking a decision's writes back could not do, each
+// sentence once, for readers. An undo hands it down, and whatever finds
+// something it cannot put back adds to it and goes on.
+type undoWords struct {
+	readers  decisionReaders
+	warnings []decisionWarning
+	entities []entityWarning
+	// songs is the undone ones, under a title of whose own an album can be for a
+	// while (undoTitle).
+	songs []model.PID
+}
+
+// called is a name as a sentence says it: a song's title for one made of it.
+func (u *undoWords) called(name string) string {
+	for _, pid := range u.songs {
+		if underUndoTitle(pid, name) {
+			return strings.TrimSuffix(strings.TrimSuffix(name, " 2"), undoTitleEnd(pid))
+		}
+	}
+	return name
+}
+
+// entityWarning is a sentence on an album, a release group or an artist, which
+// opens with the name the undo leaves it, or name where it is gone by then.
+type entityWarning struct {
+	et   model.MergeEntity
+	pid  model.PID
+	name string
+	w    decisionWarning
+}
+
+func (u *undoWords) add(said ...decisionWarning) {
+	for _, w := range said {
+		if !slices.Contains(u.warnings, w) {
+			u.warnings = append(u.warnings, w)
+		}
+	}
+}
+
+// addOf adds a sentence that opens with an entity's name.
+func (l *Ingest) addOf(ctx context.Context, u *undoWords, et model.MergeEntity, pid model.PID, w decisionWarning) {
+	e := entityWarning{et: et, pid: pid, name: l.entityName(ctx, et, pid), w: w}
+	if !slices.Contains(u.entities, e) {
+		u.entities = append(u.entities, e)
+	}
+}
+
+// undone is all an undo that ended has to say.
+func (l *Ingest) undone(ctx context.Context, u *undoWords) []decisionWarning {
+	for _, e := range u.entities {
+		name := cmp.Or(u.called(cmp.Or(l.entityName(ctx, e.et, e.pid), e.name)), "an entry of the library")
+		if e.w.said != "" {
+			e.w.said = name + ": " + e.w.said
+		}
+		if e.w.kept != "" {
+			e.w.kept = name + ": " + e.w.kept
+		}
+		u.add(e.w)
+	}
+	u.entities = nil
+	return u.warnings
+}
+
+// catalogRefuses reports an error no later try would get past, which an undo
+// says and goes on from. Any other stops it, for the next try to finish.
+func catalogRefuses(err error) bool {
+	switch KindOf(err) {
+	case KindInvalid, KindNotFound, KindConflict, KindLocked, KindUnsupported:
+		return true
+	}
+	return false
 }
 
 // saidWords is what whoever decided is answered.

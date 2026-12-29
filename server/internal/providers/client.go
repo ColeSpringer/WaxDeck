@@ -139,6 +139,25 @@ func newBoundedCore(client *http.Client, userAgent string, minInterval time.Dura
 	}
 }
 
+// pastCacheKey marks a request that goes past the kept answer and keeps the
+// fresh one; searchesAnewKey asks that of the searches made under a context.
+type pastCacheKey struct{}
+type searchesAnewKey struct{}
+
+// AskSearchesAnew has the MusicBrainz searches made under ctx go past the
+// answers kept of earlier ones. The lookups of what they list do not.
+func AskSearchesAnew(ctx context.Context) context.Context {
+	return context.WithValue(ctx, searchesAnewKey{}, true)
+}
+
+// searchCtx is the context a search's own request goes under.
+func searchCtx(ctx context.Context) context.Context {
+	if ctx.Value(searchesAnewKey{}) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, pastCacheKey{}, true)
+}
+
 // get performs a paced, cached GET. It returns the body and status code;
 // the caller decides how to treat non-200 statuses (except 429/503, which
 // are retried and then surface as ErrThrottled).
@@ -176,8 +195,10 @@ func (c *core) do(ctx context.Context, method, rawURL, contentType string, reqBo
 	if variant != "" {
 		key += "#variant=" + variant
 	}
-	if body, ok := c.cached(key, ttl); ok {
-		return body, http.StatusOK, nil
+	if ctx.Value(pastCacheKey{}) == nil {
+		if body, ok := c.cached(key, ttl); ok {
+			return body, http.StatusOK, nil
+		}
 	}
 	// Every error below names the query-stripped URL rather than the raw
 	// one: some API keys still ride as query parameters, and a transport

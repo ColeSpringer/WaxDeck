@@ -22,6 +22,32 @@ class CandidateComponent {
   final double weight;
 }
 
+/// That the library an entry's files are in, or can land in, holds a
+/// candidate's album already, as far as the caller may see it. Read off the
+/// library as the entry is read, never stored, on pending music entries. The
+/// entry's own tracks do not count. `edition` and `album` are left out where
+/// another candidate of the same release group is `release`.
+class CandidateInLibrary {
+  const CandidateInLibrary({
+    required this.match,
+    required this.trackCount,
+    this.heldTracks = 0,
+  });
+
+  /// `release`: an album recorded as this very release, which approving the
+  /// candidate joins. `edition`: an album of its release group recorded as
+  /// another release. `album`: an album of its release group that names no
+  /// release. The last two stay apart from what is approved. A string, not a
+  /// closed enum.
+  final String match;
+
+  /// How many of that album's tracks the caller can see.
+  final int trackCount;
+
+  /// How many of the entry's files pair to a track that album has already.
+  final int heldTracks;
+}
+
 /// One proposed file-to-release-track pairing; the side-by-side diff renders
 /// current values (via `trackIndex` into the entry's tracks) against these
 /// proposed values.
@@ -75,6 +101,7 @@ class CandidateSummary {
     required this.artist,
     required this.similarityPct,
     this.year,
+    this.inLibrary,
   });
 
   /// MusicBrainz release id.
@@ -91,6 +118,8 @@ class CandidateSummary {
 
   /// Match quality in percent (0 to 100).
   final double similarityPct;
+
+  final CandidateInLibrary? inLibrary;
 }
 
 /// The library appears to already contain this audio. A warning, not a refusal:
@@ -143,19 +172,20 @@ class ReviewBulkDecision {
   /// The entries to decide.
   final List<String> entryIds;
 
-  /// The decision. `approve` uses each entry's ranked best candidate, and
-  /// fetches covers as the single-entry `approve` does, within one time bound
-  /// on cover fetches shared by every entry in the call: an entry it did not
-  /// reach keeps its cover and, left with none or a download's thumbnail,
-  /// carries the warning.
+  /// The decision. `approve` uses each entry's `best`, and fetches covers as
+  /// the single-entry `approve` does, within one time bound on cover fetches
+  /// shared by every entry in the call: an entry it did not reach keeps its
+  /// cover and, left with none or a download's thumbnail, carries the warning.
   final String action;
 }
 
-/// One entry's outcome in a bulk decision.
+/// One entry's outcome in a bulk decision or a bulk revert.
 class ReviewBulkOutcome {
   const ReviewBulkOutcome({
     required this.entryId,
     required this.ok,
+    this.status,
+    this.revertible = false,
     this.code,
     this.error,
     this.params,
@@ -166,10 +196,18 @@ class ReviewBulkOutcome {
   /// The entry.
   final String entryId;
 
-  /// Whether the decision applied.
+  /// Whether the decision applied, or was taken back.
   final bool ok;
 
-  /// The error code the single-entry decide would have answered (`not-found`,
+  /// The entry's `status` now, when `ok` is true: a revert leaves some entries
+  /// `pending` and others `reverted`.
+  final String? status;
+
+  /// The caller may take it back now, as `ReviewEntry.revertible` says. Only
+  /// when `ok` is true.
+  final bool revertible;
+
+  /// The error code the single-entry call would have answered (`not-found`,
   /// `conflict`, `catalog-busy`, `read-only`, ...), when `ok` is false.
   /// `catalog-busy` clears on its own, so those entries can be sent again.
   final String? code;
@@ -177,27 +215,37 @@ class ReviewBulkOutcome {
   /// Why it did not, when `ok` is false.
   final String? error;
 
-  /// The detail the single-entry decide's refusal carries under `params`, when
+  /// The detail the single-entry call's refusal carries under `params`, when
   /// `ok` is false and it carries some: `reason` `decided` under `conflict` for
-  /// an entry already decided, and `busy` for one another decision, new search
-  /// or revert of it still holds. Values are strings, best-effort, and a client
-  /// ignores keys it does not know.
+  /// an entry already decided, `busy` for one another decision, new search or
+  /// revert of it still holds, `later-decision` and `staged-files-gone` as
+  /// `revertReviewEntry` answers them, and `track-held` for an `approve` whose
+  /// album has one of the entry's songs already. Values are strings,
+  /// best-effort, and a client ignores keys it does not know.
   final Map<String, String>? params;
 
-  /// What the single-entry decide reports under `warnings`, when `ok` is true:
-  /// the decision stood, with these problems.
+  /// What the single-entry call reports under `warnings`, when `ok` is true:
+  /// the decision, or the revert, stood, with these problems.
   final List<String> warnings;
 
   /// What the single-entry decide reports under `notes`, when `ok` is true.
   final List<String> notes;
 }
 
-/// Per-entry outcomes of a bulk decision.
+/// Per-entry outcomes of a bulk decision or a bulk revert.
 class ReviewBulkResult {
   const ReviewBulkResult({required this.results});
 
   /// One outcome per requested entry, in order.
   final List<ReviewBulkOutcome> results;
+}
+
+/// Many decisions to take back.
+class ReviewBulkRevert {
+  const ReviewBulkRevert({required this.entryIds});
+
+  /// The entries to revert or reopen.
+  final List<String> entryIds;
 }
 
 /// One scored candidate release, ranked in the entry.
@@ -223,6 +271,7 @@ class ReviewCandidate {
     this.status,
     this.artUrl,
     this.components = const [],
+    this.inLibrary,
     this.missingTitles = const [],
     this.extraTrackIndexes = const [],
   });
@@ -298,6 +347,8 @@ class ReviewCandidate {
   /// The distance breakdown.
   final List<CandidateComponent> components;
 
+  final CandidateInLibrary? inLibrary;
+
   /// Proposed track pairings.
   final List<CandidatePairing> pairings;
 
@@ -309,7 +360,7 @@ class ReviewCandidate {
   final List<int> extraTrackIndexes;
 }
 
-/// The outcome of a single-entry decision.
+/// The outcome of a single-entry decision, or of taking one back.
 class ReviewDecideResult {
   const ReviewDecideResult({
     required this.entry,
@@ -320,8 +371,8 @@ class ReviewDecideResult {
   final ReviewEntry entry;
 
   /// What the decision could not do (a file whose tags were not written, one
-  /// the library held already, so nothing was added), a sentence each. The
-  /// decision itself stood.
+  /// the library held already, so nothing was added), or its revert could not
+  /// put back, a sentence each. The decision itself, or the revert, stood.
   final List<String> warnings;
 
   /// What became of a file that landed as intended but not as an item of its
@@ -343,7 +394,7 @@ class ReviewDecision {
   /// The decision to apply.
   final String action;
 
-  /// The candidate to approve; the ranked best when absent. Only meaningful
+  /// The candidate to approve; the entry's `best` when absent. Only meaningful
   /// with `approve`.
   final String? candidateMbid;
 
@@ -479,6 +530,13 @@ class ReviewEntry {
   /// A string, not a closed enum.
   final String? identifyFailure;
 
+  /// The candidate `approve` applies when it names none: the ranked best, or a
+  /// release of the library's own (`inLibrary`) where the entry's files fit it
+  /// as well. For files not in the library yet that holds though its album has
+  /// one of their songs already (`inLibrary.heldTracks`): such an entry is
+  /// applied by nobody but a person, and a bulk approve leaves it. Worked out
+  /// as the entry is read, so it follows what the library holds. On a decided
+  /// entry, the ranked best or the candidate applied.
   final CandidateSummary? best;
 
   /// The MusicBrainz release id an `applied` or `auto-applied` entry applied.
@@ -498,7 +556,8 @@ class ReviewEntry {
   /// The caller may revert or reopen the entry now (`revertReviewEntry`): an
   /// `applied`, `auto-applied` or `unofficial` entry, or an `as-is` one that
   /// filed its tracks under the suggested name, whose decision changed its
-  /// tracks and left one no later decision wrote as its own, and a `skipped`
+  /// tracks and left one no later decision wrote as its own, any `as-is` or
+  /// `unofficial` entry over files the library held already, and a `skipped`
   /// entry, an upload's or acquisition's only while its staged files are still
   /// there. Only for a caller the revert permits: an administrator, the person
   /// who decided the entry, or the uploader of an entry nobody decided. False
@@ -568,6 +627,7 @@ class ReviewEntryDetail extends ReviewEntry {
     this.identifyDeclined = false,
     this.acceptBestWithheld,
     this.mediumFixed = false,
+    this.lastSearch,
     this.identifyOverride,
     this.suggested,
     this.suggestedName,
@@ -582,7 +642,9 @@ class ReviewEntryDetail extends ReviewEntry {
   /// Scored candidates, ranked best first. For a one-file unit, near-tied
   /// candidates are ordered by preference (header agreement, then a plain
   /// release over a compilation), so the list is not strictly sorted by
-  /// `similarityPct` inside a tie band.
+  /// `similarityPct` inside a tie band. A release the library holds that the
+  /// search did not offer is added once somebody opens the entry. `best` names
+  /// the one to pick first, which need not be the first.
   final List<ReviewCandidate> candidates;
 
   /// The submitting account's display name, or its username when it has none.
@@ -595,8 +657,8 @@ class ReviewEntryDetail extends ReviewEntry {
   /// tags were not written, a cover that stayed as it was): what
   /// `ReviewDecideResult` answered as `warnings` when it was made, and an
   /// auto-apply's, which answered nobody. A sentence the entry's submitter may
-  /// not read is left out, whoever reads the entry. Empty while the entry is
-  /// pending and once the decision is reverted.
+  /// not read is left out, whoever reads the entry. On a `reverted` entry, what
+  /// the revert could not put back, likewise. Empty while the entry is pending.
   final List<String> warnings;
 
   /// Why what this entry was to do without review was not done, in the server's
@@ -642,6 +704,10 @@ class ReviewEntryDetail extends ReviewEntry {
   /// in it: a decide naming a `mediaType` other than the entry's own is then
   /// refused with `conflict`. Absent while every file is staged.
   final bool mediumFixed;
+
+  /// What the last search of the entry asked and what came of it. Absent before
+  /// one ended, and where the last one failed (`identifyFailure`).
+  final ReviewSearch? lastSearch;
 
   /// What the last re-identify searched for in place of the files' own tags.
   /// Absent when nothing was typed. The `tracks` below always report the tags
@@ -728,6 +794,52 @@ class ReviewOverride {
   final String? title;
 }
 
+/// One finished search for an entry's release.
+class ReviewSearch {
+  const ReviewSearch({
+    required this.outcome,
+    required this.count,
+    required this.unchanged,
+    required this.endedAt,
+    this.provider,
+    this.providerName,
+    this.artist,
+    this.album,
+    this.title,
+  });
+
+  /// The service asked, as an id. Absent where none was.
+  final String? provider;
+
+  /// Its display name.
+  final String? providerName;
+
+  /// The artist asked for, typed or read off the files, as the search had it.
+  /// Absent where it named none.
+  final String? artist;
+
+  /// The album asked for, likewise.
+  final String? album;
+
+  /// The title asked for, likewise, on a single file.
+  final String? title;
+
+  /// `found`, `none` for nothing found, or `off` where nothing was asked,
+  /// matching being off for the entry's library or its medium not music. A
+  /// string, not a closed enum.
+  final String outcome;
+
+  /// How many candidates the entry has from it.
+  final int count;
+
+  /// The candidates are the releases the entry had before the search, none more
+  /// and none fewer.
+  final bool unchanged;
+
+  /// When it ended.
+  final DateTime endedAt;
+}
+
 /// Queue depth and auto-apply calibration.
 class ReviewStats {
   const ReviewStats({
@@ -770,15 +882,16 @@ class ReviewStats {
   /// Entries dismissed without action.
   final int skipped;
 
-  /// Entries later reverted, total: approvals, `unofficial` decisions and
-  /// `as-is` decisions that filed the tracks under the suggested name. A
-  /// reopened `skipped` entry is `pending` again and counts there.
+  /// Entries a decision of which was taken back, whatever they read now:
+  /// approvals, `unofficial` and `as-is` decisions. One that is `pending` again
+  /// counts there too. A reopened `skipped` entry does not count here.
   final int reverted;
 
-  /// Auto-applied entries later reverted; with `autoApplied` this is the
-  /// observed auto-apply revert rate, the trust signal the queue surfaces. An
-  /// entry applied because its submission asked to take its best match counts
-  /// in neither.
+  /// Entries the engine applied at its own threshold whose decision was taken
+  /// back, whatever they read now; with `autoApplied` this is the observed
+  /// auto-apply revert rate, the trust signal the queue surfaces. An entry
+  /// applied because its submission asked to take its best match counts in
+  /// neither.
   final int revertedAutoApplied;
 }
 
@@ -794,6 +907,7 @@ class ReviewTrack {
     this.discNo,
     this.duplicate,
     this.joined = false,
+    this.gone = false,
   });
 
   /// The catalog item pid, type-prefixed like every pid on this API; absent for
@@ -828,4 +942,8 @@ class ReviewTrack {
   /// decision may not edit; that item's metadata and who may edit it were not
   /// touched.
   final bool joined;
+
+  /// The song this file became is in the library no more: somebody deleted it
+  /// since, to the trash or for good, or made it part of an audiobook.
+  final bool gone;
 }

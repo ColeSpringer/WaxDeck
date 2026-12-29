@@ -39,9 +39,11 @@ ReviewEntryDetail reviewDetail({
   List<ReviewTrack>? tracks,
   List<String> warnings = const [],
   String? applyFailed,
+  CandidateSummary? best,
+  ReviewSearch? lastSearch,
 }) => ReviewEntryDetail(
   id: 'rv-1',
-  kind: 'match',
+  kind: _stages(origin) ? 'import' : 'match',
   status: status,
   mediaType: mediaType,
   origin: origin,
@@ -63,6 +65,8 @@ ReviewEntryDetail reviewDetail({
   createdAt: DateTime.utc(2026, 7, 1),
   warnings: warnings,
   applyFailed: applyFailed,
+  best: best,
+  lastSearch: lastSearch,
   candidates: candidates ?? reviewDetailCandidates,
   tracks:
       tracks ??
@@ -81,6 +85,10 @@ ReviewEntryDetail reviewDetail({
         ),
       ],
 );
+
+/// Whether an entry from [origin] brought its files in, as the server tells
+/// an import from an entry over files the library held.
+bool _stages(String origin) => origin == 'upload' || origin == 'acquisition';
 
 /// [reviewDetail]'s candidates: `mb-1`, the best, pairs the first file,
 /// leaves the second extra and misses one track; `mb-2` pairs nothing.
@@ -118,13 +126,24 @@ const reviewDetailCandidates = <ReviewCandidate>[
   ),
 ];
 
+/// [candidate] as `best` names it.
+CandidateSummary reviewBest(ReviewCandidate candidate) => CandidateSummary(
+  mbid: candidate.mbid,
+  title: candidate.title,
+  artist: candidate.artist,
+  year: candidate.year,
+  similarityPct: candidate.similarityPct,
+  inLibrary: candidate.inLibrary,
+);
+
 /// A fake server holding [detail] as its one entry, listed with the
-/// detail's status, origin, filed name and whether it can be reverted.
+/// detail's kind, status, origin, filed name and whether it can be reverted.
 FakeRepository reviewRepoWith(ReviewEntryDetail detail) {
   final repo = FakeRepository();
   repo.reviewEntries = [
     testReviewEntry(
       detail.id,
+      kind: detail.kind,
       status: detail.status,
       origin: detail.origin,
       revertible: detail.revertible,
@@ -134,6 +153,14 @@ FakeRepository reviewRepoWith(ReviewEntryDetail detail) {
   repo.reviewEntryDetails[detail.id] = detail;
   return repo;
 }
+
+/// The scroll the open entry is read in.
+Finder reviewEntryScroll() => find
+    .descendant(
+      of: find.byType(ReviewEntryView),
+      matching: find.byType(Scrollable),
+    )
+    .first;
 
 /// Decides at once, then holds the answer until [release] completes; the
 /// entry reads decided from then on.
@@ -249,6 +276,14 @@ Future<void> pickReviewAnswer(WidgetTester tester, ReviewAnswer answer) async {
 Future<void> approveDelivered(WidgetTester tester) async {
   await pickReviewAnswer(tester, const ReviewDeliveredAnswer());
   await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewApprove));
+}
+
+/// Discards the entry shown and confirms it, then settles.
+Future<void> discardReviewEntry(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewDiscard));
+  await tester.pumpAndSettle();
+  await tester.tap(find.bySemanticsIdentifier(SemanticsIds.confirmAccept));
+  await tester.pumpAndSettle();
 }
 
 /// Whether `rv-1`'s unofficial switch is on; null where none is drawn.

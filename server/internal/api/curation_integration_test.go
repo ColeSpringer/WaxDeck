@@ -149,12 +149,7 @@ func TestLooseAlbumMatchesAndAutoApplies(t *testing.T) {
 		t.Fatalf("messy album track not scanned: %+v", page.Items)
 	}
 
-	resp := h.postJSON(t, "/api/v1/items/"+seedPid+"/rematch", nil)
-	if resp.StatusCode != 202 {
-		t.Fatalf("rematch status = %d", resp.StatusCode)
-	}
-	entryID := decode[RematchResult](t, resp).ReviewEntryId
-	drainMatches(t, h)
+	entryID := h.scanMatched(t, seedPid)
 
 	entry := getReview(t, h, entryID)
 	if entry.Identifying {
@@ -216,7 +211,7 @@ func TestLooseAlbumMatchesAndAutoApplies(t *testing.T) {
 	}
 
 	// Reverting restores the messy fields and shows up in calibration.
-	resp = h.postJSON(t, "/api/v1/review/queue/"+entryID+"/revert", nil)
+	resp := h.postJSON(t, "/api/v1/review/queue/"+entryID+"/revert", nil)
 	if resp.StatusCode != 200 {
 		t.Fatalf("revert status = %d", resp.StatusCode)
 	}
@@ -862,18 +857,7 @@ func TestSingleFileAutoApplyGate(t *testing.T) {
 		t.Fatal("single fixture not scanned")
 	}
 
-	rematch := func() string {
-		t.Helper()
-		resp := h.postJSON(t, "/api/v1/items/"+seedPid+"/rematch", nil)
-		if resp.StatusCode != 202 {
-			t.Fatalf("rematch status = %d", resp.StatusCode)
-		}
-		id := decode[RematchResult](t, resp).ReviewEntryId
-		drainMatches(t, h)
-		return id
-	}
-
-	entry := getReview(t, h, rematch())
+	entry := getReview(t, h, h.scanMatched(t, seedPid))
 	if entry.Status != "pending" {
 		t.Fatalf("confident single status = %q, want pending while singles auto-apply is off", entry.Status)
 	}
@@ -882,9 +866,6 @@ func TestSingleFileAutoApplyGate(t *testing.T) {
 	}
 	if entry.Best.SimilarityPct < 95 {
 		t.Fatalf("one-file percentage = %v, want the missing tracks uncharged", entry.Best.SimilarityPct)
-	}
-	if resp := h.postJSON(t, "/api/v1/review/queue/"+entry.Id+"/decide", map[string]any{"action": "skip"}); resp.StatusCode != 200 {
-		t.Fatalf("skip status = %d", resp.StatusCode)
 	}
 
 	// Opting in flips the gate for the next identification.
@@ -902,7 +883,9 @@ func TestSingleFileAutoApplyGate(t *testing.T) {
 		t.Fatalf("stored matching = %+v, want singlesAutoApply on", stored)
 	}
 
-	if e := getReview(t, h, rematch()); e.Status != "auto-applied" {
+	wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+entry.Id+"/identify", map[string]any{}), 200, "searching again")
+	drainMatches(t, h)
+	if e := getReview(t, h, entry.Id); e.Status != "auto-applied" {
 		t.Fatalf("opted-in single status = %q, want auto-applied (best %+v)", e.Status, e.Best)
 	}
 
@@ -1540,12 +1523,7 @@ func TestApprovedMatchIsAttributedToMusicBrainz(t *testing.T) {
 		t.Fatalf("a freshly scanned item carries artist provenance %+v", got)
 	}
 
-	resp := h.postJSON(t, "/api/v1/items/"+seedPid+"/rematch", nil)
-	if resp.StatusCode != 202 {
-		t.Fatalf("rematch status = %d", resp.StatusCode)
-	}
-	entryID := decode[RematchResult](t, resp).ReviewEntryId
-	drainMatches(t, h)
+	entryID := h.scanMatched(t, seedPid)
 	if entry := getReview(t, h, entryID); entry.Status != "auto-applied" {
 		t.Fatalf("entry status = %q, want auto-applied", entry.Status)
 	}
@@ -1563,7 +1541,7 @@ func TestApprovedMatchIsAttributedToMusicBrainz(t *testing.T) {
 
 	// The revert puts the fields back under the attribution they had,
 	// which for a scanned file is the tag row the values came from.
-	resp = h.postJSON(t, "/api/v1/review/queue/"+entryID+"/revert", nil)
+	resp := h.postJSON(t, "/api/v1/review/queue/"+entryID+"/revert", nil)
 	if resp.StatusCode != 200 {
 		t.Fatalf("revert status = %d", resp.StatusCode)
 	}
@@ -1632,12 +1610,7 @@ func TestRevertKeepsTheAlbumWhole(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	resp = h.postJSON(t, "/api/v1/items/"+seedPid+"/rematch", nil)
-	if resp.StatusCode != 202 {
-		t.Fatalf("rematch status = %d", resp.StatusCode)
-	}
-	entryID := decode[RematchResult](t, resp).ReviewEntryId
-	drainMatches(t, h)
+	entryID := h.scanMatched(t, seedPid)
 	if entry := getReview(t, h, entryID); entry.Status != "auto-applied" {
 		t.Fatalf("entry status = %q, want auto-applied", entry.Status)
 	}

@@ -95,7 +95,7 @@ func reopenQueued(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, 
 	if status, _ := decidedEntry(t, ctx, svc, id); status != reviewSkipped {
 		t.Fatalf("entry = %s, want it skipped", status)
 	}
-	got, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
+	got, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestASkipUndoneWhileTheSearchRunsKeepsItsResult(t *testing.T) {
 		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil); err != nil {
 			t.Errorf("skip while identifying: %v", err)
 		}
-		if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+		if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 			t.Errorf("undo while identifying: %v", err)
 		}
 	}
@@ -211,7 +211,7 @@ func TestAReopenAfterAQuietSkipSearchesNothing(t *testing.T) {
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	got, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
+	got, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
 	if err != nil {
 		t.Fatal(err)
 	}

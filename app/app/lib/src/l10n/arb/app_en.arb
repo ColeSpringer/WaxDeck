@@ -7308,9 +7308,17 @@
   "@errorReviewDecided": {
     "description": "Error sentence for a review decision or new search refused with `conflict` and the params' reason decided: another administrator or another device decided the entry first, and the screen then shows how it was decided."
   },
+  "errorReviewFilesGone": "Its files are gone, so it cannot come back to the queue.",
+  "@errorReviewFilesGone": {
+    "description": "Error sentence for the revert of a review entry refused with `conflict` and the params' reason staged-files-gone: the uploaded files the entry waited with were cleared away since."
+  },
   "errorReviewLaterDecision": "A later decision changed some of the same tracks. Revert that one first, then try again.",
   "@errorReviewLaterDecision": {
     "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason later-decision: another entry's decision made since stands over some of its tracks. It does not say which, as the entry can be one the reader may not see."
+  },
+  "errorReviewTrackHeld": "That album already has this song. Open the entry to decide.",
+  "@errorReviewTrackHeld": {
+    "description": "Error sentence for a bulk approve refused with `conflict` and the params' reason track-held: the best candidate is an album the library has, with one of the entry's songs on it already."
   },
   "errorServiceUnreachable": "An outside service this needs did not answer. Try again later.",
   "@errorServiceUnreachable": {
@@ -15696,6 +15704,10 @@
       }
     }
   },
+  "reviewApproveAllCopies": "Every file is already in your library. Add it as another copy, or discard it.",
+  "@reviewApproveAllCopies": {
+    "description": "Message when the a key asks to approve an open entry whose every file holds audio the library already has: no answer can be picked there, and the entry's own buttons add the files as copies (Add as another copy) or throw them away (Discard)."
+  },
   "reviewApproveIdentifying": "Identifying: approve once the candidate lookup has finished",
   "@reviewApproveIdentifying": {
     "description": "Snackbar when the a key on a queue row asks to approve an entry whose candidate lookup is still running: the candidates it would approve belong to the search being replaced, so nothing is sent. Worded as the Identifying line the row shows."
@@ -15754,15 +15766,28 @@
       }
     }
   },
-  "reviewBulkShort": "{count, plural, =1{1 thing could not be done} other{{count} things could not be done}}",
-  "@reviewBulkShort": {
-    "description": "Line of what a bulk decision could not do: how many of the server's warnings came back on entries it did decide, listed under it on the Notifications screen.",
+  "reviewBulkHeldOnAlbum": "{count, plural, =1{1 entry's album already has the song, so open it to decide} other{{count} entries' albums already have the song, so open each to decide}}",
+  "@reviewBulkHeldOnAlbum": {
+    "description": "Line of a bulk Approve's snackbar for the selected entries it left undecided because the album each would join has one of its songs already. {count} is how many were left.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "reviewBulkUndoes": "{count, plural, =1{Only 1 can be undone} other{Only {count} can be undone}}",
+  "@reviewBulkUndoes": {
+    "description": "Line under how many entries a bulk decision decided, where its Undo takes back some of them alone: the files of the others stay in the library as they were kept.",
     "placeholders": {
       "count": {
         "type": "int",
-        "example": "7"
+        "example": "2"
       }
     }
+  },
+  "reviewBulkWarned": "Decided, but not all of it could be done",
+  "@reviewBulkWarned": {
+    "description": "What a bulk decision could not do on entries it did decide, listed under it by entry on the Notifications screen. It gives no count, as entries leave the list once they are undone."
   },
   "reviewCandidateBarcode": "barcode {barcode}",
   "@reviewCandidateBarcode": {
@@ -15920,7 +15945,7 @@
   },
   "reviewDecisionWarnings": "What this decision could not do",
   "@reviewDecisionWarnings": {
-    "description": "Heading on a decided entry over the server's sentences about what the decision could not do, a line each (a file whose tags were not written, a cover that stayed as it was)."
+    "description": "Heading on a decided entry over the server's sentences about what the decision could not do, a line each (a file whose tags were not written, a cover that stayed as it was). An undone entry has reviewUndoneWarnings instead."
   },
   "reviewDiffCurrent": "Current",
   "@reviewDiffCurrent": {
@@ -15944,7 +15969,7 @@
   "@reviewDiffMissing": {
     "description": "A candidate track with no local file to match it."
   },
-  "reviewDiffMissingBand": "Not in your library ({count})",
+  "reviewDiffMissingBand": "Not in these files ({count})",
   "@reviewDiffMissingBand": {
     "description": "Band between the tracks a unit holds and the candidate tracks it does not, so the second group does not read as more rows of the first.",
     "placeholders": {
@@ -15979,6 +16004,28 @@
   "reviewDiffUnofficialTag": "Unofficial",
   "@reviewDiffUnofficialTag": {
     "description": "Small tag beside the Proposed column's heading while the Unofficial release switch is on, or where the decision marked the entry so."
+  },
+  "reviewDiscardBody": "{count, plural, =0{Its files are already in your library and stay there. The entry leaves the queue for good.} =1{Its file is deleted. This cannot be undone.} other{Its {count} files are deleted. This cannot be undone.}}",
+  "@reviewDiscardBody": {
+    "description": "Under the question whether to discard an entry: how many uploaded files that deletes. {count} leaves out files a decision that failed part way had already put in the library, and is zero when it had put all of them there.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      }
+    }
+  },
+  "reviewDiscardTitle": "Discard this entry?",
+  "@reviewDiscardTitle": {
+    "description": "Question before an uploaded entry and its files are thrown away. The confirm button says Discard."
+  },
+  "reviewDiscarded": "Discarded 1 entry and its files",
+  "@reviewDiscarded": {
+    "description": "Snackbar after an entry was thrown away with the uploaded files it held."
+  },
+  "reviewDiscardedKept": "Discarded 1 entry",
+  "@reviewDiscardedKept": {
+    "description": "Snackbar after an entry was thrown away whose files had all entered the library before, where they stay: reviewDiscarded without the files."
   },
   "reviewDuplicateCount": "{count, plural, =1{1 duplicate} other{{count} duplicates}}",
   "@reviewDuplicateCount": {
@@ -16153,10 +16200,6 @@
   "@reviewIdentifying": {
     "description": "Beside a spinner on a queue row whose candidate lookup is still running."
   },
-  "reviewIdentifyingLong": "Identifying: candidate lookup is still running",
-  "@reviewIdentifyingLong": {
-    "description": "Beside a spinner on the entry itself, where there is room to say what is happening."
-  },
   "reviewIdentifyingQueued": "Waiting to identify",
   "@reviewIdentifyingQueued": {
     "description": "Beside a still glyph on a queue row whose identification is waiting for its turn."
@@ -16169,9 +16212,26 @@
   "@reviewIdentifyingRetrying": {
     "description": "Beside a still glyph on a queue row whose last lookup failed and will be tried again in a few minutes."
   },
-  "reviewIdentifyingRetryingLong": "Identifying: a lookup failed and will be tried again in a few minutes",
-  "@reviewIdentifyingRetryingLong": {
-    "description": "Beside a still glyph on the entry itself while it waits a few minutes to try a failed lookup again."
+  "reviewInLibraryAlbum": "Album in your library, edition unknown",
+  "@reviewInLibraryAlbum": {
+    "description": "On a candidate release: the library has this album, and nothing says which edition of it."
+  },
+  "reviewInLibraryEdition": "Another edition is in your library",
+  "@reviewInLibraryEdition": {
+    "description": "On a candidate release: the library has this album as another release of it."
+  },
+  "reviewInLibraryHeld": "{count, plural, =1{1 track already on it} other{{count} tracks already on it}}",
+  "@reviewInLibraryHeld": {
+    "description": "Among a candidate release's counts, for one whose album the library has: how many of the entry's files are songs that album has already.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "reviewInLibraryRelease": "In your library",
+  "@reviewInLibraryRelease": {
+    "description": "On a candidate release: the library has this very release, which approving it joins."
   },
   "reviewJoinedChip": "Added to an item the library already had",
   "@reviewJoinedChip": {
@@ -16215,6 +16275,20 @@
       }
     }
   },
+  "reviewMatchingSaved": "Saved for {library}: {mode}",
+  "@reviewMatchingSaved": {
+    "description": "Snackbar after a library's matching mode was set from the review queue's menu, which closes as it is chosen. {mode} is the menu's own wording of it.",
+    "placeholders": {
+      "library": {
+        "type": "String",
+        "example": "Music"
+      },
+      "mode": {
+        "type": "String",
+        "example": "Review everything"
+      }
+    }
+  },
   "reviewMatchingSingles": "Auto-apply confident singles",
   "@reviewMatchingSingles": {
     "description": "Per-library toggle row in the matching menu: lets a confident match for a lone file apply itself. Off queues every single for review. A single here is one uploaded or acquired file, not the release format."
@@ -16222,6 +16296,10 @@
   "reviewMatchingSinglesHelp": "Only applies while matching is automatic",
   "@reviewMatchingSinglesHelp": {
     "description": "Second line under the singles toggle: the switch is inert under the review and off modes."
+  },
+  "reviewMatchingSinglesOff": "Do not auto-apply singles",
+  "@reviewMatchingSinglesOff": {
+    "description": "What a library's matching was set to when the Auto-apply confident singles row was turned off, after the library's name in reviewMatchingSaved."
   },
   "reviewMedium": "Import as",
   "@reviewMedium": {
@@ -16344,6 +16422,166 @@
   "reviewSearchAgain": "Search again",
   "@reviewSearchAgain": {
     "description": "Re-runs identification with what is in the fields. Empty fields clear the stored override and run the plain derivation."
+  },
+  "reviewSearchFailed": "{service} did not answer after several tries. Search again later.",
+  "@reviewSearchFailed": {
+    "description": "Under Search again when the last search ended with no answer. {service} is the lookup service's name.",
+    "placeholders": {
+      "service": {
+        "type": "String",
+        "example": "MusicBrainz"
+      }
+    }
+  },
+  "reviewSearchFound": "{count, plural, =1{1 candidate on {service} for {query}} other{{count} candidates on {service} for {query}}}",
+  "@reviewSearchFound": {
+    "description": "Under Search again: what the last search found. {service} is the lookup service's name and {query} what was asked for, as reviewSearchQuery words it.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "service": {
+        "type": "String",
+        "example": "MusicBrainz"
+      },
+      "query": {
+        "type": "String",
+        "example": "\"Long Dive\" by Mono Tides"
+      }
+    }
+  },
+  "reviewSearchFoundUnnamed": "{count, plural, =1{1 candidate on {service}} other{{count} candidates on {service}}}",
+  "@reviewSearchFoundUnnamed": {
+    "description": "reviewSearchFound for files that name nothing to ask for, found by their sound.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "service": {
+        "type": "String",
+        "example": "MusicBrainz"
+      }
+    }
+  },
+  "reviewSearchNone": "Nothing on {service} for {query}. Try fewer words, or keep it as delivered.",
+  "@reviewSearchNone": {
+    "description": "Under Search again when the last search found nothing. {service} is the lookup service's name and {query} what was asked for, as reviewSearchQuery words it.",
+    "placeholders": {
+      "service": {
+        "type": "String",
+        "example": "MusicBrainz"
+      },
+      "query": {
+        "type": "String",
+        "example": "\"Long Dive\" by Mono Tides"
+      }
+    }
+  },
+  "reviewSearchNoneUnnamed": "Nothing on {service}. Type what to search for, or keep it as delivered.",
+  "@reviewSearchNoneUnnamed": {
+    "description": "reviewSearchNone for files that name nothing to ask for.",
+    "placeholders": {
+      "service": {
+        "type": "String",
+        "example": "MusicBrainz"
+      }
+    }
+  },
+  "reviewSearchOff": "Not searched: matching is off for this library.",
+  "@reviewSearchOff": {
+    "description": "Under Search again when nothing was asked because the entry's library has matching turned off."
+  },
+  "reviewSearchOffEmptyMessage": "Matching is off for this library.",
+  "@reviewSearchOffEmptyMessage": {
+    "description": "Under reviewSkippedTitle where an entry's candidates would be, when its library has matching turned off."
+  },
+  "reviewSearchOffMedium": "Not searched: only music is looked up.",
+  "@reviewSearchOffMedium": {
+    "description": "Under Search again when nothing was asked because the entry was delivered as an audiobook."
+  },
+  "reviewSearchOffMediumEmptyMessage": "Only music is looked up.",
+  "@reviewSearchOffMediumEmptyMessage": {
+    "description": "Under reviewSkippedTitle where an entry's candidates would be, when it was delivered as an audiobook and is read as music."
+  },
+  "reviewSearchQuery": "\"{name}\" by {artist}",
+  "@reviewSearchQuery": {
+    "description": "What a search asked for: a track's title or an album, and its artist.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Long Dive"
+      },
+      "artist": {
+        "type": "String",
+        "example": "Mono Tides"
+      }
+    }
+  },
+  "reviewSearchQueryAlone": "\"{name}\"",
+  "@reviewSearchQueryAlone": {
+    "description": "What a search asked for, where it named one thing: a title, an album or an artist.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Long Dive"
+      }
+    }
+  },
+  "reviewSearchQueryOn": "{query} on \"{album}\"",
+  "@reviewSearchQueryOn": {
+    "description": "What a search asked for, where it named an album beside a title. {query} is reviewSearchQuery or reviewSearchQueryAlone.",
+    "placeholders": {
+      "query": {
+        "type": "String",
+        "example": "\"Long Dive\" by Mono Tides"
+      },
+      "album": {
+        "type": "String",
+        "example": "Deep Water"
+      }
+    }
+  },
+  "reviewSearchRetrying": "{service} did not answer. Trying again in a few minutes.",
+  "@reviewSearchRetrying": {
+    "description": "On an entry whose last lookup failed, while it waits a few minutes to try again. {service} is the lookup service's name.",
+    "placeholders": {
+      "service": {
+        "type": "String",
+        "example": "MusicBrainz"
+      }
+    }
+  },
+  "reviewSearchRunning": "Searching {service}...",
+  "@reviewSearchRunning": {
+    "description": "On an entry while its candidate lookup runs. {service} is the lookup service's name.",
+    "placeholders": {
+      "service": {
+        "type": "String",
+        "example": "MusicBrainz"
+      }
+    }
+  },
+  "reviewSearchSame": "{count, plural, =1{Same candidate as before for {query}} other{Same {count} candidates as before for {query}}}",
+  "@reviewSearchSame": {
+    "description": "Under Search again when the last search found what the one before it had. {query} is what was asked for, as reviewSearchQuery words it.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "query": {
+        "type": "String",
+        "example": "\"Long Dive\" by Mono Tides"
+      }
+    }
+  },
+  "reviewSearchSameUnnamed": "{count, plural, =1{Same candidate as before} other{Same {count} candidates as before}}",
+  "@reviewSearchSameUnnamed": {
+    "description": "reviewSearchSame for files that name nothing to ask for.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "reviewSearchSuggested": "Suggested from source title",
   "@reviewSearchSuggested": {
@@ -16475,11 +16713,119 @@
   },
   "reviewUndo": "Undo",
   "@reviewUndo": {
-    "description": "Action on the confirmation of a decision whose entry leaves the screen as it lands (the pane or the page moves off it, or its row leaves the list): reverts that decision as the entry's own Revert does, or puts a skipped entry back in the queue."
+    "description": "Action on the confirmation of a decision, one entry's or a bulk one's: takes it back, as the entry's own Revert or Reopen does. Also what a refusal of that calls it, after the entry's title."
   },
-  "reviewUndone": "Decision undone",
-  "@reviewUndone": {
-    "description": "Snackbar once the Undo on a decision's confirmation has reverted it."
+  "reviewUndoing": "Taking it back...",
+  "@reviewUndoing": {
+    "description": "Snackbar from the press of Undo or Revert until the server has taken the decision, or a bulk one's decisions, back, which can take minutes while files are rewritten."
+  },
+  "reviewUndoneBulkShort": "{count, plural, =1{1 thing could not be put back} other{{count} things could not be put back}}",
+  "@reviewUndoneBulkShort": {
+    "description": "Line of what the undo of a bulk decision could not do: how many of the server's warnings came back on entries it did take back, listed under it on the Notifications screen.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "reviewUndoneFailedCount": "{count, plural, =1{1 could not be taken back} other{{count} could not be taken back}}",
+  "@reviewUndoneFailedCount": {
+    "description": "First line of what the undo of a bulk decision could not do: how many entries still stand as they were decided. The reason follows where they share one, and each entry is named under it on the Notifications screen.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "reviewUndoneGone": "Undone. \"{title}\" is not in your library any more.",
+  "@reviewUndoneGone": {
+    "description": "reviewUndoneImport for an entry every song of which was deleted since, on the message and on its page.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Hell Shell"
+      }
+    }
+  },
+  "reviewUndoneImport": "Undone. \"{title}\" has its earlier tags and cover back. It is still in your library.",
+  "@reviewUndoneImport": {
+    "description": "Said after the decision on files it brought into the library was undone, and on that entry's own page from then on. Beside it a button, metadataRematch, matches them again.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Hell Shell"
+      }
+    }
+  },
+  "reviewUndoneImportCount": "{count, plural, =1{1 undone, still in your library} other{{count} undone, still in your library}}",
+  "@reviewUndoneImportCount": {
+    "description": "Line of the snackbar after a bulk decision was undone: how many entries' files stay in the library with their earlier tags. It can follow reviewUndonePendingCount.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "reviewUndonePending": "\"{title}\" is back in the queue.",
+  "@reviewUndonePending": {
+    "description": "Said after a decision was undone and its entry waits for a decision again.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Hell Shell"
+      }
+    }
+  },
+  "reviewUndonePendingCount": "{count, plural, =1{1 entry is back in the queue} other{{count} entries are back in the queue}}",
+  "@reviewUndonePendingCount": {
+    "description": "Line of the snackbar after a bulk decision was undone: how many entries wait for a decision again.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "reviewUndonePlain": "Undone: \"{title}\"",
+  "@reviewUndonePlain": {
+    "description": "reviewUndoneImport where the server could not be asked what is left of the entry. Beside it a button opens the entry.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Hell Shell"
+      }
+    }
+  },
+  "reviewUndoneShort": "{count, plural, =1{{title}: taken back, but 1 thing could not be put back} other{{title}: taken back, but {count} things could not be put back}}",
+  "@reviewUndoneShort": {
+    "description": "What the undo of a decision could not put back, when the server warned of several things: they are listed under it on the Notifications screen. {title} is the entry's.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      },
+      "title": {
+        "type": "String",
+        "example": "Hell Shell"
+      }
+    }
+  },
+  "reviewUndoneShortImport": "Undone. \"{title}\" is still in your library.",
+  "@reviewUndoneShortImport": {
+    "description": "reviewUndoneImport where some of what the decision changed could not be put back: what that is stands under reviewUndoneWarnings, or on a message of its own.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Hell Shell"
+      }
+    }
+  },
+  "reviewUndoneWarnings": "What could not be put back",
+  "@reviewUndoneWarnings": {
+    "description": "Heading on an undone entry over the server's sentences about what taking the decision back could not restore, a line each, in the place of reviewDecisionWarnings."
   },
   "reviewUnofficialSwitch": "Unofficial release",
   "@reviewUnofficialSwitch": {
@@ -19988,6 +20334,14 @@
       }
     }
   },
+  "toolsOpenReviewDecided": "Open the decided entries",
+  "@toolsOpenReviewDecided": {
+    "description": "Accessible name of a finished URL download's forward glyph when all it brought in was filed already: a tap opens the review queue on its Decided entries."
+  },
+  "toolsOpenReviewEntry": "Open the review entry",
+  "@toolsOpenReviewEntry": {
+    "description": "Accessible name of a finished URL download's forward glyph when it brought in one entry: a tap opens that entry."
+  },
   "toolsOpenReviewQueue": "Open the review queue",
   "@toolsOpenReviewQueue": {
     "description": "Accessible name of a finished URL download's forward glyph: a tap opens the review queue, where its results wait."
@@ -21048,6 +21402,10 @@
         "example": "2"
       }
     }
+  },
+  "uploadsSourceMoved": "The file moved or is gone. Pick it again to upload it.",
+  "@uploadsSourceMoved": {
+    "description": "Why retrying an upload failed when the file it was picked from cannot be found on this device any more. The file's name stands before it."
   },
   "uploadsSourceUrl": "Source URL",
   "@uploadsSourceUrl": {

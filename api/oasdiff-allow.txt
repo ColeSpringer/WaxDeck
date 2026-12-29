@@ -49,3 +49,13 @@ POST /invites the `maxUses` request property's max was set to `1000000.00`
 # Removing an origin answers what its write-back could not do, as
 # correcting one does.
 DELETE /items/{pid}/acquisition removed the success response with the status `204`
+# Taking a decision back answers what it could not put back, as making one
+# does.
+POST /review/queue/{entryId}/revert removed the required property `createdAt` from the response with the `200` status
+POST /review/queue/{entryId}/revert removed the required property `id` from the response with the `200` status
+POST /review/queue/{entryId}/revert removed the required property `identifying` from the response with the `200` status
+POST /review/queue/{entryId}/revert removed the required property `kind` from the response with the `200` status
+POST /review/queue/{entryId}/revert removed the required property `mediaType` from the response with the `200` status
+POST /review/queue/{entryId}/revert removed the required property `origin` from the response with the `200` status
+POST /review/queue/{entryId}/revert removed the required property `status` from the response with the `200` status
+POST /review/queue/{entryId}/revert removed the required property `trackCount` from the response with the `200` status

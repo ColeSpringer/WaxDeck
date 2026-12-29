@@ -412,8 +412,9 @@ class _ComponentsPageState extends State<ComponentsPage> {
                 leading: const ArtworkImage(size: 48, monogram: ''),
                 figure: '71%',
                 name: 'Salt Harbour (Deluxe Edition), Nightjar',
+                badge: 'In your library',
                 detail: '2021, Tidal Works, US, Digital Media, 18 tracks',
-                note: '1 extra file',
+                note: '1 track already on it, 1 extra file',
                 footer: _scoreBars(const <(String, double)>[
                   ('Artist', 0.96),
                   ('Album', 0.62),
@@ -422,7 +423,7 @@ class _ComponentsPageState extends State<ComponentsPage> {
                 ]),
                 semanticLabel:
                     '71%, Salt Harbour (Deluxe Edition) by '
-                    'Nightjar, 2021',
+                    'Nightjar, In your library, 2021',
               ),
               const SizedBox(height: WaxSpace.s16),
               WaxPickRow<String>(
@@ -1354,6 +1355,13 @@ class _ComponentsPageState extends State<ComponentsPage> {
             actionLabel: 'Undo',
             onAction: () {},
             onClose: () {},
+          ),
+          WaxMessageBar(
+            message:
+                'Marked The Long Way to a Small Angry Planet finished, and '
+                'put its place back at the start',
+            actionLabel: 'Undo',
+            onAction: () {},
           ),
           WaxMessageBar(
             message:

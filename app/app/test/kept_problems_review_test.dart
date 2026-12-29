@@ -281,25 +281,25 @@ void main() {
       final (container, raised) = await _queue(tester, repo);
       await _bulk(tester, ['rv-1', 'rv-2', 'rv-3']);
 
-      expect(raised, hasLength(2));
+      expect(raised, hasLength(3));
       expect(
         shellMessageText(raised.first),
         'Decided 2 entries\nFirst Album: 4.flac: brought back Old Song',
       );
       expect(raised.first.problem, isFalse);
-      final [text, ...details] = _kept(container).single;
-      expect(
-        text,
-        '1 entry could not be decided\n'
-        'b.flac: destination already exists in the library\n'
-        '4 things could not be done',
-      );
-      expect(details, [
-        'First Album: 1.flac: cover\n'
-            'First Album: 2.flac: cover\n'
-            'First Album: 3.flac: cover',
-        'Second Album: b.flac: destination already exists in the library',
-        'Third Album: 5.flac: tags',
+      expect(_kept(container), [
+        [
+          'Decided, but not all of it could be done',
+          'First Album: 1.flac: cover\n'
+              'First Album: 2.flac: cover\n'
+              'First Album: 3.flac: cover',
+          'Third Album: 5.flac: tags',
+        ],
+        [
+          '1 entry could not be decided\n'
+              'b.flac: destination already exists in the library',
+          'Second Album: b.flac: destination already exists in the library',
+        ],
       ]);
     });
 
@@ -397,11 +397,10 @@ void main() {
       final (container, raised) = await _queue(tester, repo);
       await _bulk(tester, ['rv-1', 'rv-2', 'rv-3']);
       repo.bulkOutcomes.remove('rv-2');
-      expect(raised.last.actionLabel, 'Retry');
-      raised.last.onAction!();
+      raised.singleWhere((m) => m.actionLabel == 'Retry').onAction!();
       await tester.pumpAndSettle();
       expect(repo.decideBulkCalls.last.entryIds, ['rv-2']);
-      final lines = _kept(container).single;
+      final lines = _kept(container).expand((row) => row);
       expect(lines, contains('First Album: 1.flac: tags'));
       expect(
         lines,
@@ -431,7 +430,7 @@ void main() {
         );
       final (container, _) = await _queue(tester, repo);
       await _bulk(tester, ['rv-1', 'rv-2']);
-      expect(_kept(container), hasLength(1));
+      expect(_kept(container), hasLength(2));
 
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
@@ -659,7 +658,7 @@ void main() {
       ),
     )..setLibraryMatchingError = _busy;
     repo.libraries.add(const LibraryInfo(pid: 'lb-1', name: 'Music'));
-    final (container, _) = await _queue(tester, repo);
+    final (container, raised) = await _queue(tester, repo);
     Future<void> review() async {
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.matchingMenu));
       await tester.pumpAndSettle();
@@ -676,5 +675,44 @@ void main() {
     repo.setLibraryMatchingError = null;
     await review();
     expect(bellRows(container), isEmpty);
+    expect(shellMessageText(raised.last), 'Saved for Music: Review everything');
   });
+
+  for (final (locale, on, off) in const [
+    (
+      Locale('en'),
+      'Saved for Music: Auto-apply confident singles',
+      'Saved for Music: Do not auto-apply singles',
+    ),
+    (
+      Locale('es'),
+      'Guardado para Music: Aplicar automáticamente las coincidencias seguras '
+          'de archivos sueltos',
+      'Guardado para Music: No aplicar automáticamente los archivos sueltos',
+    ),
+  ]) {
+    testWidgets('the singles switch says which way it went, in $locale', (
+      tester,
+    ) async {
+      final repo = FakeRepository(
+        sessionState: const SessionState(
+          authenticated: true,
+          user: WaxDeckUser(id: 'us-1', username: 'admin', roles: ['admin']),
+        ),
+      );
+      repo.libraries.add(const LibraryInfo(pid: 'lb-1', name: 'Music'));
+      final (_, raised) = await _queue(tester, repo, locale: locale);
+      for (final said in [on, off]) {
+        await tester.tap(find.bySemanticsIdentifier(SemanticsIds.matchingMenu));
+        await tester.pumpAndSettle();
+        final row = find.bySemanticsIdentifier(
+          SemanticsIds.matchingSingles('lb-1'),
+        );
+        await tester.ensureVisible(row);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(shellMessageText(raised.last), said);
+      }
+    });
+  }
 }

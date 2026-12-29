@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
@@ -19,6 +19,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'direction_glyph.dart';
 import 'fakes.dart';
+import 'left_page.dart';
 import 'row_nodes.dart';
 import 'wax_finders.dart';
 
@@ -893,6 +894,75 @@ void main() {
       findsNothing,
     );
   });
+
+  for (final (what, thrown, said) in [
+    (
+      'moved',
+      PlatformException(code: 'not-found'),
+      'long-take.flac: The file moved or is gone. Pick it again to upload it.',
+    ),
+    (
+      'shrank',
+      StateError('the picked file shrank mid-upload'),
+      'long-take.flac: The file could not be read',
+    ),
+  ]) {
+    testWidgets('a Retry on a file that $what says so, until it is sent', (
+      tester,
+    ) async {
+      final repo = FakeRepository(sessionState: testUploaderSession());
+      final bytes = Uint8List(2621440);
+      Object? gone;
+      final container = _container(
+        repo,
+        picker: _FakePicker([
+          PickedAudioFile(
+            name: 'long-take.flac',
+            size: bytes.length,
+            openRead: ([int? start, int? end]) => gone == null
+                ? Stream.value(Uint8List.sublistView(bytes, start ?? 0, end))
+                : Stream.error(gone),
+          ),
+        ]),
+      );
+      repo.uploadError = null;
+      var puts = 0;
+      repo.onPutUploadData = () {
+        if (++puts == 2) {
+          repo.uploadError = const WaxDeckApiException(
+            code: 'invalid-request',
+            message: 'offset out of range',
+            statusCode: 400,
+          );
+        }
+      };
+      await _pump(tester, container);
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.uploadPick));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.uploadMediaConfirm),
+      );
+      await tester.pumpAndSettle();
+      repo
+        ..uploadError = null
+        ..onPutUploadData = null;
+      final id = repo.uploadsById.keys.single;
+      final retry = find.bySemanticsIdentifier(SemanticsIds.uploadRetry(id));
+
+      gone = thrown;
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(shellMessageText(raisedMessage(tester)), said);
+      expect(raisedMessage(tester)!.problem, isTrue);
+      expect(retry, findsOneWidget);
+
+      gone = null;
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(repo.uploadsById[id]!.state, 'staged');
+      expect(bellRows(container).where((row) => row.problem), isEmpty);
+    });
+  }
 
   testWidgets('an imported duplicate says the library kept what it had', (
     tester,

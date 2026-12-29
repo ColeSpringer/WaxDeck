@@ -861,6 +861,10 @@ const baselineSchema = `
 		-- match) rather than the matcher's own threshold: calibration
 		-- counts leave it out.
 		accepted_best  INTEGER NOT NULL DEFAULT 0,
+		-- Whether a decision of the entry was taken back, and one the
+		-- matcher made at its own threshold, whatever it reads now.
+		undone         INTEGER NOT NULL DEFAULT 0,
+		auto_undone    INTEGER NOT NULL DEFAULT 0,
 		payload        TEXT    NOT NULL DEFAULT '{}',
 		snapshot       TEXT    NOT NULL DEFAULT '',
 		created_at_ns  INTEGER NOT NULL,

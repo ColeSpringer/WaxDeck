@@ -469,8 +469,8 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
   /// a, s and u. On the entry the pane shows each is the control it
   /// stands for there, by the rule the page form's keys read
   /// ([reviewKeyDecision]): `a` the pane's Approve with its picked
-  /// answer, nothing while that is disabled, `u` the same with its
-  /// unofficial switch on. Elsewhere they decide the
+  /// answer, or why there is none, `u` the same with its unofficial switch
+  /// on. Elsewhere they decide the
   /// cursor's row as it reads, after checks that answer in words and send
   /// nothing, or open the entry.
   Future<void> _decideSelected(String action) async {
@@ -480,7 +480,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
       if (_leaving == open) return;
       final args = reviewKeyDecision(ref, open, action);
       final detail = ref.read(reviewEntryProvider(open)).value;
-      if (args == null || detail == null) return;
+      if (args == null || detail == null) {
+        if (action == 'approve') answerNothingPicked(ref, context.l10n, open);
+        return;
+      }
       final mediaType = reviewDecisionMedium(
         ref,
         open,
@@ -493,27 +496,17 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     final entry = _cursorRow;
     if (entry == null || entry.status != 'pending') return;
     final l10n = context.l10n;
-    // The key's answer, at once, in the run of the queue's confirmations:
-    // the newest key's answer is the bar, and nothing older comes back.
-    void refuse(String text) => ref
-        .read(shellMessengerProvider)
-        .problem(
-          entrySaid(l10n, entry.title, text),
-          about: NotificationKind.reviewQueue,
-          location: WaxRoute.reviewEntry(entry.id),
-          channel: ShellChannel.review,
-          subject: entry.id,
-          interrupts: true,
-        );
+    void refuse(String text) =>
+        refuseReviewKey(ref, l10n, entry.id, entry.title, text);
     // The candidates it would approve belong to the search being
     // replaced. A skip or an unofficial release takes none of them.
     if (action == 'approve' && entry.identifying) {
       refuse(l10n.reviewApproveIdentifying);
       return;
     }
-    // Opened, for the decision to be made where the duplicates can be
-    // seen.
-    if (_heldBack(entry, action)) {
+    // Opened, for the decision to be made where the duplicates, or the
+    // album that has the song already, can be seen.
+    if (_heldBack(entry, action) || _onAlbum(entry, action)) {
       _open(entry);
       return;
     }
@@ -617,6 +610,13 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
       entry.duplicateCount > 0 &&
       const {'approve', 'unofficial'}.contains(action);
 
+  /// Whether [action] would put [entry]'s song a second time on an album
+  /// the library has, which the list leaves to its pane too.
+  static bool _onAlbum(ReviewEntry entry, String action) =>
+      action == 'approve' &&
+      entry.status == 'pending' &&
+      (entry.best?.inLibrary?.heldTracks ?? 0) > 0;
+
   /// Whether a bulk [action] leaves [entry] to its pane for its medium: a
   /// bulk call carries none, so an entry the pane switched away from its
   /// own is decided there, and a bulk approve sends a release, which an
@@ -646,6 +646,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     if (approve && entry.identifying) return _BulkHold.identifying;
     if (_heldBack(entry, action)) return _BulkHold.duplicates;
     if (_bulkMediumHeld(entry, action)) return _BulkHold.medium;
+    if (_onAlbum(entry, action)) return _BulkHold.onAlbum;
     if (approve && entry.best == null) return _BulkHold.noCandidate;
     return null;
   }
@@ -708,9 +709,11 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
 
   /// Sends [ids] and says how it went, [held] counting the entries held
   /// back, by the reason each is, [heldIds] those entries, [toPane] the ones
-  /// held for their pane. What took is good news, and what was refused,
-  /// held back or warned of is one problem after it, on another channel so
-  /// that neither cuts the other's bar.
+  /// held for their pane. What took is good news, with an Undo for what of
+  /// it can be taken back, and how many that is where it is not all. What was
+  /// refused or held back is one problem after it. What an entry that took
+  /// was warned of is another, which loses its line once that is undone. Each
+  /// is on a channel of its own, so that none cuts another's bar.
   Future<void> _sendClaimed(
     String action,
     List<String> ids,
@@ -720,6 +723,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
   ) async {
     final l10n = context.l10n;
     final asked = _asked();
+    final container = ProviderScope.containerOf(context, listen: false);
     final shown = widget.openEntryId;
     // Read before the rows go: each line said of an entry names it.
     final titles = {for (final entry in _entries) entry.id: entry.title};
@@ -743,7 +747,6 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
               ),
             ),
       };
-      final warnings = outcomes.fold(0, (sum, o) => sum + o.warnings.length);
       final took = {
         for (final o in outcomes)
           if (o.ok) o.entryId,
@@ -752,20 +755,43 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
       for (final id in took) {
         settleReviewEntry(asked, id);
       }
+      final back = [
+        for (final o in outcomes)
+          if (o.ok && o.revertible) o.entryId,
+      ];
       if (took.isNotEmpty) {
         asked.say(
-          reviewDecidedText(l10n, took.length, [
-            for (final o in outcomes)
-              for (final note in o.notes) of(o.entryId, note),
-          ]),
+          [
+            reviewDecidedText(l10n, took.length, [
+              for (final o in outcomes)
+                for (final note in o.notes) of(o.entryId, note),
+            ]),
+            if (back.isNotEmpty && back.length < took.length)
+              l10n.reviewBulkUndoes(back.length),
+          ].join('\n'),
           about: NotificationKind.reviewQueue,
           channel: ShellChannel.review,
           subject: took.first,
+          actionLabel: back.isEmpty ? null : l10n.reviewUndo,
+          onAction: back.isEmpty
+              ? null
+              : () => unawaited(
+                  undoReviewBulk(
+                    container,
+                    l10n,
+                    back,
+                    asked,
+                    titles: titles,
+                    confirmed: took.first,
+                  ),
+                ),
+          // As a single decision's, whose undo is no use late.
+          interrupts: back.isNotEmpty,
         );
       }
       final short = <String>{
         for (final o in outcomes)
-          if (!o.ok || o.warnings.isNotEmpty) o.entryId,
+          if (!o.ok) o.entryId,
         ...heldIds,
       };
       if (short.isNotEmpty) {
@@ -785,22 +811,18 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
                     count,
                   ),
                   _BulkHold.duplicates => l10n.reviewBulkHeldDuplicates(count),
+                  _BulkHold.onAlbum => l10n.reviewBulkHeldOnAlbum(count),
                   _BulkHold.medium => l10n.reviewBulkHeldMedium(count),
                   _BulkHold.noCandidate => l10n.reviewBulkHeldNoCandidate(
                     count,
                   ),
                 },
-            if (warnings > 0) l10n.reviewBulkShort(warnings),
           ].join('\n'),
           names: {
             for (final id in heldIds) id: titles[id] ?? l10n.reviewUntitled,
             for (final o in outcomes)
               if (failed[o] case final reason?)
-                o.entryId: of(o.entryId, reason)
-              else if (o.warnings.isNotEmpty)
-                o.entryId: [
-                  for (final warning in o.warnings) of(o.entryId, warning),
-                ].join('\n'),
+                o.entryId: of(o.entryId, reason),
           },
           about: NotificationKind.reviewQueue,
           channel: ShellChannel.reviewBulk,
@@ -810,6 +832,24 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
           refused: {for (final o in failed.keys) o.entryId: o.code},
           mounted: () => mounted,
           retry: (again) => _decideBulk(action, again),
+        );
+      }
+      final warned = {
+        for (final o in outcomes)
+          if (o.ok && o.warnings.isNotEmpty)
+            o.entryId: [
+              for (final warning in o.warnings) of(o.entryId, warning),
+            ].join('\n'),
+      };
+      if (warned.isNotEmpty) {
+        final one = outcomes.fold(0, (sum, o) => sum + o.warnings.length) == 1;
+        asked.failed(
+          one ? warned.values.single : l10n.reviewBulkWarned,
+          about: NotificationKind.reviewQueue,
+          channel: ShellChannel.reviewWarnings,
+          subject: warned.keys.first,
+          alsoSubjects: warned.keys.skip(1).toList(),
+          names: one ? const <String, String>{} : warned,
         );
       }
       // The pane leaves an entry the bulk took, for one it did not: the
@@ -1629,18 +1669,24 @@ class _MatchingModeMenu extends ConsumerWidget {
   }
 
   /// Sends [write], one of a library's matching settings, the one [setting]
-  /// names, which its row calls [name].
+  /// names, which its row calls [name], and says [saved]: the menu closed
+  /// as it was chosen.
   static Future<void> _save(
     BuildContext context,
     String setting,
     String name,
+    String saved,
     Future<void> Function() write,
   ) async {
     final l10n = context.l10n;
     final asked = AskedFrom.of(context, within: WaxRoute.review);
     try {
       await write();
-      asked.settled(ShellChannel.libraries, setting);
+      asked.messenger.answer(
+        saved,
+        channel: ShellChannel.libraries,
+        subject: setting,
+      );
     } on WaxDeckApiException catch (e) {
       asked.failed(
         explainError(l10n, e),
@@ -1662,6 +1708,10 @@ class _MatchingModeMenu extends ConsumerWidget {
     context,
     'matching:${library.pid}',
     context.l10n.adminLibraryMatchingLabel(library.name),
+    context.l10n.reviewMatchingSaved(
+      library.name,
+      _modeLabel(context.l10n, mode),
+    ),
     () => ref.read(libraryMatchingProvider(library.pid).notifier).setMode(mode),
   );
 
@@ -1681,6 +1731,10 @@ class _MatchingModeMenu extends ConsumerWidget {
       context,
       'matching-singles:${library.pid}',
       l10n.reviewMatchingRow(library.name, l10n.reviewMatchingSingles),
+      l10n.reviewMatchingSaved(
+        library.name,
+        on ? l10n.reviewMatchingSinglesOff : l10n.reviewMatchingSingles,
+      ),
       () => ref
           .read(libraryMatchingProvider(library.pid).notifier)
           .setSinglesAutoApply(!on),
@@ -1736,6 +1790,7 @@ Key _reviewKey(ReviewEntry entry) => ValueKey(SemanticsIds.reviewRow(entry.id));
 enum _BulkHold {
   identifying,
   duplicates,
+  onAlbum,
   medium,
   noCandidate;
 
@@ -1773,6 +1828,9 @@ class _ReviewRow extends StatelessWidget {
   final VoidCallback onLongPress;
 
   static const double _picture = 56;
+
+  /// The library mark's side, no taller than the line it is on.
+  static const double _mark = 14;
 
   /// A row's height at the default text size.
   static const double extent = 76;
@@ -1817,6 +1875,7 @@ class _ReviewRow extends StatelessWidget {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final best = entry.best;
+    final inLibrary = _inLibrary(l10n);
     final name = entry.title ?? l10n.reviewUntitled;
     final title = entry.artist == null
         ? name
@@ -1917,6 +1976,30 @@ class _ReviewRow extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                         ),
+                        if (inLibrary case final said?) ...<Widget>[
+                          const SizedBox(width: WaxSpace.s8),
+                          WaxIcon(
+                            WaxIcons.library,
+                            size: _mark,
+                            color: colors.textSecondary,
+                          ),
+                          // Where the words would leave the candidate too
+                          // little, a phone's line among them, the mark
+                          // stands alone, as the row's label words it.
+                          if (_wordsFit(
+                            context,
+                            line.maxWidth,
+                            said,
+                          )) ...<Widget>[
+                            const SizedBox(width: WaxSpace.s4),
+                            Text(
+                              said,
+                              style: WaxType.captionStrong.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ],
                         // The pane drops its warning once decided, and so
                         // does the row, whose status then leads this line.
                         if (_showsDuplicates) ...<Widget>[
@@ -1926,7 +2009,10 @@ class _ReviewRow extends StatelessWidget {
                           // shrinks to fit rather than run past the row.
                           ConstrainedBox(
                             constraints: BoxConstraints(
-                              maxWidth: line.maxWidth - WaxSpace.s8,
+                              maxWidth:
+                                  line.maxWidth -
+                                  WaxSpace.s8 -
+                                  (inLibrary == null ? 0 : _mark + WaxSpace.s8),
                             ),
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
@@ -1987,17 +2073,64 @@ class _ReviewRow extends StatelessWidget {
     );
   }
 
+  /// The least of the second line the best candidate keeps, at the default
+  /// text size.
+  static const double _summaryLeast = 200;
+
+  /// Whether [said] fits on a second line [width] wide, beside its mark and
+  /// any duplicates chip, with [_summaryLeast] left.
+  bool _wordsFit(BuildContext context, double width, String said) {
+    final scaler = MediaQuery.textScalerOf(context);
+    double wide(String text, TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    final chip = _showsDuplicates
+        ? wide(
+                context.l10n.reviewDuplicateCount(entry.duplicateCount),
+                WaxType.monoData,
+              ) +
+              3 * WaxSpace.s8 +
+              2
+        : 0;
+    return width -
+            wide(said, WaxType.captionStrong) -
+            (WaxSpace.s8 + _mark + WaxSpace.s4) -
+            chip >=
+        scaler.extentOf(WaxType.caption, _summaryLeast);
+  }
+
+  /// What the library has of the best candidate the second line names, or
+  /// null for nothing.
+  String? _inLibrary(AppLocalizations l10n) =>
+      entry.status == 'pending' && !entry.identifying && !_failed
+      ? reviewInLibrarySaid(l10n, entry.best?.inLibrary)
+      : null;
+
   /// Whether the row draws its duplicates chip.
   bool get _showsDuplicates =>
       entry.status == 'pending' && entry.duplicateCount > 0;
 
   /// What the row says to a screen reader: its name line, its second line
-  /// as drawn, the origin badge and the duplicates chip. The picture is
-  /// decoration, and select mode's tick is the row's value.
+  /// as drawn, what the library has of the candidate on it, the origin
+  /// badge and the duplicates chip. The picture is decoration, and select
+  /// mode's tick is the row's value.
   String _spoken(AppLocalizations l10n, WaxLocalizations wax, String title) =>
       <String>[
         title,
         entry.identifying ? _identifying(l10n) : _summary(l10n, wax),
+        if (_inLibrary(l10n) case final said?) ...<String>[
+          said,
+          ?reviewHeldTracksSaid(l10n, entry.best?.inLibrary),
+        ],
         _originLabel(l10n, wax, entry),
         if (_showsDuplicates) l10n.reviewDuplicateCount(entry.duplicateCount),
       ].join(', ');

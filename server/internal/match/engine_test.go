@@ -30,11 +30,14 @@ type fakeSource struct {
 	recordingQueries []string
 	recordingNamed   []string
 	recordingAlbums  []string
-	failAll          bool
-	failRecordings   bool
+	// asked are the releases looked up by id.
+	asked          []string
+	failAll        bool
+	failRecordings bool
 }
 
 func (f *fakeSource) ReleaseByMBID(_ context.Context, mbid string) (*Release, error) {
+	f.asked = append(f.asked, mbid)
 	if f.failAll {
 		return nil, errors.New("provider down")
 	}
@@ -1793,5 +1796,33 @@ func TestTheMatchersOwnDecisionWithholdsAMarkedCut(t *testing.T) {
 				t.Fatalf("accept-best verdict %v (match %v), want below-floor", v, m != nil)
 			}
 		})
+	}
+}
+
+// What a search listed a song on is told whatever was fetched of it, each
+// release once, and nothing of the page's other songs.
+func TestListedOnIsEveryReleaseOfTheSong(t *testing.T) {
+	on := &Release{MBID: "a", Title: "Hits", Artist: "Band", Tracks: []ReleaseTrack{{RecordingMBID: "rec", Title: "Song", Disc: 1, Position: 1, DurationSec: 200}}}
+	src := &fakeSource{recordingHits: map[string][]*Release{"": {on}}, recordingListed: []ListedRecording{
+		{MBID: "rec", Title: "Song", Artist: "Band", Releases: []string{"a", "b", "c"}},
+		{MBID: "live", Title: "Song", Artist: "Band", Releases: []string{"c", "d"}},
+		{MBID: "other", Title: "Another Thing", Artist: "Band", Releases: []string{"e"}},
+	}}
+	track := func(title string) Track {
+		return Track{PID: title, Tags: map[string]string{"TITLE": title, "ARTIST": "Band"}, DurationSec: 200}
+	}
+	p, err := NewEngine(src, Config{}).Identify(t.Context(), Unit{Tracks: []Track{track("Song")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ListedOn(); !slices.Equal(got, []string{"a", "b", "c", "d"}) {
+		t.Errorf("listed on %v, want a to d", got)
+	}
+	p, err = NewEngine(src, Config{}).Identify(t.Context(), Unit{Tracks: []Track{track("Song"), track("Another Thing")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.ListedOn(); got != nil {
+		t.Errorf("two files are listed on %v, want none said", got)
 	}
 }

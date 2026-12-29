@@ -38,7 +38,7 @@ func approvedNightfall(t *testing.T) (*harness, []string) {
 	for _, title := range []string{"Harbor Lights", "Copper Sky", "Meridian Line"} {
 		pids = append(pids, h.itemTitled(t, h.token, title).Pid)
 	}
-	if e := getReview(t, h, h.rematchAndWait(t, pids[0])); e.Status != "auto-applied" {
+	if e := getReview(t, h, h.scanMatched(t, pids[0])); e.Status != "auto-applied" {
 		t.Fatalf("entry = %s, want auto-applied", e.Status)
 	}
 	for _, field := range []string{"title", "artist", "album"} {
@@ -142,9 +142,7 @@ func TestAnApprovalAfterAnUnlockGivesWay(t *testing.T) {
 	setLocks(t, h, pids[0], true, "title")
 	setLocks(t, h, pids[0], false, "title")
 	wantStatus(t, editFields(t, h, pids[0], map[string]any{"fields": map[string]string{"title": "Harbor Lites"}, "lock": false}), 200, "an edit that locks nothing")
-	if e := getReview(t, h, h.rematchAndWait(t, pids[0])); e.Status != "auto-applied" {
-		t.Fatalf("entry = %s, want auto-applied", e.Status)
-	}
+	h.approveRematch(t, pids[0])
 	wantLockedFrom(t, h, pids[0], "title", "enrichment")
 	wantStatus(t, editFields(t, h, pids[0], map[string]any{"fields": map[string]string{"title": "Harbour Lights"}}), 200, "editing the title approved again")
 }
@@ -271,9 +269,7 @@ func TestAnApprovedRecordingIDAnotherTrackHoldsTakesAnEdit(t *testing.T) {
 		t.Fatalf("over a person's lock = %v, want refused", err)
 	}
 	setLocks(t, h, pids[0], false, "mbid")
-	if e := getReview(t, h, h.rematchAndWait(t, pids[0])); e.Status != "auto-applied" {
-		t.Fatalf("entry = %s, want auto-applied", e.Status)
-	}
+	h.approveRematch(t, pids[0])
 	wantLockedFrom(t, h, pids[0], "mbid", "enrichment")
 	if err := edit(); err != nil {
 		t.Fatalf("over an approval's lock = %v, want it to land", err)

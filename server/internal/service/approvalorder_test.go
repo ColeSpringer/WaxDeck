@@ -20,7 +20,7 @@ import (
 // refusal that says so.
 func wantUnderLater(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, id string) {
 	t.Helper()
-	_, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
+	_, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
 	var refused *Error
 	if !errors.As(err, &refused) || refused.Kind != KindConflict || !maps.Equal(refused.Params, map[string]string{"reason": "later-decision"}) ||
 		!strings.Contains(refused.Msg, "revert that one first") {
@@ -191,7 +191,7 @@ func TestAnUndoDoesNotPassALaterOnesUndo(t *testing.T) {
 	later, _ := f.approve(t, numbered(1, "Release 1", 0, 1), 0, 1)
 	asked := make(chan error, 1)
 	f.svc.Ingest.undoFieldsHook = func(ctx context.Context, edits []model.ItemFieldEdit, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
-		_, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, older)
+		_, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, older)
 		asked <- err
 		return f.svc.lib.EditItemsFields(ctx, edits, opts)
 	}
@@ -295,7 +295,7 @@ func (f tracksFixture) stopUndo(t *testing.T, id string) {
 		return nil, errors.New("the server stopped")
 	}
 	defer func() { f.svc.Ingest.undoFieldsHook = nil }()
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err == nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err == nil {
 		t.Fatal("the undo succeeded, want it stopped")
 	}
 }

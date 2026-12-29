@@ -149,10 +149,12 @@ class WaxPickRow<T> extends StatefulWidget {
     required this.name,
     required this.semanticLabel,
     this.figure,
+    this.badge,
     this.detail,
     this.note,
     this.footer,
     this.enabled = true,
+    this.live = false,
     this.semanticsId,
     super.key,
   });
@@ -174,7 +176,12 @@ class WaxPickRow<T> extends StatefulWidget {
   /// A score that leads the name line, such as a percentage.
   final String? figure;
 
-  /// Up to two lines under the name, then cut.
+  /// What the library already has of this answer, on a line of its own
+  /// under the name beside a small library mark. It wraps and is never cut.
+  /// No control: a press on it picks the row.
+  final String? badge;
+
+  /// Up to two lines under the name and any [badge], then cut.
   final String? detail;
 
   /// Trails [detail], and wraps under it rather than being cut, for
@@ -187,6 +194,10 @@ class WaxPickRow<T> extends StatefulWidget {
   /// False draws the row but it cannot be picked, and arrow keys pass
   /// over it.
   final bool enabled;
+
+  /// Whether [semanticLabel] is read out as it changes, for a row picked by
+  /// nobody while the list is on screen.
+  final bool live;
 
   final String? semanticsId;
 
@@ -280,9 +291,16 @@ class _WaxPickRowState<T> extends State<WaxPickRow<T>> with RadioClient<T> {
 
     final scaler = MediaQuery.textScalerOf(context);
     final nameStyle = WaxType.titleItem.copyWith(color: strong);
-    // The mark centred on the name's first line at any text scale.
-    final nameLine = scaler.scale(nameStyle.fontSize!) * nameStyle.height!;
+    // The mark centred on the name's first line at any text scale, and the
+    // badge's on its own.
+    double lineOf(TextStyle style) =>
+        scaler.scale(style.fontSize!) * style.height!;
+    final nameLine = lineOf(nameStyle);
     const markSize = 16.0;
+    final badgeStyle = WaxType.captionStrong.copyWith(
+      color: picked || dimmed ? weak : colors.textPrimary,
+    );
+    const badgeMark = 14.0;
 
     final body = Column(
       mainAxisSize: MainAxisSize.min,
@@ -294,6 +312,24 @@ class _WaxPickRowState<T> extends State<WaxPickRow<T>> with RadioClient<T> {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
+        if (widget.badge case final badge?)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: EdgeInsets.only(
+                  top: math.max(0, (lineOf(badgeStyle) - badgeMark) / 2),
+                ),
+                child: WaxIcon(
+                  WaxIcons.library,
+                  size: badgeMark,
+                  color: badgeStyle.color,
+                ),
+              ),
+              const SizedBox(width: WaxSpace.s4),
+              Expanded(child: Text(badge, style: badgeStyle)),
+            ],
+          ),
         if (widget.detail != null || widget.note != null)
           Wrap(
             spacing: WaxSpace.s8,
@@ -399,6 +435,7 @@ class _WaxPickRowState<T> extends State<WaxPickRow<T>> with RadioClient<T> {
       identifier: widget.semanticsId,
       container: true,
       inMutuallyExclusiveGroup: true,
+      liveRegion: widget.live,
       checked: picked,
       enabled: interactive,
       label: widget.semanticLabel,

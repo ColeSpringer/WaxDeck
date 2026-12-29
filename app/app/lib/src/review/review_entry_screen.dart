@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +11,7 @@ import '../l10n/l10n.dart';
 import '../library/item_delete.dart' show notesSaid;
 import '../media_view.dart';
 import '../notifications/notifications_controller.dart';
+import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/async_face.dart';
@@ -21,8 +23,10 @@ import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import '../shell/shortcuts.dart';
+import '../tools/job_rows.dart' show RelativeTimeKind, RelativeTimeLine;
 import '../uploads/uploads_controller.dart' show uploadTargetsProvider;
 import '../uploads/uploads_screen.dart';
+import 'held_sliver.dart';
 import 'review_answers.dart';
 import 'review_controller.dart';
 
@@ -45,6 +49,7 @@ class ReviewEntryScreen extends StatelessWidget {
       // scroll of its own, which needs a bounded height, on the page's
       // foot.
       fill: ReviewEntryView(
+        key: ValueKey(entryId),
         entryId: entryId,
         // Back to the list rather than on to the next entry: on a page of
         // its own, another submission opened unasked is the surprise, and
@@ -174,6 +179,9 @@ class ReviewEntryView extends ConsumerStatefulWidget {
 /// decided bar or the confirmation's undo alike.
 const _revertWork = 'revert';
 
+/// What an undone import's Rematch runs as, from its page or the message.
+const _rematchWork = 'rematch';
+
 /// What the pane's Approve runs as, whichever decision its answer maps
 /// to: the queue's `a` on the entry the pane shows runs as it too, so
 /// the button draws busy for either.
@@ -203,7 +211,8 @@ Map<ShortcutActivator, VoidCallback> reviewRowKeys(
 /// row leaving the list, which takes the decided bar and its Revert with
 /// it: so the confirmation offers the undo wherever the server says the
 /// entry can be reverted or reopened. [clearsBar] is false where the
-/// surface leaves with the entry. [asked] is where it was made. What the
+/// surface leaves with the entry. [discarded] is how many files a discard
+/// deleted, where that is known. [asked] is where it was made. What the
 /// server noted of the files is said with it, and what it warned of is a
 /// problem of its own: see [_warnDecided].
 ///
@@ -215,15 +224,19 @@ void showReviewDecided(
   String entryId,
   ReviewDecideResult decided, {
   bool clearsBar = true,
+  int? discarded,
   required AskedFrom asked,
 }) {
   final undo = decided.entry.revertible;
   settleReviewEntry(asked, entryId);
-  container.read(_reviewConfirmedProvider.notifier).raised();
   container
       .read(shellMessengerProvider)
       .answer(
-        reviewDecidedText(l10n, 1, decided.notes),
+        decided.entry.status == 'discarded'
+            ? discarded == 0
+                  ? l10n.reviewDiscardedKept
+                  : l10n.reviewDiscarded
+            : reviewDecidedText(l10n, 1, decided.notes),
         actionLabel: undo ? l10n.reviewUndo : null,
         onAction: undo
             ? () => unawaited(
@@ -258,22 +271,26 @@ String reviewDecidedText(
   ...notesSaid(l10n, notes),
 ].join('\n');
 
-/// Keeps what a decision on [entryId] could not do, in the server's words,
-/// each naming its file or field. Apart from the confirmation, whose next
-/// one replaces it and whose Undo would take these back unread.
+/// Keeps what a decision on [entryId] could not do, or where [undone] taking
+/// it back, in the server's words, each naming its file or field. Apart from
+/// the confirmation, whose next one replaces it and whose Undo would take
+/// these back unread.
 void _warnDecided(
   AskedFrom asked,
   AppLocalizations l10n,
   String entryId,
-  ReviewDecideResult decided,
-) {
+  ReviewDecideResult decided, {
+  bool undone = false,
+}) {
   final warnings = decided.warnings;
   if (warnings.isEmpty) return;
   final several = warnings.length > 1;
   final title = decided.entry.title ?? l10n.reviewUntitled;
   asked.failed(
     several
-        ? l10n.reviewDecidedShort(warnings.length, title)
+        ? undone
+              ? l10n.reviewUndoneShort(warnings.length, title)
+              : l10n.reviewDecidedShort(warnings.length, title)
         : entrySaid(l10n, decided.entry.title, warnings.single),
     about: NotificationKind.reviewQueue,
     location: WaxRoute.reviewEntry(entryId),
@@ -295,35 +312,19 @@ String entrySaid(AppLocalizations l10n, String? title, String said) =>
     : l10n.reviewEntrySaid(title ?? l10n.reviewUntitled, said);
 
 /// Takes back what was said of [entryId] before it was decided or undone:
-/// a refusal, by itself or among others, a search that failed, and what an
-/// earlier decision could not do.
+/// a refusal, by itself or among others, a search that failed, what an
+/// earlier decision could not do, and what came of taking that back.
 void settleReviewEntry(AskedFrom asked, String entryId) => asked
   ..settled(ShellChannel.review, entryId)
   ..settled(ShellChannel.review, _searchOf(entryId))
   ..settled(ShellChannel.reviewBulk, entryId)
+  ..settled(ShellChannel.reviewUndo, entryId)
+  ..settled(ShellChannel.reviewUndoBulk, entryId)
   ..settled(ShellChannel.reviewWarnings, entryId);
 
-/// How many confirmations [showReviewDecided] has raised, so an undo can
-/// tell whether a newer one came while its revert was out.
-final _reviewConfirmedProvider = NotifierProvider<_ReviewConfirmed, int>(
-  _ReviewConfirmed.new,
-);
-
-class _ReviewConfirmed extends Notifier<int> {
-  @override
-  int build() => 0;
-
-  void raised() => state++;
-}
-
-/// The decided bar's Revert, for an entry the screen is leaving or has
-/// left: it takes the entry's lock as that does, and holds the entry
-/// while the revert runs, since an unwatched one is gone before its
-/// refresh. It opens nothing: a reverted entry is decided for good, and
-/// a skipped one it reopens is back in the queue, pending.
-///
-/// The confirmation's undo however it is pressed, so the confirmation goes
-/// as it goes when its own Undo is pressed.
+/// The confirmation's Undo however it is pressed, so the confirmation goes
+/// as it goes when its own Undo is pressed. What came of it is said for
+/// wherever the visitor is by then.
 Future<void> _undoDecision(
   ProviderContainer container,
   AppLocalizations l10n,
@@ -331,67 +332,416 @@ Future<void> _undoDecision(
   AskedFrom asked, {
   required String? title,
 }) {
-  container.read(shellMessengerProvider).withdraw(ShellChannel.review, entryId);
-  return _revertDecided(
+  asked.settled(ShellChannel.review, entryId);
+  return _takeBack(
     container,
     l10n,
     entryId,
-    container.read(_reviewConfirmedProvider),
     asked.again(),
     title: title,
+    what: l10n.reviewUndo,
   );
 }
 
-/// Reverts [entryId], [confirmed] counting the confirmations raised as
-/// its undo was pressed.
-Future<void> _revertDecided(
+/// Takes the decision on [entryId] back under the entry's lock, as its own
+/// bar and a confirmation's undo both do, and says that it runs, then what
+/// came of it. The entry is held meanwhile, since an unwatched one is gone
+/// before its refresh. [what] is what a refusal calls the work.
+///
+/// None of it takes the bar from a decision confirmed meanwhile, whose own
+/// undo that has: it waits, and names its entry.
+Future<void> _takeBack(
   ProviderContainer container,
   AppLocalizations l10n,
   String entryId,
-  int confirmed,
   AskedFrom asked, {
   required String? title,
+  required String what,
 }) => container.read(pendingActionsProvider.notifier).runAll(
   [
     PendingAction.reviewEntry(entryId),
     PendingAction.reviewAction(entryId, _revertWork),
   ],
   () async {
+    final location = WaxRoute.reviewEntry(entryId);
+    final name = title ?? l10n.reviewUntitled;
     final entry = container.listen(
       reviewEntryProvider(entryId).notifier,
       (_, _) {},
     );
+    final ReviewDecideResult undone;
+    final ReviewEntryDetail? left;
     try {
-      await entry.read().revert();
+      (undone, left) = await _underWay(asked, l10n, [entryId], () async {
+        final undone = await entry.read().revert();
+        return (
+          undone,
+          undone.entry.status == 'pending'
+              ? null
+              : await _leftOf(container, entryId),
+        );
+      });
     } on WaxDeckApiException catch (e) {
+      // On screen, the entry has its own Revert.
+      final shown = asked.isAt(location);
+      final again = !shown && _mayGetThrough(e);
       asked.failed(
         explainError(l10n, e),
         about: NotificationKind.reviewQueue,
-        location: WaxRoute.reviewEntry(entryId),
-        channel: ShellChannel.review,
+        location: location,
+        channel: ShellChannel.reviewUndo,
         subject: entryId,
-        name: l10n.bellNameOf(title ?? l10n.reviewUntitled, l10n.reviewUndo),
-        // The entry has left the screen.
-        nameOnBar: true,
-        interrupts: true,
+        name: l10n.bellNameOf(name, what),
+        nameOnBar: !shown,
+        actionLabel: again ? l10n.commonRetry : null,
+        onAction: again
+            ? () => unawaited(
+                _takeBack(
+                  container,
+                  l10n,
+                  entryId,
+                  asked.again(),
+                  title: title,
+                  what: what,
+                ),
+              )
+            : null,
       );
       return;
     } finally {
       entry.close();
     }
     settleReviewEntry(asked, entryId);
-    // Said, since nothing on screen moves: the entry left it already. Not
-    // over a decision confirmed while the revert was out, where it would
-    // read as undoing that one. On the confirmations' channel, so the
-    // next one replaces it for good rather than bringing it back.
-    if (container.read(_reviewConfirmedProvider) != confirmed) return;
-    asked.messenger.answer(
-      l10n.reviewUndone,
-      channel: ShellChannel.review,
+    final rematches = left != null && reviewRematchTrack(left) != null;
+    // On screen, the entry is open, and has its own Rematch.
+    final shown = asked.isAt(location);
+    asked.say(
+      undone.entry.status == 'pending'
+          ? l10n.reviewUndonePending(name)
+          : left == null
+          ? l10n.reviewUndonePlain(name)
+          : _undoneText(l10n, left, short: undone.warnings.isNotEmpty),
+      about: NotificationKind.reviewQueue,
+      location: location,
+      channel: ShellChannel.reviewUndo,
       subject: entryId,
+      actionLabel: shown
+          ? null
+          : rematches
+          ? l10n.metadataRematch
+          : l10n.commonOpen,
+      onAction: shown
+          ? null
+          : rematches
+          ? () => unawaited(
+              _rematchUndone(
+                container,
+                l10n,
+                entryId,
+                asked.again(),
+                title: title,
+              ),
+            )
+          : () => asked.goTo(location),
+    );
+    _warnDecided(asked, l10n, entryId, undone, undone: true);
+  },
+);
+
+/// [entryId] as an import taken back left it, which alone says which of its
+/// songs are there: the revert's own answer names none. Null where it cannot
+/// be read.
+Future<ReviewEntryDetail?> _leftOf(
+  ProviderContainer container,
+  String entryId,
+) async {
+  try {
+    return await container.read(repositoryProvider).getReviewEntry(entryId);
+  } on WaxDeckApiException {
+    return null;
+  }
+}
+
+/// What taking [detail], an import, back left, on the message and on its own
+/// page alike. [short] where not all of it could be put back, which is said
+/// under it.
+String _undoneText(
+  AppLocalizations l10n,
+  ReviewEntryDetail detail, {
+  required bool short,
+}) {
+  final title = detail.title ?? l10n.reviewUntitled;
+  if (detail.tracks.isNotEmpty && detail.tracks.every((t) => t.gone)) {
+    return l10n.reviewUndoneGone(title);
+  }
+  return short
+      ? l10n.reviewUndoneShortImport(title)
+      : l10n.reviewUndoneImport(title);
+}
+
+/// Whether an undo refused with [error] may be taken when it is sent again:
+/// not one the server will answer the same of the entry.
+bool _mayGetThrough(WaxDeckApiException error) => switch (error.code) {
+  'conflict' => error.params?['reason'] == 'busy',
+  'forbidden' || 'not-found' => false,
+  _ => true,
+};
+
+/// Runs [work], which takes [entryIds] back, saying so until it ends,
+/// however it does.
+Future<T> _underWay<T>(
+  AskedFrom asked,
+  AppLocalizations l10n,
+  List<String> entryIds,
+  Future<T> Function() work,
+) async {
+  asked.messenger.working(
+    l10n.reviewUndoing,
+    channel: ShellChannel.reviewUndo,
+    subjects: entryIds.toSet(),
+  );
+  try {
+    return await work();
+  } finally {
+    asked.settledAll(ShellChannel.reviewUndo, entryIds);
+  }
+}
+
+/// Matches an undone import's files again, as the editor's Rematch does for
+/// one of its tracks, and opens the entry that made: at once for a visitor
+/// still where they asked, and from the message for one who left.
+Future<void> _rematchUndone(
+  ProviderContainer container,
+  AppLocalizations l10n,
+  String entryId,
+  AskedFrom asked, {
+  required String? title,
+}) => container.read(pendingActionsProvider.notifier).run(
+  PendingAction.reviewAction(entryId, _rematchWork),
+  () async {
+    final location = WaxRoute.reviewEntry(entryId);
+    final repository = container.read(repositoryProvider);
+    var subject = 'rematch:$entryId';
+    try {
+      final track = reviewRematchTrack(
+        await repository.getReviewEntry(entryId),
+      );
+      // Its tracks were deleted since: the entry shows what is left.
+      if (track == null) return asked.goTo(location);
+      // The editor's own, so that a rematch from either settles both.
+      subject = 'rematch:$track';
+      final opened = WaxRoute.reviewEntry(await repository.rematchItem(track));
+      asked.settledAll(ShellChannel.metadata, [subject, 'rematch:$entryId']);
+      if (!asked.left) return asked.goTo(opened);
+      asked.say(
+        l10n.metadataQueuedForIdentification,
+        about: NotificationKind.reviewQueue,
+        location: opened,
+        channel: ShellChannel.metadata,
+        subject: subject,
+        actionLabel: l10n.commonOpenReview,
+        onAction: () => asked.goTo(opened),
+      );
+    } on WaxDeckApiException catch (e) {
+      asked.failed(
+        explainError(l10n, e),
+        about: NotificationKind.reviewQueue,
+        location: location,
+        channel: ShellChannel.metadata,
+        subject: subject,
+        name: l10n.bellNameOf(
+          title ?? l10n.reviewUntitled,
+          l10n.metadataRematch,
+        ),
+        nameOnBar: !asked.isAt(location),
+      );
+    }
+  },
+);
+
+/// A bulk confirmation's Undo: takes back every one of [entryIds] in one
+/// call, and says what came of them as the decision was said, good news and
+/// then one problem. [titles] names them, and [confirmed] is what the
+/// confirmation was about. One whose own decision or revert is out is left
+/// to that.
+Future<void> undoReviewBulk(
+  ProviderContainer container,
+  AppLocalizations l10n,
+  List<String> entryIds,
+  AskedFrom asked, {
+  required Map<String, String?> titles,
+  required String confirmed,
+}) {
+  asked.settled(ShellChannel.review, confirmed);
+  final out = container.read(pendingActionsProvider);
+  final ids = [
+    for (final id in entryIds)
+      if (!out.contains(PendingAction.reviewEntry(id))) id,
+  ];
+  if (ids.isEmpty) return Future<void>.value();
+  return _takeBackAll(container, l10n, ids, asked.again(), titles);
+}
+
+Future<void> _takeBackAll(
+  ProviderContainer container,
+  AppLocalizations l10n,
+  List<String> ids,
+  AskedFrom asked,
+  Map<String, String?> titles,
+) => container.read(pendingActionsProvider.notifier).runAll(
+  [
+    for (final id in ids) ...[
+      PendingAction.reviewEntry(id),
+      PendingAction.reviewAction(id, _revertWork),
+    ],
+  ],
+  () async {
+    String of(String id, String said) => entrySaid(l10n, titles[id], said);
+    final List<ReviewBulkOutcome> outcomes;
+    try {
+      outcomes = await _underWay(
+        asked,
+        l10n,
+        ids,
+        () => container.read(reviewRevertsProvider).takeBack(ids),
+      );
+    } on WaxDeckApiException catch (e) {
+      asked.failed(
+        explainError(l10n, e),
+        about: NotificationKind.reviewQueue,
+        channel: ShellChannel.reviewUndoBulk,
+        subject: ids.first,
+        alsoSubjects: ids.skip(1).toList(),
+        names: {
+          for (final id in ids)
+            id: l10n.bellNameOf(
+              titles[id] ?? l10n.reviewUntitled,
+              l10n.reviewUndo,
+            ),
+        },
+        // Nowhere else takes them all back at once.
+        actionLabel: l10n.commonRetry,
+        onAction: () => unawaited(
+          _takeBackAll(container, l10n, ids, asked.again(), titles),
+        ),
+      );
+      return;
+    }
+    asked.settledAll(ShellChannel.reviewUndoBulk, ids);
+    final back = [
+      for (final o in outcomes)
+        if (o.ok) o,
+    ];
+    for (final o in back) {
+      settleReviewEntry(asked, o.entryId);
+    }
+    if (back.isNotEmpty) {
+      final waiting = back.where((o) => o.status == 'pending').length;
+      final kept = back.length - waiting;
+      asked.say(
+        [
+          if (waiting > 0) l10n.reviewUndonePendingCount(waiting),
+          if (kept > 0) l10n.reviewUndoneImportCount(kept),
+        ].join('\n'),
+        about: NotificationKind.reviewQueue,
+        channel: ShellChannel.reviewUndo,
+        subject: back.first.entryId,
+      );
+    }
+    final failed = {
+      for (final o in outcomes)
+        if (!o.ok)
+          o: explainError(
+            l10n,
+            WaxDeckApiException(
+              code: o.code ?? '',
+              message: o.error ?? '',
+              params: o.params,
+            ),
+          ),
+    };
+    final warnings = back.fold(0, (sum, o) => sum + o.warnings.length);
+    final short = [
+      for (final o in outcomes)
+        if (!o.ok || o.warnings.isNotEmpty) o.entryId,
+    ];
+    if (short.isEmpty) return;
+    final reasons = {...failed.values}..remove('');
+    showRefusal(
+      asked,
+      l10n,
+      [
+        if (failed.isNotEmpty) l10n.reviewUndoneFailedCount(failed.length),
+        if (reasons.length == 1) reasons.single,
+        if (warnings > 0) l10n.reviewUndoneBulkShort(warnings),
+      ].join('\n'),
+      names: {
+        for (final o in outcomes)
+          if (failed[o] case final reason?)
+            o.entryId: of(o.entryId, reason)
+          else if (o.warnings.isNotEmpty)
+            o.entryId: [
+              for (final warning in o.warnings) of(o.entryId, warning),
+            ].join('\n'),
+      },
+      about: NotificationKind.reviewQueue,
+      channel: ShellChannel.reviewUndoBulk,
+      subject: short.first,
+      alsoSubjects: short.skip(1).toList(),
+      problem: true,
+      refused: {for (final o in failed.keys) o.entryId: o.code},
+      // Nothing of a screen's is sent again.
+      mounted: () => true,
+      retry: (again) => unawaited(
+        _takeBackAll(container, l10n, again, asked.again(), titles),
+      ),
     );
   },
 );
+
+/// Answers the `a` key on [entryId], titled [title], with [text], why
+/// nothing was sent: at once, in the run of the confirmations, so the newest
+/// key's answer is the bar and nothing older comes back.
+void refuseReviewKey(
+  WidgetRef ref,
+  AppLocalizations l10n,
+  String entryId,
+  String? title,
+  String text,
+) => ref
+    .read(shellMessengerProvider)
+    .problem(
+      entrySaid(l10n, title, text),
+      about: NotificationKind.reviewQueue,
+      location: WaxRoute.reviewEntry(entryId),
+      channel: ShellChannel.review,
+      subject: entryId,
+      interrupts: true,
+    );
+
+/// Answers an `a` on the entry a view shows with nothing picked to approve.
+/// Nothing for one decided, loading, or whose decision is out.
+void answerNothingPicked(WidgetRef ref, AppLocalizations l10n, String entryId) {
+  final detail = ref.read(reviewEntryProvider(entryId)).value;
+  if (detail == null ||
+      detail.status != 'pending' ||
+      ref
+          .read(pendingActionsProvider)
+          .contains(PendingAction.reviewEntry(entryId))) {
+    return;
+  }
+  refuseReviewKey(
+    ref,
+    l10n,
+    entryId,
+    detail.title,
+    reviewAllCopies(detail)
+        ? l10n.reviewApproveAllCopies
+        : detail.identifying
+        ? l10n.reviewApproveIdentifying
+        : l10n.reviewApproveNoCandidate,
+  );
+}
 
 class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
   /// Whether the folded search is open, null until someone toggles it.
@@ -404,10 +754,187 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
   /// arriving later never moves it.
   bool? _openAtMount;
 
+  /// A Search again pressed here, until a read of the entry after it says
+  /// how it ended: when the search before it ended.
+  ({DateTime? before})? _pressed;
+
+  /// Whether the person typed or scrolled on since [_pressed], which then
+  /// brings them no candidates.
+  var _movedOn = false;
+
+  /// The search's field that has the focus.
+  FocusNode? _field;
+
+  /// Whether that field is what the person was in last, which holds it in
+  /// place: anything else done on the page ends that.
+  var _typing = false;
+
+  /// The parts above the tracks, to hold in place.
+  final _marks = HeldMarks();
+
+  /// The candidates' header and what is said under Search again, to bring
+  /// into view.
+  final _candidates = GlobalKey();
+  final _answer = GlobalKey();
+
+  /// The release or name last shown picked, null before any, and whether it
+  /// took another's place since the entry was opened.
+  ReviewAnswer? _shown;
+  var _opened = false;
+  var _moved = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_onFocus);
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
   @override
   void dispose() {
+    FocusManager.instance.removeListener(_onFocus);
+    HardwareKeyboard.instance.removeHandler(_onKey);
     _searchOpen.dispose();
     super.dispose();
+  }
+
+  /// The focus, where this view holds it.
+  FocusNode? get _focused {
+    final node = FocusManager.instance.primaryFocus;
+    final at = node?.context;
+    return at != null &&
+            at.mounted &&
+            at.findAncestorStateOfType<_ReviewEntryViewState>() == this
+        ? node
+        : null;
+  }
+
+  void _onFocus() {
+    final node = _focused;
+    final field =
+        node?.context?.findAncestorWidgetOfExactType<EditableText>() != null
+        ? node
+        : null;
+    if (field == _field) return;
+    _field = field;
+    if (field != null) _onTyped();
+  }
+
+  /// Notes a field focused or a key typed in one.
+  void _onTyped() {
+    _movedOn = true;
+    _typing = true;
+    _touch();
+  }
+
+  /// Notes a key pressed in the view: every key comes here, another tab's and
+  /// the queue's beside it included.
+  bool _onKey(KeyEvent event) {
+    if (event is KeyDownEvent && _focused != null) _touch();
+    return false;
+  }
+
+  void _onPointer(PointerDownEvent event) {
+    // One on a field without the focus gives it that.
+    _typing =
+        _field?.rect.inflate(WaxSpace.s12).contains(event.position) ?? false;
+    _touch();
+  }
+
+  /// Keeps the pick and the rows as they are on screen: see
+  /// [ReviewAnswerPick.touch].
+  void _touch() =>
+      ref.read(reviewAnswerProvider(widget.entryId).notifier).touch();
+
+  /// Sends a Search again pressed here, with what is said of it in view:
+  /// under the button it can be past the end of a phone's page.
+  Future<void> _ask(Future<void> Function() send) async {
+    setState(() {
+      _movedOn = false;
+      _pressed = (
+        before: ref
+            .read(reviewEntryProvider(widget.entryId))
+            .value
+            ?.lastSearch
+            ?.endedAt,
+      );
+    });
+    _show(_answer, ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+    try {
+      await send();
+    } catch (_) {
+      if (mounted) setState(() => _pressed = null);
+      rethrow;
+    }
+  }
+
+  /// Drops [_pressed] once [entry], read after it, says the search ended,
+  /// and brings what it came to into view: the candidates where they are
+  /// other than before, else what is said of it. [out] is whether the call
+  /// is still out.
+  void _settlePressed(
+    AsyncValue<ReviewEntryDetail> entry, {
+    required bool out,
+  }) {
+    final pressed = _pressed;
+    if (pressed == null || out || entry.isLoading) return;
+    final detail = entry.value;
+    if (!entry.hasError && (detail?.identifying ?? false)) return;
+    _pressed = null;
+    final search = detail?.lastSearch;
+    final found =
+        search != null &&
+        search.outcome == 'found' &&
+        !search.unchanged &&
+        search.endedAt != pressed.before;
+    if (found) {
+      ref.read(reviewAnswerProvider(widget.entryId).notifier).answered();
+    }
+    if (_movedOn) return;
+    if (found) {
+      _show(_candidates, ScrollPositionAlignmentPolicy.keepVisibleAtStart);
+    } else {
+      _show(_answer, ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+    }
+  }
+
+  /// Scrolls to what [key] marks once the next frame has drawn it, where
+  /// [policy] finds it out of view.
+  void _show(GlobalKey key, ScrollPositionAlignmentPolicy policy) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final at = key.currentContext;
+      if (at == null || !at.mounted) return;
+      final motion = WaxMotion.of(at);
+      Scrollable.ensureVisible(
+        at,
+        alignmentPolicy: policy,
+        duration: motion.animationsEnabled ? motion.standard : Duration.zero,
+        curve: WaxMotion.emphasized,
+      );
+    });
+  }
+
+  /// Notes whether what [detail] shows picked took another's place.
+  void _hearPick(ReviewEntryDetail detail) {
+    final answer = _picked(detail).answer;
+    if (answer != null && answer != _shown) {
+      _moved = _opened;
+      _shown = answer;
+    }
+    _opened = true;
+  }
+
+  /// Notes a scroll of the person's own, by hand or wheel.
+  bool _onScroll(ScrollNotification scroll) {
+    // Of the page: a long value scrolls in its field too.
+    if (scroll is UserScrollNotification &&
+        scroll.depth == 0 &&
+        scroll.direction != ScrollDirection.idle) {
+      _movedOn = true;
+      _typing = false;
+      _touch();
+    }
+    return false;
   }
 
   /// Where a decision made here is asked from. As the pane, which alone
@@ -431,11 +958,12 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
       (_landed || widget.leaving) && detail.status == 'pending';
 
   /// What the entry shows picked, for the medium it is drawn as.
-  ReviewPick _picked(ReviewEntryDetail detail) => resolveReviewPick(
-    detail,
-    ref.watch(reviewAnswerProvider(widget.entryId)),
-    _chosenMedium(detail),
-  );
+  ReviewPick _picked(ReviewEntryDetail detail) {
+    ref.watch(reviewAnswerProvider(widget.entryId));
+    return ref
+        .read(reviewAnswerProvider(widget.entryId).notifier)
+        .shown(detail, _chosenMedium(detail));
+  }
 
   /// Picks [answer] where the entry offers it; a row that cannot be
   /// picked takes no tap.
@@ -531,6 +1059,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
       widget.entryId,
       decided,
       clearsBar: !widget.leavesOnDecided,
+      discarded: detail == null ? null : reviewDiscardedFiles(detail),
       asked: asked,
     );
     if (mounted) {
@@ -540,45 +1069,48 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     }
   }
 
-  /// The decided bar's Revert, or Reopen on a skipped entry, which comes
-  /// back pending and is drawn so, to be decided again here. On an entry
-  /// the screen is leaving, the confirmation's undo.
-  Future<void> _revert() => widget.leaving
-      ? _undoDecision(
-          ProviderScope.containerOf(context, listen: false),
-          context.l10n,
-          widget.entryId,
-          _asked(),
-          title: ref.read(reviewEntryProvider(widget.entryId)).value?.title,
-        )
-      : _claim(_revertWork, () async {
-          final l10n = context.l10n;
-          final asked = _asked();
-          final detail = ref.read(reviewEntryProvider(widget.entryId)).value;
-          try {
-            await ref
-                .read(reviewEntryProvider(widget.entryId).notifier)
-                .revert();
-          } on WaxDeckApiException catch (e) {
-            asked.failed(
-              explainError(l10n, e),
-              about: NotificationKind.reviewQueue,
-              location: WaxRoute.reviewEntry(widget.entryId),
-              channel: ShellChannel.review,
-              subject: widget.entryId,
-              name: l10n.bellNameOf(
-                detail?.title ?? l10n.reviewUntitled,
-                detail?.status == 'skipped'
-                    ? l10n.reviewActionReopen
-                    : l10n.reviewActionRevert,
-              ),
-              interrupts: true,
-            );
-            return;
-          }
-          // Drawn rather than said.
-          settleReviewEntry(asked, widget.entryId);
-        });
+  /// Discard, once its question is answered: the one decision nothing brings
+  /// back.
+  Future<void> _discard() async {
+    final l10n = context.l10n;
+    final detail = ref.read(reviewEntryProvider(widget.entryId)).value;
+    if (detail == null) return;
+    final confirmed = await showPlainConfirm(
+      context,
+      title: l10n.reviewDiscardTitle,
+      message: l10n.reviewDiscardBody(reviewDiscardedFiles(detail)),
+      confirmLabel: l10n.reviewActionDiscard,
+      confirmSemanticsId: SemanticsIds.confirmAccept,
+      cancelSemanticsId: SemanticsIds.confirmCancel,
+    );
+    if (confirmed && mounted) await _decide('discard');
+  }
+
+  /// The decided bar's Revert, or Reopen on a skipped entry. On an entry the
+  /// screen is leaving, the confirmation's undo.
+  Future<void> _revert() {
+    final l10n = context.l10n;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final detail = ref.read(reviewEntryProvider(widget.entryId)).value;
+    return widget.leaving
+        ? _undoDecision(
+            container,
+            l10n,
+            widget.entryId,
+            _asked(),
+            title: detail?.title,
+          )
+        : _takeBack(
+            container,
+            l10n,
+            widget.entryId,
+            _asked(),
+            title: detail?.title,
+            what: detail?.status == 'skipped'
+                ? l10n.reviewActionReopen
+                : l10n.reviewActionRevert,
+          );
+  }
 
   /// The keys of a page of its own, each the control it stands for, so
   /// the lock, a refusal's retry and the confirmation are the buttons':
@@ -588,7 +1120,11 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
   Map<ShortcutActivator, VoidCallback> get _keys =>
       <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyA): () {
-          if (_decides('approve')) unawaited(_approve());
+          if (_decides('approve')) {
+            unawaited(_approve());
+          } else if (!_landed && !widget.leaving) {
+            answerNothingPicked(ref, context.l10n, widget.entryId);
+          }
         },
         const SingleActivator(LogicalKeyboardKey.keyS): () {
           if (_decides('skip')) unawaited(_decide('skip'));
@@ -619,13 +1155,15 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
         final asked = _asked();
         final stored = detail.identifyOverride;
         try {
-          await ref
-              .read(reviewEntryProvider(widget.entryId).notifier)
-              .reidentify(
-                artist: stored?.artist ?? '',
-                album: stored?.album ?? '',
-                title: detail.trackCount == 1 ? (stored?.title ?? '') : '',
-              );
+          await _ask(
+            () => ref
+                .read(reviewEntryProvider(widget.entryId).notifier)
+                .reidentify(
+                  artist: stored?.artist ?? '',
+                  album: stored?.album ?? '',
+                  title: detail.trackCount == 1 ? (stored?.title ?? '') : '',
+                ),
+          );
           asked.settled(ShellChannel.review, _searchOf(widget.entryId));
         } on WaxDeckApiException catch (e) {
           asked.failed(
@@ -666,9 +1204,16 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     if (entry.value case final detail? when detail.status != 'pending') {
       _landed = false;
     }
+    _settlePressed(
+      entry,
+      out: pending.contains(
+        PendingAction.reviewAction(widget.entryId, _searchWork),
+      ),
+    );
     // Held for as long as the view is, whatever its face: a refetch that
     // fails and recovers keeps the answer picked.
     ref.watch(reviewAnswerProvider(widget.entryId));
+    if (entry.value case final detail?) _hearPick(detail);
     final face = resolveAsyncFace(entry);
     // The skeleton between one entry and the next: a message clear of the
     // last one's buttons is kept there for these.
@@ -704,7 +1249,9 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
                   PendingAction.reviewAction(widget.entryId, action),
                 ),
                 onApprove: _approve,
-                onDecide: _decide,
+                onDecide: (action) => unawaited(
+                  action == 'discard' ? _discard() : _decide(action),
+                ),
                 onRevert: _revert,
               ),
             ),
@@ -716,9 +1263,9 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     // Tab reaches the decision bar after the answers and the search and
     // before the track table, whose one menu per file would otherwise
     // stand between a long unit's answers and its decision.
-    final ordered = FocusTraversalGroup(
-      policy: OrderedTraversalPolicy(),
-      child: view,
+    final ordered = Listener(
+      onPointerDown: _onPointer,
+      child: FocusTraversalGroup(policy: OrderedTraversalPolicy(), child: view),
     );
     return widget.ownKeys
         ? AppShortcuts(bindings: _keys, child: ordered)
@@ -793,6 +1340,62 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     );
   }
 
+  /// What taking an import back left, for whoever missed the message, and
+  /// the way to match its files again.
+  Widget _undone(ReviewEntryDetail detail) {
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        WaxBanner(
+          glyph: WaxIcons.info,
+          semanticsId: SemanticsIds.reviewUndone,
+          message: _undoneText(l10n, detail, short: detail.warnings.isNotEmpty),
+        ),
+        // Under the words rather than beside them, where a phone's width
+        // leaves them none.
+        if (reviewRematchTrack(detail) != null) ...<Widget>[
+          const SizedBox(height: WaxSpace.s8),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: WaxButton(
+              label: l10n.metadataRematch,
+              kind: WaxButtonKind.tonal,
+              icon: WaxIcons.search,
+              semanticsId: SemanticsIds.reviewRematch,
+              busy: ref
+                  .watch(pendingActionsProvider)
+                  .contains(
+                    PendingAction.reviewAction(widget.entryId, _rematchWork),
+                  ),
+              onPressed: () => unawaited(
+                _rematchUndone(
+                  ProviderScope.containerOf(context, listen: false),
+                  l10n,
+                  widget.entryId,
+                  _asked(),
+                  title: detail.title,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// In the candidates' place where nothing was searched, for the reason
+  /// [message] gives.
+  Widget _skipped(String message) => Semantics(
+    identifier: SemanticsIds.reviewIdentifySkipped,
+    container: true,
+    child: EmptyState(
+      glyph: WaxIcons.search,
+      title: context.l10n.reviewSkippedTitle,
+      message: message,
+    ),
+  );
+
   Widget _body(BuildContext context, ReviewEntryDetail detail) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
@@ -809,192 +1412,297 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     final failed = detail.identifyFailure?.isNotEmpty ?? false;
     if (searchable) _openAtMount ??= detail.identifyOverride != null;
     final openAtMount = _openAtMount ?? false;
-    final searching = ref
-        .watch(pendingActionsProvider)
-        .contains(PendingAction.reviewAction(widget.entryId, _searchWork));
-    return ListView(
-      padding: const EdgeInsets.all(ReviewEntryView._bodyPadding),
-      children: <Widget>[
-        _Header(detail: detail, onClose: widget.onClose),
-        // Above everything it changes: the answers offered and the search
-        // follow the medium.
-        if (detail.status == 'pending' && reviewMediumChangeable(detail.origin))
-          if (_mediaOffered(detail) case final media
-              when media.length > 1) ...<Widget>[
-            const SizedBox(height: WaxSpace.s12),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: WaxSegmented(
-                label: l10n.reviewMedium,
-                semanticsId: SemanticsIds.reviewMedium,
-                selected: medium.wireName,
-                onSelect: busy
-                    ? null
-                    : (name) => ref
-                          .read(selectedMediumProvider(widget.entryId).notifier)
-                          .select(
-                            MediaType.values.firstWhere(
-                              (t) => t.wireName == name,
+    final searching = _pressed != null;
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: CustomScrollView(
+        slivers: <Widget>[
+          // One box, always laid out, so what is typed stays through a
+          // scroll away and a search can bring the header back into view.
+          HeldSliver(
+            marks: _marks,
+            typing: () => _typing && _field != null,
+            child: RepaintBoundary(
+              child: Padding(
+                padding: const EdgeInsets.all(ReviewEntryView._bodyPadding),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _Header(detail: detail, onClose: widget.onClose),
+                    // Above everything it changes: the answers offered and the search
+                    // follow the medium.
+                    if (detail.status == 'pending' &&
+                        reviewMediumChangeable(detail.origin))
+                      if (_mediaOffered(detail) case final media
+                          when media.length > 1) ...<Widget>[
+                        const SizedBox(height: WaxSpace.s12),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: WaxSegmented(
+                            label: l10n.reviewMedium,
+                            semanticsId: SemanticsIds.reviewMedium,
+                            selected: medium.wireName,
+                            onSelect: busy
+                                ? null
+                                : (name) => ref
+                                      .read(
+                                        selectedMediumProvider(widget.entryId)
+                                            .notifier,
+                                      )
+                                      .select(
+                                        MediaType.values.firstWhere(
+                                          (t) => t.wireName == name,
+                                        ),
+                                      ),
+                            segments: <WaxSegment>[
+                              for (final type in media)
+                                WaxSegment(
+                                  name: type.wireName,
+                                  label: switch (type) {
+                                    MediaType.audiobook =>
+                                      l10n.reviewMediumAudiobook,
+                                    _ => l10n.reviewMediumMusic,
+                                  },
+                                  semanticsId: SemanticsIds.reviewMediumOption(
+                                    type.wireName,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    if (detail.status == 'reverted')
+                      Padding(
+                        padding: const EdgeInsets.only(top: WaxSpace.s16),
+                        child: _undone(detail),
+                      ),
+                    if (detail.status != 'pending' &&
+                        detail.warnings.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: WaxSpace.s16),
+                        child: _DecisionWarnings(
+                          warnings: detail.warnings,
+                          undone: detail.status == 'reverted',
+                        ),
+                      ),
+                    if (detail.status == 'pending')
+                      if (detail.applyFailed case final reason?
+                          when reason.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: WaxSpace.s16),
+                          child: WaxBanner(
+                            tone: WaxBannerTone.caution,
+                            message: l10n.reviewApplyFailed(reason),
+                          ),
+                        ),
+                    // Where the decision is made: what the library already holds
+                    // changes which decision is right.
+                    if (detail.status == 'pending' &&
+                        detail.tracks.any(
+                          (t) => t.duplicate != null,
+                        )) ...<Widget>[
+                      const SizedBox(height: WaxSpace.s16),
+                      _DuplicateWarning(detail: detail),
+                    ],
+                    if (detail.identifying)
+                      ValueListenableBuilder<bool?>(
+                        valueListenable: _searchOpen,
+                        // The line under the button is the one read by whoever pressed
+                        // it. This is everybody else's.
+                        builder: (context, open, _) =>
+                            searching && searchable && (open ?? openAtMount)
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(
+                                  top: WaxSpace.s16,
+                                ),
+                                child: _IdentifyingLine(
+                                  state: detail.identifyState,
+                                ),
+                              ),
+                      ),
+                    // A lookup that got no answer found nothing and ruled nothing out, so
+                    // the no-match line stays out, as the empty list's own wording does.
+                    if (detail.status == 'pending' &&
+                        detail.acceptBestWithheld != null &&
+                        !failed)
+                      switch (_acceptBestWithheldText(
+                        l10n,
+                        detail.acceptBestWithheld!,
+                      )) {
+                        final text? => Padding(
+                          padding: const EdgeInsets.only(top: WaxSpace.s16),
+                          child: Semantics(
+                            identifier: SemanticsIds.reviewAcceptBestWithheld,
+                            container: true,
+                            child: Text(
+                              text,
+                              style: WaxType.bodySmall.copyWith(
+                                color: colors.textSecondary,
+                              ),
                             ),
                           ),
-                segments: <WaxSegment>[
-                  for (final type in media)
-                    WaxSegment(
-                      name: type.wireName,
-                      label: switch (type) {
-                        MediaType.audiobook => l10n.reviewMediumAudiobook,
-                        _ => l10n.reviewMediumMusic,
+                        ),
+                        null => const SizedBox.shrink(),
                       },
-                      semanticsId: SemanticsIds.reviewMediumOption(
-                        type.wireName,
+                    const SizedBox(height: WaxSpace.s20),
+                    HeldMark(
+                      marks: _marks,
+                      part: HeldPart.header,
+                      child: SectionHeader(
+                        key: _candidates,
+                        title: l10n.reviewCandidatesTitle,
                       ),
                     ),
-                ],
-              ),
-            ),
-          ],
-        if (detail.status != 'pending' && detail.warnings.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: WaxSpace.s16),
-            child: _DecisionWarnings(warnings: detail.warnings),
-          ),
-        if (detail.status == 'pending')
-          if (detail.applyFailed case final reason? when reason.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: WaxSpace.s16),
-              child: WaxBanner(
-                tone: WaxBannerTone.caution,
-                message: l10n.reviewApplyFailed(reason),
-              ),
-            ),
-        // Where the decision is made: what the library already holds
-        // changes which decision is right.
-        if (detail.status == 'pending' &&
-            detail.tracks.any((t) => t.duplicate != null)) ...<Widget>[
-          const SizedBox(height: WaxSpace.s16),
-          _DuplicateWarning(detail: detail),
-        ],
-        if (detail.identifying) ...<Widget>[
-          const SizedBox(height: WaxSpace.s16),
-          _IdentifyingLine(state: detail.identifyState),
-        ],
-        // A lookup that got no answer found nothing and ruled nothing out, so
-        // the no-match line stays out, as the empty list's own wording does.
-        if (detail.status == 'pending' &&
-            detail.acceptBestWithheld != null &&
-            !failed)
-          switch (_acceptBestWithheldText(l10n, detail.acceptBestWithheld!)) {
-            final text? => Padding(
-              padding: const EdgeInsets.only(top: WaxSpace.s16),
-              child: Semantics(
-                identifier: SemanticsIds.reviewAcceptBestWithheld,
-                container: true,
-                child: Text(
-                  text,
-                  style: WaxType.bodySmall.copyWith(
-                    color: colors.textSecondary,
-                  ),
+                    // Two different empty lists: one searched and found nothing, one
+                    // never searched at all. Saying so is the difference between a
+                    // dead end and an answer. Neither while a search runs, which the
+                    // identifying line says.
+                    if (detail.candidates.isEmpty && !detail.identifying)
+                      if (detail.identifyDeclined)
+                        // The usual one is already filed; a pending one is an
+                        // import that refused, and needs telling what to do.
+                        _skipped(
+                          detail.status == 'pending'
+                              ? l10n.reviewSkippedPendingEmptyMessage
+                              : l10n.reviewSkippedDecidedEmptyMessage,
+                        )
+                      else if (failed)
+                        _failure(
+                          detail,
+                          searchable: searchable,
+                          openAtMount: openAtMount,
+                          busy: busy || searching,
+                          searching: searching,
+                          compact: false,
+                        )
+                      else if (medium == MediaType.music &&
+                          detail.lastSearch?.outcome == 'off')
+                        // The open search says it under its button.
+                        ValueListenableBuilder<bool?>(
+                          valueListenable: _searchOpen,
+                          builder: (context, open, _) =>
+                              searchable && (open ?? openAtMount)
+                              ? const SizedBox.shrink()
+                              : _skipped(
+                                  detail.mediaType == MediaType.music
+                                      ? l10n.reviewSearchOffEmptyMessage
+                                      : l10n.reviewSearchOffMediumEmptyMessage,
+                                ),
+                        )
+                      else if (medium == MediaType.music)
+                        // No sentence: the rows under it are the ways out.
+                        EmptyState(
+                          glyph: WaxIcons.search,
+                          title: l10n.reviewNoCandidatesTitle,
+                        )
+                      else
+                        // A book is never searched for.
+                        const SizedBox.shrink()
+                    // A search that got no answer leaves the earlier candidates in
+                    // place, so the failure is said above them instead of letting them
+                    // read as what the search found.
+                    else if (failed &&
+                        !detail.identifying &&
+                        detail.status == 'pending')
+                      _failure(
+                        detail,
+                        searchable: searchable,
+                        openAtMount: openAtMount,
+                        busy: busy || searching,
+                        searching: searching,
+                        compact: true,
+                      ),
+                    ReviewAnswers(
+                      mark: (mbid) => mbid == null
+                          ? HeldMark(marks: _marks, part: HeldPart.own)
+                          : HeldMark(
+                              marks: _marks,
+                              part: HeldPart.candidate,
+                              id: mbid,
+                            ),
+                      detail: detail,
+                      candidates: ref
+                          .read(reviewAnswerProvider(widget.entryId).notifier)
+                          .drawn(detail),
+                      medium: medium,
+                      pick: picked,
+                      live:
+                          _moved &&
+                          !ref
+                              .read(
+                                reviewAnswerProvider(widget.entryId).notifier,
+                              )
+                              .touched,
+                      onPick: (answer) => _pick(detail, answer),
+                      onUnofficial: (on) => reviewMarkUnofficial(
+                        ref,
+                        widget.entryId,
+                        unofficial: on,
+                      ),
+                    ),
+                    // Under the answers, folded: a way out when none of them is right.
+                    if (searchable) ...<Widget>[
+                      const SizedBox(height: WaxSpace.s12),
+                      HeldMark(
+                        marks: _marks,
+                        part: HeldPart.search,
+                        child: _IdentifySearch(
+                          key: ValueKey<String>(widget.entryId),
+                          entryId: widget.entryId,
+                          title: detail.title,
+                          stored: detail.identifyOverride,
+                          suggested: detail.suggested,
+                          open: _searchOpen,
+                          openAtMount: openAtMount,
+                          running: detail.identifying || searching,
+                          answer: _searchSaid(l10n, detail, pressed: searching),
+                          answerKey: _answer,
+                          ask: _ask,
+                          onTyped: _onTyped,
+                          // A track title names one track, so the server ignores it
+                          // on a unit of several. Not drawn where it would do
+                          // nothing.
+                          oneTrack: detail.trackCount == 1,
+                          askedFrom: _asked,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: WaxSpace.s20),
+                    HeldMark(
+                      marks: _marks,
+                      part: HeldPart.tracks,
+                      child: SectionHeader(title: l10n.reviewTracksTitle),
+                    ),
+                    FocusTraversalOrder(
+                      order: const NumericFocusOrder(_focusTable),
+                      child: _DiffTable(
+                        marks: _marks,
+                        detail: detail,
+                        medium: medium,
+                        pick: picked,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            null => const SizedBox.shrink(),
-          },
-        const SizedBox(height: WaxSpace.s20),
-        SectionHeader(title: l10n.reviewCandidatesTitle),
-        // Two different empty lists: one searched and found nothing, one
-        // never searched at all. Saying so is the difference between a
-        // dead end and an answer. Neither while a search runs, which the
-        // identifying line says.
-        if (detail.candidates.isEmpty && !detail.identifying)
-          if (detail.identifyDeclined)
-            Semantics(
-              identifier: SemanticsIds.reviewIdentifySkipped,
-              container: true,
-              // The usual one is already filed; a pending one is an
-              // import that refused, and needs telling what to do.
-              child: EmptyState(
-                glyph: WaxIcons.search,
-                title: l10n.reviewSkippedTitle,
-                message: detail.status == 'pending'
-                    ? l10n.reviewSkippedPendingEmptyMessage
-                    : l10n.reviewSkippedDecidedEmptyMessage,
-              ),
-            )
-          else if (failed)
-            _failure(
-              detail,
-              searchable: searchable,
-              openAtMount: openAtMount,
-              busy: busy,
-              searching: searching,
-              compact: false,
-            )
-          else if (medium == MediaType.music)
-            // No sentence: the rows under it are the ways out.
-            EmptyState(
-              glyph: WaxIcons.search,
-              title: l10n.reviewNoCandidatesTitle,
-            )
-          else
-            // A book is never searched for.
-            const SizedBox.shrink()
-        // A search that got no answer leaves the earlier candidates in
-        // place, so the failure is said above them instead of letting them
-        // read as what the search found.
-        else if (failed && !detail.identifying && detail.status == 'pending')
-          _failure(
-            detail,
-            searchable: searchable,
-            openAtMount: openAtMount,
-            busy: busy,
-            searching: searching,
-            compact: true,
-          ),
-        ReviewAnswers(
-          detail: detail,
-          medium: medium,
-          pick: picked,
-          onPick: (answer) => _pick(detail, answer),
-          onUnofficial: (on) =>
-              reviewMarkUnofficial(ref, widget.entryId, unofficial: on),
-        ),
-        // Under the answers, folded: a way out when none of them is right.
-        if (searchable) ...<Widget>[
-          const SizedBox(height: WaxSpace.s12),
-          _IdentifySearch(
-            key: ValueKey<String>(widget.entryId),
-            entryId: widget.entryId,
-            title: detail.title,
-            stored: detail.identifyOverride,
-            suggested: detail.suggested,
-            open: _searchOpen,
-            openAtMount: openAtMount,
-            identifying: detail.identifying,
-            // A track title names one track, so the server ignores it
-            // on a unit of several. Not drawn where it would do
-            // nothing.
-            oneTrack: detail.trackCount == 1,
-            askedFrom: _asked,
           ),
         ],
-        const SizedBox(height: WaxSpace.s20),
-        SectionHeader(title: l10n.reviewTracksTitle),
-        FocusTraversalOrder(
-          order: const NumericFocusOrder(_focusTable),
-          child: _DiffTable(detail: detail, medium: medium, pick: picked),
-        ),
-      ],
+      ),
     );
   }
 }
 
 /// What the decision that stands could not do, a line each, for as long as
 /// it stands: the message that said it is gone by now, and an entry that
-/// applied itself had none.
+/// applied itself had none. On an entry [undone], what taking it back could
+/// not restore.
 class _DecisionWarnings extends StatelessWidget {
-  const _DecisionWarnings({required this.warnings});
+  const _DecisionWarnings({required this.warnings, required this.undone});
 
   final List<String> warnings;
+  final bool undone;
 
   @override
   Widget build(BuildContext context) {
@@ -1006,7 +1714,9 @@ class _DecisionWarnings extends StatelessWidget {
       children: <Widget>[
         WaxBanner(
           tone: WaxBannerTone.caution,
-          message: context.l10n.reviewDecisionWarnings,
+          message: undone
+              ? context.l10n.reviewUndoneWarnings
+              : context.l10n.reviewDecisionWarnings,
         ),
         const SizedBox(height: WaxSpace.s8),
         WaxProse.block(
@@ -1227,6 +1937,77 @@ class _ActionBar extends StatelessWidget {
   }
 }
 
+/// The lookup service, until an answer names it.
+const _lookupService = 'MusicBrainz';
+
+/// Where an identifying entry's job stands, worded alike on the entry's own
+/// line and under Search again: the two are one search.
+String _identifyingSaid(AppLocalizations l10n, String? state) =>
+    switch (state) {
+      'queued' => l10n.reviewIdentifyingQueuedLong,
+      'retrying' => l10n.reviewSearchRetrying(_lookupService),
+      _ => l10n.reviewSearchRunning(_lookupService),
+    };
+
+/// What is said under Search again: where the job stands while it runs, or
+/// while one [pressed] is yet to start, then what the last search asked and
+/// what came of it, and when. Null before any, and for an outcome this
+/// build does not know.
+({String text, DateTime? at})? _searchSaid(
+  AppLocalizations l10n,
+  ReviewEntryDetail detail, {
+  required bool pressed,
+}) {
+  if (detail.identifying) {
+    return (text: _identifyingSaid(l10n, detail.identifyState), at: null);
+  }
+  if (pressed) return (text: l10n.reviewIdentifyingQueuedLong, at: null);
+  final search = detail.lastSearch;
+  final service = _named(search?.providerName) ?? _lookupService;
+  if (detail.identifyFailure?.isNotEmpty ?? false) {
+    return (text: l10n.reviewSearchFailed(service), at: null);
+  }
+  if (search == null) return null;
+  final title = _named(search.title);
+  final album = _named(search.album);
+  final name = title ?? album;
+  final artist = _named(search.artist);
+  final asked = name != null && artist != null
+      ? l10n.reviewSearchQuery(name, artist)
+      : switch (name ?? artist) {
+          final one? => l10n.reviewSearchQueryAlone(one),
+          null => null,
+        };
+  final query = asked != null && title != null && album != null
+      ? l10n.reviewSearchQueryOn(asked, album)
+      : asked;
+  final count = search.count;
+  final text = switch (search.outcome) {
+    'found' when search.unchanged =>
+      query == null
+          ? l10n.reviewSearchSameUnnamed(count)
+          : l10n.reviewSearchSame(count, query),
+    'found' =>
+      query == null
+          ? l10n.reviewSearchFoundUnnamed(count, service)
+          : l10n.reviewSearchFound(count, service, query),
+    'none' =>
+      query == null
+          ? l10n.reviewSearchNoneUnnamed(service)
+          : l10n.reviewSearchNone(service, query),
+    // The server searches by the entry's own medium, whatever the switch
+    // here shows.
+    'off' when detail.mediaType != MediaType.music =>
+      l10n.reviewSearchOffMedium,
+    'off' => l10n.reviewSearchOff,
+    _ => null,
+  };
+  return text == null ? null : (text: text, at: search.endedAt);
+}
+
+String? _named(String? value) =>
+    value == null || value.trim().isEmpty ? null : value;
+
 /// What an identifying entry says about where its job stands. Only a
 /// running lookup spins: a queued one and one waiting to retry hold a
 /// still glyph. A state this build does not know reads as running.
@@ -1239,10 +2020,10 @@ class _IdentifyingLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    final (glyph, text) = switch (state) {
-      'queued' => (WaxIcons.hourglass, l10n.reviewIdentifyingQueuedLong),
-      'retrying' => (WaxIcons.refresh, l10n.reviewIdentifyingRetryingLong),
-      _ => (null, l10n.reviewIdentifyingLong),
+    final glyph = switch (state) {
+      'queued' => WaxIcons.hourglass,
+      'retrying' => WaxIcons.refresh,
+      _ => null,
     };
     return Semantics(
       identifier: SemanticsIds.reviewIdentifyState,
@@ -1256,7 +2037,7 @@ class _IdentifyingLine extends StatelessWidget {
           const SizedBox(width: WaxSpace.s8),
           Expanded(
             child: Text(
-              text,
+              _identifyingSaid(l10n, state),
               style: WaxType.bodySmall.copyWith(color: colors.textSecondary),
             ),
           ),
@@ -1279,7 +2060,11 @@ class _IdentifySearch extends ConsumerStatefulWidget {
     required this.suggested,
     required this.open,
     required this.openAtMount,
-    required this.identifying,
+    required this.running,
+    required this.answer,
+    required this.answerKey,
+    required this.ask,
+    required this.onTyped,
     required this.oneTrack,
     required this.askedFrom,
   });
@@ -1309,9 +2094,19 @@ class _IdentifySearch extends ConsumerStatefulWidget {
   /// stored when it first showed, the only way to see and undo it.
   final bool openAtMount;
 
-  /// Identification is running, so a second Search again would queue
-  /// behind the first for no benefit.
-  final bool identifying;
+  /// A search is running or was just pressed, whoever's, so a second one
+  /// would queue behind it for no benefit.
+  final bool running;
+
+  /// What is said under the button, and when that was so.
+  final ({String text, DateTime? at})? answer;
+  final GlobalKey answerKey;
+
+  /// Sends a search as one pressed here.
+  final Future<void> Function(Future<void> Function() send) ask;
+
+  /// Called as somebody types in a field.
+  final VoidCallback onTyped;
 
   /// The unit is a single file, so a track title is worth asking for.
   final bool oneTrack;
@@ -1320,14 +2115,10 @@ class _IdentifySearch extends ConsumerStatefulWidget {
   ConsumerState<_IdentifySearch> createState() => _IdentifySearchState();
 }
 
-class _IdentifySearchState extends ConsumerState<_IdentifySearch>
-    with AutomaticKeepAliveClientMixin {
-  late final _artist = TextEditingController(text: _seedOf(widget, _artistOf))
-    ..addListener(updateKeepAlive);
-  late final _album = TextEditingController(text: _seedOf(widget, _albumOf))
-    ..addListener(updateKeepAlive);
-  late final _title = TextEditingController(text: _seedOf(widget, _titleOf))
-    ..addListener(updateKeepAlive);
+class _IdentifySearchState extends ConsumerState<_IdentifySearch> {
+  late final _artist = TextEditingController(text: _seedOf(widget, _artistOf));
+  late final _album = TextEditingController(text: _seedOf(widget, _albumOf));
+  late final _title = TextEditingController(text: _seedOf(widget, _titleOf));
   bool get _open => widget.open.value ?? widget.openAtMount;
 
   /// Why the last search was refused, until the next is sent.
@@ -1340,19 +2131,8 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
   }
 
   void _onOpenChanged() {
-    if (!mounted) return;
-    setState(() {});
-    updateKeepAlive();
+    if (mounted) setState(() {});
   }
-
-  /// Kept while scrolled away when open or edited: the list drops a row
-  /// out of view, which would fold the search and reseed its fields.
-  @override
-  bool get wantKeepAlive =>
-      _open ||
-      _artist.text != _seedOf(widget, _artistOf) ||
-      _album.text != _seedOf(widget, _albumOf) ||
-      _title.text != _seedOf(widget, _titleOf);
 
   static String? _artistOf(ReviewOverride? o) => o?.artist;
   static String? _albumOf(ReviewOverride? o) => o?.album;
@@ -1405,7 +2185,7 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
   Future<void> _search() {
     // The same gate the button carries: Enter is the keyboard's version
     // of pressing it, not a way around it.
-    if (widget.identifying) return Future<void>.value();
+    if (widget.running) return Future<void>.value();
     final l10n = context.l10n;
     final asked = widget.askedFrom();
     final title = widget.title;
@@ -1417,13 +2197,15 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
       ],
       () async {
         try {
-          await ref
-              .read(reviewEntryProvider(widget.entryId).notifier)
-              .reidentify(
-                artist: _artist.text,
-                album: _album.text,
-                title: widget.oneTrack ? _title.text : '',
-              );
+          await widget.ask(
+            () => ref
+                .read(reviewEntryProvider(widget.entryId).notifier)
+                .reidentify(
+                  artist: _artist.text,
+                  album: _album.text,
+                  title: widget.oneTrack ? _title.text : '',
+                ),
+          );
           asked.settled(ShellChannel.review, _searchOf(widget.entryId));
         } on WaxDeckApiException catch (e) {
           // Names it typed, so the server's own refusal is what says which
@@ -1450,7 +2232,6 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
 
   @override
   Widget build(BuildContext context) {
-    super.build(context);
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final pending = ref.watch(pendingActionsProvider);
@@ -1480,6 +2261,7 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
               label: l10n.reviewFieldArtist,
               controller: _artist,
               semanticsId: SemanticsIds.reviewIdentifyField('artist'),
+              onChanged: (_) => widget.onTyped(),
               onSubmitted: (_) => _search(),
             ),
             const SizedBox(height: WaxSpace.s8),
@@ -1487,6 +2269,7 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
               label: l10n.reviewFieldAlbum,
               controller: _album,
               semanticsId: SemanticsIds.reviewIdentifyField('album'),
+              onChanged: (_) => widget.onTyped(),
               onSubmitted: (_) => _search(),
             ),
             if (widget.oneTrack) ...<Widget>[
@@ -1495,6 +2278,7 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
                 label: l10n.reviewFieldTitle,
                 controller: _title,
                 semanticsId: SemanticsIds.reviewIdentifyField('title'),
+                onChanged: (_) => widget.onTyped(),
                 onSubmitted: (_) => _search(),
               ),
             ],
@@ -1507,19 +2291,39 @@ class _IdentifySearchState extends ConsumerState<_IdentifySearch>
               label: l10n.reviewSearchAgain,
               kind: WaxButtonKind.tonal,
               semanticsId: SemanticsIds.reviewIdentifySubmit,
-              busy: pending.contains(
-                PendingAction.reviewAction(widget.entryId, _searchWork),
-              ),
+              busy: widget.running,
               // Empty fields are a Search again too: that is how a
               // stored override is cleared and the plain derivation run.
               onPressed:
-                  widget.identifying ||
+                  widget.running ||
                       pending.contains(
                         PendingAction.reviewEntry(widget.entryId),
                       )
                   ? null
                   : _search,
             ),
+            if (widget.answer case final answer?) ...<Widget>[
+              const SizedBox(height: WaxSpace.s8),
+              Semantics(
+                key: widget.answerKey,
+                identifier: SemanticsIds.reviewSearchResult,
+                container: true,
+                liveRegion: true,
+                child: Text(
+                  answer.text,
+                  style: WaxType.bodySmall.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ),
+              // Outside the live region, which would read it out again each
+              // minute.
+              if (answer.at case final at?)
+                Semantics(
+                  container: true,
+                  child: RelativeTimeLine(at: at, kind: RelativeTimeKind.alone),
+                ),
+            ],
           ],
         ],
       ),
@@ -1608,10 +2412,14 @@ class _Header extends StatelessWidget {
 /// so nothing is read by scrolling sideways.
 class _DiffTable extends StatelessWidget {
   const _DiffTable({
+    required this.marks,
     required this.detail,
     required this.medium,
     required this.pick,
   });
+
+  /// Holds the row being read in place.
+  final HeldMarks marks;
 
   final ReviewEntryDetail detail;
 
@@ -1726,17 +2534,21 @@ class _DiffTable extends StatelessWidget {
       band = disc;
       final own = _known(tracks[i].discNo);
       final proposed = proposal.discOf(i);
-      yield _TrackDiffRow(
-        // By file, so a band reorder moves each row's node with it.
-        key: ValueKey<String>(SemanticsIds.diffRow(i)),
-        index: i,
-        track: tracks[i],
-        proposed: proposal.files[i],
-        currentDisc: banded && own != disc ? own : null,
-        proposedDisc: banded && proposed != disc ? proposed : null,
-        striped: stripe.isOdd,
-        pending: detail.status == 'pending',
-        stacked: stacked,
+      // Keyed by file, so a band reorder moves each row's node with it.
+      yield HeldMark(
+        marks: marks,
+        part: HeldPart.file,
+        id: i,
+        child: _TrackDiffRow(
+          index: i,
+          track: tracks[i],
+          proposed: proposal.files[i],
+          currentDisc: banded && own != disc ? own : null,
+          proposedDisc: banded && proposed != disc ? proposed : null,
+          striped: stripe.isOdd,
+          pending: detail.status == 'pending',
+          stacked: stacked,
+        ),
       );
       stripe++;
     }
@@ -2015,7 +2827,6 @@ class _DiffCells extends StatelessWidget {
 
 class _TrackDiffRow extends StatelessWidget {
   const _TrackDiffRow({
-    super.key,
     required this.index,
     required this.track,
     required this.proposed,

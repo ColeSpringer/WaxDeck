@@ -17,7 +17,7 @@ import (
 	"github.com/colespringer/waxlabel"
 )
 
-// The matching stack's half of sourceserv: two downloads shaped as real
+// The matching stack's half of sourceserv: downloads shaped as real
 // music videos arrive, a stub MusicBrainz names the releases they are on,
 // and a stub Cover Art Archive serves those releases' fronts and counts
 // every request it is sent. Everything answers from the fixed table below.
@@ -69,7 +69,8 @@ const (
 // stubReleases is the table. A group's front is the archive's pick among
 // its releases' fronts, which is the release's own where the release has
 // one. "Undertow" has none, so the worker goes to its group, whose front
-// is another edition's.
+// is another edition's. "Harbour Lights" is in it twice, as two pressings
+// that differ in what an edition differs in and in nothing a file says.
 var stubReleases = []stubRelease{
 	{
 		id: "7d4c2a90-3b1e-4f6a-8c2d-5e9b1a0f4d21", title: "Long Dive", date: "2019-03-08",
@@ -100,7 +101,34 @@ var stubReleases = []stubRelease{
 		front:  false,
 		tracks: []stubTrack{{undertowRecording, "Undertow", 5000, "GBTDW2100231"}},
 	},
+	{
+		id: "1f6c8e2a-5d3b-4a7e-9c41-b8d2f0a6e351", title: "Harbour Lights", date: "2022-04-01",
+		country: "GB", status: "Official", format: "CD", catalogNumber: "TW031", barcode: "5056321640314",
+		group:  harbourLights,
+		front:  true,
+		cover:  6,
+		tracks: harbourTracks,
+	},
+	{
+		id: "b4a9d7e3-2c6f-4e1b-8a5d-7f3c1e9b0d62", title: "Harbour Lights", date: "2022-04-01",
+		country: "US", status: "Official", format: "CD", catalogNumber: "TW031US", barcode: "859723640310",
+		group:  harbourLights,
+		front:  true,
+		cover:  7,
+		tracks: harbourTracks,
+	},
 }
+
+// The album two of the downloads are songs of, each from a channel of its
+// own.
+var (
+	harbourLights = stubGroup{id: "6e3b9f1d-8a2c-4d5e-b7f0-4c1a8d6e2b93", primaryType: "Album", firstDate: "2022-04-01", front: true, cover: 6}
+	harbourTracks = []stubTrack{
+		{"3a7d1f9c-6e4b-4c2a-8f5d-9b0e2c7a1d46", "Signal Fire", 4000, "GBTDW2200311"},
+		{"c9e2b6d8-1a5f-4b3c-a7d4-0f8e6b3c2a59", "Slack Water", 5000, "GBTDW2200312"},
+		{"74f0c3a5-9d8e-4e6b-b1c2-5a7f3d9e8b10", "Harbour Lights", 6000, "GBTDW2200313"},
+	}
+)
 
 // matchDownload is one download the matching stack's specs acquire: its
 // audio is tagged as the video a real download is, the uploader as the
@@ -130,6 +158,8 @@ func (d matchDownload) takeID(n int) string {
 var matchDownloads = []matchDownload{
 	{id: "vid-match-1", title: "Mono Tides - Long Dive", uploader: "TidesVEVO", duration: 4 * time.Second, thumbnail: 4},
 	{id: "vid-match-2", title: "Mono Tides - Undertow (Slowed)", uploader: "Reverb Rooms", duration: 5 * time.Second, thumbnail: 5},
+	{id: "vid-match-3", title: "Mono Tides - Signal Fire", uploader: "TidesVEVO", duration: 4 * time.Second, thumbnail: 8},
+	{id: "vid-match-4", title: "Mono Tides - Slack Water", uploader: "Tidal Works Records", duration: 5 * time.Second, thumbnail: 9},
 }
 
 // generateMatching synthesizes every take of the matching downloads, each

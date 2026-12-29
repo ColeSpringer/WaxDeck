@@ -121,6 +121,7 @@ export 'models.g.dart'
         RescanOptions,
         ReviewBulkDecision,
         ReviewBulkResult,
+        ReviewBulkRevert,
         ReviewDecision,
         ScheduleList,
         SchedulePut,
@@ -1513,6 +1514,24 @@ Map<String, Object?> encodeCandidateComponent(CandidateComponent value) => {
   'weight': value.weight,
 };
 
+CandidateInLibrary decodeCandidateInLibrary(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'CandidateInLibrary';
+  return CandidateInLibrary(
+    match: readRequired(json, 'match', type, wireString),
+    trackCount: readRequired(json, 'trackCount', type, wireInt),
+    heldTracks: readOptional(json, 'heldTracks', type, wireInt) ?? 0,
+  );
+}
+
+Map<String, Object?> encodeCandidateInLibrary(CandidateInLibrary value) => {
+  'match': value.match,
+  'trackCount': value.trackCount,
+  'heldTracks': value.heldTracks,
+};
+
 CandidatePairing decodeCandidatePairing(
   Map<String, Object?> json,
   WireContext ctx,
@@ -1554,6 +1573,12 @@ CandidateSummary decodeCandidateSummary(
     artist: readRequired(json, 'artist', type, wireString),
     year: readOptional(json, 'year', type, wireInt),
     similarityPct: readRequired(json, 'similarityPct', type, wireDouble),
+    inLibrary: readOptional(
+      json,
+      'inLibrary',
+      type,
+      (v, at) => decodeCandidateInLibrary(wireObject(v, at), ctx),
+    ),
   );
 }
 
@@ -1563,6 +1588,7 @@ Map<String, Object?> encodeCandidateSummary(CandidateSummary value) => {
   'artist': value.artist,
   'year': ?value.year,
   'similarityPct': value.similarityPct,
+  if (value.inLibrary case final v?) 'inLibrary': encodeCandidateInLibrary(v),
 };
 
 CastDeviceProbe decodeCastDeviceProbe(
@@ -9002,6 +9028,8 @@ ReviewBulkOutcome decodeReviewBulkOutcome(
   return ReviewBulkOutcome(
     entryId: readRequired(json, 'entryId', type, wireString),
     ok: readRequired(json, 'ok', type, wireBool),
+    status: readOptional(json, 'status', type, wireString),
+    revertible: readOptional(json, 'revertible', type, wireBool) ?? false,
     code: readOptional(json, 'code', type, wireString),
     error: readOptional(json, 'error', type, wireString),
     params: readOptional(
@@ -9032,6 +9060,8 @@ ReviewBulkOutcome decodeReviewBulkOutcome(
 Map<String, Object?> encodeReviewBulkOutcome(ReviewBulkOutcome value) => {
   'entryId': value.entryId,
   'ok': value.ok,
+  'status': ?value.status,
+  'revertible': value.revertible,
   'code': ?value.code,
   'error': ?value.error,
   'params': ?value.params,
@@ -9060,6 +9090,25 @@ ReviewBulkResult decodeReviewBulkResult(
 
 Map<String, Object?> encodeReviewBulkResult(ReviewBulkResult value) => {
   'results': [for (final e in value.results) encodeReviewBulkOutcome(e)],
+};
+
+ReviewBulkRevert decodeReviewBulkRevert(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'ReviewBulkRevert';
+  return ReviewBulkRevert(
+    entryIds: readRequired(
+      json,
+      'entryIds',
+      type,
+      (v, at) => wireList(v, at, wireString),
+    ),
+  );
+}
+
+Map<String, Object?> encodeReviewBulkRevert(ReviewBulkRevert value) => {
+  'entryIds': value.entryIds,
 };
 
 ReviewCandidate decodeReviewCandidate(
@@ -9103,6 +9152,12 @@ ReviewCandidate decodeReviewCandidate(
           ),
         ) ??
         const [],
+    inLibrary: readOptional(
+      json,
+      'inLibrary',
+      type,
+      (v, at) => decodeCandidateInLibrary(wireObject(v, at), ctx),
+    ),
     pairings: readRequired(
       json,
       'pairings',
@@ -9152,6 +9207,7 @@ Map<String, Object?> encodeReviewCandidate(ReviewCandidate value) => {
   'artUrl': ?value.artUrl,
   'similarityPct': value.similarityPct,
   'components': [for (final e in value.components) encodeCandidateComponent(e)],
+  if (value.inLibrary case final v?) 'inLibrary': encodeCandidateInLibrary(v),
   'pairings': [for (final e in value.pairings) encodeCandidatePairing(e)],
   'missingTitles': value.missingTitles,
   'extraTrackIndexes': value.extraTrackIndexes,
@@ -9371,6 +9427,12 @@ ReviewEntryDetail decodeReviewEntryDetail(
       wireString,
     ),
     mediumFixed: readOptional(json, 'mediumFixed', type, wireBool) ?? false,
+    lastSearch: readOptional(
+      json,
+      'lastSearch',
+      type,
+      (v, at) => decodeReviewSearch(wireObject(v, at), ctx),
+    ),
     identifyOverride: readOptional(
       json,
       'identifyOverride',
@@ -9423,6 +9485,7 @@ Map<String, Object?> encodeReviewEntryDetail(ReviewEntryDetail value) => {
   'identifyDeclined': value.identifyDeclined,
   'acceptBestWithheld': ?value.acceptBestWithheld,
   'mediumFixed': value.mediumFixed,
+  if (value.lastSearch case final v?) 'lastSearch': encodeReviewSearch(v),
   if (value.identifyOverride case final v?)
     'identifyOverride': encodeReviewOverride(v),
   if (value.suggested case final v?) 'suggested': encodeReviewOverride(v),
@@ -9482,6 +9545,33 @@ Map<String, Object?> encodeReviewOverride(ReviewOverride value) => {
   'title': ?value.title,
 };
 
+ReviewSearch decodeReviewSearch(Map<String, Object?> json, WireContext ctx) {
+  const type = 'ReviewSearch';
+  return ReviewSearch(
+    provider: readOptional(json, 'provider', type, wireString),
+    providerName: readOptional(json, 'providerName', type, wireString),
+    artist: readOptional(json, 'artist', type, wireString),
+    album: readOptional(json, 'album', type, wireString),
+    title: readOptional(json, 'title', type, wireString),
+    outcome: readRequired(json, 'outcome', type, wireString),
+    count: readRequired(json, 'count', type, wireInt),
+    unchanged: readRequired(json, 'unchanged', type, wireBool),
+    endedAt: readRequired(json, 'endedAt', type, wireDateTime),
+  );
+}
+
+Map<String, Object?> encodeReviewSearch(ReviewSearch value) => {
+  'provider': ?value.provider,
+  'providerName': ?value.providerName,
+  'artist': ?value.artist,
+  'album': ?value.album,
+  'title': ?value.title,
+  'outcome': value.outcome,
+  'count': value.count,
+  'unchanged': value.unchanged,
+  'endedAt': value.endedAt.toUtc().toIso8601String(),
+};
+
 ReviewStats decodeReviewStats(Map<String, Object?> json, WireContext ctx) {
   const type = 'ReviewStats';
   return ReviewStats(
@@ -9533,6 +9623,7 @@ ReviewTrack decodeReviewTrack(Map<String, Object?> json, WireContext ctx) {
       (v, at) => decodeDuplicateWarning(wireObject(v, at), ctx),
     ),
     joined: readOptional(json, 'joined', type, wireBool) ?? false,
+    gone: readOptional(json, 'gone', type, wireBool) ?? false,
   );
 }
 
@@ -9546,6 +9637,7 @@ Map<String, Object?> encodeReviewTrack(ReviewTrack value) => {
   'durationMs': value.durationMs,
   if (value.duplicate case final v?) 'duplicate': encodeDuplicateWarning(v),
   'joined': value.joined,
+  'gone': value.gone,
 };
 
 RuleField decodeRuleField(Map<String, Object?> json, WireContext ctx) {

@@ -1,10 +1,14 @@
 import 'dart:ui' show CheckedState, Tristate;
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/artwork/artwork_providers.dart';
 import 'package:waxdeck/src/review/review_controller.dart';
 import 'package:waxdeck/src/review/review_entry_screen.dart';
+import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -961,6 +965,566 @@ void main() {
     });
   }
 
+  group('a candidate whose album the library has', () {
+    ReviewCandidate marked(
+      String mbid,
+      CandidateInLibrary? inLibrary, {
+      List<int> extra = const [],
+    }) => ReviewCandidate(
+      mbid: mbid,
+      title: 'Long Dive',
+      artist: 'Mono Tides',
+      year: 2019,
+      similarityPct: 90,
+      extraTrackIndexes: extra,
+      inLibrary: inLibrary,
+    );
+    const nine = 9;
+
+    for (final (locale, release, edition, album, one, several, extra, by) in [
+      (
+        'en',
+        'In your library',
+        'Another edition is in your library',
+        'Album in your library, edition unknown',
+        '1 track already on it',
+        '2 tracks already on it',
+        '1 extra file',
+        'by',
+      ),
+      (
+        'es',
+        'En tu biblioteca',
+        'Otra edición en tu biblioteca',
+        'Álbum en tu biblioteca, edición desconocida',
+        '1 pista ya está en ese álbum',
+        '2 pistas ya están en ese álbum',
+        '1 archivo de más',
+        'de',
+      ),
+    ]) {
+      testWidgets('says so under its name and right after it, in $locale', (
+        tester,
+      ) async {
+        await pumpReviewEntry(
+          tester,
+          reviewRepoWith(
+            reviewDetail(
+              candidates: [
+                marked(
+                  'mb-1',
+                  const CandidateInLibrary(
+                    match: 'release',
+                    trackCount: nine,
+                    heldTracks: 2,
+                  ),
+                  extra: [1],
+                ),
+                marked(
+                  'mb-2',
+                  const CandidateInLibrary(
+                    match: 'edition',
+                    trackCount: nine,
+                    heldTracks: 1,
+                  ),
+                ),
+                marked(
+                  'mb-3',
+                  const CandidateInLibrary(match: 'album', trackCount: nine),
+                ),
+                marked(
+                  'mb-4',
+                  const CandidateInLibrary(
+                    match: 'box-set',
+                    trackCount: nine,
+                    heldTracks: 1,
+                  ),
+                ),
+                marked('mb-5', null),
+              ],
+            ),
+          ),
+          locale: Locale(locale),
+        );
+        final name = 'Long Dive $by Mono Tides';
+        for (final (mbid, badge, note) in [
+          ('mb-1', release, '$several, $extra'),
+          ('mb-2', edition, one),
+          ('mb-3', album, null),
+          // A match this build does not know says nothing.
+          ('mb-4', null, null),
+          ('mb-5', null, null),
+        ]) {
+          final at = row(SemanticsIds.candidate(mbid));
+          final said = spoken(tester, SemanticsIds.candidate(mbid));
+          expect(
+            find.descendant(
+              of: at,
+              matching: find.byWidgetPredicate(
+                (w) => w is WaxIcon && w.glyph == WaxIcons.library,
+              ),
+            ),
+            badge == null ? findsNothing : findsOneWidget,
+            reason: mbid,
+          );
+          if (badge != null) {
+            expect(
+              find.descendant(of: at, matching: find.text(badge)),
+              findsOneWidget,
+              reason: mbid,
+            );
+          }
+          if (note != null) {
+            expect(
+              find.descendant(of: at, matching: find.text(note)),
+              findsOneWidget,
+              reason: mbid,
+            );
+          }
+          expect(
+            said,
+            contains([name, ?badge, '2019', ?note].join(', ')),
+            reason: mbid,
+          );
+        }
+      });
+    }
+
+    testWidgets('is picked from the start where it is the best, until '
+        'somebody picks', (tester) async {
+      const held = CandidateInLibrary(match: 'release', trackCount: nine);
+      final plain = [marked('mb-1', null), marked('mb-2', null)];
+      final ours = [marked('mb-1', null), marked('mb-2', held)];
+      final repo = reviewRepoWith(
+        reviewDetail(candidates: plain, best: reviewBest(plain.first)),
+      );
+      final container = await pumpReviewEntry(tester, repo);
+      expect(checked(tester, mb1), CheckedState.isTrue);
+
+      // Another entry's approval put the second one's album in the library.
+      Future<void> read(ReviewEntryDetail detail) async {
+        repo.reviewEntryDetails['rv-1'] = detail;
+        container.invalidate(reviewEntryProvider('rv-1'));
+        await tester.pumpAndSettle();
+      }
+
+      final now = reviewDetail(candidates: ours, best: reviewBest(ours.last));
+      await read(now);
+      expect(checked(tester, mb2), CheckedState.isTrue);
+
+      await tapRow(tester, mb1);
+      await read(now);
+      expect(checked(tester, mb1), CheckedState.isTrue);
+      await read(
+        reviewDetail(candidates: plain, best: reviewBest(plain.first)),
+      );
+      await read(now);
+      expect(
+        checked(tester, mb1),
+        CheckedState.isTrue,
+        reason: 'a pick stays, whatever the best becomes',
+      );
+    });
+
+    test('with the album the library has right under it, where another '
+        'release is the best', () {
+      final plain = [for (var i = 1; i <= 4; i++) marked('mb-$i', null)];
+      final detail = reviewDetail(
+        candidates: [
+          ...plain,
+          marked(
+            'edition',
+            const CandidateInLibrary(match: 'edition', trackCount: 1),
+          ),
+          marked(
+            'held',
+            const CandidateInLibrary(match: 'release', trackCount: 1),
+          ),
+        ],
+        best: reviewBest(plain[1]),
+      );
+      expect(
+        [for (final c in reviewBestFirst(detail)) c.mbid],
+        ['mb-2', 'held', 'mb-1', 'mb-3', 'mb-4', 'edition'],
+      );
+    });
+
+    group('is drawn first', () {
+      const phone = Size(360, 740);
+      const held = CandidateInLibrary(match: 'release', trackCount: nine);
+      final five = [for (var i = 1; i <= 5; i++) marked('mb-$i', null)];
+      final offered = marked('mb-6', held);
+      final before = reviewDetail(
+        candidates: five,
+        best: reviewBest(five.first),
+      );
+      final after = reviewDetail(
+        candidates: [...five, offered],
+        best: reviewBest(offered),
+      );
+
+      /// The candidates in the order they are drawn.
+      List<String> drawn(WidgetTester tester) => [
+        for (final w in tester.widgetList<WaxPickRow<ReviewAnswer>>(
+          find.byType(WaxPickRow<ReviewAnswer>, skipOffstage: false),
+        ))
+          if (w.value case ReviewCatalogAnswer(:final mbid)) mbid,
+      ];
+
+      /// Taps a row in view, without the scroll [tapRow] brings one by.
+      Future<void> press(WidgetTester tester, String id) async {
+        await tester.tap(row(id));
+        await tester.pumpAndSettle();
+      }
+
+      /// Whether [id]'s row is read out as it changes.
+      bool heard(WidgetTester tester, String id) => tester
+          .getSemantics(row(id))
+          .getSemanticsData()
+          .flagsCollection
+          .isLiveRegion;
+      final mb6 = SemanticsIds.candidate('mb-6');
+
+      Future<void> read(
+        WidgetTester tester,
+        FakeRepository repo,
+        ProviderContainer container,
+        ReviewEntryDetail now,
+      ) async {
+        repo.reviewEntryDetails['rv-1'] = now;
+        container.invalidate(reviewEntryProvider('rv-1'));
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('from the start, the others as the server has them', (
+        tester,
+      ) async {
+        await pumpReviewEntry(tester, reviewRepoWith(after), size: phone);
+        expect(drawn(tester), ['mb-6', 'mb-1', 'mb-2', 'mb-3', 'mb-4', 'mb-5']);
+        expect(checked(tester, mb6), CheckedState.isTrue);
+        expect(
+          find
+              .descendant(of: row(mb6), matching: find.text('In your library'))
+              .hitTestable(),
+          findsOneWidget,
+        );
+        expect(heard(tester, mb6), isFalse, reason: 'nothing changed');
+      });
+
+      testWidgets('as it arrives on an entry nobody touched, in view with '
+          'its badge and heard once', (tester) async {
+        final repo = reviewRepoWith(before);
+        final container = await pumpReviewEntry(tester, repo, size: phone);
+        expect(heard(tester, mb1), isFalse);
+        await read(tester, repo, container, after);
+
+        expect(drawn(tester).first, 'mb-6');
+        expect(checked(tester, mb6), CheckedState.isTrue);
+        expect(find.text('In your library').hitTestable(), findsOneWidget);
+        expect(heard(tester, mb6), isTrue);
+        expect(heard(tester, mb1), isFalse);
+        final said = spoken(tester, mb6);
+        expect(said, contains('Long Dive by Mono Tides, In your library'));
+        // Read again, it says the same, which is not heard again.
+        await read(tester, repo, container, after);
+        expect(spoken(tester, mb6), said);
+
+        await press(tester, mb1);
+        expect(heard(tester, mb1), isFalse, reason: "a person's own");
+      });
+
+      /// Tabs until a row of the list has the focus.
+      Future<void> tabToRow(WidgetTester tester) async {
+        for (var i = 0; i < 20; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          if (FocusManager.instance.primaryFocus?.context
+                  ?.findAncestorWidgetOfExactType<WaxPickRow<ReviewAnswer>>() !=
+              null) {
+            break;
+          }
+        }
+      }
+
+      final artist = find.byWidgetPredicate(
+        (w) =>
+            w is WaxTextField &&
+            w.semanticsId == SemanticsIds.reviewIdentifyField('artist'),
+      );
+      for (final (how, act, picked)
+          in <(String, Future<void> Function(WidgetTester), String)>[
+            ('tapped a row', (tester) => press(tester, mb2), 'mb-2'),
+            (
+              'pressed a number',
+              (tester) => tester.sendKeyEvent(LogicalKeyboardKey.digit2),
+              'mb-2',
+            ),
+            (
+              'pressed an arrow',
+              (tester) async {
+                await tabToRow(tester);
+                await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+              },
+              'mb-2',
+            ),
+            (
+              'tapped the page',
+              (tester) => tester.tap(find.text('Candidates')),
+              'mb-1',
+            ),
+            (
+              'scrolled it',
+              (tester) => tester.drag(
+                find.byType(ReviewEntryView),
+                const Offset(0, -30),
+              ),
+              'mb-1',
+            ),
+            (
+              'turned the wheel',
+              (tester) => tester.sendEventToBinding(
+                PointerScrollEvent(
+                  position: tester.getCenter(find.text('Candidates')),
+                  scrollDelta: const Offset(0, 30),
+                ),
+              ),
+              'mb-1',
+            ),
+            (
+              'used a key',
+              (tester) => tester.sendKeyEvent(LogicalKeyboardKey.tab),
+              'mb-1',
+            ),
+            (
+              'focused a field',
+              (tester) async {
+                tester
+                    .state<EditableTextState>(
+                      find.descendant(
+                        of: artist,
+                        matching: find.byType(EditableText),
+                      ),
+                    )
+                    .requestKeyboard();
+                await tester.pump();
+              },
+              'mb-1',
+            ),
+          ]) {
+        testWidgets('no more once somebody $how: the pick and the rows stay '
+            'and what arrives goes last', (tester) async {
+          final open = reviewDetail(
+            candidates: five,
+            best: reviewBest(five.first),
+            identifyOverride: const ReviewOverride(artist: 'Mono Tides'),
+          );
+          final repo = reviewRepoWith(open);
+          final container = await pumpReviewEntry(tester, repo, size: phone);
+          await act(tester);
+          await tester.pumpAndSettle();
+          final id = SemanticsIds.candidate(picked);
+          expect(checked(tester, id), CheckedState.isTrue);
+          final at = tester.getRect(row(id));
+
+          await read(tester, repo, container, after);
+          expect(drawn(tester), [for (var i = 1; i <= 6; i++) 'mb-$i']);
+          // A field holds its own place, and the rows are above it.
+          if (how != 'focused a field') {
+            expect(tester.getRect(row(id)), at);
+          }
+          expect(checked(tester, id), CheckedState.isTrue);
+          expect(heard(tester, id), isFalse);
+          expect(
+            find.descendant(
+              of: find.byKey(
+                const ValueKey<ReviewAnswer>(ReviewCatalogAnswer('mb-6')),
+              ),
+              matching: find.text('In your library'),
+            ),
+            findsOneWidget,
+          );
+
+          // And stay there, whatever comes next and in what order.
+          final late = marked('mb-7', null);
+          await read(
+            tester,
+            repo,
+            container,
+            reviewDetail(
+              candidates: [late, offered, ...five.reversed],
+              best: reviewBest(late),
+            ),
+          );
+          expect(drawn(tester), [for (var i = 1; i <= 7; i++) 'mb-$i']);
+          await pressApprove(tester);
+          expect(repo.decideReviewCalls.single.candidateMbid, picked);
+        });
+      }
+
+      testWidgets('still, whatever is typed on another tab meanwhile', (
+        tester,
+      ) async {
+        tester.view.physicalSize = phone;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final repo = reviewRepoWith(before)
+          ..sessionState = const SessionState(
+            authenticated: true,
+            user: WaxDeckUser(id: 'us-1', username: 'ada', roles: ['user']),
+          );
+        final container = await pumpWholeApp(
+          tester,
+          container: appContainer(repo: repo),
+          disableAnimations: true,
+        );
+        final router = container.read(routerProvider);
+        router.go(WaxRoute.reviewEntry('rv-1'));
+        await tester.pumpAndSettle();
+        router.go(WaxRoute.music);
+        await tester.pumpAndSettle();
+        expect(find.byType(ReviewEntryView), findsNothing);
+        expect(
+          find.byType(ReviewEntryView, skipOffstage: false),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+        await read(tester, repo, container, after);
+
+        router.go(WaxRoute.reviewEntry('rv-1'));
+        await tester.pumpAndSettle();
+        expect(drawn(tester).first, 'mb-6');
+        await pressApprove(tester);
+        expect(repo.decideReviewCalls.single.candidateMbid, 'mb-6');
+      });
+
+      testWidgets('still, whatever is pressed in the queue beside it', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(1400, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final repo = reviewRepoWith(before);
+        final container = await pumpReviewSurface(tester, repo);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await read(tester, repo, container, after);
+        expect(drawn(tester).first, 'mb-6');
+        expect(checked(tester, mb6), CheckedState.isTrue);
+      });
+
+      for (final (what, act) in <(String, Future<void> Function(WidgetTester))>[
+        ('picked by a person', (tester) => press(tester, mb2)),
+        ('only shown', (tester) => tester.tap(find.text('Candidates'))),
+      ]) {
+        testWidgets('again once the release $what is gone, and an offer after '
+            'that goes last', (tester) async {
+          final repo = reviewRepoWith(before);
+          final container = await pumpReviewEntry(tester, repo, size: phone);
+          await act(tester);
+          await tester.pumpAndSettle();
+          await read(
+            tester,
+            repo,
+            container,
+            reviewDetail(
+              candidates: [five[2], five[3], offered],
+              best: reviewBest(offered),
+            ),
+          );
+          expect(drawn(tester), ['mb-6', 'mb-3', 'mb-4']);
+          expect(checked(tester, mb6), CheckedState.isTrue);
+
+          final late = marked('mb-7', held);
+          await read(
+            tester,
+            repo,
+            container,
+            reviewDetail(
+              candidates: [five[2], five[3], offered, late],
+              best: reviewBest(late),
+            ),
+          );
+          expect(drawn(tester), ['mb-6', 'mb-3', 'mb-4', 'mb-7']);
+          expect(checked(tester, mb6), CheckedState.isTrue);
+        });
+      }
+
+      testWidgets('and one picked before that comes back goes last too, no '
+          'longer picked', (tester) async {
+        final repo = reviewRepoWith(after);
+        final container = await pumpReviewEntry(tester, repo, size: phone);
+        await tester.tap(row(mb1));
+        await tester.pumpAndSettle();
+        await press(tester, mb6);
+        final found = [five[2], five[3]];
+        await read(
+          tester,
+          repo,
+          container,
+          reviewDetail(candidates: found, best: reviewBest(found.first)),
+        );
+        await read(
+          tester,
+          repo,
+          container,
+          reviewDetail(
+            candidates: [...found, offered],
+            best: reviewBest(offered),
+          ),
+        );
+        expect(drawn(tester), ['mb-3', 'mb-4', 'mb-6']);
+        expect(
+          checked(tester, SemanticsIds.candidate('mb-3')),
+          CheckedState.isTrue,
+        );
+      });
+
+      testWidgets('for the first ones to come, whatever was done before', (
+        tester,
+      ) async {
+        final repo = reviewRepoWith(reviewDetail(candidates: const []));
+        final container = await pumpReviewEntry(tester, repo, size: phone);
+        await tester.tap(find.text('Candidates'));
+        await tester.pumpAndSettle();
+        await read(
+          tester,
+          repo,
+          container,
+          reviewDetail(candidates: five, best: reviewBest(five[1])),
+        );
+        expect(drawn(tester), ['mb-2', 'mb-1', 'mb-3', 'mb-4', 'mb-5']);
+        expect(checked(tester, mb2), CheckedState.isTrue);
+        await read(tester, repo, container, after);
+        expect(drawn(tester).last, 'mb-6');
+        expect(checked(tester, mb2), CheckedState.isTrue);
+      });
+
+      testWidgets('and the number keys follow what is drawn', (tester) async {
+        final repo = reviewRepoWith(after);
+        await pumpReviewEntry(tester, repo, size: phone);
+        await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+        await tester.pumpAndSettle();
+        expect(checked(tester, mb1), CheckedState.isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+        await tester.pumpAndSettle();
+        expect(
+          checked(tester, SemanticsIds.candidate('mb-6')),
+          CheckedState.isTrue,
+        );
+      });
+    });
+
+    testWidgets('approves what the screen shows picked', (tester) async {
+      final candidates = [marked('mb-1', null), marked('mb-2', null)];
+      final repo = reviewRepoWith(
+        reviewDetail(candidates: candidates, best: reviewBest(candidates.last)),
+      );
+      await pumpReviewEntry(tester, repo);
+      await pressApprove(tester);
+      expect(repo.decideReviewCalls.single.candidateMbid, 'mb-2');
+    });
+  });
+
   testWidgets('at a phone width the rows fit', (tester) async {
     await pumpReviewEntry(
       tester,
@@ -990,6 +1554,11 @@ void main() {
               ],
               missingTitles: ['Closing Tide', 'Undertow', 'Shoal'],
               extraTrackIndexes: [0],
+              inLibrary: CandidateInLibrary(
+                match: 'album',
+                trackCount: 33,
+                heldTracks: 1,
+              ),
             ),
           ],
         ),
@@ -1000,6 +1569,23 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(row(mb1), findsOneWidget);
     expect(row(deliveredRow), findsOneWidget);
+    // Wrapped, never cut.
+    for (final words in [
+      'Álbum en tu biblioteca, edición desconocida',
+      '1 pista ya está en ese álbum, Faltan 3 pistas, 1 archivo de más',
+    ]) {
+      final text = find.descendant(of: row(mb1), matching: find.text(words));
+      expect(text, findsOneWidget, reason: words);
+      expect(
+        tester
+            .renderObject<RenderParagraph>(
+              find.descendant(of: text, matching: find.byType(RichText)),
+            )
+            .didExceedMaxLines,
+        isFalse,
+        reason: words,
+      );
+    }
   });
 }
 

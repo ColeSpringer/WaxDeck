@@ -303,6 +303,110 @@ void main() {
     });
   });
 
+  group('an action is', () {
+    /// A bar [width] wide with [action] on it, at [scale].
+    Future<(Rect, Rect)> draw(
+      WidgetTester tester,
+      String message,
+      String action, {
+      double width = 360,
+      double scale = 1,
+    }) async {
+      await _pump(
+        tester,
+        MediaQuery.withClampedTextScaling(
+          minScaleFactor: scale,
+          maxScaleFactor: scale,
+          child: Align(
+            alignment: Alignment.bottomLeft,
+            heightFactor: 1,
+            child: SizedBox(
+              width: width,
+              child: WaxMessageBar(
+                message: message,
+                actionLabel: action,
+                onAction: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      return (
+        tester.getRect(find.text(message)),
+        tester.getRect(find.byType(WaxButton)),
+      );
+    }
+
+    const long = 'The files keep their old titles, as they could not be read';
+
+    testWidgets('under the words, at the end, where beside them it would '
+        'leave them little', (tester) async {
+      final (words, action) = await draw(tester, long, 'Match them again');
+      final bar = tester.getRect(_bar);
+      expect(action.top, greaterThanOrEqualTo(words.bottom));
+      expect(action.right, bar.right - 16);
+      expect(words.width, greaterThan(bar.width * 0.8));
+      expect(action.bottom, lessThan(bar.bottom));
+    });
+
+    testWidgets('measured as it is drawn', (tester) async {
+      for (final (scale, bold) in [(1.0, false), (1.6, false), (1.0, true)]) {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(boldText: bold);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        final (_, action) = await draw(
+          tester,
+          'Saved',
+          'Undo',
+          width: 700,
+          scale: scale,
+        );
+        expect(
+          WaxButton.widthOf(tester.element(find.byType(WaxButton)), 'Undo'),
+          // To the pixel a paragraph adds to its longest line.
+          moreOrLessEquals(action.width, epsilon: 1),
+          reason: '$scale, $bold',
+        );
+      }
+    });
+
+    testWidgets('beside them where it is short, or they are', (tester) async {
+      for (final (message, label, width) in [
+        (long, 'Go', 360.0),
+        ('Saved', 'Match again', 360.0),
+        (long, 'Match them again', 800.0),
+      ]) {
+        final (words, action) = await draw(
+          tester,
+          message,
+          label,
+          width: width,
+        );
+        expect(action.left, greaterThanOrEqualTo(words.right), reason: message);
+        expect(
+          action.center.dy,
+          closeTo(words.center.dy, 1),
+          reason: '$message, $label',
+        );
+      }
+    });
+
+    testWidgets('moved under them as text grows', (tester) async {
+      final (small, beside) = await draw(tester, long, 'Undo', width: 400);
+      expect(beside.left, greaterThanOrEqualTo(small.right));
+      final (words, under) = await draw(
+        tester,
+        long,
+        'Undo',
+        width: 400,
+        scale: 2.5,
+      );
+      expect(under.top, greaterThanOrEqualTo(words.bottom));
+    });
+  });
+
   testWidgets('swiped down, is dismissed', (tester) async {
     var dismissed = 0;
     await _pump(

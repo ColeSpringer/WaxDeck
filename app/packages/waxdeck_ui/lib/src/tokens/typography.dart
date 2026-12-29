@@ -150,6 +150,13 @@ abstract final class WaxType {
   /// Metadata lines and timestamps.
   static final TextStyle caption = _inter(size: 11.5, height: 15, weight: 460);
 
+  /// A metadata line that has to stand out among the others.
+  static final TextStyle captionStrong = _inter(
+    size: 11.5,
+    height: 15,
+    weight: 620,
+  );
+
   /// Eyebrows: shelf labels and section kickers. Rendered all caps by
   /// the component, not by the token (screen readers should still hear
   /// the words, so the string itself stays sentence case).

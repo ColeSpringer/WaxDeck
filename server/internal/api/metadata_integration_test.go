@@ -2095,7 +2095,7 @@ func TestEntityCurationCarriesValuesAndProvider(t *testing.T) {
 		t.Errorf("release group values = %v, want its type alone", got)
 	}
 
-	if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
+	if e := getReview(t, h, h.scanMatched(t, pid)); e.Status != "auto-applied" {
 		t.Fatalf("entry = %s, want auto-applied", e.Status)
 	}
 	matched := entityCuration(t, h, "album", *h.itemMeta(t, pid).AlbumPid)

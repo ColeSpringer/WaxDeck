@@ -237,3 +237,80 @@ test("an unofficial release files a download under its suggested name until undo
     .toBe('reverted');
   await expect.poll(reads, { message: 'the track should read as delivered again' }).toEqual(delivered);
 });
+
+test('a song joins the album its release was approved to, leaves it when undone, and waits again once a rematch of it is undone', async ({
+  app,
+}) => {
+  test.setTimeout(J.journey);
+  await app.seed.clearOwnDownloads();
+  const retry = test.info().retry;
+  const first = await app.seed.downloadForReview(matchingDownload('signalFire', retry));
+  const second = await app.seed.downloadForReview(matchingDownload('slackWater', retry));
+  const pressings = [matchingReleases.harbourLights.release, matchingReleases.harbourLightsUs.release].sort();
+  for (const entryId of [first, second]) {
+    await expect
+      .poll(async () => (await settled(app, entryId))?.candidates.map((c) => c.mbid).sort(), {
+        timeout: T.fetch,
+        message: 'both pressings of the album should be offered',
+      })
+      .toEqual(pressings);
+  }
+  const entry = (entryId: string) => app.api.get('/review/queue/{entryId}', { path: { entryId } });
+  const status = async (entryId: string) => (await settled(app, entryId))?.status;
+  const song = async (entryId: string) => {
+    const pid = (await entry(entryId)).tracks[0].pid!;
+    return app.api.get('/items/{pid}', { path: { pid } });
+  };
+
+  // The first is approved as the pressing ranked second, so the other song
+  // comes to it by what the library holds and not by the ranking.
+  const held = (await entry(first)).candidates[1].mbid;
+  await app.api.post('/review/queue/{entryId}/decide', {
+    path: { entryId: first },
+    data: { action: 'approve', candidateMbid: held },
+  });
+  const album = (await song(first)).albumPid!;
+
+  // The other's entry marks that pressing alone, and has it picked.
+  await expect
+    .poll(async () => {
+      const e = await entry(second);
+      return { best: e.best?.mbid, marks: e.candidates.map((c) => [c.mbid, c.inLibrary?.match]).sort() };
+    })
+    .toEqual({ best: held, marks: pressings.map((mbid) => [mbid, mbid === held ? 'release' : undefined]) });
+  await app.nav.enter('review');
+  await openEntry(app, second);
+  await expect(app.review.candidate(held)).toHaveAccessibleName(/In your library/);
+  await expect(app.review.candidate(held)).toBeChecked();
+
+  // Approved as it stands, it is on the first one's album.
+  await app.review.approve(second);
+  await expect.poll(() => status(second), { timeout: T.fetch }).toBe('applied');
+  expect((await song(second)).albumPid, 'one album holds both songs').toBe(album);
+
+  // Undone, it is off it again and still in the library, and its own page
+  // says so. The first song stays where it was.
+  await app.review.undo(second, app.shell.snackAction('Undo'));
+  await expect.poll(() => status(second), { timeout: T.fetch }).toBe('reverted');
+  const left = await song(second);
+  expect(left.albumPid, 'the song left the album').not.toBe(album);
+  expect(left.title).toBe('Mono Tides - Slack Water');
+  expect((await song(first)).albumPid).toBe(album);
+  await app.nav.open(`/review/${second}`, app.review.undoneNote());
+  await expect(app.review.undoneNote()).toContainText('It is still in your library.');
+
+  // Matched again it is an entry over a song the library has, so undoing
+  // that one puts it back in the queue.
+  await app.review.rematchUndone();
+  await expect.poll(() => app.nav.location()).not.toContain(second);
+  const again = app.nav.location().match(/rv-[0-9A-Z]+/)![0];
+  await expect.poll(async () => (await settled(app, again))?.best?.mbid, { timeout: T.fetch }).toBe(held);
+  await app.review.approve(again);
+  await expect.poll(() => status(again), { timeout: T.fetch }).toBe('applied');
+  expect((await song(again)).albumPid).toBe(album);
+  await app.review.undo(again, app.shell.snackAction('Undo'));
+  await expect.poll(() => status(again), { timeout: T.fetch }).toBe('pending');
+  expect((await song(again)).albumPid).not.toBe(album);
+  await app.nav.enter('review');
+  await expect(app.review.row(again), 'the entry is back in the queue').toBeVisible();
+});

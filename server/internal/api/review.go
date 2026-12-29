@@ -70,6 +70,40 @@ func reviewEntryJSON(e service.ReviewEntryDTO) ReviewEntry {
 		if e.Best.Year > 0 {
 			out.Best.Year = new(e.Best.Year)
 		}
+		out.Best.InLibrary = inLibraryJSON(e.Best.InLibrary)
+	}
+	return out
+}
+
+// inLibraryJSON is what the library holds of a candidate's album, nil for
+// nothing.
+func inLibraryJSON(in *service.InLibraryDTO) *CandidateInLibrary {
+	if in == nil {
+		return nil
+	}
+	out := &CandidateInLibrary{Match: in.Match, TrackCount: in.TrackCount}
+	if in.HeldTracks > 0 {
+		out.HeldTracks = new(in.HeldTracks)
+	}
+	return out
+}
+
+// reviewSearchJSON maps an entry's last search, dropping empties.
+func reviewSearchJSON(s *service.ReviewSearchDTO) *ReviewSearch {
+	if s == nil {
+		return nil
+	}
+	out := &ReviewSearch{Outcome: s.Outcome, Count: s.Count, Unchanged: s.Unchanged, EndedAt: s.EndedAt}
+	for _, f := range []struct {
+		to   **string
+		from string
+	}{
+		{&out.Provider, s.Provider}, {&out.ProviderName, s.ProviderName},
+		{&out.Artist, s.Artist}, {&out.Album, s.Album}, {&out.Title, s.Title},
+	} {
+		if f.from != "" {
+			*f.to = new(f.from)
+		}
 	}
 	return out
 }
@@ -138,6 +172,7 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 	if d.ApplyFailed != "" {
 		out.ApplyFailed = new(d.ApplyFailed)
 	}
+	out.LastSearch = reviewSearchJSON(d.LastSearch)
 	out.IdentifyOverride = identifyRequestJSON(d.Override)
 	out.Suggested = identifyRequestJSON(d.Suggested)
 	out.SuggestedName = reviewNameJSON(d.SuggestedName)
@@ -159,6 +194,9 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		if t.Joined {
 			rt.Joined = new(true)
 		}
+		if t.Gone {
+			rt.Gone = new(true)
+		}
 		out.Tracks = append(out.Tracks, rt)
 	}
 	for i, c := range d.Candidates {
@@ -168,6 +206,9 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		}
 		if i < len(d.CandidateArt) {
 			rc.ArtUrl = reviewCandidateArtURL(d.ID, c.MBID, d.CandidateArt[i])
+		}
+		if i < len(d.InLibrary) {
+			rc.InLibrary = inLibraryJSON(d.InLibrary[i])
 		}
 		if c.ReleaseGroupMBID != "" {
 			rc.ReleaseGroupMbid = new(c.ReleaseGroupMBID)
@@ -315,11 +356,35 @@ func decisionWordsJSON(said service.DecisionWords) (warnings, notes *[]string) {
 
 func (s *Server) RevertReviewEntry(ctx context.Context, req RevertReviewEntryRequestObject) (RevertReviewEntryResponseObject, error) {
 	uc := userCtx(ctx)
-	entry, err := s.svc.Ingest.RevertReviewEntry(ctx, uc, string(req.EntryId))
+	entry, said, err := s.svc.Ingest.RevertReviewEntry(ctx, uc, string(req.EntryId))
 	if err != nil {
 		return nil, err
 	}
-	return RevertReviewEntry200JSONResponse(reviewEntryJSON(entry)), nil
+	result := ReviewDecideResult{Entry: reviewEntryJSON(entry)}
+	result.Warnings, result.Notes = decisionWordsJSON(said)
+	return RevertReviewEntry200JSONResponse(result), nil
+}
+
+func (s *Server) RevertReviewBulk(ctx context.Context, req RevertReviewBulkRequestObject) (RevertReviewBulkResponseObject, error) {
+	uc := userCtx(ctx)
+	if req.Body == nil {
+		return nil, errNoBody()
+	}
+	if err := bulkEntryIDs(req.Body.EntryIds); err != nil {
+		return nil, err
+	}
+	return RevertReviewBulk200JSONResponse(bulkResultJSON(s.svc.Ingest.RevertReviewBulk(ctx, uc, req.Body.EntryIds))), nil
+}
+
+// bulkEntryIDs refuses a bulk call naming no entry or too many.
+func bulkEntryIDs(ids []string) error {
+	if len(ids) == 0 {
+		return refuse(http.StatusBadRequest, "invalid-request", "entryIds are required")
+	}
+	if len(ids) > 200 {
+		return refuse(http.StatusBadRequest, "invalid-request", "at most 200 entries per call")
+	}
+	return nil
 }
 
 func (s *Server) ReidentifyReviewEntry(ctx context.Context, req ReidentifyReviewEntryRequestObject) (ReidentifyReviewEntryResponseObject, error) {
@@ -346,13 +411,14 @@ func (s *Server) DecideReviewBulk(ctx context.Context, req DecideReviewBulkReque
 	if req.Body == nil {
 		return nil, errNoBody()
 	}
-	if len(req.Body.EntryIds) == 0 {
-		return nil, refuse(http.StatusBadRequest, "invalid-request", "entryIds are required")
-	}
-	if len(req.Body.EntryIds) > 200 {
-		return nil, refuse(http.StatusBadRequest, "invalid-request", "at most 200 entries per bulk decision")
+	if err := bulkEntryIDs(req.Body.EntryIds); err != nil {
+		return nil, err
 	}
 	outcomes := s.svc.Ingest.DecideReviewBulk(ctx, uc, req.Body.EntryIds, string(req.Body.Action))
+	return DecideReviewBulk200JSONResponse(bulkResultJSON(outcomes)), nil
+}
+
+func bulkResultJSON(outcomes []service.BulkOutcome) ReviewBulkResult {
 	result := ReviewBulkResult{Results: make([]ReviewBulkOutcome, 0, len(outcomes))}
 	for _, o := range outcomes {
 		ro := ReviewBulkOutcome{EntryId: o.EntryID, Ok: o.OK}
@@ -362,10 +428,16 @@ func (s *Server) DecideReviewBulk(ctx context.Context, req DecideReviewBulkReque
 				ro.Params = new(o.Params)
 			}
 		}
+		if o.Status != "" {
+			ro.Status = new(o.Status)
+		}
+		if o.Revertible {
+			ro.Revertible = new(true)
+		}
 		ro.Warnings, ro.Notes = decisionWordsJSON(o.DecisionWords)
 		result.Results = append(result.Results, ro)
 	}
-	return DecideReviewBulk200JSONResponse(result), nil
+	return result
 }
 
 func (s *Server) GetReviewStats(ctx context.Context, _ GetReviewStatsRequestObject) (GetReviewStatsResponseObject, error) {

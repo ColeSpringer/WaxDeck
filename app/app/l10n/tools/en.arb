@@ -746,6 +746,14 @@
       }
     }
   },
+  "toolsOpenReviewDecided": "Open the decided entries",
+  "@toolsOpenReviewDecided": {
+    "description": "Accessible name of a finished URL download's forward glyph when all it brought in was filed already: a tap opens the review queue on its Decided entries."
+  },
+  "toolsOpenReviewEntry": "Open the review entry",
+  "@toolsOpenReviewEntry": {
+    "description": "Accessible name of a finished URL download's forward glyph when it brought in one entry: a tap opens that entry."
+  },
   "toolsOpenReviewQueue": "Open the review queue",
   "@toolsOpenReviewQueue": {
     "description": "Accessible name of a finished URL download's forward glyph: a tap opens the review queue, where its results wait."

@@ -85,7 +85,7 @@ func TestADecisionsWarningsStayOnTheEntry(t *testing.T) {
 	if kept := detailOf(t, f.ctx, f.svc, member, e.ID).Warnings; !slices.Equal(kept, once(answered.Warnings)) {
 		t.Errorf("the entry keeps %q, want what the decision answered, %q", kept, answered.Warnings)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, member, e.ID); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, member, e.ID); err != nil {
 		t.Fatal(err)
 	}
 	if kept := detailOf(t, f.ctx, f.svc, member, e.ID).Warnings; len(kept) != 0 {
@@ -187,7 +187,7 @@ func TestAStoredWarningLeavesOutWhatTheUploaderMayNotRead(t *testing.T) {
 	// The album's id stayed off his own file for the copy's sake.
 	want := []string{
 		"twin.flac: already in the library; nothing was added",
-		filepath.Base(string(c.primary.Path)) + ": tags not written: it failed on a file in a library you are not granted",
+		"The Release" + idsOut + "it failed on a file in a library you are not granted",
 	}
 	for name, uc := range map[string]*UserCtx{"the uploader": c.bob, "an administrator": c.admin} {
 		if got := detailOf(t, c.ctx, c.svc, uc, e.ID).Warnings; !slices.Equal(got, want) {
@@ -334,7 +334,7 @@ func TestAnAutoApplyThatFailedSaysWhyOnTheEntry(t *testing.T) {
 		"an approval": decide("approve"),
 		"a skip reopened": func(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, id string) {
 			decide("skip")(t, ctx, svc, uc, id)
-			if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+			if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 				t.Fatal(err)
 			}
 		},

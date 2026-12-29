@@ -439,3 +439,23 @@ func TestRecordingQuerySplitsADoubleSpacedTitle(t *testing.T) {
 		t.Fatalf("recordingQuery = (%q, %q, %v), want tommy oeffling / Daily on Eggshells", artist, title, ok)
 	}
 }
+
+// Loose files naming no album are each searched by their own artist, so an
+// artist is named for the unit only where they share it.
+func TestAskedNamesALooseUnitsSharedArtist(t *testing.T) {
+	loose := func(artist, title string) Track {
+		return Track{Tags: map[string]string{"ARTIST": artist, "TITLE": title}}
+	}
+	for _, tc := range []struct {
+		name   string
+		tracks []Track
+		want   string
+	}{
+		{"one artist", []Track{loose("Band", "Six"), loose("Band - Topic", "Seven")}, "Band"},
+		{"two artists", []Track{loose("Band", "Six"), loose("Other", "Seven")}, ""},
+	} {
+		if artist, album, title := (Unit{Tracks: tc.tracks}).Asked(); artist != tc.want || album != "" || title != "" {
+			t.Errorf("%s: asked %q, %q, %q; want the artist %q alone", tc.name, artist, album, title, tc.want)
+		}
+	}
+}

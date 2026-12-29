@@ -124,7 +124,7 @@ func TestASkippedUploadReopens(t *testing.T) {
 		t.Fatalf("inbox after the skip counts %d, want none", n)
 	}
 
-	got, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
+	got, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestWhoMayReopenASkippedEntry(t *testing.T) {
 		if d, err := svc.Ingest.GetReviewEntry(ctx, c.caller, id); err != nil || d.Revertible != c.ok {
 			t.Errorf("%s: detail revertible = %v (%v), want %v", c.name, d.Revertible, err, c.ok)
 		}
-		_, err := svc.Ingest.RevertReviewEntry(ctx, c.caller, id)
+		_, _, err := svc.Ingest.RevertReviewEntry(ctx, c.caller, id)
 		switch {
 		case c.ok && err != nil:
 			t.Errorf("%s reopening: %v, want it reopened", c.name, err)
@@ -203,8 +203,8 @@ func TestASkippedUploadWithoutItsFileStaysSkipped(t *testing.T) {
 	if d, err := svc.Ingest.GetReviewEntry(ctx, uc, id); err != nil || d.Revertible {
 		t.Errorf("detail revertible = %v (%v), want false", d.Revertible, err)
 	}
-	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); KindOf(err) != KindConflict {
-		t.Fatalf("reopen = %v, want a conflict", err)
+	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); KindOf(err) != KindConflict || RefusalParams(err)["reason"] != "staged-files-gone" {
+		t.Fatalf("reopen = %v (%v), want a conflict over its files", err, RefusalParams(err))
 	}
 	if status, _ := decidedEntry(t, ctx, svc, id); status != reviewSkipped {
 		t.Errorf("status = %s, want it still skipped", status)
@@ -245,7 +245,7 @@ func TestTheNamingAndMarkingDecisionsRevertToAsIs(t *testing.T) {
 			if it := entryItem(t, ctx, svc, id); it.Title != title || it.Artist != artist {
 				t.Errorf("decided = %q by %q, want %q by %q", it.Title, it.Artist, title, artist)
 			}
-			reverted, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
+			reverted, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id)
 			if err != nil {
 				t.Fatalf("revert: %v", err)
 			}
@@ -287,7 +287,7 @@ func TestANamingRevertGivesADownloadBackItsStatedArtists(t *testing.T) {
 	if got := artistCredits(t, ctx, svc, it.PID); !slices.Equal(got, []string{"JAY-Z & Kanye West"}) {
 		t.Fatalf("artists once filed = %q, want the searched name", got)
 	}
-	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	it = entryItem(t, ctx, svc, id)
@@ -304,7 +304,7 @@ func TestANamingRevertGivesADownloadBackItsStatedArtists(t *testing.T) {
 }
 
 // A scanned track marked unofficial reverts to what it read: its fields
-// untouched, the mark gone.
+// untouched, the mark gone, and its entry waiting.
 func TestAnUnofficialScanEntryRevertsItsMark(t *testing.T) {
 	t.Parallel()
 	f := openApprovalFixture(t, approvalSetup{})
@@ -315,7 +315,7 @@ func TestAnUnofficialScanEntryRevertsItsMark(t *testing.T) {
 	if values, locked := releaseStatus(t, f.ctx, f.svc, f.it.PID); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked {
 		t.Fatalf("mark = %q (locked %v), want it set and locked", values, locked)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	if values, locked := releaseStatus(t, f.ctx, f.svc, f.it.PID); len(values) != 0 || locked {
@@ -328,8 +328,8 @@ func TestAnUnofficialScanEntryRevertsItsMark(t *testing.T) {
 	if it.Title != f.it.Title || it.Artist != f.it.Artist || it.Album != f.it.Album {
 		t.Errorf("fields after the revert = %q / %q / %q, want them as scanned", it.Title, it.Artist, it.Album)
 	}
-	if status, _ := decidedEntry(t, f.ctx, f.svc, e.ID); status != reviewReverted {
-		t.Errorf("status = %s, want reverted", status)
+	if status, _ := decidedEntry(t, f.ctx, f.svc, e.ID); status != reviewPending {
+		t.Errorf("status = %s, want it waiting again", status)
 	}
 }
 
@@ -395,7 +395,7 @@ func TestAPlainKeepAsIsIsNotRevertible(t *testing.T) {
 			if got.Revertible || listed(t, ctx, svc, uc, id).Revertible {
 				t.Error("the decision reads revertible")
 			}
-			if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); KindOf(err) != KindConflict {
+			if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); KindOf(err) != KindConflict {
 				t.Errorf("revert = %v, want a conflict", err)
 			}
 		})
@@ -416,7 +416,7 @@ func TestUndoingAnUnofficialDecisionKeepsAnAlbumSetSince(t *testing.T) {
 		waxbin.EditOptions{Lock: model.LockOn, Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	it = entryItem(t, ctx, svc, id)
@@ -497,7 +497,7 @@ func TestUndoingANamingGivesTheChannelNoneOfTheNewArtistsID(t *testing.T) {
 		waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOff}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	owner := creditedArtist(t, ctx, svc, entryItem(t, ctx, svc, other).PID, channel)
@@ -527,7 +527,7 @@ func TestUndoingANamingOfAChannelsOnlyDownloadLeavesItNoID(t *testing.T) {
 		waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOff}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	owner := creditedArtist(t, ctx, svc, entryItem(t, ctx, svc, id).PID, channel)

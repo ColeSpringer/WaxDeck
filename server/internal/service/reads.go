@@ -45,6 +45,8 @@ type Reads struct {
 	// full-visibility browse-dimension enumerations.
 	genres genreVocabulary
 	facets facetCache
+	// held is which albums and release groups hold which MusicBrainz ids.
+	held heldReleases
 	// tagValues holds the stored spellings of each custom-tag field, for
 	// compiling a caller's tag rules into a query. Same generation as
 	// facets, since both are functions of the catalog's contents.

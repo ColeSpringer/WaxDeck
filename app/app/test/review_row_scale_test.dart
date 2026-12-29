@@ -36,6 +36,18 @@ List<ReviewEntry> _kinds() => [
     best: _best,
     duplicateCount: 12,
   ),
+  testReviewEntry(
+    'rv-held',
+    origin: 'upload',
+    best: const CandidateSummary(
+      mbid: 'mb-1',
+      title: 'Neon Meridian',
+      artist: 'The Cardinal Waves',
+      similarityPct: 94,
+      inLibrary: CandidateInLibrary(match: 'edition', trackCount: 9),
+    ),
+    duplicateCount: 12,
+  ),
   testReviewEntry('rv-identifying', origin: 'acquisition', identifying: true),
   testReviewEntry('rv-none', origin: 'acquisition'),
   testReviewEntry(

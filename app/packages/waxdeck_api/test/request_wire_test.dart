@@ -111,6 +111,16 @@ final _rows = <_Row>[
     long: true,
   ),
   _Row(
+    'revertReviewBulk',
+    (c) => c.revertReviewBulk(['re-1', 're-2']),
+    'POST',
+    '/review/revert',
+    json: {
+      'entryIds': ['re-1', 're-2'],
+    },
+    long: true,
+  ),
+  _Row(
     'revertReviewEntry',
     (c) => c.revertReviewEntry('re-1'),
     'POST',

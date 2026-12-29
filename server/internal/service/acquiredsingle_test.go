@@ -308,7 +308,7 @@ func TestUnofficialKeepsTheDeliveredTagsWhereAsked(t *testing.T) {
 	if values, locked := releaseStatus(t, ctx, svc, it.PID); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked {
 		t.Errorf("mark = %q (locked %v), want it set and locked", values, locked)
 	}
-	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatal(err)
 	}
 	it = delivered("reverted")
@@ -411,7 +411,7 @@ func TestASuggestionKeepsALockedHandEdit(t *testing.T) {
 	}
 	_, p := decidedEntry(t, ctx, svc, id)
 	pid := model.PID(p.Tracks[0].PID)
-	e.Origin = reviewOriginAcquire
+	e.Kind, e.Origin = reviewKindImport, reviewOriginAcquire
 	p.Suggested = &reviewOverride{Artist: "Nas", Title: "How Ya Livin'"}
 	edit := func(fields map[string]string, lock model.LockChange) {
 		t.Helper()
@@ -485,7 +485,7 @@ func TestASuggestionKeepsEveryCreditedArtist(t *testing.T) {
 	}
 	_, p := decidedEntry(t, ctx, svc, id)
 	pid := model.PID(p.Tracks[0].PID)
-	e.Origin = reviewOriginAcquire
+	e.Kind, e.Origin = reviewKindImport, reviewOriginAcquire
 	item := func() *model.ItemView {
 		t.Helper()
 		it, err := svc.lib.Get(ctx, pid)
@@ -584,14 +584,14 @@ func TestARevertedDownloadGetsItsSinglesAlbum(t *testing.T) {
 	}
 	f.it.Album = ""
 	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
-	e.Origin = reviewOriginAcquire
+	e.Kind, e.Origin = reviewKindImport, reviewOriginAcquire
 	if err := f.svc.db.UpdateReviewEntry(f.ctx, e); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	it, err := f.svc.lib.Get(f.ctx, f.it.PID)

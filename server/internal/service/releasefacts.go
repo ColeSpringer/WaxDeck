@@ -36,28 +36,24 @@ type entityFact struct {
 }
 
 // entityFacts reads the fields an approval may write of an entity, its id as
-// idOf has it.
+// idOf has it, and the sort name an album was given, which a merge takes along:
+// nothing in any for no entity.
 func (l *Ingest) entityFacts(ctx context.Context, et model.MergeEntity, pid model.PID) (map[string]entityFact, error) {
-	kind := read.EntityAlbum
-	switch et {
-	case model.MergeReleaseGroup:
-		kind = read.EntityReleaseGroup
-	case model.MergeArtist:
-		kind = read.EntityArtist
-	}
-	info, err := l.lib.EntityByPID(ctx, kind, pid)
-	if err != nil {
-		return nil, classify(err)
-	}
-	rows, err := l.lib.EntityCuration(ctx, et, pid)
-	if err != nil {
-		return nil, classify(err)
+	info, rows := &read.EntityInfo{Type: defaultGroupType}, []model.EntityCuration(nil)
+	if pid != "" {
+		var err error
+		if info, err = l.lib.EntityByPID(ctx, entityKindOf(et), pid); err != nil {
+			return nil, classify(err)
+		}
+		if rows, err = l.lib.EntityCuration(ctx, et, pid); err != nil {
+			return nil, classify(err)
+		}
 	}
 	values := map[string]string{"mbid": idOf(info.MBID)}
 	switch et {
 	case model.MergeAlbum:
 		values["barcode"], values["label"], values["catalog_number"] = info.Barcode, info.Label, info.CatalogNumber
-		values["media"], values["country"] = info.Media, info.Country
+		values["media"], values["country"], values["sort"] = info.Media, info.Country, ""
 	case model.MergeReleaseGroup:
 		values["type"] = info.Type
 	}
@@ -66,6 +62,9 @@ func (l *Ingest) entityFacts(ctx context.Context, et model.MergeEntity, pid mode
 		f := entityFact{Value: value, Source: model.SourceTag}
 		if i := slices.IndexFunc(rows, func(r model.EntityCuration) bool { return r.Field == field }); i >= 0 {
 			f.Source, f.Provider, f.Locked = rows[i].Source, rows[i].Provider, rows[i].Locked
+			if field == "sort" {
+				f.Value = rows[i].Value
+			}
 		} else if field == "type" && value != "" && value != defaultGroupType {
 			// Only the nightly pass types a group without a row.
 			f.Source, f.Provider = model.SourceEnrichment, reviewMatchProvider
@@ -284,9 +283,9 @@ func (l *Ingest) filesNameMore(ctx context.Context, pid model.PID, field, value 
 
 // putBack leaves an entity holding facts it held before an approval. An id
 // another entity holds since is cleared, not left as the approval's. A file
-// that does not take a value, and a value the catalog refuses, are logged; a
+// that does not take a value, and a value the catalog refuses, are said; a
 // catalog that cannot be written fails it.
-func (l *Ingest) putBack(ctx context.Context, et model.MergeEntity, pid model.PID, facts map[string]entityFact, writeBack bool) error {
+func (l *Ingest) putBack(ctx context.Context, et model.MergeEntity, pid model.PID, facts map[string]entityFact, writeBack bool, said *undoWords) error {
 	edits := l.backEdits(ctx, et, pid, facts, writeBack)
 	if writeBack && facts["mbid"].Value != "" && l.fileGone(ctx, et, pid) {
 		// An id goes into all of their files or none: the approval's, which
@@ -295,7 +294,7 @@ func (l *Ingest) putBack(ctx context.Context, et model.MergeEntity, pid model.PI
 			edits = slices.Insert(edits, 0, factEdit{map[string]string{"mbid": ""}, entityEditAs(model.SourceTag, "", false, true)})
 		}
 	}
-	return l.makeBackEdits(ctx, et, pid, edits)
+	return l.makeBackEdits(ctx, et, pid, edits, said)
 }
 
 // membersOf is the tracks on an album or group.
@@ -305,6 +304,27 @@ func (l *Ingest) membersOf(ctx context.Context, et model.MergeEntity, pid model.
 		field = "release_group_pid"
 	}
 	return l.lib.Query(ctx, visibleItems().Where(field, query.OpIs, string(pid)).Build(), "")
+}
+
+// pastGone leaves out of a write's refusals those of songs gone from disk, which
+// nobody asked for: what they keep out of the other files these say.
+func (l *Ingest) pastGone(ctx context.Context, et model.MergeEntity, pid model.PID, err error) error {
+	wbe, ok := errors.AsType[*waxbin.WriteBackError](err)
+	if !ok {
+		return err
+	}
+	members, readErr := l.membersOf(ctx, et, pid)
+	if readErr != nil {
+		return err
+	}
+	kept := *wbe
+	kept.Failures = slices.DeleteFunc(slices.Clone(wbe.Failures), func(f waxbin.WriteBackFailure) bool {
+		return slices.ContainsFunc(members, func(it *model.ItemView) bool { return it.FilePID == f.FilePID && it.State == model.StateMissing })
+	})
+	if len(kept.Failures) == 0 {
+		return nil
+	}
+	return &kept
 }
 
 // fileGone reports whether the file of a track on an album or group is not on
@@ -318,26 +338,54 @@ func (l *Ingest) fileGone(ctx context.Context, et model.MergeEntity, pid model.P
 }
 
 // makeBackEdits is [Ingest.putBack] of edits made up already.
-func (l *Ingest) makeBackEdits(ctx context.Context, et model.MergeEntity, pid model.PID, edits []factEdit) error {
+func (l *Ingest) makeBackEdits(ctx context.Context, et model.MergeEntity, pid model.PID, edits []factEdit, said *undoWords) error {
 	for i := 0; i < len(edits); i++ {
 		idHeld, err := l.editFacts(ctx, et, pid, edits[i].fields, edits[i].opts)
 		if idHeld {
-			l.log.Info("taking an approved release back: another entity holds the id it had", "entity", et, "pid", pid)
+			what := "another artist in the library holds the MusicBrainz id it had before, so it has none now"
+			switch et {
+			case model.MergeAlbum:
+				what = "another album in the library holds the release it had before, so it has none now"
+			case model.MergeReleaseGroup:
+				what = "another release group in the library holds the id it had before, so it has none now"
+			}
+			l.addOf(ctx, said, et, pid, everyones(what))
 			edits = append(edits, factEdit{map[string]string{"mbid": ""}, entityEditAs(model.SourceTag, "", false, edits[i].opts.WriteBack)})
 		}
-		if _, ok := errors.AsType[*waxbin.WriteBackError](err); ok {
-			l.log.Info("taking an approved release back: files not written", "entity", et, "pid", pid, "err", err)
-			continue
-		}
-		switch err = classify(err); KindOf(err) {
-		case "":
-		case KindInvalid, KindNotFound, KindConflict, KindLocked, KindUnsupported:
+		files, err := l.tagWarnings(ctx, said.readers, l.pastGone(ctx, et, pid, err))
+		said.add(files...)
+		switch {
+		case err == nil:
+		case KindOf(err) == KindNotFound:
+			l.log.Info("taking an approved release back: it is gone", "entity", et, "pid", pid, "err", err)
+		case catalogRefuses(err):
 			l.log.Warn("taking an approved release back", "entity", et, "pid", pid, "err", err)
+			l.addOf(ctx, said, et, pid, l.errorWarning(said.readers, "what it had before was not put back: ", err))
 		default:
 			return err
 		}
 	}
 	return nil
+}
+
+// entityName is what an album, a release group or an artist is called, "" for
+// one that is gone.
+func (l *Ingest) entityName(ctx context.Context, et model.MergeEntity, pid model.PID) string {
+	info, err := l.lib.EntityByPID(ctx, entityKindOf(et), pid)
+	if err != nil {
+		return ""
+	}
+	return info.Name
+}
+
+func entityKindOf(et model.MergeEntity) read.EntityKind {
+	switch et {
+	case model.MergeReleaseGroup:
+		return read.EntityReleaseGroup
+	case model.MergeArtist:
+		return read.EntityArtist
+	}
+	return read.EntityAlbum
 }
 
 // approvalRecords finds what stood before the approvals that wrote a value,

@@ -118,14 +118,7 @@ void main() {
       900 - 20 - 12.0,
       reason: 'its controls, the foot',
     );
-    final entry = tester.getRect(
-      find
-          .descendant(
-            of: find.byType(ReviewEntryView),
-            matching: find.byType(ListView),
-          )
-          .first,
-    );
+    final entry = tester.getRect(reviewEntryScroll());
     expect((entry.left, entry.right, entry.bottom), (40.0, 970.0, bar.top));
   });
 
@@ -162,10 +155,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
-      expect(
-        find.text('Identifying: candidate lookup is still running'),
-        findsOneWidget,
-      );
+      expect(find.text('Searching MusicBrainz...'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -216,7 +206,7 @@ void main() {
     final band = find.bySemanticsIdentifier(SemanticsIds.diffMissingBand);
     expect(band, findsOneWidget);
     expect(
-      find.descendant(of: band, matching: find.text('Not in your library (1)')),
+      find.descendant(of: band, matching: find.text('Not in these files (1)')),
       findsOneWidget,
     );
     final missingRow = find.bySemanticsIdentifier(SemanticsIds.diffMissing(0));
@@ -244,7 +234,7 @@ void main() {
   ) async {
     // The rest of the release is context for a single rip, not absence:
     // the rows already say "On the release" in a neutral colour, and a
-    // band over them reading "Not in your library" turns a perfect
+    // band over them reading "Not in these files" turns a perfect
     // match into a wall of defects.
     final full = reviewDetail();
     final repo = reviewRepoWith(
@@ -270,7 +260,7 @@ void main() {
       find.descendant(of: band, matching: find.text('Also on the release (1)')),
       findsOneWidget,
     );
-    expect(find.text('Not in your library (1)'), findsNothing);
+    expect(find.text('Not in these files (1)'), findsNothing);
   });
 
   testWidgets('nothing missing draws no band', (tester) async {
@@ -410,6 +400,12 @@ void main() {
         final repo = await pumped(tester, pick: const ReviewSuggestedAnswer());
         await tester.tap(find.bySemanticsIdentifier(id));
         await tester.pumpAndSettle();
+        if (action == 'discard') {
+          await tester.tap(
+            find.bySemanticsIdentifier(SemanticsIds.confirmAccept),
+          );
+          await tester.pumpAndSettle();
+        }
 
         expect(repo.decideReviewCalls.single.action, action);
         expect(repo.decideReviewCalls.single.useSuggested, isNull);
@@ -726,6 +722,36 @@ void main() {
   });
 
   group('the search for something else', () {
+    testWidgets('opened on one entry is shut on the next a page goes to', (
+      tester,
+    ) async {
+      final repo = FakeRepository()
+        ..reviewEntries = [
+          testReviewEntry('rv-1'),
+          testReviewEntry('rv-2', title: 'Second Album'),
+        ];
+      tester.view.physicalSize = const Size(700, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await mountReviewBlank(tester, repo);
+      final router = GoRouter.of(tester.element(find.byType(Scaffold).first));
+      final field = find.bySemanticsIdentifier(
+        SemanticsIds.reviewIdentifyField('artist'),
+      );
+      router.go(WaxRoute.reviewEntry('rv-1'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.reviewIdentifyToggle),
+      );
+      await tester.pumpAndSettle();
+      expect(field, findsOneWidget);
+
+      router.go(WaxRoute.reviewEntry('rv-2'));
+      await tester.pumpAndSettle();
+      expect(find.text('Second Album'), findsWidgets);
+      expect(field, findsNothing);
+    });
+
     testWidgets('a decision pressed while a search is out sends nothing', (
       tester,
     ) async {
@@ -1224,8 +1250,7 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
       findsOneWidget,
     );
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewDiscard));
-    await tester.pumpAndSettle();
+    await discardReviewEntry(tester);
 
     expect(repo.decideReviewCalls.single.action, 'discard');
   });
@@ -1505,8 +1530,7 @@ void main() {
     expect(reviewUnofficialOn(tester), isNull);
     expect(find.text('Add as another copy'), findsOneWidget);
     // An acquisition's staged files can be thrown away too.
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewDiscard));
-    await tester.pumpAndSettle();
+    await discardReviewEntry(tester);
     expect(repo.decideReviewCalls.single.action, 'discard');
 
     // The decision left the page; the canned entry reads pending again.
@@ -1944,7 +1968,8 @@ void main() {
     expect(repo.revertedReviewEntryIds, ['rv-1']);
     expect(reviewLocation(tester), WaxRoute.review);
     expect(find.byType(ReviewEntryScreen), findsNothing);
-    // Reverted is decided: the queue the visitor is on holds the rest.
+    // An import undone is still decided: the queue the visitor is on holds
+    // the rest.
     expect(
       find.bySemanticsIdentifier(SemanticsIds.reviewRow('rv-2')),
       findsOneWidget,
@@ -1953,7 +1978,11 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.reviewRow('rv-1')),
       findsNothing,
     );
-    expect(shellMessageText(raisedMessage(tester)), 'Decision undone');
+    expect(
+      shellMessageText(raisedMessage(tester)),
+      'Undone. "Neon Meridian" has its earlier tags and cover back. It is '
+      'still in your library.',
+    );
   });
 
   testWidgets('an as-is filed under the suggested name says so on the '

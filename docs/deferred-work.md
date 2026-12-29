@@ -424,8 +424,9 @@ Every entry carries a gate tag saying what actually blocks it:
 - `[upstream]` **An approved download is filed under the name it came
   with.** WaxBin lays an import out by the file's own tags, so a song
   from the channel "Queen Official", approved to Queen's release, lands
-  in the channel's folder, and where the library has that release
-  already it starts a second album there. Waits on "An import is placed
+  in the channel's folder. Where the library has that release already
+  the approval puts it on that album, and its file stays in the
+  channel's folder all the same. Waits on "An import is placed
   by the file's own tags alone" in upstream-requests.md. With it, one
   pure function builds both the names an approval writes and the names
   it places the file by, so that the two cannot disagree, and the
@@ -439,10 +440,11 @@ Every entry carries a gate tag saying what actually blocks it:
   with Move into place under Health's path rule or from the Organize
   screen.
 
-- `[decision]` **Undoing an approval leaves the song in the library.**
-  Undo puts the song's tags and cover back and marks its entry reverted,
-  which is final: the song stays, and the entry does not return to the
-  queue. The owner's decision of 2026-12-26 is that it leaves the
+- `[decision]` **Undoing the approval of an upload or a download leaves
+  the song in the library.** Undo puts the song's tags and cover back and
+  marks its entry reverted, which is final: the song stays, and the entry
+  does not return to the queue, as one over files the library held before
+  does. The owner's decision of 2026-12-26 is that it leaves the
   library and waits in the queue again, once WaxBin can take an import
   back ("An import cannot be taken back" in upstream-requests.md). It
   has turned out since that the WaxBin in use can do it in two steps, a
@@ -486,26 +488,6 @@ Every entry carries a gate tag saying what actually blocks it:
   the route first, so the question comes once the pin moves, which it
   does with `go_router` and the whole design system. Until then the
   swipe closes the form as it always has.
-
-- `[roadmap]` **A song that joins an album already approved is not given
-  the album's tags** (2026-12-28). A song approved to the release its
-  album holds takes its own names, numbers and ISRC, but neither the
-  release ids nor the barcode, label, catalog number and country go into
-  its file: the album holds them, and nothing is written again. The ids
-  were left out so from the start. Real use: an album downloaded song by
-  song from one channel. Its page is complete, while another player, or
-  a catalog rebuilt from the files, finds the release in the first file
-  alone. Writing them wants an undo that takes them out again. Both come
-  with the work that has a song join the album the library holds.
-
-- `[roadmap]` **A song typed back onto its old album brings a wrong
-  release with it** (2026-12-28). Real use: one song of an album is
-  approved to a wrong release, and somebody types its old album and
-  artist back instead of pressing Revert. The whole album then holds the
-  wrong release's MusicBrainz id, locked, and Revert leaves it, since
-  other songs share the album. Clearing the id in the album's editor
-  takes it off the album and its files. Comes with the work that has a song join the album the
-  library holds, which decides what a joining song may bring.
 
 ## Localization
 

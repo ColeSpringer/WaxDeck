@@ -635,13 +635,15 @@ abstract interface class MetadataApi {
   /// `POST /items/{pid}/rematch`: Requeue an item for matching.
   ///
   /// Rebuilds the album unit containing the item (its album siblings ride
-  /// along; a unit is always matched whole) and runs the identify pipeline on
-  /// it, opening a fresh pending review entry. Items marked unofficial are
-  /// eligible here (an explicit rematch is the way back from that state). The
-  /// entry id returns immediately; candidates fill in asynchronously and the
-  /// entry updates over the event channel. A caller who is not an administrator
-  /// owns the entry, so it lists in their queue, and its unit holds only the
-  /// tracks their own uploads brought in.
+  /// along; a unit is always matched whole, as far as its songs are in the
+  /// library) and runs the identify pipeline on it, opening a fresh pending
+  /// review entry. It is never applied automatically, whatever the library's
+  /// matching mode: it waits with its candidates for whoever asked. Items
+  /// marked unofficial are eligible here (an explicit rematch is the way back
+  /// from that state). The entry id returns immediately; candidates fill in
+  /// asynchronously and the entry updates over the event channel. A caller who
+  /// is not an administrator owns the entry, so it lists in their queue, and
+  /// its unit holds only the tracks their own uploads brought in.
   Future<String> rematchItem(String pid);
 
   /// `POST /items/{pid}/enrich`: Enrich one item now.

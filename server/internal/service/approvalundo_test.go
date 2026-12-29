@@ -309,7 +309,7 @@ func TestAStoppedUndoKeepsTheTrackPutRight(t *testing.T) {
 				}
 				return nil, stopped
 			}
-			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err == nil {
+			if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err == nil {
 				t.Fatal("the undo succeeded, want it stopped")
 			}
 			f.svc.Ingest.undoFieldsHook = nil
@@ -345,8 +345,8 @@ func TestAStoppedUndoKeepsTheTrackPutRight(t *testing.T) {
 				t.Errorf("%s = %q, want %q kept", field, got[field], v)
 			}
 		}
-		if status, _ := decidedEntry(t, f.ctx, f.svc, id); status != reviewReverted {
-			t.Errorf("the entry is %s, want it undone", status)
+		if status, _ := decidedEntry(t, f.ctx, f.svc, id); status != reviewPending {
+			t.Errorf("the entry is %s, want it undone and waiting", status)
 		}
 		if it := f.item(t, 0); it.AlbumMBID != "" {
 			t.Errorf("its album holds release %q, want none", it.AlbumMBID)
@@ -375,7 +375,7 @@ func TestAnUndoneSuggestedNameKeepsWhatWasTypedSince(t *testing.T) {
 			if _, err := svc.Editor.EditItemMetadata(ctx, uc, itemAPIPID(it), map[string]string{"title": "How Ya Livin"}, MetadataEditParams{WriteBack: true, Lock: true, Force: true}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+			if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 				t.Fatalf("revert: %v", err)
 			}
 			it = entryItem(t, ctx, svc, id)
@@ -412,7 +412,7 @@ func TestADownloadFiledThenMatchedIsUndoneNewestFirst(t *testing.T) {
 		{e.ID, "How Ya Livin'", "Nas", album},
 		{filed, raw, "Blue Room Records", raw + singleAlbumSuffix},
 	} {
-		if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, step.id); err != nil {
+		if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, step.id); err != nil {
 			t.Fatal(err)
 		}
 		it := entryItem(t, ctx, svc, filed)
@@ -462,7 +462,7 @@ func TestAnApprovalAfterAStoppedSuggestedNameIsUndone(t *testing.T) {
 	if err != nil || len(held) != 0 {
 		t.Errorf("held by a person once approved = %q (%v), want nothing: nobody typed it", held, err)
 	}
-	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatal(err)
 	}
 	it := entryItem(t, ctx, svc, id)

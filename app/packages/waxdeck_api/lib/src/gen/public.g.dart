@@ -280,6 +280,7 @@ export 'models/radio.g.dart'
 export 'models/review.g.dart'
     show
         CandidateComponent,
+        CandidateInLibrary,
         CandidatePairing,
         CandidateSummary,
         DuplicateWarning,
@@ -293,6 +294,7 @@ export 'models/review.g.dart'
         ReviewEntryPagePaging,
         ReviewName,
         ReviewOverride,
+        ReviewSearch,
         ReviewStats,
         ReviewTrack;
 export 'models/scrobbling.g.dart' show Scrobbler;

@@ -108,6 +108,7 @@ class FoundationsPage extends StatelessWidget {
         _Type('bodySmall 13/18', WaxType.bodySmall),
         _Type('label 13/16 Inter 560', WaxType.label),
         _Type('caption 11.5/15', WaxType.caption),
+        _Type('captionStrong 11.5/15 Inter 620', WaxType.captionStrong),
         _Type('overline 11/14 Inter 620', WaxType.overline),
         _Type('monoTime 13/16 Spline Sans Mono 520', WaxType.monoTime),
         _Type('monoData 12/16', WaxType.monoData),

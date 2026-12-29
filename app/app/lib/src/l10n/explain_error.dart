@@ -134,13 +134,16 @@ String explainRefusal(AppLocalizations l10n, Object error) {
   }
   if (_invalidRequest(l10n, error) case final refined?) return refined;
   // An entry someone already decided, or one another decision still
-  // holds, a name that is not free, and an invite that is over: the
-  // sentence names nothing, so the table words it.
+  // holds, one whose files are gone or whose song an album has, a name that
+  // is not free, and an invite that is over: the sentence names nothing, so
+  // the table words it.
   if (error.code == 'conflict' &&
       const {
         'decided',
         'busy',
         'later-decision',
+        'staged-files-gone',
+        'track-held',
         'request-decided',
         'username-taken',
         'username-asked-for',
@@ -303,6 +306,8 @@ String? _conflict(AppLocalizations l, WaxDeckApiException e) {
     'decided' => l.errorReviewDecided,
     'busy' => l.errorReviewBusy,
     'later-decision' => l.errorReviewLaterDecision,
+    'staged-files-gone' => l.errorReviewFilesGone,
+    'track-held' => l.errorReviewTrackHeld,
     'request-decided' => l.errorRequestDecided,
     'username-taken' => l.errorUsernameTaken,
     'username-asked-for' => l.errorUsernameAskedFor,

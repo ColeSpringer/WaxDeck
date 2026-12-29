@@ -218,7 +218,7 @@ func TestRevertingAnApprovalRestoresTheRecordingID(t *testing.T) {
 	t.Parallel()
 	f := openRecordingFixture(t, nil)
 	id, _ := f.approve(t, approvedTrack)
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	if it := f.item(t); it.MBID != "" || it.Album != "Wander" {
@@ -245,7 +245,7 @@ func TestRevertingASecondApprovalRestoresTheFirstsRecordingID(t *testing.T) {
 	f := openRecordingFixture(t, nil)
 	f.approve(t, approvedTrack)
 	id, _ := f.approve(t, ownRecording)
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	if got := fileTag(t, f.path, tag.MBRecordingID); got != approvedTrack {
@@ -264,7 +264,7 @@ func TestRevertingToAFilesOwnRecordingIDWritesItBack(t *testing.T) {
 	t.Parallel()
 	f := openRecordingFixture(t, map[string]string{"MUSICBRAINZ_TRACKID": ownRecording})
 	id, _ := f.approve(t, approvedTrack)
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	if got := fileTag(t, f.path, tag.MBRecordingID); got != ownRecording {

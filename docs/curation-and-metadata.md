@@ -16,7 +16,9 @@ over an optimal track assignment, and the unit is decided as a whole.
 A unit never half applies.
 
 Files reach the pipeline four ways: an upload, a URL acquisition, a
-rematch pressed on an item, and a scan. A rematch pressed by an
+rematch pressed on an item, and a scan. A rematch takes the album's
+songs that are in the library, and waits in the queue for whoever
+pressed it, whatever the library's matching mode. One pressed by an
 uploader rather than an administrator opens an entry of their own,
 holding only the tracks their uploads brought in. A scan is what covers
 files dropped into a library root by hand: the server watches its roots
@@ -57,13 +59,35 @@ request, up to ten requests) so that the right edition can rank among
 the five candidates
 an entry keeps, and among editions that score alike the one the files
 are already tagged with ranks first and an official release ranks
-ahead of the others. Picking a row previews it in
+ahead of the others.
+
+A candidate whose album the library has says so under its name: **In
+your library** for that very release, **Another edition is in your
+library**, or **Album in your library, edition unknown** where the album
+names no release, and beside the counts how many of the entry's tracks
+that album has already. It is read off the library each time the entry
+is, so an approval, an undo or a deletion elsewhere shows at once, and
+it speaks only of albums the reader may see, in a library the files can
+land in. A release the library holds is offered even where no search
+lists it, up to two beside the five, and is the one picked first
+wherever it fits the files as well as the best does, unless the files
+name another release or are an album that matches another whole.
+Where it fits less well, a video cut of a song against the album's say,
+it stands right under the best. So the
+songs of an album that arrive one by one keep to the edition the
+first was approved to, in a bulk approval as well.
+
+Picking a row previews it in
 a side-by-side table of current against proposed track metadata, the
 values it would change standing out from those it keeps and each track's
 number given out of its disc's total, and the
 table's heading carries an "Unofficial" tag while the switch is on.
 Under the rows, **Search for something else** searches again for a typed
-artist and album, and for a single file a title. A decided entry shows the row
+artist and album, and for a single file a title. It asks MusicBrainz
+anew rather than reading the answers it keeps for a week, so a release
+somebody just added there is found. The button stays busy until the
+search ends, and a line under it says what was asked, what came of it,
+the same candidates as before included, and when. A decided entry shows the row
 it was decided with, picked and read-only, and the switch where it was
 marked unofficial.
 
@@ -84,8 +108,8 @@ not compared on year at all, which keeps an original ahead of a later
 reissue without charging it for an upload made years after its
 release. Decisions:
 
-- **Approve** applies the picked row. A candidate, the ranked best
-  unless another is picked, is written into the files' tags, and the
+- **Approve** applies the picked row. A candidate, the ranked best or
+  the library's own release unless another is picked, is written into the files' tags, and the
   applied fields are locked so a rescan cannot undo the acceptance (a
   lock of this kind keeps nobody from editing the field, see below).
   Beside the names and numbers each track takes its disc's track total,
@@ -109,15 +133,37 @@ release. Decisions:
   the download's file, it would make the next scan merge the two, so
   it stays in the catalog and the decision says so. A release that
   lists one recording twice writes it into the first of the two
-  tracks' files alone, for the same reason. The release ids are not
-  recorded on an album or release group that tracks outside the unit
-  share, nor on one when another already holds the release, which the
-  decision's warnings name. A shared album takes none of the release's
-  other fields either, unless it holds this release's id already: then
-  the ones it lacks are filled in. What such an album holds already is
-  not written into the files of a track that joins it, neither the ids
-  nor the other fields: the album shows them, that track's file does not
-  carry them. An approval also fetches
+  tracks' files alone, for the same reason.
+
+  Where an album of the same library holds the release already, the
+  tracks join it, whatever folder they lie in, and stay on it when the
+  files are read again or moved. They take the title, album artist and
+  year its own tracks state, and the release's ids and the album's
+  fields go into their files. The album keeps its own fields, locks and
+  cover, and those of the release's it lacks are filled in, in WaxDeck
+  alone: an approval writes no file but its entry's own, and those of
+  songs approved to the same release before. So a field the
+  album's files say otherwise, or lack, is left out of the new ones, and
+  the ids go into them only where the album's other files name them
+  already or are of songs approved to the release too, or where the
+  server lets enrichment write tags. Songs of one folder approved one by
+  one so get the release with the last of them. Else the
+  decision says once that the song can come off the album when it is
+  moved to another folder, and a Rematch puts it back.
+
+  The tracks stay an album of their own where that album has one of the
+  songs already, and the decision names the song: delete one of the two
+  and press **Rematch** to join them. A song whose file is gone from disk
+  does not count. A second copy in the album's own folder is on the
+  album all the same, as an album is told by its names and folder, and
+  the decision says which song it then has twice. Tracks stay apart as
+  well where the album is in another library. Tracks of one entry that
+  land in several folders are one album. An album or release group shared
+  with tracks that are not approved to the release, and that names none
+  or another one, takes neither the ids nor the fields, and the decision
+  says so.
+
+  An approval also fetches
   the release's cover (its front, else its release group's, else a
   cover provider's) where an item has none, a download's thumbnail,
   or an earlier approval's cover, and writes it into the files,
@@ -167,7 +213,8 @@ release. Decisions:
   upload's or a download's entry reopens while its staged files are
   still there: once the server reclaims them, or the upload is
   deleted, the skipped entry reads Discarded.
-- **Discard**, on an upload's or a download's entry, deletes its
+- **Discard**, on an upload's or a download's entry, asks first, with
+  the number of files it deletes, then deletes its
   staged files and closes the entry. Files a decision that stopped
   partway had already moved into the library stay there, and the
   discard says how many.
@@ -187,20 +234,20 @@ release. Decisions:
   approval, suggested name or unofficial mark stands over any of an
   entry's tracks, its Revert changes nothing and asks to revert the later
   one first. Each then gives back what the tracks read before it. A song
-  whose release
-  another song was approved to later keeps the approved ids in its file,
-  and a rescan with
-  **Re-read unchanged files** then gives that track the release again.
-  Revert puts back the cover the approval
+  that shares the release's album with others comes off it, whichever of
+  them began it, with the release's ids and fields out of its file, and
+  goes back to the album it was on. The others stay, and so does what
+  the approval filled in on their album, since it is that release's. An
+  album title or album artist those others state too came with the album
+  and goes with it. A song whose own names and folder are that album's
+  stays on it, which the Revert says. Revert puts back the cover the approval
   replaced, or removes one it added, and takes off an artist id the
   approval gave wherever no other track credits that artist. An artist
   the approval renamed gets back the id it held under its old name,
   attributed and locked as it was, unless someone changed that id
   since. A second label or catalog number a file stated beside the first
   is gone from it once an approval wrote another, since the catalog keeps
-  the first alone. Files of different labels approved as one album get
-  their own back where the songs go back to different albums, else the
-  first one's. Where a decision of another entry stopped part way over the
+  the first alone. Where a decision of another entry stopped part way over the
   same tracks, Revert and any decision but Skip and Discard first take
   back what it left, and that entry waits as before. An approval that wrote its tags into
   the files took out the
@@ -214,20 +261,40 @@ release. Decisions:
   to undo has no Revert. A later decision for the tags as delivered,
   unmarked, or a download that declined identification, leaves the track
   it brought back as it came back, so the earlier entry still reverts
-  it. **As delivered**, unmarked, has no Revert: the "<Title> - Single"
-  album it gives a download stays until a match or an edit replaces it. A reverted
+  it. A reverted
   download is unmatched again, so one left without an album gets the
   "<Title> - Single" album. Reverts of entries the matcher applied at its own threshold
   feed the calibration statistic the queue shows, so trust in
   auto-apply is measured, not asserted; an accept-the-best-match
   apply, which also reads auto-applied, does not count.
 
+  What becomes of the entry goes by where its files were. One over files
+  the library held already, a rematch's or a scan's, goes back to the
+  queue with its candidates, and nothing but a person decides it from
+  then on. One **as delivered** can be taken back there as well, though
+  it changed nothing. An upload's or a download's entry reads Reverted:
+  its files stay in the library with their earlier tags, and
+  **Rematch**, on the message and on the entry's page, opens a new entry
+  over them. Kept as delivered, unmarked, such an entry has no Revert:
+  the "<Title> - Single" album it gives a download stays until a match
+  or an edit replaces it. What could not be put back is said, and stays
+  on an entry that reads Reverted: a file that could not be written, a
+  song in the trash, whose file brings the release's tags back when it
+  is restored, or one that has become an audiobook since. An approval
+  taken back while its library is read-only leaves the release's values
+  in the files for good, so make the library writable first.
+
 Revert and Reopen are an administrator's, and an uploader's on their
 own entry where they made the decision themselves or it applied
 itself. The confirmation of a decision offers **Undo** wherever the
 decided entry can be reverted or reopened, and says so where a later
 decision has to be reverted first: a decided entry leaves the
-list and the screen at once, so that is where it is taken back.
+list and the screen at once, so that is where it is taken back. The
+confirmation of a bulk decision takes back those of its entries that can
+be, and says how many cannot. An
+Undo says that it is at work, which for an album's files can be a while,
+and then what it did: that the entry is back in the queue, or that the
+files are still in the library.
 
 An uploaded or downloaded entry whose files are not yet in the library
 says what it imports as, Music or Audiobook, and the reviewer can switch
@@ -304,25 +371,26 @@ with an entry open beside it they open the next or previous entry in
 its place, so the keys always act on the entry on screen. `a` approves,
 `s` skips and `u` files as an unofficial release. On the open entry
 `a` and `s` are the buttons they stand for, `a` applying the picked row
-and doing nothing while Approve is unavailable, and `u` is Approve with
+and saying why while Approve is unavailable, and `u` is Approve with
 the unofficial switch on: under the entry's own name picked, or, with a
 release or nothing picked, under the suggested name where one is
 offered. On a row of the list `u` does the same with nothing picked,
 and `a` approves
-the ranked best, and answers in words instead where the entry is still
+the candidate the row names, and answers in words instead where the entry is still
 being identified, is an audiobook or has no candidate. A row with
-possible duplicates opens instead of taking `a` or `u`, so the decision
+possible duplicates opens instead of taking `a` or `u`, and one whose
+album has the song already instead of taking `a`, so the decision
 is made where they show. `1` to `9` pick a row of the open entry, `e`
 opens the row under the cursor, `x` checks it for a bulk decision,
 Ctrl+A or Cmd+A checks every loaded row while selecting, and Escape
 leaves select mode or closes the open entry. An entry on a page of its
 own takes `a`, `s`, `u` and `1` to `9` the same way. Checked entries take
 **Approve**, **Keep as delivered** or **Skip** together, a bulk approve
-taking each entry's ranked best. What a bulk decision cannot settle is
+taking for each entry the candidate its row names as its turn comes. What a bulk decision cannot settle is
 left for its own screen and counted by reason: an entry switched to another
 medium than its own, and for an approve an audiobook, an entry with
-possible duplicates, one still being identified and one with no
-candidate. Entries whose decision failed stay checked. The sidebar's
+possible duplicates, one whose album has the song already, one still
+being identified and one with no candidate. Entries whose decision failed stay checked. The sidebar's
 review row counts the entries waiting for the account, up to "99+",
 and shows nothing when none is.
 

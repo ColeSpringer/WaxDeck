@@ -364,6 +364,43 @@ final reviewDecidedProvider = NotifierProvider<ReviewDecidedLedger, int>(
   ReviewDecidedLedger.new,
 );
 
+/// Takes back what a bulk decision did. Not the queue's notifier, which an
+/// Undo pressed elsewhere would have read a queue nobody watches.
+class ReviewReverts {
+  ReviewReverts(this._ref);
+
+  final Ref _ref;
+
+  /// Reverts or reopens each of [entryIds], reporting per-entry outcomes.
+  /// The queue, the counts and each entry are read again.
+  Future<List<ReviewBulkOutcome>> takeBack(List<String> entryIds) async {
+    final writes = _ref.read(catalogWritesProvider);
+    final outcomes = await _ref
+        .read(repositoryProvider)
+        .revertReviewBulk(entryIds);
+    writes.landed();
+    if (!_ref.mounted) return outcomes;
+    for (final id in entryIds) {
+      _ref.invalidate(reviewEntryProvider(id));
+    }
+    _readQueueAgain(_ref);
+    return outcomes;
+  }
+}
+
+final reviewRevertsProvider = Provider<ReviewReverts>(ReviewReverts.new);
+
+/// Has the queue and the counts read again, for an entry decided or taken
+/// back away from the queue. Through the ledger, not the queue's notifier:
+/// reading that would build a queue nobody has open.
+void _readQueueAgain(Ref ref) {
+  ref.read(owedDepthsProvider).owe(reviewQueueProvider, CatalogRefresh.loaded);
+  ref.invalidate(reviewQueueProvider);
+  ref.invalidate(reviewStatsProvider);
+  // See ReviewQueueController._refresh: home's banner rides these.
+  ref.invalidate(pendingReviewCountProvider);
+}
+
 /// Queue counters for the filter chips. Keyed on the account, as the
 /// queue is.
 final reviewStatsProvider = FutureProvider<ReviewStats>((ref) {
@@ -448,8 +485,8 @@ typedef ReviewPick = ({ReviewAnswer? answer, bool unofficial});
 
 const ReviewPick _nothingPicked = (answer: null, unofficial: false);
 
-/// What somebody picked on an entry. Read through [resolveReviewPick],
-/// which drops a row the entry no longer offers. Shared because two
+/// What somebody picked on an entry. Read through [shown], which drops a
+/// row the entry no longer offers. Shared because two
 /// controls decide by it: the pane's Approve, and the queue's `a` on the
 /// entry the pane shows. It belongs to the open entry: closing the pane
 /// or moving to another drops it, so it never outlives the detail it was
@@ -458,6 +495,81 @@ class ReviewAnswerPick extends Notifier<ReviewPick> {
   ReviewAnswerPick(this.entryId);
 
   final String entryId;
+
+  /// Whether somebody has used the entry since it was opened: scrolled by
+  /// hand, tapped, typed, focused a field or pressed a key.
+  bool get touched => _touched;
+  var _touched = false;
+
+  /// The candidates' ids in the order they were on screen as it was touched,
+  /// null until then and for a search's answer to come.
+  List<String>? _order;
+
+  /// Keeps what the entry shows from here on: the order of its rows, and
+  /// with it the pick, which is the first of them where nobody made one.
+  void touch() {
+    if (_touched) return;
+    _touched = true;
+    final entry = reviewEntryProvider(entryId);
+    if (ref.exists(entry)) {
+      if (ref.read(entry).value case final detail?) drawn(detail);
+    }
+  }
+
+  /// What somebody picked that is no pick any more: a release the entry
+  /// stopped offering, which coming back does not make one again, or
+  /// anything a search they pressed since has answered over.
+  ReviewAnswer? _gone;
+
+  ReviewPick get _standing => _gone != null && state.answer == _gone
+      ? (answer: null, unofficial: state.unofficial)
+      : state;
+
+  /// What [detail] shows picked, imported as [medium].
+  ReviewPick shown(ReviewEntryDetail detail, MediaType medium) {
+    final candidates = drawn(detail);
+    return resolveReviewPick(detail, _standing, medium, candidates: candidates);
+  }
+
+  /// Takes the next candidates drawn as the answer to a search pressed here:
+  /// its own best is first, and picked but for an unofficial entry, whose
+  /// mark names no release.
+  void answered() {
+    _order = null;
+    if (!state.unofficial) _gone = state.answer;
+  }
+
+  /// [detail]'s candidates in the order they are drawn. Untouched, its best
+  /// is first, which is picked for somebody, then the rest as
+  /// [reviewBestFirst] has them. Touched, each stays where it was and what arrives goes last,
+  /// until the release picked is gone.
+  List<ReviewCandidate> drawn(ReviewEntryDetail detail) {
+    final best = reviewBestFirst(detail);
+    if (!_touched) return best;
+    final byId = {for (final c in best) c.mbid: c};
+    final order = _order;
+    final picked = switch (_standing.answer) {
+      ReviewCatalogAnswer(:final mbid) => mbid,
+      _ => order?.firstOrNull,
+    };
+    if (_standing.answer is ReviewCatalogAnswer && !byId.containsKey(picked)) {
+      _gone = state.answer;
+    }
+    if (order == null || !byId.containsKey(picked)) {
+      _order = byId.keys.toList();
+      return best;
+    }
+    final kept = [
+      for (final id in order)
+        if (byId.containsKey(id)) id,
+    ];
+    _order = [
+      ...kept,
+      for (final id in byId.keys)
+        if (!kept.contains(id)) id,
+    ];
+    return [for (final id in _order!) byId[id]!];
+  }
 
   /// What was picked, null for nothing, as the unofficial mark went on, for
   /// taking it off to put back. Gone once a row is picked.
@@ -469,6 +581,8 @@ class ReviewAnswerPick extends Notifier<ReviewPick> {
   /// Picks [answer]. A release takes the unofficial mark off, and a name
   /// of the entry's own leaves it as it stands.
   void pick(ReviewAnswer answer) {
+    touch();
+    _gone = null;
     _before = null;
     state = (
       answer: answer,
@@ -478,6 +592,7 @@ class ReviewAnswerPick extends Notifier<ReviewPick> {
 
   /// Marks the entry unofficial under [own].
   void mark(ReviewAnswer own) {
+    touch();
     _before = (answer: state.answer);
     state = (answer: own, unofficial: true);
   }
@@ -497,17 +612,34 @@ class ReviewAnswerPick extends Notifier<ReviewPick> {
 final reviewAnswerProvider = NotifierProvider.autoDispose
     .family<ReviewAnswerPick, ReviewPick, String>(ReviewAnswerPick.new);
 
-/// The answers an entry's list offers, in order: each candidate in rank
-/// order, the suggested name where the entry offers one the track does
-/// not read already, then the tags delivered. Imported as anything but
-/// music, only the last: a catalogue release is music, and so is what the
-/// suggestion files.
+/// [detail]'s candidates: its best first, then an album the library has that is
+/// not it, which the server may offer last, then the rest as it has them.
+List<ReviewCandidate> reviewBestFirst(ReviewEntryDetail detail) {
+  final best = detail.best?.mbid;
+  int place(ReviewCandidate c) => switch (c) {
+    _ when c.mbid == best => 0,
+    _ when c.inLibrary?.match == 'release' => 1,
+    _ => 2,
+  };
+  return [
+    for (var at = 0; at < 3; at++)
+      for (final c in detail.candidates)
+        if (place(c) == at) c,
+  ];
+}
+
+/// The answers an entry's list offers, in order: each candidate, as
+/// [candidates] orders them where they are drawn, the suggested name where
+/// the entry offers one the track does not read already, then the tags
+/// delivered. Imported as anything but music, only the last: a catalogue
+/// release is music, and so is what the suggestion files.
 List<ReviewAnswer> reviewAnswersOf(
   ReviewEntryDetail detail,
-  MediaType medium,
-) => <ReviewAnswer>[
+  MediaType medium, {
+  List<ReviewCandidate>? candidates,
+}) => <ReviewAnswer>[
   if (medium == MediaType.music) ...<ReviewAnswer>[
-    for (final candidate in detail.candidates)
+    for (final candidate in candidates ?? detail.candidates)
       ReviewCatalogAnswer(candidate.mbid),
     if (_offersSuggested(detail)) const ReviewSuggestedAnswer(),
   ],
@@ -524,6 +656,25 @@ bool _offersSuggested(ReviewEntryDetail detail) {
 }
 
 String _bare(String? value) => value?.trim() ?? '';
+
+/// What the library already has of a candidate, worded; null for nothing,
+/// and for a match this build does not know.
+String? reviewInLibrarySaid(AppLocalizations l10n, CandidateInLibrary? held) =>
+    switch (held?.match) {
+      'release' => l10n.reviewInLibraryRelease,
+      'edition' => l10n.reviewInLibraryEdition,
+      'album' => l10n.reviewInLibraryAlbum,
+      _ => null,
+    };
+
+/// How many of the entry's files are songs that album has already, worded
+/// beside [reviewInLibrarySaid]; null for none.
+String? reviewHeldTracksSaid(AppLocalizations l10n, CandidateInLibrary? held) =>
+    held != null &&
+        held.heldTracks > 0 &&
+        reviewInLibrarySaid(l10n, held) != null
+    ? l10n.reviewInLibraryHeld(held.heldTracks)
+    : null;
 
 /// The row the unofficial mark goes on where none of the entry's own is
 /// picked: the suggested name where it is offered, else as delivered.
@@ -555,14 +706,16 @@ bool reviewAnswerPickable(
 
 /// What [detail] shows picked. Pending, [picked] while its row can still
 /// be picked. Else, marked unofficial, a name of the entry's own; else the
-/// best candidate where one can be picked, the tags delivered where they
-/// are the only answer, or none, so music with no candidates waits for a
-/// pick. Decided, what the decision took, which a revert takes back.
+/// first of [candidates], as [ReviewAnswerPick.drawn] orders them, where one
+/// can be picked, the tags delivered where they are the only answer, or
+/// none, so music with no candidates waits for a pick. Decided, what the
+/// decision took, which a revert takes back.
 ReviewPick resolveReviewPick(
   ReviewEntryDetail detail,
   ReviewPick picked,
-  MediaType medium,
-) {
+  MediaType medium, {
+  List<ReviewCandidate>? candidates,
+}) {
   if (detail.status != 'pending') return _decidedPick(detail, medium);
   if (reviewAllCopies(detail)) return _nothingPicked;
   if (picked.answer case final answer?
@@ -576,10 +729,8 @@ ReviewPick resolveReviewPick(
     return (answer: const ReviewDeliveredAnswer(), unofficial: false);
   }
   if (detail.candidates.isEmpty || detail.identifying) return _nothingPicked;
-  return (
-    answer: ReviewCatalogAnswer(detail.candidates.first.mbid),
-    unofficial: false,
-  );
+  final first = (candidates ?? reviewBestFirst(detail)).first;
+  return (answer: ReviewCatalogAnswer(first.mbid), unofficial: false);
 }
 
 ReviewPick _decidedPick(ReviewEntryDetail detail, MediaType medium) =>
@@ -630,17 +781,32 @@ void reviewMarkUnofficial(
     detail.origin,
     detail.mediaType,
   );
-  final shown = resolveReviewPick(
-    detail,
-    ref.read(reviewAnswerProvider(entryId)),
-    medium,
-  ).answer;
+  final shown = notifier.shown(detail, medium).answer;
   notifier.mark(
     shown == null || shown is ReviewCatalogAnswer
         ? _ownAnswer(detail, medium)
         : shown,
   );
 }
+
+/// The track of [detail] a rematch of it is asked for: the first still in
+/// the library that is an item of the entry's own, not one it had. One takes
+/// its whole album. Null where none is left, and for what is no music, which
+/// is never matched.
+String? reviewRematchTrack(ReviewEntryDetail detail) =>
+    detail.mediaType != MediaType.music
+    ? null
+    : detail.tracks
+          .where((t) => t.pid != null && !t.joined && !t.gone)
+          .firstOrNull
+          ?.pid;
+
+/// How many files a discard of [detail] deletes: those that neither entered
+/// the library nor joined an item of it, which a decision that failed part
+/// way can have had some of.
+int reviewDiscardedFiles(ReviewEntryDetail detail) => detail.tracks.isEmpty
+    ? detail.trackCount
+    : detail.tracks.where((t) => t.pid == null && !t.joined).length;
 
 /// What a decision taking an answer sends.
 typedef ReviewDecisionArgs = ({
@@ -692,11 +858,12 @@ ReviewDecisionArgs? reviewKeyDecision(
 ) {
   final detail = ref.read(reviewEntryProvider(entryId)).value;
   if (detail == null || detail.status != 'pending') return null;
-  final (:answer, :unofficial) = resolveReviewPick(
-    detail,
-    ref.read(reviewAnswerProvider(entryId)),
-    reviewEntryMedium(ref, entryId, detail.origin, detail.mediaType),
-  );
+  final (:answer, :unofficial) = ref
+      .read(reviewAnswerProvider(entryId).notifier)
+      .shown(
+        detail,
+        reviewEntryMedium(ref, entryId, detail.origin, detail.mediaType),
+      );
   return switch (action) {
     'approve' when answer != null => reviewDecisionFor(
       answer,
@@ -727,11 +894,16 @@ void reviewPickNth(WidgetRef ref, String entryId, int n) {
     detail.origin,
     detail.mediaType,
   );
-  final answers = reviewAnswersOf(detail, medium);
+  final pick = ref.read(reviewAnswerProvider(entryId).notifier);
+  final answers = reviewAnswersOf(
+    detail,
+    medium,
+    candidates: pick.drawn(detail),
+  );
   if (n < 1 || n > answers.length) return;
   final answer = answers[n - 1];
   if (!reviewAnswerPickable(detail, answer, medium)) return;
-  ref.read(reviewAnswerProvider(entryId).notifier).pick(answer);
+  pick.pick(answer);
 }
 
 /// The medium a staged entry is to be imported as, when the reviewer
@@ -873,14 +1045,17 @@ class ReviewEntryController extends AsyncNotifier<ReviewEntryDetail> {
     return result;
   }
 
-  /// Undoes a decision: the metadata it changed is restored and the
-  /// entry is marked reverted, which is final. A skipped entry is
-  /// reopened instead, pending again.
-  Future<void> revert() async {
+  /// Takes a decision back and returns the server's answer: what it changed
+  /// is restored, and the entry waits in the queue again, or reads reverted
+  /// where its files stay in the library.
+  Future<ReviewDecideResult> revert() async {
     final writes = ref.read(catalogWritesProvider);
-    await ref.read(repositoryProvider).revertReviewEntry(entryId);
+    final result = await ref
+        .read(repositoryProvider)
+        .revertReviewEntry(entryId);
     writes.landed();
     _refresh();
+    return result;
   }
 
   /// Searches again, for the given values in place of the ones the
@@ -911,15 +1086,7 @@ class ReviewEntryController extends AsyncNotifier<ReviewEntryDetail> {
     if (decided && ref.exists(reviewQueueProvider)) {
       ref.read(reviewDecidedProvider.notifier).file([entryId]);
     }
-    // Through the ledger, not the queue's notifier: reading that would
-    // build a queue nobody has open.
-    ref
-        .read(owedDepthsProvider)
-        .owe(reviewQueueProvider, CatalogRefresh.loaded);
-    ref.invalidate(reviewQueueProvider);
-    ref.invalidate(reviewStatsProvider);
-    // See ReviewQueueController._refresh: home's banner rides these.
-    ref.invalidate(pendingReviewCountProvider);
+    _readQueueAgain(ref);
     ref.invalidateSelf();
   }
 }

@@ -1022,12 +1022,15 @@ abstract final class SemanticsIds {
   static const String reviewOpenUploads = 'review-open-uploads';
   static const String reviewPane = 'review-pane';
   static const String reviewPaneClose = 'review-pane-close';
+  static const String reviewRematch = 'review-rematch';
   static const String reviewReopen = 'review-reopen';
   static const String reviewRevert = 'review-revert';
   static String reviewRow(Object id) => 'review-row-$id';
+  static const String reviewSearchResult = 'review-search-result';
   static const String reviewSelectToggle = 'review-select-toggle';
   static const String reviewSkip = 'review-skip';
   static const String reviewSplitter = 'review-splitter';
+  static const String reviewUndone = 'review-undone';
   static const String reviewUnofficialSwitch = 'review-unofficial-switch';
   static const String reviewUnofficialTag = 'review-unofficial-tag';
   static String trackMenu(Object pid) => 'track-menu-$pid';

@@ -58,7 +58,7 @@ func TestRevertibleFollowsTheCallerThroughTheAPI(t *testing.T) {
 	revertible("the administrator who skipped", h.token, admins, true)
 
 	wantStatus(t, postJSONAs(t, h, bob, "/api/v1/review/queue/"+admins+"/revert", nil), 403, "the uploader reopening an administrator's skip")
-	reopened := decodeStatus[ReviewEntry](t, postJSONAs(t, h, bob, "/api/v1/review/queue/"+own+"/revert", nil), 200, "reopen")
+	reopened := decodeStatus[ReviewDecideResult](t, postJSONAs(t, h, bob, "/api/v1/review/queue/"+own+"/revert", nil), 200, "reopen").Entry
 	if reopened.Status != "pending" || reopened.DecidedBy != nil || reopened.DecidedAt != nil || derefBool(reopened.Revertible) {
 		t.Errorf("reopened = %+v, want it pending and undecided", reopened)
 	}
@@ -215,4 +215,28 @@ func TestAChangeToAnEntryBeingDecidedCarriesItsReason(t *testing.T) {
 	if e := getReview(t, h, id); e.Status != "applied" {
 		t.Errorf("entry after the approval = %s, want applied: nothing else changed it meanwhile", e.Status)
 	}
+}
+
+// Many decisions are taken back in one call, each outcome in the place it was
+// asked in, saying what its entry reads now or why it was refused.
+func TestABulkRevertAnswersEachEntry(t *testing.T) {
+	t.Parallel()
+	h, bob := joinHarness(t)
+	id := *uploadFile(t, h, bob, quietTrack(t, "Skipped In Bulk"), "music", "").ReviewEntryId
+	drainMatches(t, h)
+	done := decodeStatus[ReviewBulkResult](t, h.postJSON(t, "/api/v1/review/decide", map[string]any{"entryIds": []string{id}, "action": "skip"}), 200, "bulk skip")
+	if o := done.Results[0]; !o.Ok || o.Status == nil || *o.Status != "skipped" || !derefBool(o.Revertible) {
+		t.Errorf("skipped = %+v, want it skipped and revertible", o)
+	}
+	res := decodeStatus[ReviewBulkResult](t, h.postJSON(t, "/api/v1/review/revert", map[string]any{"entryIds": []string{"rv-none", id}}), 200, "bulk revert").Results
+	if len(res) != 2 || res[0].EntryId != "rv-none" || res[0].Ok || res[0].Code == nil || *res[0].Code != "not-found" || res[0].Status != nil {
+		t.Errorf("outcomes = %+v, want the missing entry first, not found", res)
+	}
+	if o := res[len(res)-1]; o.EntryId != id || !o.Ok || o.Status == nil || *o.Status != "pending" || o.Revertible != nil || o.Code != nil {
+		t.Errorf("reopened = %+v, want it pending", o)
+	}
+	if e := getReview(t, h, id); e.Status != "pending" {
+		t.Errorf("entry = %s, want pending", e.Status)
+	}
+	refusedAs(t, h.postJSON(t, "/api/v1/review/revert", map[string]any{"entryIds": []string{}}), 400, "invalid-request", "a revert of nothing")
 }

@@ -58,6 +58,9 @@ type Unit struct {
 	Key string
 	// Tracks are the members ordered by disc, track number, then path.
 	Tracks []Track
+	// Held is what the library holds that the unit can join, nil for nothing
+	// known: its releases are offered beside what the lookups find.
+	Held HeldReleases
 }
 
 // Release is a candidate release a unit may match.
@@ -204,6 +207,9 @@ type ListedRecording struct {
 	DurationSec float64 // 0 = unknown
 	// Score is the search's relevance for the hit, 0 to 100.
 	Score int
+	// Releases are the ids of every release the listing puts it on, ranked as
+	// covers are.
+	Releases []string
 }
 
 // Pairing links one unit track to one release track in an assignment.
@@ -277,16 +283,19 @@ type Proposal struct {
 	Unit       Unit
 	Candidates []Match
 	Decision   Decision
+	// Tagged is the release the files are tagged with, by the id a candidate
+	// has it under where MusicBrainz merged it into another since. "" for none.
+	Tagged string
 
 	// found is the whole ranking accept-best reads, Candidates before the cut
-	// to MaxCandidates (nil reads Candidates), scored against judgedUnit, as
-	// Candidates is. listed is every recording the recording searches listed,
+	// (nil reads Candidates), scored against judgedUnit, as Candidates is, by
+	// the engine's cfg. listed is every recording the recording searches listed,
 	// and capped says one listed releases it did not hydrate. unlisted says
 	// one counted hits past its page, and pageEnd is the score its page ended
 	// at.
 	found      []Match
 	judgedUnit Unit
-	weights    Weights
+	cfg        Config
 	listed     []ListedRecording
 	capped     bool
 	unlisted   bool

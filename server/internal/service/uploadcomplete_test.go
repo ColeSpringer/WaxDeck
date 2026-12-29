@@ -359,7 +359,7 @@ func TestTheJanitorDiscardsASkippedEntryItReclaims(t *testing.T) {
 	if e.Status != reviewDiscarded || e.DecidedBy != "" {
 		t.Fatalf("entry = %s decided by %q, want discarded by nobody", e.Status, e.DecidedBy)
 	}
-	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); KindOf(err) != KindConflict {
+	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); KindOf(err) != KindConflict {
 		t.Errorf("reopening a discarded entry = %v, want a conflict", err)
 	}
 }

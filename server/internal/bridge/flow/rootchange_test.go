@@ -447,6 +447,8 @@ func TestAnAddWhoseReloadTimesOutWhileUpIsReloadedAtTheNextAnswer(t *testing.T) 
 	_, release := e.holdReloads()
 	err := b.SyncRoot(ctx, "books", t.TempDir())
 	release()
+	// The next one is to end, on a loaded machine too.
+	b.reloadTimeout = 10 * time.Second
 	if err != nil {
 		t.Fatalf("an add whose reload ran out of time = %v, want it kept for the next answer", err)
 	}

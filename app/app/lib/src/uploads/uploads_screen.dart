@@ -57,6 +57,18 @@ class UploadsScreen extends ConsumerWidget {
         subject: subject,
         name: upload.fileName,
       );
+    } on Object catch (e) {
+      // Not the server's answer: the file it is sent from. One that shrank
+      // is still there.
+      asked.failed(
+        e is StateError ? l10n.uploadsFileUnreadable : l10n.uploadsSourceMoved,
+        about: NotificationKind.uploads,
+        location: asked.location,
+        channel: ShellChannel.uploads,
+        subject: subject,
+        name: upload.fileName,
+        nameOnBar: true,
+      );
     }
   }
 

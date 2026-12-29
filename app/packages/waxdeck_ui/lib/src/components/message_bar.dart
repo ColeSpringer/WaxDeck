@@ -6,11 +6,15 @@ import '../tokens/colors.dart';
 import '../tokens/radii.dart';
 import '../tokens/typography.dart';
 import 'controls.dart';
+import 'drawn_text.dart';
 import 'screen_reader.dart';
 
 /// A short message along the bottom of a screen, with at most one action:
 /// a floating snack bar, drawn by the design system so that where it
 /// rests is the caller's to say.
+///
+/// The action stands at the end of the words, or under them where it would
+/// leave them little of a phone's width.
 ///
 /// The caller lays this box along the bottom of the area a message rests
 /// in, and the bar floats [inset] inside it. To a screen reader the bar
@@ -138,16 +142,15 @@ class _WaxMessageBarState extends State<WaxMessageBar> {
               padding: const EdgeInsets.symmetric(vertical: 14),
               child: DefaultTextStyle(
                 style: WaxType.body.copyWith(color: colors.textPrimary),
-                child: switch (widget.onCut) {
-                  final onCut? => LayoutBuilder(
-                    builder: (context, constraints) {
-                      final cut = _cutAt(context, constraints.maxWidth);
-                      if (cut) onCut();
-                      return _content(acts: cut);
-                    },
-                  ),
-                  null => _content(acts: true),
-                },
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    final onCut = widget.onCut;
+                    final acts = onCut == null || _cutAt(context, width);
+                    if (acts) onCut?.call();
+                    return _content(context, width, acts: acts);
+                  },
+                ),
               ),
             ),
           ),
@@ -224,42 +227,59 @@ class _WaxMessageBarState extends State<WaxMessageBar> {
 
   static const double _gutter = 16;
 
-  Widget _content({required bool acts}) {
+  /// The most of the width an action takes beside words that need more than
+  /// the line it leaves them.
+  static const double _actionShare = 0.35;
+
+  Widget _content(BuildContext context, double width, {required bool acts}) {
     final onAction = acts ? widget.onAction : null;
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: Text(
-            widget.message,
-            maxLines: widget.maxLines,
-            overflow: widget.maxLines == null ? null : TextOverflow.ellipsis,
-          ),
-        ),
-        if (onAction != null)
-          _apart(
-            WaxButton(
-              label: widget.actionLabel!,
-              kind: WaxButtonKind.text,
-              semanticsId: widget.actionSemanticsId,
-              onPressed: onAction,
-            ),
-            named: widget.actionSemanticsId != null,
-          ),
-      ],
+    final words = Text(
+      widget.message,
+      maxLines: widget.maxLines,
+      overflow: widget.maxLines == null ? null : TextOverflow.ellipsis,
     );
+    if (onAction == null) return Row(children: [Expanded(child: words)]);
+    final label = widget.actionLabel!;
+    final action = _apart(
+      WaxButton(
+        label: label,
+        kind: WaxButtonKind.text,
+        semanticsId: widget.actionSemanticsId,
+        onPressed: onAction,
+      ),
+      named: widget.actionSemanticsId != null,
+    );
+    final takes = WaxButton.widthOf(context, label);
+    final beside =
+        takes <= width * _actionShare ||
+        drawnWidthOf(
+              context,
+              widget.message,
+              DefaultTextStyle.of(context).style,
+            ) <=
+            width - takes;
+    return beside
+        ? Row(
+            children: <Widget>[
+              Expanded(child: words),
+              action,
+            ],
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              words,
+              Align(alignment: AlignmentDirectional.centerEnd, child: action),
+            ],
+          );
   }
 
   /// Whether the message, with [width] to itself, runs past its lines.
   bool _cutAt(BuildContext context, double width) {
-    var style = DefaultTextStyle.of(context).style;
-    if (MediaQuery.boldTextOf(context)) {
-      style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
-    }
-    final painter = TextPainter(
-      text: TextSpan(text: widget.message, style: style),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
+    final painter = painterOf(
+      context,
+      widget.message,
+      DefaultTextStyle.of(context).style,
       maxLines: widget.maxLines,
     )..layout(maxWidth: width);
     final cut = painter.didExceedMaxLines;

@@ -48,6 +48,33 @@ func recordingQuery(t Track) (artist, title, named string, ok bool) {
 	return artist, title, named, true
 }
 
+// Asked is what the text searches of u ask for: the album and its artist, and
+// for a lone track its own artist and title beside any album. Several tracks
+// naming no album are each asked by their own artist, named where it is one.
+func (u Unit) Asked() (artist, album, title string) {
+	album = unitAlbum(u)
+	if len(u.Tracks) == 1 {
+		if a, t, _, ok := recordingQuery(u.Tracks[0]); ok {
+			return a, album, t
+		}
+	}
+	if album != "" {
+		return unitAlbumArtist(u), album, ""
+	}
+	asked := false
+	for _, t := range u.Tracks {
+		a, _, _, ok := recordingQuery(t)
+		switch {
+		case !ok:
+		case !asked:
+			artist, asked = a, true
+		case a != artist:
+			return "", "", ""
+		}
+	}
+	return artist, "", ""
+}
+
 // DerivedQuery reads a search out of a track's tags. It targets the shape
 // acquired and mislabeled files take: the descriptive title carries
 // "Artist - Track", and the artist tag is often a channel or uploader rather

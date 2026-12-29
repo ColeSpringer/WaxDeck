@@ -656,7 +656,7 @@ func TestRevertingAnApprovalOnACoveredAlbumRestoresTheThumbnail(t *testing.T) {
 	if now, err := svc.lib.Get(ctx, it.PID); err != nil || now.AlbumPID != album {
 		t.Fatalf("the approval moved the download off the covered album (%v)", err)
 	}
-	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, e.ID); err != nil {
+	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, e.ID); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	roles, err := svc.Reads.ItemArtRoles(ctx, uc, apiPID)

@@ -400,9 +400,17 @@
   "@errorReviewDecided": {
     "description": "Error sentence for a review decision or new search refused with `conflict` and the params' reason decided: another administrator or another device decided the entry first, and the screen then shows how it was decided."
   },
+  "errorReviewFilesGone": "Its files are gone, so it cannot come back to the queue.",
+  "@errorReviewFilesGone": {
+    "description": "Error sentence for the revert of a review entry refused with `conflict` and the params' reason staged-files-gone: the uploaded files the entry waited with were cleared away since."
+  },
   "errorReviewLaterDecision": "A later decision changed some of the same tracks. Revert that one first, then try again.",
   "@errorReviewLaterDecision": {
     "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason later-decision: another entry's decision made since stands over some of its tracks. It does not say which, as the entry can be one the reader may not see."
+  },
+  "errorReviewTrackHeld": "That album already has this song. Open the entry to decide.",
+  "@errorReviewTrackHeld": {
+    "description": "Error sentence for a bulk approve refused with `conflict` and the params' reason track-held: the best candidate is an album the library has, with one of the entry's songs on it already."
   },
   "errorServiceUnreachable": "An outside service this needs did not answer. Try again later.",
   "@errorServiceUnreachable": {

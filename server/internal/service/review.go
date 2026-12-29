@@ -18,6 +18,7 @@ import (
 	"github.com/colespringer/waxbin/model"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
 // waxbinTagOpts builds the tag edit options the unofficial mark uses:
@@ -82,6 +83,26 @@ type CandidateSummaryDTO struct {
 	Artist        string
 	Year          int
 	SimilarityPct float64
+	InLibrary     *InLibraryDTO
+}
+
+// InLibraryDTO is what the library holds of a candidate's album: heldAsRelease,
+// heldAsEdition or heldAsAlbum, how many of its tracks the caller sees, and how
+// many of the entry's files pair to one of them.
+type InLibraryDTO struct {
+	Match      string
+	TrackCount int
+	HeldTracks int
+}
+
+// ReviewSearchDTO is what an entry's last search asked and what came of it.
+type ReviewSearchDTO struct {
+	Provider, ProviderName string
+	Artist, Album, Title   string
+	Outcome                string
+	Count                  int
+	Unchanged              bool
+	EndedAt                time.Time
 }
 
 // ReviewDetailDTO adds the stored evidence.
@@ -96,6 +117,9 @@ type ReviewDetailDTO struct {
 	// release's else its release group's, by index, "" where none is
 	// held.
 	CandidateArt []string
+	// InLibrary is what the library holds of each candidate's album, by
+	// index, nil where it holds none.
+	InLibrary []*InLibraryDTO
 	// IdentifyDeclined says the submission asked not to be identified,
 	// which is what tells an empty candidate list apart from a search
 	// that came back empty.
@@ -107,6 +131,8 @@ type ReviewDetailDTO struct {
 	// MediumFixed says a file of the unit is in the library, so a
 	// decision naming another medium is refused.
 	MediumFixed bool
+	// LastSearch is what the last search that ended asked, nil before one.
+	LastSearch *ReviewSearchDTO
 	// Override is what the last re-identify searched for; nil when
 	// nothing was typed.
 	Override *ReviewOverrideDTO
@@ -178,8 +204,8 @@ func reviewDTO(e wdb.ReviewEntry) ReviewEntryDTO {
 
 // filedName is what e's decision filed its track as under the suggested
 // name, read off the payload the row already carries. Only an as-is or
-// unofficial decision files one, and a revert keeps it, so a pending
-// entry's payload, the one a listing reads most, is not parsed.
+// unofficial decision files one, and a revert keeps it, so no other
+// entry's payload is parsed for it.
 func filedName(e wdb.ReviewEntry) *ReviewNameDTO {
 	switch e.Status {
 	case reviewAsIs, reviewUnofficial, reviewReverted:
@@ -233,8 +259,10 @@ func (l *Ingest) ListReviewQueue(ctx context.Context, uc *UserCtx, status, curso
 		return nil, "", &Error{Kind: KindInternal, Err: err}
 	}
 	out := make([]ReviewEntryDTO, 0, len(rows))
+	best := l.heldBests(ctx, uc, rows...)
 	for _, r := range rows {
 		dto := reviewDTO(r)
+		dto.Best = cmp.Or(best[r.ID], dto.Best)
 		dto.IdentifyState = states[r.ID]
 		dto.ArtPID, dto.ArtHash = art[r.ID].ref, art[r.ID].hash
 		dto.DuplicateCount = dups[r.ID]
@@ -324,6 +352,12 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 		// and auto-apply compare its text.
 		CandidateArt: l.candidateArt(payload.Candidates),
 	}
+	if held, err := l.heldChoice(ctx, uc, &e, &payload); err != nil {
+		l.log.Warn("reading what the library holds of an entry's candidates", "entry", e.ID, "err", err)
+	} else if held.marks != nil {
+		detail.InLibrary, detail.Best = held.marks, held.summary(&payload)
+		l.heldOpened(ctx, &e, &payload, held.missing)
+	}
 	detail.IdentifyState = states[e.ID]
 	// The caller passed reviewEntryForCaller, so it is the entry's
 	// submitter or an administrator: the name goes to no one else.
@@ -346,6 +380,13 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 	if s := payload.Suggested; s != nil {
 		detail.Suggested = &ReviewOverrideDTO{
 			Artist: s.Artist, Album: s.Album, Title: s.Title,
+		}
+	}
+	if s := payload.LastSearch; s != nil {
+		detail.LastSearch = &ReviewSearchDTO{
+			Provider: s.Provider, ProviderName: providers.DisplayName(s.Provider),
+			Artist: s.Artist, Album: s.Album, Title: s.Title,
+			Outcome: s.Outcome, Count: s.Count, Unchanged: s.Unchanged, EndedAt: s.EndedAt,
 		}
 	}
 	var uploads []wdb.Upload
@@ -394,6 +435,7 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 	kind, kindKnown := kindForMediaType(e.MediaType)
 	prefix := prefixForKind(kind)
 	staged := e.Origin == reviewOriginUpload || e.Origin == reviewOriginAcquire
+	items := make([]string, len(detail.Tracks))
 	for i := range detail.Tracks {
 		tr := &detail.Tracks[i]
 		if tr.PID == "" || !uc.Admin || staged {
@@ -404,23 +446,46 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 				tr.PID = ""
 			}
 		}
+		items[i] = tr.PID
 		if _, _, ok := parseAPIPID(tr.PID); tr.PID != "" && !ok && kindKnown {
 			tr.PID = apiPID(prefix, model.PID(tr.PID))
 		}
 		tr.Tags = nil
 		tr.Fingerprint = ""
 	}
+	l.markGone(ctx, detail.Tracks, items)
 	detail.Revertible = mayUndo(uc, &e, func() bool { return l.stagedFilesGone(uploads) })
 	detail.ArtPID, detail.ArtHash = l.entryArt(ctx, uc, e)
 	return detail, nil
+}
+
+// markGone marks the tracks whose items, by index, "" for none, are deleted or
+// were folded away since, in one read. One that fails marks none.
+func (l *Ingest) markGone(ctx context.Context, tracks []reviewTrackDoc, items []string) {
+	pids := itemPIDs(slices.DeleteFunc(slices.Clone(items), func(pid string) bool { return pid == "" }))
+	if len(pids) == 0 {
+		return
+	}
+	views, err := l.lib.GetMany(ctx, pids)
+	if err != nil {
+		l.log.Warn("reading whether an entry's songs are still there", "err", err)
+		return
+	}
+	there := map[string]bool{}
+	for _, it := range views {
+		there[string(it.PID)] = !archived(it)
+	}
+	for i, pid := range items {
+		tracks[i].Gone = pid != "" && !there[pid]
+	}
 }
 
 // mayUndo reports whether uc may revert or reopen e now, as
 // RevertReviewEntry would. The caller is an administrator, the entry's
 // decider, or the uploader of an entry nobody decided. An approval, or
 // an as-is or unofficial decision that wrote the suggested name or the
-// mark, reverts while it carries the snapshot a revert restores. A
-// skipped entry reopens, an import's while its staged files stand. A later
+// mark, reverts while it carries the snapshot a revert restores, and an
+// as-is or unofficial one on files the library held always. A skipped entry reopens, an import's while its staged files stand. A later
 // decision over the same tracks is not asked after (refuseUnderLater).
 // filesGone is asked only for a skipped import.
 func mayUndo(uc *UserCtx, e *wdb.ReviewEntry, filesGone func() bool) bool {
@@ -429,7 +494,7 @@ func mayUndo(uc *UserCtx, e *wdb.ReviewEntry, filesGone func() bool) bool {
 	}
 	switch e.Status {
 	case reviewApplied, reviewAutoApplied, reviewAsIs, reviewUnofficial:
-		return snapshotRestorable(e.Snapshot)
+		return canTakeBack(e)
 	case reviewSkipped:
 		return e.Kind != reviewKindImport || !filesGone()
 	}
@@ -458,17 +523,23 @@ func (l *Ingest) stagedFilesGone(uploads []wdb.Upload) bool {
 // entryDTO is e as uc reads it, revertible and art filled.
 func (l *Ingest) entryDTO(ctx context.Context, uc *UserCtx, e wdb.ReviewEntry) ReviewEntryDTO {
 	dto := reviewDTO(e)
+	dto.Best = cmp.Or(l.heldBests(ctx, uc, e)[e.ID], dto.Best)
 	states, err := l.identifyStates(ctx, e)
 	if err != nil {
 		l.log.Warn("reading an entry's identify job", "entry", e.ID, "err", err)
 	}
 	dto.IdentifyState = states[e.ID]
 	dto.ArtPID, dto.ArtHash = l.entryArt(ctx, uc, e)
-	dto.Revertible = mayUndo(uc, &e, func() bool {
+	dto.Revertible = l.mayUndoNow(ctx, uc, &e)
+	return dto
+}
+
+// mayUndoNow is mayUndo reading the entry's uploads where it asks of them.
+func (l *Ingest) mayUndoNow(ctx context.Context, uc *UserCtx, e *wdb.ReviewEntry) bool {
+	return mayUndo(uc, e, func() bool {
 		rows, err := l.db.ListUploadsByReviewEntry(ctx, e.ID)
 		return err != nil || l.stagedFilesGone(rows)
 	})
-	return dto
 }
 
 // claimEntry holds an entry for one change at a time - a decision, a
@@ -541,8 +612,13 @@ func (l *Ingest) holdTracks(ctx context.Context, entryID string, pids []string, 
 		if e.Status != reviewPending {
 			continue
 		}
-		if err := l.undoFailedApply(ctx, &e); err != nil {
+		said := &undoWords{readers: decisionReaders{one: true}}
+		if err := l.undoFailedApply(ctx, &e, said); err != nil {
 			return nil, err
+		}
+		// The entry waits, which shows none.
+		for _, w := range l.undone(ctx, said) {
+			l.log.Info("taking back a stopped decision", "entry", e.ID, "warning", w.said)
 		}
 	}
 	return release, nil
@@ -578,7 +654,7 @@ func errEntryDecided() error {
 // the files keep the place their delivered tags gave them until
 // organized. An unofficial one writes them unless useSuggested is false.
 func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested *bool) (ReviewEntryDTO, DecisionWords, error) {
-	e, said, err := l.decideReviewEntry(ctx, uc, id, action, candidateMBID, mediaType, useSuggested)
+	e, said, err := l.decideReviewEntry(ctx, uc, id, action, candidateMBID, mediaType, useSuggested, false)
 	if err != nil {
 		return ReviewEntryDTO{}, said, err
 	}
@@ -586,8 +662,8 @@ func (l *Ingest) DecideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 }
 
 // decideReviewEntry is DecideReviewEntry answering the decided row, which
-// a bulk decision reads nothing of.
-func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested *bool) (wdb.ReviewEntry, DecisionWords, error) {
+// a bulk decision reads nothing of. many says it is one of a bulk's.
+func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action, candidateMBID, mediaType string, useSuggested *bool, many bool) (wdb.ReviewEntry, DecisionWords, error) {
 	release, ok := l.claimEntry(id)
 	if !ok {
 		return wdb.ReviewEntry{}, DecisionWords{}, errEntryBusy()
@@ -652,21 +728,22 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 
 	// Deciding otherwise takes back first what a failed apply wrote, on
 	// the files it landed too before a discard leaves them standing.
-	if action == "as-is" || action == "unofficial" || action == "skip" || (action == "discard" && e.Kind == reviewKindImport) {
-		if err := l.undoFailedApply(ctx, &e); err != nil {
-			return wdb.ReviewEntry{}, DecisionWords{}, err
-		}
-	}
-
 	readers := l.decisionReadersOf(ctx, uc, &e)
 	var warnings []decisionWarning
+	if action == "as-is" || action == "unofficial" || action == "skip" || (action == "discard" && e.Kind == reviewKindImport) {
+		back := &undoWords{readers: readers}
+		if err := l.undoFailedApply(ctx, &e, back); err != nil {
+			return wdb.ReviewEntry{}, DecisionWords{}, err
+		}
+		warnings = l.undone(ctx, back)
+	}
+
 	switch action {
 	case "approve":
 		if candidateMBID == "" {
-			candidateMBID = e.BestMBID
-		}
-		if candidateMBID == "" {
-			return wdb.ReviewEntry{}, DecisionWords{}, errInvalid("the entry has no candidates to approve")
+			if candidateMBID, err = l.takeUnnamed(ctx, uc, &e, &payload, many); err != nil {
+				return wdb.ReviewEntry{}, DecisionWords{}, err
+			}
 		}
 		warnings, err = l.applyEntry(ctx, &e, &payload, candidateMBID, readers, false)
 		if err != nil {
@@ -732,6 +809,7 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 			}
 		}
 		l.settleDecisionSnapshot(ctx, &e)
+		payload.SearchCut = e.Identifying
 		markDecided(&e, status, uc.ID)
 		l.keepWarnings(e.ID, &payload, warnings)
 		payload.Filed = filed
@@ -750,7 +828,7 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		// A search queued or running never lands on a decided entry, so
 		// a reopen owes the entry its search.
 		payload.SearchCut = e.Identifying
-		payload.ApplyFailed = ""
+		payload.Warnings, payload.ApplyFailed = addKept(nil, warnings), ""
 		e.Payload = marshalJSON(payload)
 		markDecided(&e, reviewSkipped, uc.ID)
 		if err := l.db.UpdateReviewEntry(ctx, e); err != nil {
@@ -1145,6 +1223,8 @@ func (l *Ingest) editOwnTracks(ctx context.Context, payload *reviewPayload, read
 		}
 		o := opts
 		o.Force = o.Force || doc.Revived
+		// One deleted here since has no file to write.
+		o.WriteBack = o.WriteBack && len(it.Path) > 0
 		w, err := l.tagWarnings(ctx, readers, l.lib.EditFields(ctx, it.PID, f, o))
 		if err != nil {
 			failed = append(failed, l.errorWarning(readers, filepath.Base(doc.Path)+": ", err))
@@ -1302,45 +1382,55 @@ func (l *Ingest) discardEntryFiles(ctx context.Context, e *wdb.ReviewEntry) ([]s
 	return discarded, nil
 }
 
-// RevertReviewEntry restores the snapshot a decision took, an
-// approval's, an unofficial decision's or one that filed the suggested
-// name, where no later one stands over its tracks (refuseUnderLater), or
-// takes a skipped entry back to pending, finishing as a decision does once
-// it starts.
-func (l *Ingest) RevertReviewEntry(ctx context.Context, uc *UserCtx, id string) (ReviewEntryDTO, error) {
+// RevertReviewEntry takes a decision back where no later one stands over its
+// tracks (revertEntry, refuseUnderLater), or takes a skipped entry back to
+// pending, finishing as a decision does once it starts. It answers what could
+// not be put back.
+func (l *Ingest) RevertReviewEntry(ctx context.Context, uc *UserCtx, id string) (ReviewEntryDTO, DecisionWords, error) {
+	e, said, err := l.revertReviewEntry(ctx, uc, id)
+	if err != nil {
+		return ReviewEntryDTO{}, DecisionWords{}, err
+	}
+	return l.entryDTO(ctx, uc, e), said, nil
+}
+
+// revertReviewEntry is RevertReviewEntry answering the row as it is then,
+// which a bulk revert reads little of.
+func (l *Ingest) revertReviewEntry(ctx context.Context, uc *UserCtx, id string) (wdb.ReviewEntry, DecisionWords, error) {
+	fail := func(err error) (wdb.ReviewEntry, DecisionWords, error) {
+		return wdb.ReviewEntry{}, DecisionWords{}, err
+	}
 	release, ok := l.claimEntry(id)
 	if !ok {
-		return ReviewEntryDTO{}, errEntryBusy()
+		return fail(errEntryBusy())
 	}
 	defer release()
 	ctx, cancel := l.untilShutdown(ctx)
 	defer cancel()
 	e, err := l.reviewEntryForCaller(ctx, uc, id)
 	if err != nil {
-		return ReviewEntryDTO{}, err
+		return fail(err)
 	}
 	// reviewEntryForCaller left a non-administrator their own uploads only,
 	// so an entry nobody decided (an auto-apply) is the caller's to revert.
 	if !uc.Admin && e.DecidedBy != uc.ID && e.DecidedBy != "" {
-		return ReviewEntryDTO{}, &Error{Kind: KindForbidden, Msg: "only administrators, the deciding user, and the uploader of an entry nobody decided revert"}
+		return fail(&Error{Kind: KindForbidden, Msg: "only administrators, the deciding user, and the uploader of an entry nobody decided revert"})
 	}
 	if e.Status == reviewSkipped {
 		if err := l.reopenEntry(ctx, &e); err != nil {
-			return ReviewEntryDTO{}, err
+			return fail(err)
 		}
-		return l.entryDTO(ctx, uc, e), nil
+		return e, DecisionWords{}, nil
 	}
-	if err := l.revertEntry(ctx, &e, uc.ID); err != nil {
-		return ReviewEntryDTO{}, err
+	warnings, err := l.revertEntry(ctx, &e, uc)
+	if err != nil {
+		return fail(err)
 	}
-	return l.entryDTO(ctx, uc, e), nil
+	return e, saidWords(warnings), nil
 }
 
-// reopenEntry takes a skipped entry back to pending with its candidates,
-// search and evidence, as if never decided, so it waits in the queue and
-// counts in the inbox again. One skipped while it was being identified is
-// identified again with the search it was running. An import whose staged
-// files are gone has nothing left to decide.
+// reopenEntry takes a skipped entry back to pending (waitAgain). An import
+// whose staged files are gone has nothing left to decide.
 func (l *Ingest) reopenEntry(ctx context.Context, e *wdb.ReviewEntry) error {
 	if e.Kind == reviewKindImport {
 		rows, err := l.db.ListUploadsByReviewEntry(ctx, e.ID)
@@ -1348,26 +1438,34 @@ func (l *Ingest) reopenEntry(ctx context.Context, e *wdb.ReviewEntry) error {
 			return &Error{Kind: KindInternal, Err: err}
 		}
 		if l.stagedFilesGone(rows) {
-			return &Error{Kind: KindConflict, Msg: "the entry's staged files are gone, so it cannot be reopened"}
+			return &Error{Kind: KindConflict, Msg: "the entry's staged files are gone, so it cannot be reopened",
+				Params: map[string]string{"reason": "staged-files-gone"}}
 		}
 	}
 	var payload reviewPayload
 	if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
 		return &Error{Kind: KindInternal, Err: err}
 	}
-	e.Status, e.Identifying = reviewPending, false
+	return l.waitAgain(ctx, e, &payload)
+}
+
+// waitAgain takes a decided entry back to pending with its candidates,
+// search and evidence, as if never decided, so it waits in the queue and
+// counts in the inbox again. One decided while it was being identified is
+// identified again with the search it was running.
+func (l *Ingest) waitAgain(ctx context.Context, e *wdb.ReviewEntry, payload *reviewPayload) error {
+	// The flag and the job land together, as a search again does.
+	e.Status, e.Identifying = reviewPending, payload.SearchCut
 	e.DecidedAtNS, e.DecidedBy = 0, ""
-	if !payload.SearchCut {
+	payload.SearchCut, payload.Warnings = false, nil
+	e.Payload = marshalJSON(*payload)
+	if !e.Identifying {
 		if err := l.db.UpdateReviewEntry(ctx, *e); err != nil {
 			return &Error{Kind: KindInternal, Err: err}
 		}
 		l.notifyReview(ctx, e.ID, e.UploadedBy, e.Origin, reviewMayJoin)
 		return nil
 	}
-	// The flag and the job land together, as a search again does.
-	payload.SearchCut = false
-	e.Payload = marshalJSON(payload)
-	e.Identifying = true
 	if err := l.db.ReidentifyReviewEntry(ctx, *e); err != nil {
 		return &Error{Kind: KindInternal, Err: err}
 	}
@@ -1441,6 +1539,7 @@ func (l *Ingest) ReidentifyEntry(ctx context.Context, uc *UserCtx, id string, o 
 	payload.ImportStalled = false
 	payload.AcceptBestWithheld = ""
 	payload.ApplyFailed = ""
+	payload.SearchAnew, payload.LastSearch = true, nil
 	// A declined import waiting for the catalog is moot with it.
 	payload.WaitingForCatalog = false
 	raw, err := json.Marshal(payload)
@@ -1461,40 +1560,70 @@ func (l *Ingest) ReidentifyEntry(ctx context.Context, uc *UserCtx, id string, o 
 	return l.entryDTO(ctx, uc, e), nil
 }
 
-// BulkOutcome is one entry's outcome in a bulk decision.
+// BulkOutcome is one entry's outcome in a bulk decision or a bulk revert.
 type BulkOutcome struct {
 	EntryID string
 	OK      bool
-	Code    string
-	Error   string
-	Params  map[string]string
+	// Status is what the entry reads now and Revertible whether the caller
+	// may take it back, where OK.
+	Status     string
+	Revertible bool
+	Code       string
+	Error      string
+	Params     map[string]string
 	DecisionWords
 }
 
 // DecideReviewBulk applies one decision to many entries independently,
-// reporting each as the single decide would: a refusal by its code, a
-// decision that stood with its warnings and notes, and a refusal with
-// none, since what landed before it is no part of a decision.
+// reporting each as the single decide would.
 func (l *Ingest) DecideReviewBulk(ctx context.Context, uc *UserCtx, entryIDs []string, action string) []BulkOutcome {
 	// One bound on the approvals' cover fetches for the whole call.
 	ctx = withCoverBudget(ctx, bulkCoverBudget)
 	out := make([]BulkOutcome, 0, len(entryIDs))
 	for _, id := range entryIDs {
-		_, said, err := l.decideReviewEntry(ctx, uc, id, action, "", "", nil)
-		o := BulkOutcome{EntryID: id, OK: err == nil}
-		if err == nil {
-			o.DecisionWords = said
-		} else {
-			o.Code, o.Error, o.Params = string(KindOf(err)), err.Error(), RefusalParams(err)
-			if KindOf(err) == KindInternal {
-				// The cause is for the log, as a single decide's is.
-				l.log.Error("bulk review decision", "entry", id, "err", err)
-				o.Error = "an internal error stopped this decision"
-			}
-		}
-		out = append(out, o)
+		e, said, err := l.decideReviewEntry(ctx, uc, id, action, "", "", nil, true)
+		out = append(out, l.bulkOutcome(ctx, uc, id, e, said, err))
 	}
 	return out
+}
+
+// RevertReviewBulk takes many decisions back independently, reporting each as
+// RevertReviewEntry would, in the order they were named. The newest goes
+// first, as one over the same tracks holds the ones before it back
+// (refuseUnderLater).
+func (l *Ingest) RevertReviewBulk(ctx context.Context, uc *UserCtx, entryIDs []string) []BulkOutcome {
+	order, decided := make([]int, len(entryIDs)), make([]int64, len(entryIDs))
+	for i, id := range entryIDs {
+		order[i] = i
+		// One that cannot be read says so on its turn.
+		if e, err := l.db.ReviewEntryByID(ctx, id); err == nil {
+			decided[i] = e.DecidedAtNS
+		}
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(decided[b], decided[a]) })
+	out := make([]BulkOutcome, len(entryIDs))
+	for _, i := range order {
+		e, said, err := l.revertReviewEntry(ctx, uc, entryIDs[i])
+		out[i] = l.bulkOutcome(ctx, uc, entryIDs[i], e, said, err)
+	}
+	return out
+}
+
+// bulkOutcome reports one entry of a bulk call as the single one would: a
+// refusal by its code, and what stood with its warnings and notes and what the
+// entry reads now. A refusal has none, since what landed before it is no part
+// of a decision.
+func (l *Ingest) bulkOutcome(ctx context.Context, uc *UserCtx, id string, e wdb.ReviewEntry, said DecisionWords, err error) BulkOutcome {
+	if err == nil {
+		return BulkOutcome{EntryID: id, OK: true, Status: e.Status, Revertible: l.mayUndoNow(ctx, uc, &e), DecisionWords: said}
+	}
+	o := BulkOutcome{EntryID: id, Code: string(KindOf(err)), Error: err.Error(), Params: RefusalParams(err)}
+	if KindOf(err) == KindInternal {
+		// The cause is for the log, as a single call's is.
+		l.log.Error("bulk review call", "entry", id, "err", err)
+		o.Error = "an internal error stopped it"
+	}
+	return o
 }
 
 // reviewScope is the uploader a caller's review reads are limited to:

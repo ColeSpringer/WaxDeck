@@ -152,7 +152,9 @@ note.
   its group wherever the file names the group's id, an album's only
   track included. The id comes off the file, and the track is filed by
   its own names. The group and its other albums keep theirs. Shipped
-  workaround: none. The id stays in the file.
+  workaround: an undo gives the song an album title of its own, which
+  takes it to a group of its own, writes a made-up id over that group's
+  and clears it.
 - **The folder names a walk passes over are not exported as data.**
   `fsx.IsJunk` and `fsx.IsSystemFolder` decide which files and folders
   a scan, an inbox import and the watcher pass over: litter, recycle
@@ -333,8 +335,8 @@ note.
   one (`meta.DisplayFallbacks`). A book has `AcquiredBook` and needs
   none of this. Shipped workaround: none as it lands. An administrator
   moves the file afterwards, with Move into place under Health's path
-  rule or from the Organize screen, and at the version WaxDeck runs on
-  the second album stays. Some downloads are tagged with their artist as
+  rule or from the Organize screen. The second album is merged into the
+  first as the match is approved. Some downloads are tagged with their artist as
   they come in (`sourcetags.Stamp`), and so are filed under it: a Topic
   channel's, an Art Track, and a video whose page has a Music card. A
   VEVO channel's is tagged with the name its title or the channel
@@ -361,8 +363,8 @@ note.
   are settled as a delete settles them. Refused with a reason for a
   read-only library, a file replaced since, and a cue rip's. Shipped
   workaround: WaxDeck's undo puts the tags and cover back and marks the
-  entry reverted. The song stays in the library, and the app says only
-  "Decision undone".
+  entry reverted. The song stays in the library, as the app says, and a
+  Rematch offered beside it opens a new entry over it.
 - **An edit cannot put a track on an album in another folder.** An item
   edit files a track by its names and its folder (`albumChainKeys`), so
   one given the artist and title of an album kept elsewhere starts a
@@ -385,9 +387,11 @@ note.
   no fold is left that only this track needed (another song of its
   folder may rest on the same one), and the album keeps its ids and its
   artist. An album of another library is refused. Shipped workaround:
-  none. The second album stays, and the approval warns that another
-  album in the library already holds the release. An administrator can
-  merge the two under Health's Duplicates.
+  WaxDeck merges the second album into the first as it approves, writes
+  the ids again, and keeps in the review entry what an undo needs. The
+  undo gives the song a title only it has, detaches it, writes a made-up
+  id over any its file still names, clears that, forgets the folds it
+  alone rested on and edits it back.
 - **No lookup from a MusicBrainz id, or from names, to an album.**
   `EntityByPIDs` takes pids. A release or release group id can be asked
   for only through the item fields `album_mbid` and
@@ -405,7 +409,9 @@ note.
   merge. Names are folded as a scan folds them, whatever the folder, so
   a pair can answer several albums. An album with nothing but deleted
   tracks is answered too, its `ItemCount` saying so. Shipped workaround:
-  none. A candidate does not say that the library holds it.
+  WaxDeck keeps a map of which album and group holds which id, read once
+  whole and then followed through the change log, and asks for the songs
+  of the albums it names. A rip with no ids is not found by its names.
 - **A guest in ARTIST splits an album that states no album artist.**
   With no ALBUMARTIST an album is keyed on the whole ARTIST text
   (`anchorCredit`), so in one folder "A" and "A feat. B" make two albums
@@ -573,6 +579,18 @@ note.
   that. One the pass filled stands only while no track names a medium.
   Shipped workaround: none. An album's medium, typed or taken from an
   approved release, is in the catalog alone, and the editor says so.
+- **A year written into a file cuts the date it has.** An edit of `year`
+  with write-back puts the bare year over the file's date, also where
+  the year is the same: `2019-03-08` becomes `2019`
+  (`tagEditsForFields`, `meta/writer.go`). No call puts a full date
+  back: `EditFields` refuses one ("field year must be an integer"), and
+  `SetItemTags` refuses `DATE` and `RECORDINGDATE` as reserved. Real
+  use: a rip that names its release's day, or a download that carries
+  the day it was uploaded, is approved to a match in the review queue,
+  and the approval is taken back. Wanted: a year write that leaves a
+  date of that very year as it is, and an item edit that takes a full
+  date, which the scan of the file reads the year of. Shipped
+  workaround: none. The file has the year alone, after an undo as well.
 - **An album's original release date is not kept.** A file's dates give
   one year, from `DATE`, else `RELEASEDATE`, else `ORIGINALDATE` (the
   order `meta/waxlabel.go` gives `firstYear`), and the rest is dropped:

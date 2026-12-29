@@ -94,7 +94,7 @@ func TestAnEntryBeingDecidedTakesNoOtherChange(t *testing.T) {
 	}
 	_, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "skip", "", "", nil)
 	busy("a decision", err)
-	_, err = svc.Ingest.RevertReviewEntry(ctx, uc, id)
+	_, _, err = svc.Ingest.RevertReviewEntry(ctx, uc, id)
 	busy("a revert", err)
 	_, err = svc.Ingest.ReidentifyEntry(ctx, uc, id, ReviewOverrideDTO{Title: "Other"})
 	busy("a new search", err)
@@ -2706,7 +2706,7 @@ func TestWhoMayRevertAnEntry(t *testing.T) {
 		if err := f.svc.db.UpdateReviewEntry(f.ctx, row); err != nil {
 			t.Fatal(err)
 		}
-		_, err = f.svc.Ingest.RevertReviewEntry(f.ctx, tc.caller, id)
+		_, _, err = f.svc.Ingest.RevertReviewEntry(f.ctx, tc.caller, id)
 		switch {
 		case tc.ok && err != nil:
 			t.Errorf("%s reverting: %v, want it reverted", tc.name, err)
@@ -2715,7 +2715,7 @@ func TestWhoMayRevertAnEntry(t *testing.T) {
 		}
 		if !tc.ok {
 			// Cleared for the next approval of the same item.
-			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+			if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 				t.Fatal(err)
 			}
 		}

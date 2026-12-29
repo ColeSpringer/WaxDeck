@@ -15,14 +15,20 @@ import 'review_controller.dart';
 class ReviewAnswers extends ConsumerWidget {
   const ReviewAnswers({
     required this.detail,
+    required this.candidates,
     required this.medium,
     required this.pick,
+    required this.live,
     required this.onPick,
     required this.onUnofficial,
+    required this.mark,
     super.key,
   });
 
   final ReviewEntryDetail detail;
+
+  /// [detail]'s candidates, in the order to draw them.
+  final List<ReviewCandidate> candidates;
 
   /// The medium the entry is to be imported as, which decides the rows.
   final MediaType medium;
@@ -31,8 +37,16 @@ class ReviewAnswers extends ConsumerWidget {
   /// answers them.
   final ReviewPick pick;
 
+  /// Whether the picked release is read out, having taken another's place by
+  /// itself.
+  final bool live;
+
   final ValueChanged<ReviewAnswer> onPick;
   final ValueChanged<bool> onUnofficial;
+
+  /// What stands, taking no room, where each candidate's row starts, by its
+  /// release's id, and with null where the first that is none does.
+  final Widget Function(String? mbid) mark;
 
   static const double _picture = 48;
 
@@ -40,8 +54,8 @@ class ReviewAnswers extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final store = ref.watch(artworkStoreProvider);
-    final answers = reviewAnswersOf(detail, medium);
-    final candidates = {for (final c in detail.candidates) c.mbid: c};
+    final answers = reviewAnswersOf(detail, medium, candidates: candidates);
+    final byId = {for (final c in candidates) c.mbid: c};
     // The entry's own picture: what the item keeps when no release is
     // taken.
     final own = ArtworkImage(
@@ -69,12 +83,16 @@ class ReviewAnswers extends ConsumerWidget {
           SizedBox(height: !catalogue && !apart ? WaxSpace.s16 : WaxSpace.s8),
         );
       }
-      apart = apart || !catalogue;
+      if (!catalogue && !apart) {
+        rows.add(mark(null));
+        apart = true;
+      }
+      if (a case ReviewCatalogAnswer(:final mbid)) rows.add(mark(mbid));
       final enabled = reviewAnswerPickable(detail, a, medium);
       rows.add(switch (a) {
         ReviewCatalogAnswer(:final mbid) => _candidateRow(
           context,
-          candidates[mbid]!,
+          byId[mbid]!,
           art: store.source,
           picked: pick.answer == a,
           enabled: enabled,
@@ -158,9 +176,9 @@ class ReviewAnswers extends ConsumerWidget {
     semanticsId: semanticsId,
   );
 
-  /// A catalogue release: its cover, its score, the edition facts that
-  /// tell it from the others, its note, and on the picked one the
-  /// similarities the score is made of.
+  /// A catalogue release: its cover, its score, what the library has of it,
+  /// the edition facts that tell it from the others, its note, and on the
+  /// picked one the similarities the score is made of.
   WaxPickRow<ReviewAnswer> _candidateRow(
     BuildContext context,
     ReviewCandidate c, {
@@ -170,6 +188,7 @@ class ReviewAnswers extends ConsumerWidget {
   }) {
     final l10n = context.l10n;
     final percent = context.waxL10n.percentOf(reviewPercent(c.similarityPct));
+    final badge = reviewInLibrarySaid(l10n, c.inLibrary);
     final edition = _edition(l10n, c);
     final note = _note(l10n, c);
     final bars = _bars(l10n, c, detail.trackCount);
@@ -178,8 +197,10 @@ class ReviewAnswers extends ConsumerWidget {
       key: ValueKey<ReviewAnswer>(answer),
       value: answer,
       leading: ArtworkImage(size: _picture, artwork: art(c.artUrl)),
+      live: picked && live,
       figure: percent,
       name: _nameLine(l10n, c.title, c.artist),
+      badge: badge,
       detail: edition,
       note: note,
       footer: bars.isEmpty
@@ -206,6 +227,7 @@ class ReviewAnswers extends ConsumerWidget {
       semanticLabel: <String>[
         percent,
         _spokenName(l10n, c.title, c.artist),
+        ?badge,
         ?edition,
         ?note,
         if (picked)
@@ -244,12 +266,14 @@ String? _edition(AppLocalizations l10n, ReviewCandidate c) {
 }
 
 /// What is drawn after the edition facts and never cut: how many of the
-/// release's tracks no file matched, only where the score counted them
-/// against it (for one file the rest of a release is context), how many
-/// files the release has no track for, and the barcode, which tells nothing
-/// once it is cut and would cost the edition facts a line.
+/// files the library's album has already, how many of the release's tracks
+/// no file matched, only where the score counted them against it (for one
+/// file the rest of a release is context), how many files the release has
+/// no track for, and the barcode, which tells nothing once it is cut and
+/// would cost the edition facts a line.
 String? _note(AppLocalizations l10n, ReviewCandidate c) {
   final note = <String>[
+    ?reviewHeldTracksSaid(l10n, c.inLibrary),
     if (c.missingTitles.isNotEmpty &&
         c.components.any((component) => component.name == 'missing'))
       l10n.reviewCandidateMissing(c.missingTitles.length),

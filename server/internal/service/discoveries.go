@@ -214,8 +214,8 @@ func (l *Similarity) SweepDiscoveries(ctx context.Context) (DiscoverySweepReport
 	capped := false
 	for _, entryItem := range added {
 		it := byPID[entryItem.pid]
-		if it == nil {
-			// Deleted between the change row and this read. Consumed all
+		if it == nil || archived(it) {
+			// Gone between the change row and this read. Consumed all
 			// the same: there is nothing here to come back for.
 			consumedTo = entryItem.seq
 			continue

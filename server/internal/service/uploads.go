@@ -1537,9 +1537,8 @@ func (l *Ingest) persistDecideProgress(ctx context.Context, entry *wdb.ReviewEnt
 	if fresh, ferr := l.db.ReviewEntryByID(ctx, entry.ID); ferr == nil {
 		var fp reviewPayload
 		if json.Unmarshal([]byte(fresh.Payload), &fp) == nil {
-			if len(fp.Candidates) > 0 {
-				payload.Candidates = fp.Candidates
-			}
+			payload.Candidates, payload.Tagged, payload.Listed = fp.Candidates, fp.Tagged, fp.Listed
+			payload.LastSearch, payload.SearchAnew = fp.LastSearch, fp.SearchAnew
 			payload.Override = fp.Override
 			payload.Suggested = fp.Suggested
 			payload.IdentifyDeclined = fp.IdentifyDeclined

@@ -86,6 +86,40 @@ func TestReviewStatsScopedToUploader(t *testing.T) {
 	}
 }
 
+// What was taken back is counted off the marks a decision's undo leaves,
+// whatever the entry reads now, and kept through its later writes.
+func TestReviewStatsCountDecisionsTakenBack(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	for i, e := range []ReviewEntry{
+		{ID: "rv-import", Status: "reverted", Undone: true},
+		{ID: "rv-waits", Status: "pending", Undone: true, AutoUndone: true},
+		{ID: "rv-again", Status: "pending", Undone: true, AutoUndone: true},
+		{ID: "rv-reopened", Status: "pending"},
+		{ID: "rv-auto", Status: "auto-applied", Auto: true},
+	} {
+		e.Kind, e.MediaType, e.Origin, e.CreatedAtNS = "match", "music", "scan", int64(i+1)
+		if err := d.InsertReviewEntry(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again, err := d.ReviewEntryByID(ctx, "rv-again")
+	if err != nil || !again.Undone || !again.AutoUndone {
+		t.Fatalf("stored = %+v (%v), want both marks", again, err)
+	}
+	again.Status = "applied"
+	if err := d.UpdateReviewEntry(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	s, err := d.ReviewStatsNow(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Reverted != 3 || s.RevertedAutoApplied != 2 || s.AutoApplied != 1 || s.Applied != 1 || s.Pending != 2 || s.Decided != 3 {
+		t.Errorf("stats = %+v, want three taken back, two of them the matcher's", s)
+	}
+}
+
 // A finished identify job leaves the queue, unless a new search queued
 // its entry again after the run wrote its result: then the job stays,
 // lease released, so the new search runs.
@@ -629,6 +663,67 @@ func TestApprovalSnapshotsAreThoseThatStand(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("of release %q: %q, want %q", release, got, want)
+		}
+	}
+}
+
+// An item is approved to a release by the newest decision over it that stands.
+func TestApprovedTo(t *testing.T) {
+	t.Parallel()
+	d := openTest(t)
+	ctx := t.Context()
+	for i, e := range []struct{ id, status, applied, snapshot string }{
+		{"one", "applied", "r1", `{"items":{"A":{},"B":{}}}`},
+		{"elsewhere", "auto-applied", "r2", `{"items":{"B":{}},"stood":[{"items":["A"]}]}`},
+		{"stopped", "pending", "", `{"items":{"A":{}}}`},
+		{"undone", "reverted", "r1", `{"tags":{"C":{}}}`},
+		{"kept", "applied", "r1", `{"tags":{"D":{}}}`},
+		{"named", "as-is", "", `{"artists":{"D":{}}}`},
+		{"own", "applied", "r1", `{"items":{"E":{}}}`},
+	} {
+		if err := d.InsertReviewEntry(ctx, ReviewEntry{
+			ID: e.id, Kind: "rematch", Status: e.status, MediaType: "music", Origin: "rematch",
+			AppliedMBID: e.applied, Snapshot: e.snapshot, DecidedAtNS: int64(i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		pid, release string
+		want         bool
+	}{
+		{"A", "r1", true}, {"A", "r2", false}, {"B", "r1", false}, {"B", "r2", true}, {"C", "r1", false}, {"D", "r1", false}, {"E", "r1", false},
+	} {
+		if got, err := d.ApprovedTo(ctx, "own", c.release, c.pid); err != nil || got != c.want {
+			t.Errorf("%s approved to %s = %t (%v), want %t", c.pid, c.release, got, err, c.want)
+		}
+	}
+}
+
+// The entries over an item are those that would restore something of it, decided
+// and waiting ones alike, newest first.
+func TestEntriesOver(t *testing.T) {
+	t.Parallel()
+	d := openTest(t)
+	ctx := t.Context()
+	for i, e := range []struct{ id, status, snapshot string }{
+		{"applied", "applied", `{"items":{"A":{},"B":{}}}`},
+		{"stopped", "pending", `{"tags":{"A":{}}}`},
+		{"waits", "pending", ""},
+		{"other", "applied", `{"items":{"C":{}},"left":[{"items":["A"]}]}`},
+		{"last", "as-is", `{"artists":{"D":{}}}`},
+	} {
+		if err := d.InsertReviewEntry(ctx, ReviewEntry{
+			ID: e.id, Kind: "rematch", Status: e.status, MediaType: "music", Origin: "rematch", Snapshot: e.snapshot, CreatedAtNS: int64(i + 1),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ items, want []string }{
+		{[]string{"A"}, []string{"stopped", "applied"}}, {[]string{"B", "D"}, []string{"last", "applied"}}, {[]string{"E"}, nil}, {nil, nil},
+	} {
+		if got, err := d.EntriesOver(ctx, c.items); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("entries over %v are %v (%v), want %v", c.items, got, err, c.want)
 		}
 	}
 }

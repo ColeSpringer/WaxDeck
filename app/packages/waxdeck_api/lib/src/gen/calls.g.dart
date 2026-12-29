@@ -5104,14 +5104,15 @@ mixin _ReviewCalls on _WaxDeckTransport implements ReviewApi {
   );
 
   @override
-  Future<ReviewEntry> revertReviewEntry(String entryId) => _guard(() async {
-    final response = await _revertReviewEntry(entryId);
-    return _decode(
-      response,
-      'revertReviewEntry',
-      (v, at) => decodeReviewEntry(wireObject(v, at), _wire),
-    );
-  });
+  Future<ReviewDecideResult> revertReviewEntry(String entryId) =>
+      _guard(() async {
+        final response = await _revertReviewEntry(entryId);
+        return _decode(
+          response,
+          'revertReviewEntry',
+          (v, at) => decodeReviewDecideResult(wireObject(v, at), _wire),
+        );
+      });
 
   Future<Response<Object?>> _decideReviewBulk({
     required ReviewBulkDecision body,
@@ -5137,6 +5138,29 @@ mixin _ReviewCalls on _WaxDeckTransport implements ReviewApi {
       (v, at) => decodeReviewBulkResult(wireObject(v, at), _wire).results,
     );
   });
+
+  Future<Response<Object?>> _revertReviewBulk({
+    required ReviewBulkRevert body,
+  }) => _send(
+    'POST',
+    '/review/revert',
+    body: encodeReviewBulkRevert(body),
+    contentType: 'application/json',
+    extra: const {_longOperation: true},
+  );
+
+  @override
+  Future<List<ReviewBulkOutcome>> revertReviewBulk(List<String> entryIds) =>
+      _guard(() async {
+        final response = await _revertReviewBulk(
+          body: ReviewBulkRevert(entryIds: entryIds),
+        );
+        return _decode(
+          response,
+          'revertReviewBulk',
+          (v, at) => decodeReviewBulkResult(wireObject(v, at), _wire).results,
+        );
+      });
 
   Future<Response<Object?>> _getReviewStats() => _send('GET', '/review/stats');
 

@@ -302,6 +302,10 @@ func newHarnessCore(t *testing.T, mutate func(*service.Config), engine harnessEn
 	h.media = media
 	h.token = login(t, h.ts)
 	h.rescanAndWait(t)
+	// The sweep's first look only notes where it starts (scanMatched).
+	if _, err := svc.Similarity.SweepDiscoveries(ctx); err != nil {
+		t.Fatal(err)
+	}
 	return h
 }
 

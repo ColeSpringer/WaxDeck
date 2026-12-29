@@ -24,7 +24,7 @@ func (l *core) repointHomePins(ctx context.Context, moves []wdb.PinMove) error {
 // repointMerged moves the home pins of every entity a write merged away
 // to the one it ended in, the named entity's own merge included. The edit
 // already committed, so a failure is logged and the edit stands.
-func (l *Editor) repointMerged(ctx context.Context, merges []model.EntityMerge) {
+func (l *core) repointMerged(ctx context.Context, merges []model.EntityMerge) {
 	var moves []wdb.PinMove
 	for _, m := range merges {
 		prefix := entityPrefixForMerge(m.EntityType)

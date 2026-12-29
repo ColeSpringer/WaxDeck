@@ -67,10 +67,12 @@ var allowed = map[string]map[string]bool{
 	"healthfix.go": {"fixPaths": true, "presentItems": true},
 	// The genre normalizer rewrites tags wherever they are.
 	"genres.go": {"runGenreNormalize": true},
-	// A review unit is every track of an album, including ones already
-	// retired, or the unit splits in two. The enrichment exclusion is a
-	// rule document the library applies itself, never a listing.
-	"matching.go": {"albumUnit": true, "enrichExclusionDoc": true},
+	// A song in the trash is still one of its album's, which an approval that
+	// joins the album and an undo that empties it both go by.
+	"heldjoin.go": {"everyoneOn": true},
+	// The enrichment exclusion is a rule document the library applies
+	// itself, never a listing.
+	"matching.go": {"enrichExclusionDoc": true},
 	// Coverage counts answer "of everything in the catalog, how much is
 	// enriched"; filtering would flatter the number.
 	"enrichment.go": {"progress": true},

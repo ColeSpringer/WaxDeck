@@ -244,8 +244,12 @@ info:
       review decide or a new search of an entry already decided carries
       `reason: decided`, and a review decide, new search or revert of an
       entry, or a delete of its upload, while another of these still
-      runs on it carries `reason: busy`, as does that entry's outcome in
-      a bulk decision either way. Under `join-refused`, `reason` is
+      runs on it carries `reason: busy`. A revert under a later decision
+      over the same tracks carries `reason: later-decision`, one of a
+      skipped entry whose files are gone `reason: staged-files-gone`, and
+      a bulk approve of an entry whose album has one of its songs already
+      `reason: track-held`. An entry's outcome in a bulk decision or a
+      bulk revert carries them the same way. Under `join-refused`, `reason` is
       `requests-off` (the server takes nobody without an invite),
       `requests-full` (as many wait as it takes; try again later),
       `invite-unknown` (no invite of this server's has that token),

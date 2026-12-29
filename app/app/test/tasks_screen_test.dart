@@ -4,6 +4,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:waxdeck/src/admin/admin_providers.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
@@ -13,7 +14,10 @@ import 'package:waxdeck/src/l10n/gen/app_localizations.dart'
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_es.dart';
 import 'package:waxdeck/src/playlists/playlist_screen.dart';
+import 'package:waxdeck/src/review/review_controller.dart';
+import 'package:waxdeck/src/review/review_entry_screen.dart';
 import 'package:waxdeck/src/shell/async_sliver_face.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/tools/tasks_screen.dart';
 import 'package:waxdeck/src/tools/tool_tasks_provider.dart';
@@ -24,6 +28,21 @@ import 'app_host.dart';
 import 'fakes.dart';
 import 'row_nodes.dart';
 import 'wax_finders.dart';
+
+/// Counts the reads of the review queue as each is asked.
+class _QueueReads extends FakeRepository {
+  var reads = 0;
+
+  @override
+  Future<ReviewEntryPage> listReviewQueue({
+    String? status,
+    String? cursor,
+    int? limit,
+  }) {
+    reads++;
+    return super.listReviewQueue(status: status, cursor: cursor, limit: limit);
+  }
+}
 
 /// The tasks screen over [repo], settled.
 Future<void> _pump(WidgetTester tester, FakeRepository repo) async {
@@ -769,8 +788,158 @@ void main() {
     );
   });
 
+  testWidgets('a download that brought in one entry opens it, filed or not', (
+    tester,
+  ) async {
+    final repo = FakeRepository()
+      ..reviewEntries = [
+        testReviewEntry('rv-1', title: 'Hell Shell', status: 'applied'),
+      ];
+    repo.toolTasksById['tt-one'] = _download('tt-one', results: const ['rv-1']);
+    repo.toolTasksById['tt-filed'] = _download(
+      'tt-filed',
+      results: const ['rv-1'],
+      summary: const {'imported': 1},
+    );
+    await _pump(tester, repo);
+    for (final id in ['tt-one', 'tt-filed']) {
+      expect(_heard(tester, _row(id)), endsWith('Open the review entry'));
+    }
+    await tester.tap(_row('tt-filed'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReviewEntryView), findsOneWidget);
+    expect(find.text('Decided: Applied'), findsOneWidget);
+  });
+
+  for (final (what, imported, newer, older, waits, filter) in [
+    ('one still waits, on what waits', 0, 0, 0, true, ReviewFilter.pending),
+    ('each was decided since', 0, 3, 0, false, ReviewFilter.decided),
+    (
+      'each was decided since, before a queue that was there already',
+      0,
+      0,
+      500,
+      false,
+      ReviewFilter.decided,
+    ),
+    (
+      'more came since than one read tells, on what waits',
+      0,
+      500,
+      0,
+      false,
+      ReviewFilter.pending,
+    ),
+    ('all were filed as it ran', 2, 0, 0, false, ReviewFilter.decided),
+  ]) {
+    testWidgets('a download that brought in several opens the queue: $what', (
+      tester,
+    ) async {
+      ReviewEntry waiting(String id, DateTime at) => ReviewEntry(
+        id: id,
+        kind: 'match',
+        status: 'pending',
+        mediaType: MediaType.music,
+        origin: 'scan',
+        trackCount: 1,
+        createdAt: at,
+      );
+      final repo = _QueueReads()
+        ..reviewEntries = [
+          for (var i = 0; i < newer; i++)
+            waiting('rv-n$i', DateTime.utc(2026, 8)),
+          testReviewEntry('rv-1', status: 'applied'),
+          testReviewEntry('rv-2', status: waits ? 'pending' : 'as-is'),
+          for (var i = 0; i < older; i++)
+            waiting('rv-o$i', DateTime.utc(2026, 6)),
+        ];
+      repo.toolTasksById['tt-dl'] = _download(
+        'tt-dl',
+        results: const ['rv-1', 'rv-2'],
+        summary: {'imported': imported},
+      );
+      final container = appContainer(repo: repo);
+      await pumpApp(tester, const TasksScreen(), container: container);
+      final row = _row('tt-dl');
+      expect(
+        _heard(tester, row),
+        endsWith(
+          imported == 2 ? 'Open the decided entries' : 'Open the review queue',
+        ),
+      );
+      final gate = repo.reviewQueueGate = Completer<void>();
+      await tester.tap(row);
+      await tester.pump();
+      if (imported == 0) {
+        expect(
+          find.descendant(of: row, matching: find.byType(WaxSpinner)),
+          findsOneWidget,
+        );
+        // Taken once.
+        await tester.tap(row);
+        await tester.pump();
+        expect(repo.reads, 1);
+      }
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Review queue'), findsOneWidget);
+      expect(container.read(reviewFilterProvider), filter);
+      // The one that decided, and the queue's own.
+      expect(repo.reads, imported == 0 ? 2 : 1);
+    });
+  }
+
+  testWidgets('a download opened and left before the queue was read takes '
+      'nobody there', (tester) async {
+    final repo = _QueueReads()
+      ..reviewEntries = [testReviewEntry('rv-1'), testReviewEntry('rv-2')];
+    repo.toolTasksById['tt-dl'] = _download(
+      'tt-dl',
+      results: const ['rv-1', 'rv-2'],
+    );
+    final container = appContainer(repo: repo);
+    await pumpApp(tester, const TasksScreen(), container: container);
+    final gate = repo.reviewQueueGate = Completer<void>();
+    final router = GoRouter.of(tester.element(find.byType(TasksScreen)));
+    await tester.tap(_row('tt-dl'));
+    await tester.pump();
+    router.go(WaxRoute.uploads);
+    await tester.pumpAndSettle();
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(
+      router.routerDelegate.currentConfiguration.uri.path,
+      WaxRoute.uploads,
+    );
+  });
+
+  testWidgets('a download whose entries cannot be read opens what waits', (
+    tester,
+  ) async {
+    final repo = FakeRepository()
+      ..reviewError = const WaxDeckApiException(
+        code: 'internal',
+        message: 'down',
+        statusCode: 500,
+      );
+    repo.toolTasksById['tt-dl'] = _download(
+      'tt-dl',
+      results: const ['rv-1', 'rv-2'],
+    );
+    final container = appContainer(repo: repo);
+    await pumpApp(tester, const TasksScreen(), container: container);
+    await tester.tap(_row('tt-dl'));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Review queue'), findsOneWidget);
+    expect(container.read(reviewFilterProvider), ReviewFilter.pending);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('an acquire task opens the review queue', (tester) async {
-    final repo = FakeRepository();
+    final repo = FakeRepository()
+      ..reviewEntries = [testReviewEntry('rv-1'), testReviewEntry('rv-2')];
     repo.toolTasksById['tt-acq'] = ToolTask(
       id: 'tt-acq',
       type: 'acquire',
@@ -827,7 +996,7 @@ void main() {
     );
     await _pump(tester, repo);
 
-    expect(_heard(tester, _row('tt-rv')), endsWith('Open the review queue'));
+    expect(_heard(tester, _row('tt-rv')), endsWith('Open the review entry'));
     final row = _row('tt-pl');
     expect(_heard(tester, row), endsWith('Open playlist'));
     await tester.tap(row);
@@ -864,7 +1033,10 @@ void main() {
     );
     expect(_heard(tester, _row('tt-some')), endsWith('Open the review queue'));
     expect(says('tt-bare', '2 added to your library'), findsOneWidget);
-    expect(_forward(_row('tt-bare')), findsNothing);
+    expect(
+      _heard(tester, _row('tt-bare')),
+      endsWith('Open the decided entries'),
+    );
   });
 
   testWidgets('a sync says what its downloads came to, and goes to the queue '

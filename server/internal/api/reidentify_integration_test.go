@@ -162,6 +162,11 @@ func TestReidentifySearchesTheTypedValues(t *testing.T) {
 		deref(detail.IdentifyOverride.Title) != "How Ya Livin'" {
 		t.Fatalf("reported override = %+v", detail.IdentifyOverride)
 	}
+	if got := detail.LastSearch; got == nil || deref(got.Provider) != "musicbrainz" || deref(got.ProviderName) != "MusicBrainz" ||
+		deref(got.Artist) != "Nas" || deref(got.Album) != "Stillmatic" || deref(got.Title) != "How Ya Livin'" ||
+		got.Outcome != "none" || got.Count != 0 || got.Unchanged || got.EndedAt.IsZero() {
+		t.Fatalf("reported search = %+v", got)
+	}
 }
 
 // A typed title searches cleaned as a derived one is, so one pre-filled from

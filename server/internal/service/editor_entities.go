@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/colespringer/waxbin"
@@ -148,6 +149,9 @@ func (l *Editor) RenameEntity(ctx context.Context, entityType, apiEntityPID stri
 		})
 		return refusal
 	}, func() error { return l.refuseHeldRename(ctx, et, pid, slices.Sorted(maps.Keys(fields)), refusal) })
+	if KindOf(classify(err)) == KindConflict && strings.Contains(waxDetail(err), "different folders") {
+		return EntityRenameOutcomeDTO{}, splitRefusal(et)
+	}
 	// A write-back failure leaves the rename standing, so the report is
 	// still the answer and the failed files ride along in it.
 	out, err := editOutcomeFromWriteBack(err)
@@ -172,6 +176,20 @@ func (l *Editor) RenameEntity(ctx context.Context, entityType, apiEntityPID stri
 	res.Folded = foldedOf(rep.Merges, pid)
 	l.repointMerged(ctx, rep.Merges)
 	return res, nil
+}
+
+// splitRefusal words the catalog's refusal of a rename that would split an album
+// lying in several folders, as one is that a song joined: the catalog names its
+// items by their ids.
+func splitRefusal(et model.MergeEntity) error {
+	whose := "this album"
+	switch et {
+	case model.MergeArtist:
+		whose = "an album of this artist"
+	case model.MergeReleaseGroup:
+		whose = "an edition of this album"
+	}
+	return &Error{Kind: KindConflict, Msg: "the songs of " + whose + " are in different folders, so a rename would split it. Move them into place first, then rename it"}
 }
 
 // writeNames puts an album's title and album artist into the files that lack

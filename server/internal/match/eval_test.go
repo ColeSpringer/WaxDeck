@@ -201,6 +201,9 @@ func (s *worldSource) SearchRecordings(_ context.Context, artist, title, named, 
 			}
 		}
 	}
+	for i := range ids {
+		res.Listed[i].Releases = ids[i].Releases
+	}
 	picked := SpreadReleases(ids, named, album)
 	res.Capped = len(listedReleases) > len(picked)
 	for _, id := range picked {

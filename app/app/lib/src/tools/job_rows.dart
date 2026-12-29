@@ -48,11 +48,11 @@ List<Job> visibleJobs(List<Job> jobs) {
 Key jobKey(Job job) => ValueKey(SemanticsIds.jobRow(job.pid));
 
 /// Which sentence a [RelativeTimeLine] puts its time in.
-enum RelativeTimeKind { queued, started, finished }
+enum RelativeTimeKind { queued, started, finished, alone }
 
-/// When something happened, as "queued 5 min ago", kept current: one timer
-/// turns the line over when its phrase would change, so a screen left open
-/// does not read a time behind it.
+/// When something happened, as "queued 5 min ago" or the time alone, kept
+/// current: one timer turns the line over when its phrase would change, so a
+/// screen left open does not read a time behind it.
 class RelativeTimeLine extends StatefulWidget {
   const RelativeTimeLine({super.key, required this.at, required this.kind});
 
@@ -120,6 +120,7 @@ class _RelativeTimeLineState extends State<RelativeTimeLine> {
           RelativeTimeKind.queued => l10n.toolsTimeQueued(when),
           RelativeTimeKind.started => l10n.toolsTimeStarted(when),
           RelativeTimeKind.finished => l10n.toolsTimeFinished(when),
+          RelativeTimeKind.alone => when,
         },
         style: WaxType.caption.copyWith(
           color: WaxColors.of(context).textTertiary,

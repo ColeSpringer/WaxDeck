@@ -379,6 +379,67 @@ func TestMusicBrainzCaching(t *testing.T) {
 	}
 }
 
+// A search asked anew goes past the answer kept of an earlier one and is kept
+// in its place, while the releases it lists are still read from theirs.
+func TestASearchAgainAsksPastTheCache(t *testing.T) {
+	t.Parallel()
+	var searches, lookups atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if id, ok := strings.CutPrefix(r.URL.Path, "/release/"); ok {
+			lookups.Add(1)
+			fmt.Fprintf(w, `{"id": %q, "title": "Numbers", "media": [{"tracks": [{"position": 1, "title": "Seven", "recording": {"id": "rec"}}]}]}`, id)
+			return
+		}
+		// The second release was added after the first search.
+		releases := `{"id": "rel-1", "title": "Numbers"}`
+		if searches.Add(1) > 1 {
+			releases += `, {"id": "rel-2", "title": "Numbers"}`
+		}
+		if r.URL.Path == "/recording" {
+			fmt.Fprintf(w, `{"count": 1, "recordings": [{"id": "rec", "score": 100, "title": "Seven", "releases": [%s]}]}`, releases)
+			return
+		}
+		fmt.Fprintf(w, `{"releases": [%s]}`, releases)
+	}))
+	defer srv.Close()
+
+	for name, search := range map[string]func(context.Context, *MusicBrainz) ([]*match.Release, error){
+		"releases": func(ctx context.Context, mb *MusicBrainz) ([]*match.Release, error) {
+			return mb.SearchReleases(ctx, "Band", "Numbers", 1)
+		},
+		"recordings": func(ctx context.Context, mb *MusicBrainz) ([]*match.Release, error) {
+			res, err := mb.SearchRecordings(ctx, "Band", "Seven", "", "")
+			return res.Releases, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			searches.Store(0)
+			lookups.Store(0)
+			mb := testMB(srv, time.Nanosecond)
+			for i, step := range []struct {
+				ctx               context.Context
+				found             int
+				searches, lookups int64
+			}{
+				{context.Background(), 1, 1, 1},
+				{context.Background(), 1, 1, 1},
+				{AskSearchesAnew(context.Background()), 2, 2, 2},
+				{context.Background(), 2, 2, 2},
+			} {
+				got, err := search(step.ctx, mb)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got) != step.found || searches.Load() != step.searches || lookups.Load() != step.lookups {
+					t.Fatalf("search %d found %d after %d searches and %d lookups, want %d after %d and %d", i+1,
+						len(got), searches.Load(), lookups.Load(), step.found, step.searches, step.lookups)
+				}
+			}
+		})
+	}
+}
+
 // mbRecordingSearchBody is a real recording-search response, captured
 // verbatim: `recording:"Take On Me" AND artist:"a-ha"`, limit 3,
 // 2026-08-17. Real because the shape is the whole question - the ranking
@@ -781,10 +842,9 @@ func TestMusicBrainzRecordingSearchCachesTheReducedListing(t *testing.T) {
 		}
 	}
 	// 60 KB for three recordings on 36 releases; reduced, each recording
-	// keeps its id, title, credit, length, score and the few release ids a
-	// spread can reach.
-	if len(cached) == 0 || len(cached) > 1024 {
-		t.Fatalf("cached search entry is %d bytes of a %d byte body, want the reduced listing (under 1 KiB)", len(cached), len(raw))
+	// keeps its id, title, credit, length, score and release ids.
+	if len(cached) == 0 || len(cached) > 2048 {
+		t.Fatalf("cached search entry is %d bytes of a %d byte body, want the reduced listing (under 2 KiB)", len(cached), len(raw))
 	}
 	if bytes.Contains(cached, []byte("release-group")) || bytes.Contains(cached, []byte("artist-credit")) {
 		t.Fatalf("cached entry still holds the body's own shape: %s", cached)
@@ -861,6 +921,47 @@ func TestMusicBrainzRecordingSearchHydratesTheNamedAlbumFirst(t *testing.T) {
 	// "Sunset Anthems" and its remaster note are one album: three searches.
 	if searches.Load() != 3 {
 		t.Fatalf("searches = %d, want one per album named", searches.Load())
+	}
+}
+
+// The lead recording of the recorded answer is on 34 releases, of which a
+// search fetches a few. The listing names them all, ranked as covers are,
+// fetched or not, for the engine to find the ones the library holds among them.
+func TestMusicBrainzRecordingSearchListsEveryRelease(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/recording" {
+			w.Write(mbRecordingSearchBody(t))
+			return
+		}
+		id := strings.TrimPrefix(r.URL.Path, "/release/")
+		fmt.Fprintf(w, `{"id": %q, "title": "T", "media": [{"tracks": [{"position": 1, "title": "Take On Me", "recording": {"id": "rec"}}]}]}`, id)
+	}))
+	defer srv.Close()
+
+	mb := testMB(srv, time.Nanosecond)
+	for _, from := range []string{"the search", "the cache"} {
+		res, err := mb.SearchRecordings(context.Background(), "a-ha", "Take On Me", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var counts []int
+		for _, l := range res.Listed {
+			counts = append(counts, len(l.Releases))
+		}
+		if !slices.Equal(counts, []int{34, 1, 1}) {
+			t.Fatalf("from %s: releases listed by recording = %v, want [34 1 1]", from, counts)
+		}
+		lead := res.Listed[0].Releases
+		const (
+			album       = "6d617149-023d-48b7-bf31-abbec68569b0"
+			single      = "a26f933f-7fce-4117-aea7-b9644a3dda61"
+			compilation = "dde9eb1d-5810-4f34-9bf8-521396df42ce"
+		)
+		if lead[0] != album || slices.Index(lead, single) < 1 || lead[33] != compilation {
+			t.Fatalf("from %s: lead's releases = %q, want the album first, then the single, a compilation last", from, lead)
+		}
 	}
 }
 

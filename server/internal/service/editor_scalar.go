@@ -12,7 +12,8 @@ import (
 // EditItemMetadata applies scalar field edits to one item's catalog
 // row, optionally mirroring them into the backing file's tags, all but a
 // track's recording id another track holds (recordingHeldElsewhere), which
-// stays in the catalog, locked.
+// stays in the catalog, locked. One that files an approved song under another
+// album's names leaves its release behind (leaveReleaseBehind).
 func (l *Editor) EditItemMetadata(ctx context.Context, uc *UserCtx, apiPID string, fields map[string]string, p MetadataEditParams) (EditOutcomeDTO, error) {
 	it, err := l.Grants.getVisibleItem(ctx, uc, apiPID)
 	if err != nil {
@@ -28,9 +29,14 @@ func (l *Editor) EditItemMetadata(ctx context.Context, uc *UserCtx, apiPID strin
 	}
 	opts := waxbin.EditOptions{WriteBack: p.WriteBack, Lock: model.LockOf(p.Lock)}
 	refuse := func() error { return l.refuseHeld(ctx, it.PID, slices.Sorted(maps.Keys(fields))...) }
+	back, err := l.Ingest.leaveReleaseBehind(ctx, []model.PID{it.PID}, fields, p.WriteBack)
+	if err != nil {
+		return EditOutcomeDTO{}, err
+	}
 	if p.WriteBack && it.Kind == model.KindTrack {
 		held, err := recordingHeldElsewhere(ctx, l.lib, it.PID, fields[recordingIDField])
 		if err != nil {
+			back()
 			return EditOutcomeDTO{}, classify(err)
 		}
 		if held {
@@ -41,6 +47,7 @@ func (l *Editor) EditItemMetadata(ctx context.Context, uc *UserCtx, apiPID strin
 				return err
 			}, refuse)
 			if err != nil {
+				back()
 				return EditOutcomeDTO{}, classify(err)
 			}
 			out := EditOutcomeDTO{Warnings: []string{heldRecordingWords}}
@@ -50,10 +57,14 @@ func (l *Editor) EditItemMetadata(ctx context.Context, uc *UserCtx, apiPID strin
 			return out, nil
 		}
 	}
-	return editOutcomeFromWriteBack(pastProviderLocks(p.Force, func(force bool) error {
+	out, err := editOutcomeFromWriteBack(pastProviderLocks(p.Force, func(force bool) error {
 		opts.Force = force
 		return l.lib.EditFields(ctx, it.PID, fields, opts)
 	}, refuse))
+	if err != nil {
+		back()
+	}
+	return out, err
 }
 
 // BulkEditMetadata applies the same scalar edits to many items in one
@@ -113,7 +124,11 @@ func (l *Editor) BulkEditMetadata(ctx context.Context, uc *UserCtx, apiPIDs []st
 	var res *waxbin.BatchEditResult
 	var skipped []model.PID
 	names := slices.Sorted(maps.Keys(fields))
-	err := pastProviderLocks(force, func(force bool) (err error) {
+	back, err := l.Ingest.leaveReleaseBehind(ctx, pids, fields, writeBack)
+	if err != nil {
+		return BulkEditOutcomeDTO{}, err
+	}
+	err = pastProviderLocks(force, func(force bool) (err error) {
 		if len(pids) == 0 {
 			res = &waxbin.BatchEditResult{}
 			return nil
@@ -139,9 +154,15 @@ func (l *Editor) BulkEditMetadata(ctx context.Context, uc *UserCtx, apiPIDs []st
 			}
 		}
 		pids = rest
-		return nil
+		if len(skipped) > 0 {
+			// An album one of these is on stays theirs, with its release.
+			back()
+			back, err = l.Ingest.leaveReleaseBehind(ctx, pids, fields, writeBack)
+		}
+		return err
 	})
 	if err != nil {
+		back()
 		return BulkEditOutcomeDTO{}, classify(err)
 	}
 	out := BulkEditOutcomeDTO{Edited: []string{}, Skipped: []string{}}

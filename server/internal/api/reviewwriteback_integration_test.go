@@ -63,13 +63,49 @@ func (h *harness) rematchAndWait(t *testing.T, pid string) string {
 	return id
 }
 
+// scanMatched has the sweep of what the scans found open its entries, lets the
+// identify worker answer, and answers the one over an item. A library that
+// applies matches by itself has applied it by then.
+func (h *harness) scanMatched(t *testing.T, pid string) string {
+	t.Helper()
+	for {
+		rep, err := h.svc.Similarity.SweepDiscoveries(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !rep.More {
+			break
+		}
+	}
+	drainMatches(t, h)
+	for _, e := range decode[ReviewEntryPage](t, get(t, h.ts, "/api/v1/review/queue", h.token)).Entries {
+		if slices.ContainsFunc(getReview(t, h, e.Id).Tracks, func(tr ReviewTrack) bool { return deref(tr.Pid) == pid }) {
+			return e.Id
+		}
+	}
+	t.Fatalf("no entry over %s", pid)
+	return ""
+}
+
+// approveRematch rematches an item, which waits for whoever asked, and approves
+// what it found.
+func (h *harness) approveRematch(t *testing.T, pid string) string {
+	t.Helper()
+	id := h.rematchAndWait(t, pid)
+	if e := getReview(t, h, id); e.Status != "pending" || e.Best == nil {
+		t.Fatalf("the rematch is %s with best %+v, want it waiting for a person", e.Status, e.Best)
+	}
+	wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+id+"/decide", map[string]any{"action": "approve"}), 200, "approve")
+	return id
+}
+
 // An approved match is written into the files as well as the catalog,
 // the recording id with the rest: a rescan reads back what the catalog
 // holds and nothing stays owed.
 func TestApprovedMatchIsWrittenToTheFiles(t *testing.T) {
 	t.Parallel()
 	h, pid, path := nightfallLibrary(t, nil)
-	if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
+	if e := getReview(t, h, h.scanMatched(t, pid)); e.Status != "auto-applied" {
 		t.Fatalf("entry = %s, want auto-applied", e.Status)
 	}
 	if got := tagOnDisk(t, path, tag.Artist); got != "The Cardinal Waves" {
@@ -99,7 +135,7 @@ func TestRevertWritesTheSnapshotBackWithAFilesOwnMBID(t *testing.T) {
 	h, pid, path := nightfallLibrary(t, func(specs []fixtures.Spec) {
 		specs[0].Tags["MUSICBRAINZ_TRACKID"] = own
 	})
-	entry := h.rematchAndWait(t, pid)
+	entry := h.scanMatched(t, pid)
 	if got := tagOnDisk(t, path, tag.MBRecordingID); got == own || got == "" {
 		t.Fatalf("recording id on disk after the apply = %q, want the pairing's", got)
 	}
@@ -123,7 +159,7 @@ func TestRevertWritesTheSnapshotBackWithAFilesOwnMBID(t *testing.T) {
 func TestAnOlderApprovalAsksForTheLaterOneToBeReverted(t *testing.T) {
 	t.Parallel()
 	h, pid, path := nightfallLibrary(t, nil)
-	older, later := h.rematchAndWait(t, pid), h.rematchAndWait(t, pid)
+	older, later := h.scanMatched(t, pid), h.approveRematch(t, pid)
 	approved := tagOnDisk(t, path, tag.Artist)
 	e := refusedAs(t, h.postJSON(t, "/api/v1/review/queue/"+older+"/revert", nil), 409, "conflict", "revert of the older one")
 	if e.Params == nil || (*e.Params)["reason"] != "later-decision" || strings.Contains(e.Message, later) {
@@ -150,7 +186,7 @@ func TestAnAutoApplyInAReadOnlyLibraryStaysCatalogOnly(t *testing.T) {
 	h, pid, path := nightfallLibrary(t, nil)
 	lib := decode[Libraries](t, get(t, h.ts, "/api/v1/libraries", h.token)).Libraries[0].Pid
 	wantStatus(t, h.putJSON(t, "/api/v1/libraries/"+lib+"/read-only", map[string]any{"readOnly": true}), 200, "read-only")
-	if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
+	if e := getReview(t, h, h.scanMatched(t, pid)); e.Status != "auto-applied" {
 		t.Fatalf("entry = %s, want auto-applied", e.Status)
 	}
 	if got := tagOnDisk(t, path, tag.Artist); got != "The Cardnal Waves" {
@@ -266,7 +302,7 @@ func TestARevertLeavesAFieldTheApprovalDidNotTouch(t *testing.T) {
 		service.MetadataEditParams{Lock: true}); err != nil {
 		t.Fatal(err)
 	}
-	entry := h.rematchAndWait(t, pid)
+	entry := h.scanMatched(t, pid)
 	wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+entry+"/revert", nil), 200, "revert")
 	md := decode[ItemMetadata](t, get(t, h.ts, "/api/v1/items/"+pid+"/metadata", h.token))
 	if md.Fields["track_total"] != "12" || !slices.Contains(md.LockedFields, "track_total") {
@@ -300,7 +336,7 @@ func TestARevertRestoresATotalTheApprovalCleared(t *testing.T) {
 			if got := read(); got != "2" {
 				t.Fatalf("track total before = %q, want the file's 2", got)
 			}
-			entry := h.rematchAndWait(t, pid)
+			entry := h.scanMatched(t, pid)
 			if got := read(); got != tc.approved {
 				t.Fatalf("track total after the approval = %q, want %q", got, tc.approved)
 			}
@@ -314,16 +350,15 @@ func TestARevertRestoresATotalTheApprovalCleared(t *testing.T) {
 
 // A match applies itself over nothing a person locked: one that would
 // change such a field waits for review and says which, and nothing of it is
-// written. A field that reads as the match has it already is no change, and
-// an earlier approval's lock is no person's.
-func TestARematchOverAHandLockedTitleWaitsForReview(t *testing.T) {
+// written. A field that reads as the match has it already is no change.
+func TestAMatchOverAHandLockedTitleWaitsForReview(t *testing.T) {
 	t.Parallel()
 	const own = "Harbor Lights (My Mix)"
 	t.Run("another title", func(t *testing.T) {
 		t.Parallel()
 		h, pid, path := nightfallLibrary(t, nil)
 		wantStatus(t, editFields(t, h, pid, map[string]any{"fields": map[string]string{"title": own}}), 200, "typing a title")
-		id := h.rematchAndWait(t, pid)
+		id := h.scanMatched(t, pid)
 		e := getReview(t, h, id)
 		if e.Status != "pending" || len(e.Candidates) == 0 {
 			t.Fatalf("entry = %s with %d candidates, want it pending with them", e.Status, len(e.Candidates))
@@ -351,23 +386,8 @@ func TestARematchOverAHandLockedTitleWaitsForReview(t *testing.T) {
 		t.Parallel()
 		h, pid, _ := nightfallLibrary(t, nil)
 		setLocks(t, h, pid, true, "title")
-		if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
+		if e := getReview(t, h, h.scanMatched(t, pid)); e.Status != "auto-applied" {
 			t.Fatalf("entry = %s (%v), want auto-applied", e.Status, e.ApplyFailed)
-		}
-	})
-	t.Run("an approval's lock", func(t *testing.T) {
-		t.Parallel()
-		release := nightfallRelease()
-		h, pid, _ := nightfallLibraryOf(t, release, nil)
-		if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
-			t.Fatalf("entry = %s, want auto-applied", e.Status)
-		}
-		release.Tracks[0].Title = "Harbour Lights"
-		if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
-			t.Fatalf("second entry = %s (%v), want auto-applied over the first's lock", e.Status, e.ApplyFailed)
-		}
-		if md := h.itemMeta(t, pid); md.Fields["title"] != "Harbour Lights" {
-			t.Fatalf("title = %q, want the second match's", md.Fields["title"])
 		}
 	})
 }
@@ -381,19 +401,19 @@ func TestApprovingAOneArtistGreatestHitsLeavesTheFlagUnset(t *testing.T) {
 	release.Compilation, release.GroupType = true, "compilation"
 	h, pid, path := nightfallLibraryOf(t, release, nil)
 	flag := func() bool { return h.itemMeta(t, pid).Fields["compilation"] == "true" }
-	if e := getReview(t, h, h.rematchAndWait(t, pid)); e.Status != "auto-applied" {
+	if e := getReview(t, h, h.scanMatched(t, pid)); e.Status != "auto-applied" {
 		t.Fatalf("entry = %s, want auto-applied", e.Status)
 	}
 	if artist := h.itemMeta(t, pid).Fields["artist"]; flag() || artist != "The Cardinal Waves" {
 		t.Fatalf("compilation = %v, artist %q; want the flag unset and the release's artist", flag(), artist)
 	}
 	release.VariousArtists = true
-	h.rematchAndWait(t, pid)
+	h.approveRematch(t, pid)
 	if !flag() {
 		t.Fatal("compilation is unset after a Various Artists release")
 	}
 	release.VariousArtists = false
-	h.rematchAndWait(t, pid)
+	h.approveRematch(t, pid)
 	if flag() {
 		t.Fatal("compilation is still set after the rematch, want it taken off again")
 	}
@@ -427,7 +447,7 @@ func TestAMatchAcrossAReadOnlyLibraryWritesTheFilesItCan(t *testing.T) {
 			wantStatus(t, h.putJSON(t, "/api/v1/libraries/"+lib.Pid+"/read-only", map[string]any{"readOnly": true}), 200, "read-only")
 		}
 	}
-	h.rematchAndWait(t, h.itemTitled(t, h.token, "Harbor Lights").Pid)
+	h.scanMatched(t, h.itemTitled(t, h.token, "Harbor Lights").Pid)
 	if got := tagOnDisk(t, here[0], tag.Artist); got != "The Cardinal Waves" {
 		t.Fatalf("artist on disk in the writable library = %q, want the release's", got)
 	}

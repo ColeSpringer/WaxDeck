@@ -535,7 +535,7 @@ func TestASkipKeepsThePictureForAReopen(t *testing.T) {
 	if got := entryArtRef(t, ctx, svc, id); got != "entry:"+art.Hash(pic) {
 		t.Errorf("art_ref after the skip = %q, want the picture's", got)
 	}
-	if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatal(err)
 	}
 	if _, hash := listedArt(t, ctx, svc, uc, id); hash != art.Hash(pic) {
@@ -843,7 +843,7 @@ func TestADecisionRacingThePictureFillKeepsItsOwnReference(t *testing.T) {
 				if status != reviewSkipped || ref != renditionRefPrefix+art.Hash(pic) {
 					t.Errorf("entry = %s with art_ref %q, want skipped with its picture", status, ref)
 				}
-				if _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+				if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 					t.Fatal(err)
 				}
 				servesRendition(t, ctx, svc, uc, id, pic)

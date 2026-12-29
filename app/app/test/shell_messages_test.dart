@@ -133,6 +133,230 @@ void main() {
     expect(find.text('Scan started'), findsOneWidget);
   });
 
+  group('work under way', () {
+    const said = 'Taking it back...';
+    const on = ShellChannel.reviewUndo;
+
+    Future<ShellMessenger> pump(WidgetTester tester) async {
+      final container = _signedInContainer();
+      await pumpWholeApp(tester, container: container);
+      return container.read(shellMessengerProvider);
+    }
+
+    Future<void> pass(WidgetTester tester, int seconds) async {
+      await tester.pump(Duration(seconds: seconds));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('is said until it is taken back, others in between', (
+      tester,
+    ) async {
+      final messenger = await pump(tester)
+        ..working(said, channel: on, subjects: {'rv-1'});
+      await tester.pumpAndSettle();
+      await pass(tester, 60);
+      expect(find.text(said), findsOneWidget);
+
+      messenger.answer('Added to the queue');
+      await tester.pumpAndSettle();
+      expect(find.text('Added to the queue'), findsOneWidget);
+      expect(find.text(said), findsNothing);
+      await pass(tester, 5);
+      expect(find.text(said), findsOneWidget);
+
+      messenger.withdraw(on, 'rv-1');
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsNothing);
+      await pass(tester, 5);
+      expect(find.text(said), findsNothing);
+    });
+
+    testWidgets('gives its place to what came of it, ahead of what waits', (
+      tester,
+    ) async {
+      final messenger = await pump(tester)
+        ..working(said, channel: on, subjects: {'rv-1'})
+        ..answer('Added to the queue');
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsOneWidget);
+      messenger
+        ..withdraw(on, 'rv-1')
+        ..answer('First is back', channel: on, subject: 'rv-1');
+      await tester.pumpAndSettle();
+      expect(find.text('First is back'), findsOneWidget);
+      await pass(tester, 5);
+      expect(find.text('Added to the queue'), findsOneWidget);
+    });
+
+    testWidgets('ended before it was drawn gives its turn to what came of '
+        'it', (tester) async {
+      final messenger = await pump(tester);
+      messenger
+        ..answer(
+          'Decided 1 entry',
+          actionLabel: 'Undo',
+          onAction: () => messenger
+            ..working(said, channel: on, subjects: {'rv-1'})
+            ..withdraw(on, 'rv-1')
+            ..answer('First is back', channel: on, subject: 'rv-1'),
+        )
+        ..answer('Added to the queue');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text('First is back'), findsOneWidget);
+      await pass(tester, 5);
+      expect(find.text('Added to the queue'), findsOneWidget);
+    });
+
+    testWidgets('waits for a message up, which keeps its time', (tester) async {
+      final messenger = await pump(tester)
+        ..answer('Added to the queue');
+      await tester.pumpAndSettle();
+      messenger.working(said, channel: on, subjects: {'rv-1'});
+      await pass(tester, 2);
+      expect(find.text('Added to the queue'), findsOneWidget);
+      await pass(tester, 3);
+      expect(find.text(said), findsOneWidget);
+      messenger.withdraw(on, 'rv-1');
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsNothing);
+    });
+
+    testWidgets('comes before what waited behind the bar its press took off', (
+      tester,
+    ) async {
+      final messenger = await pump(tester);
+      messenger
+        ..answer(
+          'Decided 1 entry',
+          actionLabel: 'Undo',
+          onAction: () =>
+              messenger.working(said, channel: on, subjects: {'rv-1'}),
+        )
+        ..answer('Added to the queue');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsOneWidget);
+      await pass(tester, 4);
+      expect(find.text('Added to the queue'), findsOneWidget);
+      messenger.withdraw(on, 'rv-1');
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('of several is one bar, until the last is taken back', (
+      tester,
+    ) async {
+      final messenger = await pump(tester)
+        ..working(said, channel: on, subjects: {'rv-1'})
+        ..working(said, channel: on, subjects: {'rv-2', 'rv-3'});
+      await tester.pumpAndSettle();
+      for (final id in ['rv-3', 'rv-1']) {
+        messenger.withdraw(on, id);
+        await tester.pumpAndSettle();
+        expect(find.text(said), findsOneWidget, reason: id);
+      }
+      messenger.withdraw(on, 'rv-2');
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsNothing);
+    });
+
+    testWidgets('of several gives way to what came of one, and comes back', (
+      tester,
+    ) async {
+      final messenger = await pump(tester)
+        ..working(said, channel: on, subjects: {'rv-1'})
+        ..working(said, channel: on, subjects: {'rv-2'});
+      await tester.pumpAndSettle();
+      messenger
+        ..withdraw(on, 'rv-1')
+        ..answer('First is back', channel: on, subject: 'rv-1');
+      await tester.pumpAndSettle();
+      await pass(tester, 4);
+      expect(find.text('First is back'), findsOneWidget);
+      await pass(tester, 5);
+      expect(find.text(said), findsOneWidget);
+      messenger.withdraw(on, 'rv-2');
+      await tester.pumpAndSettle();
+    });
+
+    for (final (what, reader, seconds) in [
+      ('an offer that waits for its action', false, 90),
+      ("a decision's Undo a screen reader has to reach", true, 30),
+    ]) {
+      testWidgets('waits behind $what', (tester) async {
+        final messenger = await pump(tester);
+        if (reader) {
+          tester.platformDispatcher.accessibilityFeaturesTestValue =
+              const FakeAccessibilityFeatures(accessibleNavigation: true);
+          addTearDown(
+            tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+          );
+          await tester.pumpAndSettle();
+        }
+        messenger.working(said, channel: on, subjects: {'rv-1'});
+        await tester.pumpAndSettle();
+        var undone = false;
+        messenger.answer(
+          'Started over',
+          actionLabel: 'Undo',
+          onAction: () => undone = true,
+          persist: !reader,
+          interrupts: reader,
+        );
+        await pass(tester, 5);
+        expect(find.text('Started over'), findsOneWidget);
+        await pass(tester, seconds);
+        await tester.tap(find.text('Undo'));
+        await tester.pumpAndSettle();
+        expect(undone, isTrue);
+        expect(find.text(said), findsOneWidget);
+        messenger.withdraw(on, 'rv-1');
+        await tester.pumpAndSettle();
+      });
+    }
+
+    testWidgets('waits behind a long answer until it could be read, and '
+        'behind whatever else waits', (tester) async {
+      final messenger = await pump(tester);
+      messenger.working(said, channel: on, subjects: {'rv-1'});
+      await tester.pumpAndSettle();
+      final long = List.filled(18, 'ten chars').join(' ');
+      messenger.answer(long, interrupts: true);
+      await tester.pumpAndSettle();
+      await pass(tester, 10);
+      expect(find.text(long), findsOneWidget);
+      messenger.answer('Added to the queue');
+      await pass(tester, 1);
+      expect(find.text('Added to the queue'), findsOneWidget);
+      expect(find.text(said), findsNothing);
+      await pass(tester, 5);
+      expect(find.text(said), findsOneWidget);
+      messenger.withdraw(on, 'rv-1');
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('outlasts a sheet over the page', (tester) async {
+      final messenger = await pump(tester)
+        ..working(said, channel: on, subjects: {'rv-1'});
+      await tester.pumpAndSettle();
+      unawaited(
+        showWaxSheet<void>(
+          context: tester.element(find.byType(HomeScreen)),
+          builder: (_) => const SizedBox(height: 300, child: Text('Sheet')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await pass(tester, 30);
+      Navigator.of(tester.element(find.text('Sheet'))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsOneWidget);
+      messenger.withdraw(on, 'rv-1');
+      await tester.pumpAndSettle();
+    });
+  });
+
   group('a report', () {
     Finder byId(String id) => find.bySemanticsIdentifier(id);
 
@@ -509,8 +733,8 @@ void main() {
       await wait(tester, 5);
     });
 
-    testWidgets('kept up for a screen reader gives way after 8 s, and one '
-        'pointed at stays', (tester) async {
+    testWidgets('kept up for a screen reader gives way after 10 s, time to '
+        'reach its button, and one pointed at stays', (tester) async {
       tester.platformDispatcher.accessibilityFeaturesTestValue =
           const FakeAccessibilityFeatures(accessibleNavigation: true);
       addTearDown(
@@ -538,11 +762,22 @@ void main() {
       raise(messenger, 'Not merged', actionLabel: 'Retry', onAction: () {});
       await tester.pump();
       messenger.answer('Saved');
-      await wait(tester, 7);
+      await wait(tester, 9);
       expect(find.text('Not merged'), findsOneWidget);
       await wait(tester, 1);
       expect(find.text('Not merged'), findsNothing);
       await wait(tester, 5);
+
+      // A bulk decision's Undo, with what was refused behind it.
+      messenger.answer('Decided 3', actionLabel: 'Undo', onAction: () {});
+      await tester.pump();
+      raise(messenger, 'One was refused');
+      await wait(tester, 9);
+      expect(find.text('Undo'), findsOneWidget);
+      await wait(tester, 1);
+      expect(find.text('Undo'), findsNothing);
+      expect(find.text('One was refused'), findsOneWidget);
+      await wait(tester, 9);
     });
 
     testWidgets('cut short under a screen reader waits for its Details, and a '

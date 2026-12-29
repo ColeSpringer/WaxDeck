@@ -316,7 +316,7 @@ func (m *MusicBrainz) SearchReleases(ctx context.Context, artist, album string, 
 	q.Set("fmt", "json")
 	q.Set("limit", "8")
 	u := m.base + "/release?" + q.Encode()
-	body, status, err := m.core.get(ctx, u, m.ttl)
+	body, status, err := m.core.get(searchCtx(ctx), u, m.ttl)
 	if err != nil {
 		return nil, err
 	}
@@ -390,8 +390,8 @@ const namedBoost = 3
 
 // mbListing is a recording search reduced to what is read from it, which is
 // what the cache holds: a page of a hundred hits is megabytes as MusicBrainz
-// sends it, every hit listing its releases in full, and about 20 KB like
-// this.
+// sends it, every hit listing its releases in full, and like this some 150
+// bytes a hit and 40 a release.
 type mbListing struct {
 	// Count is how many hits the search counted, listed or not.
 	Count int `json:"count"`
@@ -400,10 +400,10 @@ type mbListing struct {
 	Recordings []mbListed `json:"recordings"`
 }
 
-// mbListed is one hit. Releases are the ids of the releases carrying it,
-// ranked as covers are (album, single, the rest, compilations behind) and cut
-// to match.RecordingSearchCap, the most of one hit a spread can reach. Album
-// is the first of them titled as the album the search was reduced for.
+// mbListed is one hit. Releases are the ids of every release carrying it,
+// ranked as covers are (album, single, the rest, compilations behind): a
+// spread reaches a few, and any of them may be one the library holds. Album is
+// the first of them titled as the album the search was reduced for.
 type mbListed struct {
 	ID       string   `json:"id"`
 	Score    int      `json:"score"`
@@ -446,7 +446,7 @@ func reduceRecordingSearch(body []byte, album string) ([]byte, error) {
 				continue
 			}
 			listed[rel.ID] = true
-			if len(l.Releases) < match.RecordingSearchCap && !slices.Contains(l.Releases, rel.ID) {
+			if !slices.Contains(l.Releases, rel.ID) {
 				l.Releases = append(l.Releases, rel.ID)
 			}
 			if album != "" && l.Album == "" && match.AlbumKey(rel.Title) == album {
@@ -474,8 +474,9 @@ func reduceRecordingSearch(body []byte, album string) ([]byte, error) {
 // match.RecordingSearchCap lookups, spread over several recordings, each
 // recording's releases ranked as covers are (album, single, the rest,
 // compilations behind). Every listed recording is answered as well, with its
-// score, from the same listing; and whether releases were listed that were
-// not hydrated, and hits counted that were not listed. A lookup that fails is
+// score and every release it is on, from the same listing; and whether
+// releases were listed that were not hydrated, and hits counted that were not
+// listed. A lookup that fails is
 // skipped, and what hydrated is returned beside the failure; a 400 (bad
 // lucene edge case) or 404 is a clean miss.
 func (m *MusicBrainz) SearchRecordings(ctx context.Context, artist, title, named, album string) (match.RecordingSearch, error) {
@@ -500,7 +501,7 @@ func (m *MusicBrainz) SearchRecordings(ctx context.Context, artist, title, named
 	if key != "" {
 		variant = "album=" + url.QueryEscape(key)
 	}
-	body, status, err := m.core.getReduced(ctx, u, variant, m.ttl, func(b []byte) ([]byte, error) {
+	body, status, err := m.core.getReduced(searchCtx(ctx), u, variant, m.ttl, func(b []byte) ([]byte, error) {
 		return reduceRecordingSearch(b, key)
 	})
 	if err != nil {
@@ -522,7 +523,7 @@ func (m *MusicBrainz) SearchRecordings(ctx context.Context, artist, title, named
 	for i, rec := range listing.Recordings {
 		res.Listed = append(res.Listed, match.ListedRecording{
 			MBID: rec.ID, Title: rec.Title, Artist: rec.Artist, Score: rec.Score,
-			DurationSec: float64(rec.LengthMS) / 1000,
+			DurationSec: float64(rec.LengthMS) / 1000, Releases: rec.Releases,
 		})
 		hits[i] = match.SearchHit{Title: rec.Title, Releases: rec.Releases}
 		if rec.Album != "" {

@@ -6,6 +6,7 @@ import '../../tokens/colors.dart';
 import '../../tokens/radii.dart';
 import '../../tokens/spacing.dart';
 import '../../tokens/typography.dart';
+import '../drawn_text.dart';
 import '../indicators.dart';
 import '../reserved_size.dart';
 import 'tappable.dart';
@@ -44,6 +45,8 @@ const _pillPadding = EdgeInsets.symmetric(
   horizontal: WaxSpace.s20,
   vertical: WaxSpace.s8,
 );
+
+const _borderWidth = 1.0;
 
 /// The button.
 ///
@@ -120,6 +123,13 @@ class WaxButton extends StatelessWidget {
   /// in an ellipsis, for a link that must not outgrow the lines around
   /// it. The touch target stays, and the whole label is still spoken.
   final int? maxLines;
+
+  /// How wide a pill reading [label] on one line is drawn, for a host that
+  /// chooses by it where to put one.
+  static double widthOf(BuildContext context, String label) =>
+      drawnWidthOf(context, label, WaxType.label) +
+      _pillPadding.horizontal +
+      2 * _borderWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -231,7 +241,9 @@ class WaxButton extends StatelessWidget {
         decoration: BoxDecoration(
           color: ground,
           borderRadius: radius,
-          border: border == null ? null : Border.all(color: border),
+          border: border == null
+              ? null
+              : Border.all(color: border, width: _borderWidth),
         ),
         // Both factors: a loose but bounded host (a centred page, a row in
         // a fixed-height bar) would otherwise stretch the pill to fill it.

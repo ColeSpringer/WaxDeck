@@ -551,7 +551,7 @@ func (l *Ingest) openedEntries(ctx context.Context, t *wdb.ToolTask) (titles []s
 		}
 		titles = append(titles, e.Title)
 		switch e.Status {
-		case reviewAsIs, reviewUnofficial, reviewApplied, reviewAutoApplied:
+		case reviewAsIs, reviewUnofficial, reviewApplied, reviewAutoApplied, reviewReverted:
 			imported++
 		}
 	}

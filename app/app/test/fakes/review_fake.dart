@@ -72,11 +72,12 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
   };
 
   /// Whether the server lets an administrator take [status] back: every
-  /// decision that changed the tracks, and a skip, which reopens.
-  static bool _revertible(String status, {bool? useSuggested}) =>
+  /// decision that changed the tracks, a skip, which reopens, and any `as-is`
+  /// of an entry over files the library held already.
+  static bool _revertible(String status, String kind, {bool? useSuggested}) =>
       switch (status) {
         'applied' || 'auto-applied' || 'unofficial' || 'skipped' => true,
-        'as-is' => useSuggested ?? false,
+        'as-is' => kind == 'match' || (useSuggested ?? false),
         _ => false,
       };
 
@@ -137,10 +138,11 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
 
   ReviewEntry _decide(String entryId, String action, {bool? useSuggested}) {
     final status = _statusForAction(action);
+    final entry = _reviewEntryById(entryId);
     final updated = _withStatus(
-      _reviewEntryById(entryId),
+      entry,
       status,
-      revertible: _revertible(status, useSuggested: useSuggested),
+      revertible: _revertible(status, entry.kind, useSuggested: useSuggested),
     );
     reviewEntries = [
       for (final e in reviewEntries)
@@ -172,18 +174,40 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     );
   }
 
+  /// What a revert of these entries could not put back.
+  final revertWarnings = <String, List<String>>{};
+
+  /// The detail an entry reads as once it is taken back, for a test whose
+  /// tracks matter then.
+  final revertedReviewDetails = <String, ReviewEntryDetail>{};
+
+  /// Holds [revertReviewEntry] and [revertReviewBulk] until completed.
+  Completer<void>? revertReviewGate;
+
   @override
-  Future<ReviewEntry> revertReviewEntry(String entryId) async {
+  Future<ReviewDecideResult> revertReviewEntry(String entryId) async {
+    await revertReviewGate?.future;
     final error = reviewError;
     if (error != null) throw error;
+    return ReviewDecideResult(
+      entry: _revert(entryId),
+      warnings: revertWarnings[entryId] ?? const [],
+    );
+  }
+
+  /// A skipped entry, and one over files the library held already, is pending
+  /// again. An import's files stay in the library, and it reads `reverted`.
+  ReviewEntry _revert(String entryId) {
     revertedReviewEntryIds.add(entryId);
-    // A skipped entry is reopened, pending again. Any other is decided
-    // still, as the server leaves it: a revert is final, and the entry is
-    // out of the pending queue for good.
+    if (revertedReviewDetails[entryId] case final detail?) {
+      reviewEntryDetails[entryId] = detail;
+    }
     final entry = _reviewEntryById(entryId);
     final updated = _withStatus(
       entry,
-      entry.status == 'skipped' ? 'pending' : 'reverted',
+      entry.status == 'skipped' || entry.kind == 'match'
+          ? 'pending'
+          : 'reverted',
     );
     reviewEntries = [
       for (final e in reviewEntries)
@@ -191,6 +215,44 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     ];
     return updated;
   }
+
+  /// The entries each bulk revert named, in call order.
+  final List<List<String>> revertReviewBulkCalls = [];
+
+  /// One-shot outcomes [revertReviewBulk] answers for these entries in place
+  /// of taking them back.
+  final revertBulkOutcomes = <String, ReviewBulkOutcome>{};
+
+  @override
+  Future<List<ReviewBulkOutcome>> revertReviewBulk(
+    List<String> entryIds,
+  ) async {
+    revertReviewBulkCalls.add(entryIds);
+    await revertReviewGate?.future;
+    final error = reviewError;
+    if (error != null) throw error;
+    return [
+      for (final id in entryIds)
+        if (revertBulkOutcomes.remove(id) case final scripted?)
+          scripted
+        else if (reviewEntries.any((e) => e.id == id))
+          ReviewBulkOutcome(
+            entryId: id,
+            ok: true,
+            status: _revert(id).status,
+            warnings: revertWarnings[id] ?? const [],
+          )
+        else
+          _noSuchEntry(id),
+    ];
+  }
+
+  static ReviewBulkOutcome _noSuchEntry(String id) => ReviewBulkOutcome(
+    entryId: id,
+    ok: false,
+    code: 'not-found',
+    error: 'no such review entry',
+  );
 
   /// What each re-identify asked to search for, in call order.
   final List<({String entryId, String? artist, String? album, String? title})>
@@ -224,9 +286,6 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     ));
     // Stored, as the server does: recording the call alone let the
     // whole mapping be stubbed out with every test still green.
-    // `identifying` is left alone - nothing here lowers it again, and a
-    // permanent spinner is an animation pumpAndSettle never survives.
-    final detail = reviewEntryDetails[entryId];
     String? kept(String? v) =>
         (v == null || v.trim().isEmpty) ? null : v.trim();
     final sent =
@@ -237,41 +296,130 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
             album: kept(album),
             title: kept(title),
           );
-    final override = reidentifyStoresInstead ?? sent;
+    final detail = reviewEntryDetails[entryId];
     if (detail != null) {
-      reviewEntryDetails[entryId] = ReviewEntryDetail(
-        id: detail.id,
-        kind: detail.kind,
-        status: detail.status,
-        mediaType: detail.mediaType,
-        origin: detail.origin,
-        title: detail.title,
-        artist: detail.artist,
-        trackCount: detail.trackCount,
-        libraryPid: detail.libraryPid,
-        uploadedBy: detail.uploadedBy,
-        identifying: detail.identifying,
-        best: detail.best,
-        appliedMbid: detail.appliedMbid,
-        createdAt: detail.createdAt,
-        decidedAt: detail.decidedAt,
-        decidedBy: detail.decidedBy,
-        duplicateCount: detail.duplicateCount,
-        revertible: detail.revertible,
-        artUrl: detail.artUrl,
-        candidates: detail.candidates,
-        tracks: detail.tracks,
-        uploadedByName: detail.uploadedByName,
-        identifyDeclined: detail.identifyDeclined,
-        acceptBestWithheld: detail.acceptBestWithheld,
-        mediumFixed: detail.mediumFixed,
-        suggested: detail.suggested,
-        suggestedName: detail.suggestedName,
-        filedName: detail.filedName,
-        identifyOverride: override,
+      _reviewSearch(
+        detail,
+        override: reidentifyStoresInstead ?? sent,
+        state: 'queued',
       );
+      if (!reviewSearchesRun) endReviewSearch(entryId);
     }
     return _reviewEntryById(entryId);
+  }
+
+  /// Whether a search asked for stays queued until [endReviewSearch], its
+  /// entry `identifying`. False ends it before the call answers, as one
+  /// the service answers at once can.
+  bool reviewSearchesRun = false;
+
+  /// When a search that names no time of its own ended.
+  DateTime reviewSearchEndedAt = DateTime.utc(2026, 7, 3);
+
+  /// Moves the search of [entryId] to [state], `running` or `retrying`.
+  void moveReviewSearch(String entryId, String state) {
+    final detail = reviewEntryDetails[entryId]!;
+    _reviewSearch(detail, override: detail.identifyOverride, state: state);
+  }
+
+  /// Ends the search of [entryId] on [candidates], the ones it had if null,
+  /// or with no answer when [failed]. [outcome] is what those say, unless
+  /// given. The client hears of it by a `review` event, which is the
+  /// test's to send.
+  void endReviewSearch(
+    String entryId, {
+    List<ReviewCandidate>? candidates,
+    String? outcome,
+    DateTime? endedAt,
+    bool failed = false,
+  }) {
+    final detail = reviewEntryDetails[entryId]!;
+    final found = candidates ?? detail.candidates;
+    final before = {for (final c in detail.candidates) c.mbid};
+    final asked = detail.identifyOverride;
+    final off = outcome == 'off';
+    _reviewSearch(
+      detail,
+      override: asked,
+      candidates: found,
+      failed: failed,
+      ended: failed
+          ? null
+          : ReviewSearch(
+              provider: off ? null : 'musicbrainz',
+              providerName: off ? null : 'MusicBrainz',
+              artist: asked?.artist ?? detail.artist,
+              album:
+                  asked?.album ?? (detail.trackCount > 1 ? detail.title : null),
+              title: detail.trackCount == 1
+                  ? asked?.title ?? detail.title
+                  : null,
+              outcome: outcome ?? (found.isEmpty ? 'none' : 'found'),
+              count: found.length,
+              unchanged:
+                  before.isNotEmpty &&
+                  before.length == found.length &&
+                  before.containsAll(found.map((c) => c.mbid)),
+              endedAt: endedAt ?? reviewSearchEndedAt,
+            ),
+    );
+  }
+
+  /// Rewrites [detail]'s search: identifying in [state], or [ended] or
+  /// [failed] with none.
+  void _reviewSearch(
+    ReviewEntryDetail detail, {
+    required ReviewOverride? override,
+    String? state,
+    List<ReviewCandidate>? candidates,
+    ReviewSearch? ended,
+    bool failed = false,
+  }) {
+    final found = candidates ?? detail.candidates;
+    final top = found.firstOrNull;
+    reviewEntryDetails[detail.id] = ReviewEntryDetail(
+      id: detail.id,
+      kind: detail.kind,
+      status: detail.status,
+      mediaType: detail.mediaType,
+      origin: detail.origin,
+      title: detail.title,
+      artist: detail.artist,
+      trackCount: detail.trackCount,
+      libraryPid: detail.libraryPid,
+      uploadedBy: detail.uploadedBy,
+      identifying: state != null,
+      identifyState: state,
+      identifyFailure: failed ? 'exhausted' : null,
+      best: candidates == null || top == null
+          ? detail.best
+          : CandidateSummary(
+              mbid: top.mbid,
+              title: top.title,
+              artist: top.artist,
+              year: top.year,
+              similarityPct: top.similarityPct,
+              inLibrary: top.inLibrary,
+            ),
+      appliedMbid: detail.appliedMbid,
+      createdAt: detail.createdAt,
+      decidedAt: detail.decidedAt,
+      decidedBy: detail.decidedBy,
+      duplicateCount: detail.duplicateCount,
+      revertible: detail.revertible,
+      artUrl: detail.artUrl,
+      candidates: found,
+      tracks: detail.tracks,
+      uploadedByName: detail.uploadedByName,
+      identifyDeclined: detail.identifyDeclined,
+      acceptBestWithheld: detail.acceptBestWithheld,
+      mediumFixed: detail.mediumFixed,
+      suggested: detail.suggested,
+      suggestedName: detail.suggestedName,
+      filedName: detail.filedName,
+      identifyOverride: override,
+      lastSearch: ended,
+    );
   }
 
   @override
@@ -287,11 +435,19 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
         if (bulkOutcomes.remove(id) case final scripted?)
           scripted
         else if (reviewEntries.any((e) => e.id == id))
-          ReviewBulkOutcome(entryId: (_decide(id, action)).id, ok: true)
+          _decidedOutcome(_decide(id, action))
         else
-          ReviewBulkOutcome(entryId: id, ok: false, error: 'not-found'),
+          _noSuchEntry(id),
     ];
   }
+
+  static ReviewBulkOutcome _decidedOutcome(ReviewEntry entry) =>
+      ReviewBulkOutcome(
+        entryId: entry.id,
+        ok: true,
+        status: entry.status,
+        revertible: entry.revertible,
+      );
 
   @override
   Future<ReviewStats> getReviewStats() async {

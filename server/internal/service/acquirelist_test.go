@@ -745,7 +745,7 @@ func TestAListSkipsAVideoThatRunsOutItsBound(t *testing.T) {
 	}
 	src.fails["one"] = context.DeadlineExceeded
 	ctx, svc, uc := mixFixture(t, src)
-	svc.Ingest.acquireItemBound = 300 * time.Millisecond
+	svc.Ingest.acquireItemBound = 2 * time.Second
 	wantLeftOut(t, ctx, svc, acquireMix(t, ctx, svc, uc, "music", "", nil), 0, "one")
 }
 

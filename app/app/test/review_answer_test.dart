@@ -232,6 +232,37 @@ void main() {
       expect(shown(reviewDetail(), null), (answer: mb1, unofficial: false));
     });
 
+    group('defaults to the entry\'s best', () {
+      ReviewPick on(CandidateSummary? best, {bool identifying = false}) =>
+          shown(reviewDetail(best: best, identifying: identifying), null);
+
+      test('wherever it is among them', () {
+        expect(on(reviewBest(reviewDetailCandidates[1])).answer, mb2);
+        expect(on(reviewBest(reviewDetailCandidates[0])).answer, mb1);
+      });
+
+      test('the first where it is not', () {
+        const gone = CandidateSummary(
+          mbid: 'mb-9',
+          title: 'Neon Meridian',
+          artist: 'The Cardinal Waves',
+          similarityPct: 90,
+        );
+        expect(on(gone).answer, mb1);
+      });
+
+      test('not while identifying', () {
+        final best = reviewBest(reviewDetailCandidates[1]);
+        expect(on(best, identifying: true).answer, isNull);
+      });
+    });
+
+    test('a pick stays whatever the best becomes', () {
+      final detail = reviewDetail(best: reviewBest(reviewDetailCandidates[1]));
+      expect(shown(detail, mb1).answer, mb1);
+      expect(shown(detail, delivered).answer, delivered);
+    });
+
     test('takes what was picked', () {
       final detail = download();
       for (final answer in [mb2, suggested, delivered]) {

@@ -320,7 +320,7 @@ class _Revertible extends FakeRepository {
   }
 
   @override
-  Future<ReviewEntry> revertReviewEntry(String entryId) async {
+  Future<ReviewDecideResult> revertReviewEntry(String entryId) async {
     await revertGate?.future;
     return super.revertReviewEntry(entryId);
   }
@@ -1037,6 +1037,8 @@ void main() {
             testReviewEntry('rv-1'),
             testReviewEntry(
               'rv-2',
+              // Undone, an import stays among the decided.
+              kind: 'import',
               status: 'applied',
               title: 'Second Album',
               revertible: true,
@@ -1624,11 +1626,9 @@ void main() {
         expect(repo.revertedReviewEntryIds, ['rv-1']);
         expect(
           shellMessageText(container.read(shellMessagesProvider)),
-          'Decision undone',
+          '"Neon Meridian" is back in the queue.',
         );
-        // A skip undone is pending again, back in the queue. Any other
-        // decision undone is reverted, decided for good.
-        expect(_row('rv-1'), action == 'skip' ? findsOneWidget : findsNothing);
+        expect(_row('rv-1'), findsOneWidget);
       });
     }
 
@@ -2696,15 +2696,20 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(_row('rv-2'));
     await tester.pumpAndSettle();
+    final raised = <ShellMessage>[];
+    container.listen(shellMessagesProvider, (_, next) => raised.add(next!));
     await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewBulkSkip));
     await tester.pumpAndSettle();
 
-    final message = container.read(shellMessagesProvider)!;
+    final [_, message, warned] = raised;
     expect(
       shellMessageText(message),
       '1 entry could not be decided\n'
-      "Another job is holding the library's files. Try again shortly.\n"
-      '1 thing could not be done',
+      "Another job is holding the library's files. Try again shortly.",
+    );
+    expect(
+      shellMessageText(warned),
+      'Neon Meridian: one.flac: already in the library; nothing was added',
     );
     expect(message.actionLabel, 'Retry');
     message.onAction!();
@@ -4842,7 +4847,12 @@ void main() {
     testWidgets('stay on an entry its revert leaves decided', (tester) async {
       final repo = FakeRepository()
         ..reviewEntries = [
-          testReviewEntry('rv-1', status: 'applied', revertible: true),
+          testReviewEntry(
+            'rv-1',
+            kind: 'import',
+            status: 'applied',
+            revertible: true,
+          ),
           testReviewEntry(
             'rv-2',
             status: 'applied',
@@ -4863,8 +4873,10 @@ void main() {
       expect(location(router), WaxRoute.reviewEntry('rv-1'));
       expect(paneEntry(tester), 'rv-1');
       expect(find.text('Decided: Reverted'), findsOneWidget);
-      // The bar says so where it stands; nothing else needs to.
-      expect(raisedMessage(tester), isNull);
+      // Said here too, with nothing to press: the entry is what it opens.
+      final undone = raisedMessage(tester)!;
+      expect(shellMessageText(undone), startsWith('Undone. "Neon Meridian"'));
+      expect(undone.onAction, isNull);
     });
 
     testWidgets('offer to undo an approve the pane moved off, and stay where '
@@ -4888,17 +4900,14 @@ void main() {
       expect(repo.revertedReviewEntryIds, ['rv-1']);
       expect(location(router), WaxRoute.reviewEntry('rv-2'));
       expect(paneEntry(tester), 'rv-2');
-      // A reverted entry is decided, so it is not waiting any more.
-      expect(_row('rv-1'), findsNothing);
+      expect(_row('rv-1'), findsOneWidget);
       // One row lit, so the keys act on the entry the pane shows.
       final colors = WaxColors.of(tester.element(_row('rv-2')));
       expect(surfaceOf(tester, 'rv-2'), colors.accentContainer);
       expect(surfaceOf(tester, 'rv-3'), colors.canvas);
-      // Nothing on screen moves, so the undo says it worked.
       final undone = raisedMessage(tester)!;
-      expect(shellMessageText(undone), 'Decision undone');
-      expect(undone.onAction, isNull);
-      expect(undone.channel, ShellChannel.review);
+      expect(shellMessageText(undone), '"Neon Meridian" is back in the queue.');
+      expect(undone.actionLabel, 'Open');
       await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls.last.entryId, 'rv-2');
@@ -5466,7 +5475,10 @@ void main() {
 
       expect(repo.revertedReviewEntryIds, ['rv-1']);
       expect(location(router), WaxRoute.reviewEntry('rv-2'));
-      expect(find.text('Decision undone'), findsOneWidget);
+      expect(
+        find.text('"Neon Meridian" is back in the queue.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('draw the confirmation clear of a decision bar the bulk bar '
@@ -5993,7 +6005,10 @@ void main() {
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
       expect(repo.revertedReviewEntryIds, ['rv-1']);
-      expect(find.text('Decision undone'), findsOneWidget);
+      expect(
+        find.text('"Neon Meridian" is back in the queue.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets("draw a one-pane page's refusal above its decision bar", (
@@ -6050,16 +6065,17 @@ void main() {
       // The newer confirmation and its undo are still the bar.
       expect(find.text('Decided 1 entry'), findsOneWidget);
       expect(find.text('Undo'), findsOneWidget);
-      expect(find.text('Decision undone'), findsNothing);
+      const undone = '"Neon Meridian" is back in the queue.';
+      expect(find.text(undone), findsNothing);
 
-      // Nor after it, where it would read as undoing the newer one.
+      // Said after it, by the name of the entry it is of.
       await outlast(tester);
-      expect(find.text('Decision undone'), findsNothing);
+      expect(find.text(undone), findsOneWidget);
     });
 
-    testWidgets('let a newer decision replace the undone notice for good', (
-      tester,
-    ) async {
+    testWidgets('draw a newer decision at once over what an undo came to, '
+        'which comes back after it', (tester) async {
+      const undone = '"Neon Meridian" is back in the queue.';
       final repo = signedIn();
       _seedThree(repo);
       await openInApp(tester, repo, 'rv-1');
@@ -6068,16 +6084,16 @@ void main() {
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
       expect(repo.revertedReviewEntryIds, ['rv-1']);
-      expect(find.text('Decision undone'), findsOneWidget);
+      expect(find.text(undone), findsOneWidget);
 
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewSkip));
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls.last.entryId, 'rv-2');
       expect(find.text('Decided 1 entry'), findsOneWidget);
-      expect(find.text('Decision undone'), findsNothing);
+      expect(find.text(undone), findsNothing);
 
       await outlast(tester);
-      expect(find.text('Decision undone'), findsNothing);
+      expect(find.text(undone), findsOneWidget);
     });
 
     testWidgets("answer a key's refusal at once in place of a confirmation, "
@@ -6188,7 +6204,6 @@ void main() {
         await outlast(tester);
         expect(find.text('Decided 1 entry'), findsNothing);
         expect(find.textContaining('No candidate to approve'), findsNothing);
-        expect(find.text('Decision undone'), findsNothing);
       }
     }
 
@@ -6217,27 +6232,31 @@ void main() {
       await nothingComesBack(tester);
     });
 
-    testWidgets("draw a key's confirmation at once over the refusal that "
-        'replaced the undone notice, and bring neither back', (tester) async {
+    testWidgets("draw a key's confirmation at once over the refusal drawn "
+        'over what an undo came to, and bring that alone back', (tester) async {
+      const undone = '"Neon Meridian" is back in the queue.';
       final repo = await queueInApp(tester);
       await press(tester, LogicalKeyboardKey.keyJ);
       await press(tester, LogicalKeyboardKey.keyS);
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
       expect(repo.revertedReviewEntryIds, ['rv-1']);
-      expect(find.text('Decision undone'), findsOneWidget);
+      expect(find.text(undone), findsOneWidget);
 
       await press(tester, LogicalKeyboardKey.keyA);
       expect(repo.decideReviewCalls, hasLength(1));
       expect(find.textContaining('No candidate to approve'), findsOneWidget);
-      expect(find.text('Decision undone'), findsNothing);
+      expect(find.text(undone), findsNothing);
 
       await press(tester, LogicalKeyboardKey.keyS);
       expect(repo.decideReviewCalls, hasLength(2));
       expect(find.text('Decided 1 entry'), findsOneWidget);
       expect(find.textContaining('No candidate to approve'), findsNothing);
 
+      await outlast(tester);
+      expect(find.text(undone), findsOneWidget);
       await nothingComesBack(tester);
+      expect(find.text(undone), findsNothing);
     });
 
     testWidgets('report the open row current, and in select mode each row '
@@ -6320,6 +6339,7 @@ void main() {
       expect(repo.revertedReviewEntryIds, isEmpty);
       expect(location(router), WaxRoute.reviewEntry('rv-2'));
       expect(raised, [
+        'Taking it back...',
         "Neon Meridian: Undo: Another job is holding the library's files. "
             'Try again shortly.',
       ]);
@@ -6489,8 +6509,7 @@ void main() {
       expect(repo.revertedReviewEntryIds, ['rv-1']);
       expect(location(router), WaxRoute.reviewEntry('rv-2'));
       expect(paneEntry(tester), 'rv-2');
-      // Reverted is decided for good: its row does not come back.
-      expect(_row('rv-1'), findsNothing);
+      expect(_row('rv-1'), findsOneWidget);
       final colors = WaxColors.of(tester.element(_row('rv-2')));
       expect(surfaceOf(tester, 'rv-2'), colors.accentContainer);
       expect(surfaceOf(tester, 'rv-3'), colors.canvas);
@@ -6531,9 +6550,11 @@ void main() {
     ) async {
       final repo = FakeRepository();
       _seedThree(repo);
+      repo.reviewEntries[0] = testReviewEntry('rv-1', kind: 'import');
       await openOnTable(tester, appContainer(repo: repo), 'rv-1');
 
-      // Kept with the tags it carries, it changed nothing to take back.
+      // An import kept with the tags it carries changed nothing to take
+      // back.
       await approveDelivered(tester);
       await tester.pumpAndSettle();
 
@@ -6565,7 +6586,7 @@ void main() {
       expect(paneEntry(tester), 'rv-3');
       final message = raisedMessage(tester)!;
       expect(shellMessageText(message), 'Decided 2 entries');
-      expect(message.actionLabel, isNull);
+      expect(message.actionLabel, 'Undo');
     });
 
     testWidgets('follow a bulk decision onto the row the pane reached while '

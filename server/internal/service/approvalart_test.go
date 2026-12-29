@@ -209,7 +209,7 @@ func approvedCandidate() reviewCandidateDoc {
 	}
 }
 
-// pendingMatch opens a pending rematch entry over items, offering cand.
+// pendingMatch opens a pending entry over items, as a scan does, offering cand.
 func pendingMatch(t *testing.T, ctx context.Context, svc *Library, cand reviewCandidateDoc, items ...*model.ItemView) wdb.ReviewEntry {
 	t.Helper()
 	payload := reviewPayload{Candidates: []reviewCandidateDoc{cand}}
@@ -222,7 +222,7 @@ func pendingMatch(t *testing.T, ctx context.Context, svc *Library, cand reviewCa
 	}
 	e := wdb.ReviewEntry{
 		ID: newReviewID(), Kind: reviewKindMatch, Status: reviewPending, MediaType: "music",
-		Origin: reviewOriginRematch, Title: cand.Title, TrackCount: len(items),
+		Origin: reviewOriginScan, Title: cand.Title, TrackCount: len(items),
 		BestMBID: cand.MBID, Payload: string(raw), CreatedAtNS: time.Now().UnixNano(),
 	}
 	if err := svc.db.InsertReviewEntry(ctx, e); err != nil {
@@ -531,7 +531,7 @@ func TestRevertRestoresTheThumbnail(t *testing.T) {
 	if entries, err := os.ReadDir(kept); err != nil || len(entries) != 1 {
 		t.Fatalf("kept fronts for the entry = %v (%v), want one", entries, err)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	after := f.front(t)
@@ -578,7 +578,7 @@ func TestRevertAfterACatalogRepairKeepsTheThumbnailAPlaceholder(t *testing.T) {
 	if _, _, err := f.svc.lib.GCArt(f.ctx); err != nil {
 		t.Fatalf("the repair's art sweep: %v", err)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	if after := f.front(t); after == nil || !after.Placeholder {
@@ -609,7 +609,7 @@ func TestRevertRemovesACoverTheApprovalAdded(t *testing.T) {
 	if prov := f.front(t); prov == nil || prov.Provider != enrich.ProviderCoverArt {
 		t.Fatalf("front after the approval = %+v, want the release's", prov)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	if prov := f.front(t); prov != nil {
@@ -1116,7 +1116,7 @@ func TestARematchApprovalTakesTheNewRelease(t *testing.T) {
 		if !bytes.Equal(filePicture(t, f.path), second) {
 			t.Error("the file's picture is not the rematched release's")
 		}
-		if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+		if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 			t.Fatalf("revert: %v", err)
 		}
 		if prov := f.front(t); prov == nil || prov.SourceHash != firstFront.SourceHash || !f.locked(t) {
@@ -1217,7 +1217,7 @@ func TestRevertRestoresTheAlbumsIdsAsTheyWere(t *testing.T) {
 		if approved.AlbumMBID != approvedRelease {
 			t.Fatalf("approved album id = %q, want the release", approved.AlbumMBID)
 		}
-		if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+		if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 			t.Fatalf("revert: %v", err)
 		}
 		row := mbidCuration(t, f.ctx, f.svc, model.MergeAlbum, approved.AlbumPID)
@@ -1248,7 +1248,7 @@ func TestRevertRestoresTheAlbumsIdsAsTheyWere(t *testing.T) {
 		if a.AlbumPID != b.AlbumPID || b.AlbumMBID != approvedRelease {
 			t.Fatalf("approved albums = %s / %s (%q), want one album recording the release", a.AlbumPID, b.AlbumPID, b.AlbumMBID)
 		}
-		if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e1.ID); err != nil {
+		if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e1.ID); err != nil {
 			t.Fatalf("revert: %v", err)
 		}
 		if b = f.item(t, 1); b.AlbumMBID != approvedRelease || b.ReleaseGroupMBID != approvedGroup {
@@ -1257,8 +1257,9 @@ func TestRevertRestoresTheAlbumsIdsAsTheyWere(t *testing.T) {
 	})
 }
 
-// A release another album already holds is not recorded on this one, and
-// the decision says so once, naming the album.
+// A release an album of the library holds already takes the songs of that
+// library onto it. One of another library stays on an album of its own with no
+// id, which is said once.
 func TestApprovalNamesAReleaseAnotherAlbumHolds(t *testing.T) {
 	t.Parallel()
 	f := openApprovalTracks(t, &fakeReleaseCovers{},
@@ -1273,19 +1274,12 @@ func TestApprovalNamesAReleaseAnotherAlbumHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var held []string
-	for _, w := range said.Warnings {
-		if strings.Contains(w, "another album") {
-			held = append(held, w)
-		}
+	want := "The Release: an album of another library already holds this release, so it is not recorded on this one"
+	if n := len(slices.DeleteFunc(slices.Clone(said.Warnings), func(w string) bool { return w != want })); n != 1 {
+		t.Errorf("warnings = %q, want %q once", said.Warnings, want)
 	}
-	if len(held) != 1 || !strings.HasPrefix(held[0], "The Release: ") {
-		t.Errorf("warnings = %v, want the release another album holds named once, by the album", said.Warnings)
-	}
-	for i := 1; i < 3; i++ {
-		if got := f.item(t, i).AlbumMBID; got != "" {
-			t.Errorf("item %d's album id = %q, want none", i, got)
-		}
+	if one, two := f.item(t, 1), f.item(t, 2); one.AlbumPID != f.items[0].AlbumPID || two.AlbumPID == one.AlbumPID || two.AlbumMBID != "" {
+		t.Errorf("the songs are on %s and %s (%q), want the first on %s and the other on one with no id", one.AlbumPID, two.AlbumPID, two.AlbumMBID, f.items[0].AlbumPID)
 	}
 }
 
@@ -1443,7 +1437,7 @@ func TestRevertKeepsAnAlbumIdAPersonSetSince(t *testing.T) {
 		waxbin.EntityEditOptions{Source: model.SourceUser, Lock: model.LockOn, Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	row := mbidCuration(t, f.ctx, f.svc, model.MergeAlbum, approved.AlbumPID)
@@ -1488,7 +1482,7 @@ func TestARetryAfterAFailedApplyRevertsToTheFirstBefore(t *testing.T) {
 	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	it, err := f.svc.lib.Get(f.ctx, f.it.PID)
@@ -1608,7 +1602,7 @@ func TestARetryKeepsTheBeforeOfAValueTheCatalogTrims(t *testing.T) {
 	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	it, err := f.svc.lib.Get(f.ctx, f.it.PID)
@@ -1723,7 +1717,7 @@ func TestAnApprovalClearsTheUnofficialMarkUnlessTheReleaseIsABootleg(t *testing.
 			if len(values) != 0 || locked || inFile != "" {
 				t.Fatalf("mark after the approval = %q (locked %v), file %q, want it cleared", values, locked, inFile)
 			}
-			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+			if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 				t.Fatalf("revert: %v", err)
 			}
 			values, locked = releaseStatus(t, f.ctx, f.svc, f.it.PID)
@@ -1754,7 +1748,7 @@ func TestAnApprovalRecordsTheReleasesArtistID(t *testing.T) {
 	if it, err := f.svc.lib.Get(f.ctx, f.it.PID); err != nil || it.AlbumArtistPID != artist {
 		t.Fatalf("album artist = %v (%v), want the release's artist", it, err)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	if got, row := artistID(t, f.ctx, f.svc, artist); got != "" || (row != nil && row.Locked) {
@@ -1900,7 +1894,7 @@ func TestAnApprovalKeepsADownloadsStatedArtistsApart(t *testing.T) {
 			if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, c.approved) {
 				t.Errorf("artists after the approval = %q, want %q", got, c.approved)
 			}
-			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+			if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 				t.Fatalf("revert: %v", err)
 			}
 			if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, c.artists) {
@@ -1957,7 +1951,7 @@ func TestARetryAfterAFailedApprovalKeepsTheArtistsBefore(t *testing.T) {
 	if doc, ok := snap.Artists[string(f.it.PID)]; len(snap.Artists) != 1 || !ok || !slices.Equal(doc.Names, own) || doc.Locked {
 		t.Errorf("snapshot artists = %+v, want the track's one artist as the first attempt found it", snap.Artists)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	if got := artistCredits(t, f.ctx, f.svc, f.it.PID); !slices.Equal(got, own) {
@@ -2084,7 +2078,7 @@ func TestARetryAfterAFailedApprovalKeepsTheMarkAndTheArtistBefore(t *testing.T) 
 	if mark := snap.Tags[string(f.it.PID)][releaseStatusKey]; !slices.Equal(mark.Values, []string{releaseStatusUnofficial}) || !mark.Locked {
 		t.Errorf("snapshot mark = %+v, want it as the first attempt found it", mark)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	if values, locked := releaseStatus(t, f.ctx, f.svc, f.it.PID); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked {
@@ -2126,7 +2120,7 @@ func TestARevertGivesTheArtistBeforeNoneOfTheApprovedIDs(t *testing.T) {
 					t.Fatalf("%s's id after the approval = %q (%+v), want %s", cr.Name, got, row, cr.MBID)
 				}
 			}
-			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
+			if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
 				t.Fatalf("revert: %v", err)
 			}
 			for i := range f.items {
@@ -2162,7 +2156,7 @@ func TestARevertKeepsTheOwnIDOfAnArtistTheApprovalRenamed(t *testing.T) {
 	if got, row := artistID(t, f.ctx, f.svc, renamed); !approvedArtistID(got, row, releaseArtistID) {
 		t.Fatalf("The Release Artist's id after the approval = %q (%+v), want the release's, %s", got, row, releaseArtistID)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	artist := creditedArtist(t, f.ctx, f.svc, f.it.PID, "Test Ensemble")
@@ -2204,7 +2198,7 @@ func TestARevertLeavesAnArtistIDAHandChangedSince(t *testing.T) {
 				waxbin.EntityEditOptions{Lock: c.lock, Force: true}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+			if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 				t.Fatalf("revert: %v", err)
 			}
 			artist := creditedArtist(t, f.ctx, f.svc, f.it.PID, "Test Ensemble")
@@ -2240,7 +2234,7 @@ func TestARevertKeepsAnArtistIDOtherTracksStillCredit(t *testing.T) {
 	if got, row := artistID(t, f.ctx, f.svc, artist); !approvedArtistID(got, row, trackArtistID) {
 		t.Fatalf("the artist's id after both approvals = %q (%+v), want the first approval's", got, row)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, first); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, first); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 	if got := creditedArtist(t, f.ctx, f.svc, f.items[0].PID, "Test Ensemble"); got != artist {
@@ -2289,7 +2283,7 @@ func TestARevertGivesASplitCreditBackAsItRead(t *testing.T) {
 			cand := approvedCandidate()
 			cand.Artist, cand.Credits = c.credit, c.credits
 			id, _ := f.approveAs(t, cand)
-			if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+			if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 				t.Fatalf("revert: %v", err)
 			}
 			it, err := f.svc.lib.Get(f.ctx, f.it.PID)
@@ -2515,7 +2509,7 @@ func (f tracksFixture) approve(t *testing.T, cand reviewCandidateDoc, items ...i
 
 func (f tracksFixture) revert(t *testing.T, id string) {
 	t.Helper()
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
 }
@@ -2660,7 +2654,8 @@ func TestAnApprovalKeepsAnAlbumFactAPersonSet(t *testing.T) {
 
 // Tracks outside the entry on the album or the group: neither takes a
 // fact, whichever release they are of. One holding this release's id
-// already takes what it lacks, but nothing a person locked empty.
+// already takes what it lacks, but nothing a person locked empty, and in the
+// catalog alone.
 func TestAnApprovalLeavesASharedAlbumsFactsAlone(t *testing.T) {
 	t.Parallel()
 	setup := func(t *testing.T) tracksFixture {
@@ -2705,8 +2700,8 @@ func TestAnApprovalLeavesASharedAlbumsFactsAlone(t *testing.T) {
 		if got := groupTypeOf(t, f.ctx, f.svc, group); got != "ep" {
 			t.Errorf("group type = %q, want ep over the catalog's default", got)
 		}
-		if got := fileTag(t, f.paths[1], tag.Barcode); got != approvedBarcode {
-			t.Errorf("the other track's file barcode = %q, want the album's", got)
+		if got := fileTag(t, f.paths[1], tag.Barcode); got != "" {
+			t.Errorf("the other track's file barcode = %q, want it left alone", got)
 		}
 	})
 }
@@ -2807,17 +2802,17 @@ func TestRevertRestoresTheAlbumsFactsAsTheyWere(t *testing.T) {
 	}
 }
 
-// A release id another album holds costs the album that id alone.
+// A release id an album of another library holds costs the album that id alone.
 func TestAReleaseAnotherAlbumHoldsCostsOnlyTheID(t *testing.T) {
 	t.Parallel()
 	f := openApprovalTracks(t, &fakeReleaseCovers{},
-		approvalTrack{title: "Held", album: "Held Album"}, approvalTrack{title: "One", album: "New Album"})
+		approvalTrack{title: "Held", album: "Held Album", other: true}, approvalTrack{title: "One", album: "New Album"})
 	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, f.items[0].AlbumPID, map[string]string{"mbid": approvedRelease},
 		waxbin.EntityEditOptions{Lock: model.LockOn}); err != nil {
 		t.Fatal(err)
 	}
 	id, warnings := f.approve(t, approvedFacts("One"), 1)
-	if !hasWarning(warnings, "another album in the library already holds this release") {
+	if !hasWarning(warnings, "an album of another library already holds this release") {
 		t.Errorf("warnings = %v, want the held release named", warnings)
 	}
 	one := f.item(t, 1)
@@ -3176,6 +3171,15 @@ func TestAnAutoApplyWaitsAtWhatAPersonHolds(t *testing.T) {
 			t.Errorf("track = of %d on an album holding %q, want it approved and the typed id kept", two.TrackTotal, two.AlbumMBID)
 		}
 	})
+	t.Run("an earlier approval's lock", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		f.approve(t, approvedFacts("One", "Two", "Three"), 0, 1, 2)
+		status, payload := f.autoApply(t, approvedFacts("First", "Second", "Third"), false, 0, 1, 2)
+		if status != reviewAutoApplied || f.item(t, 0).Title != "First" {
+			t.Fatalf("entry = %s (%s), the title %q; want it applied, that lock being no person's", status, payload.ApplyFailed, f.item(t, 0).Title)
+		}
+	})
 	t.Run("nothing it would change", func(t *testing.T) {
 		t.Parallel()
 		f := setup(t)
@@ -3344,7 +3348,7 @@ func TestAnUndoStopsAtAnAlbumItCannotWrite(t *testing.T) {
 	if _, err := db.Exec(`CREATE TRIGGER refuse BEFORE UPDATE OF label ON album BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err == nil {
+	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err == nil {
 		t.Fatal("the undo succeeded, want it refused")
 	}
 	if got := f.releaseState(t, 0); got != approved {
@@ -4001,7 +4005,7 @@ func TestATrackBeingDecidedTakesNoOtherEntrysChange(t *testing.T) {
 	asked := false
 	f.svc.Ingest.editFieldsHook = func(ctx context.Context, edits []model.ItemFieldEdit, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
 		asked = true
-		_, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, first)
+		_, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, first)
 		busy("an undo", err)
 		_, _, err = f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, other, "approve", "", "", nil)
 		busy("an approval", err)
@@ -4521,7 +4525,7 @@ func TestAStoppedUndoFinishesOnTheNext(t *testing.T) {
 					}
 					return nil, stopped
 				}
-				if _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err == nil {
+				if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, id); err == nil {
 					t.Fatal("the undo succeeded, want it stopped")
 				}
 				f.svc.Ingest.undoFieldsHook = nil

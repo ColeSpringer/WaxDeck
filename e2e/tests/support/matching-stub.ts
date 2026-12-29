@@ -14,6 +14,11 @@ const DOWNLOADS = {
   longDive: 'vid-match-1',
   /// "Mono Tides - Undertow (Slowed)" by Reverb Rooms, on one release.
   undertow: 'vid-match-2',
+  /// "Mono Tides - Signal Fire" by TidesVEVO, on both pressings of one
+  /// album.
+  signalFire: 'vid-match-3',
+  /// "Mono Tides - Slack Water" by Tidal Works Records, on the same two.
+  slackWater: 'vid-match-4',
 } as const;
 
 /// How many takes of each download the stub serves: tagged alike, each
@@ -47,6 +52,14 @@ export const matchingReleases = {
   undertow: {
     release: 'e5a2d8c4-7f1b-4c9e-a3d6-8b4f2e1c9a75',
     group: '4b7e1c9d-5a3f-4e2b-9c8d-2f6a4e7b1d86',
+  },
+  harbourLights: {
+    release: '1f6c8e2a-5d3b-4a7e-9c41-b8d2f0a6e351',
+    group: '6e3b9f1d-8a2c-4d5e-b7f0-4c1a8d6e2b93',
+  },
+  harbourLightsUs: {
+    release: 'b4a9d7e3-2c6f-4e1b-8a5d-7f3c1e9b0d62',
+    group: '6e3b9f1d-8a2c-4d5e-b7f0-4c1a8d6e2b93',
   },
 } as const;
 

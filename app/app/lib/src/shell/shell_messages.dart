@@ -63,6 +63,8 @@ enum ShellChannel {
   remote,
   review,
   reviewBulk,
+  reviewUndo(bySubject: true),
+  reviewUndoBulk,
   reviewWarnings,
   schedules,
   scrobbling,
@@ -79,7 +81,13 @@ enum ShellChannel {
   tagsOwed,
   tasks,
   trash,
-  uploads,
+  uploads;
+
+  const ShellChannel({this.bySubject = false});
+
+  /// Whether what is said of each of its subjects is a run of its own, so
+  /// that news of one never takes another's place before it was read.
+  final bool bySubject;
 }
 
 /// One transient message, raised through a [ShellMessenger], which alone
@@ -96,6 +104,7 @@ class ShellMessage {
     this.actionLabel,
     this.actionLabelOf,
     this.persist = false,
+    this.underWay = false,
     this.clearsBar = true,
     this.interrupts = false,
     this.problem = false,
@@ -126,7 +135,12 @@ class ShellMessage {
 
   /// What the shell coalesces by: the channel, else the action's
   /// identifier, since the same offer raised twice is the same message.
-  Object? get run => _runOf(channel, actionSemanticsId);
+  /// Apart from what comes of it, for work [underWay].
+  Object? get run => underWay
+      ? (channel, null)
+      : (channel?.bySubject ?? false)
+      ? (channel, subject)
+      : _runOf(channel, actionSemanticsId);
 
   static Object? _runOf(ShellChannel? channel, String? actionSemanticsId) =>
       channel ?? actionSemanticsId;
@@ -134,6 +148,11 @@ class ShellMessage {
   /// Whether an offer's bar waits for its action rather than timing out,
   /// until the next message takes its place. For an undo worth the wait.
   final bool persist;
+
+  /// Whether it says that work is under way: it stays until it is taken
+  /// back, but for any other message, which it neither hurries off the bar
+  /// nor comes before. One bar says it for every such work of its [channel].
+  final bool underWay;
 
   /// Whether the message is drawn clear of the [ShellMessageClearance]s in
   /// sight as it is raised. False for one raised for what shows next, as
@@ -269,6 +288,28 @@ class ShellMessenger {
       clearsBar: clearsBar,
       interrupts: interrupts,
       subject: subject,
+    ),
+  );
+
+  /// Says that what was just asked for is under way, where nothing on screen
+  /// shows it: on the bar at once where that is free or its own press is
+  /// taking the bar off, and else whenever nothing else wants it, until each
+  /// of [subjects] on [channel] is taken back ([withdraw]). What came of it is
+  /// said after. Kept nowhere else.
+  void working(
+    String text, {
+    required ShellChannel channel,
+    required Set<String> subjects,
+  }) => _messages._raise(
+    ShellMessage._(
+      _account,
+      (_) => text,
+      onAction: null,
+      actionSemanticsId: null,
+      channel: channel,
+      subject: subjects.first,
+      alsoSubjects: subjects,
+      underWay: true,
     ),
   );
 
@@ -794,6 +835,17 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   _Countdown? _held;
   bool _yieldPending = false;
 
+  /// The message of work under way that has the next turn, once.
+  ShellMessage? _pressed;
+
+  /// Whether that, or the bar saying work was under way, was just taken back:
+  /// what came of the work, the next message raised, has its turn.
+  bool _ended = false;
+
+  /// Whether a message waits its turn: not one that says work is under way,
+  /// which is for a bar nothing else wants.
+  bool get _wanted => _waiting.any((message) => !message.underWay);
+
   /// Running from when a bar that times out is up until its time is out,
   /// which takes it off.
   _Countdown? _airing;
@@ -880,8 +932,9 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// How much of a problem a bar draws. Its row has the rest.
   static const _problemLines = 6;
 
-  /// An offer's time where a screen reader cannot be told apart: Material's
-  /// longest for a bar with an action, so a reader can reach it.
+  /// An offer's time where a screen reader cannot be told apart, and before
+  /// another takes its place where one is on: Material's longest for a bar
+  /// with an action, so a reader can reach it.
   static const _offerTime = Duration(seconds: 10);
 
   /// Material's own, for a floating bar's entrance and exit.
@@ -1017,13 +1070,18 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
         return open.isEmpty;
       }
 
-      _waiting.removeWhere(about);
+      _waiting.removeWhere((message) {
+        if (!about(message)) return false;
+        if (message == _pressed) _ended = true;
+        return true;
+      });
       final bar = _bar;
       if (bar == null || !about(bar.message)) return;
       bar.answered = true;
       // Off the way an answered one goes.
       if (bar.message == _showing && !_cut && !_leaving) {
         _leaving = true;
+        if (bar.message.underWay) _ended = true;
         _hide();
       }
     });
@@ -1043,6 +1101,24 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
 
   /// Takes [next] into the queue, or onto the bar.
   void _heard(ShellMessage next) {
+    if (next.underWay) {
+      final said = [
+        ..._waiting,
+        if (!_cut && !_leaving) ?_showing,
+      ].where((m) => m.underWay && m.channel == next.channel).firstOrNull;
+      if (said != null) {
+        said._unsettled.addAll(next._unsettled);
+        return;
+      }
+      // The answer to the press that took the last bar off, before what
+      // waited behind that one. A bar still up keeps its time.
+      if (_showing == null || _cut || _leaving) {
+        _pressed = next;
+        _waiting.insert(0, next);
+        if (_showing == null) _showNext();
+        return;
+      }
+    }
     if (_cover case final cover?) _coveredOnArrival[next] = cover.elapsed;
     if (!next.clearsBar) {
       _raisedOver[next] = {
@@ -1076,8 +1152,15 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
       }
       // Back after it for its whole time rather than what it had left:
       // it is drawn afresh, and a remainder can be too short to read.
-      if (!_cut && !_hadItsTime) _waiting.insert(1, showing);
+      if (!_cut && !_leaving && (showing.underWay || !_hadItsTime)) {
+        _waiting.insert(1, showing);
+      }
       _cutShowing();
+      return;
+    }
+    if (_ended && _showing != null) {
+      _ended = false;
+      _waiting.insert(0, next);
       return;
     }
     _waiting.add(next);
@@ -1094,9 +1177,12 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// in it. A queue emptied meanwhile (taken back, or gone stale under a
   /// cover) leaves the bar its own time.
   void _yieldIfDue() {
-    if (!_yieldPending || _waiting.isEmpty) return;
+    if (!_yieldPending || !_wanted) return;
     if (!_showingOutstays || _cut || _leaving) return;
     if ((_held?.isActive ?? false) || _attending) return;
+    if (_showing case final showing? when showing.underWay) {
+      _waiting.add(showing);
+    }
     _leaving = true;
     _hide();
   }
@@ -1298,7 +1384,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
       final acts =
           message.onAction != null &&
           message.actionLabelIn(context.l10n) != null;
-      return !acts && covered > _readingTimeOf(message);
+      return !acts && !message.underWay && covered > _readingTimeOf(message);
     }
 
     _waiting.removeWhere(stale);
@@ -1328,11 +1414,16 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     _showing = null;
     _leaving = false;
     _cut = false;
+    _ended = false;
     if (_waiting.isEmpty) {
       _place(0);
       return;
     }
-    final next = _waiting.removeAt(0);
+    final at = _waiting.first == _pressed
+        ? 0
+        : math.max(0, _waiting.indexWhere((message) => !message.underWay));
+    _pressed = null;
+    final next = _waiting.removeAt(at);
     final own = next.actionLabelIn(context.l10n);
     final action = own == null ? next.onDetails : next.onAction;
     final label = own ?? context.l10n.shellBarDetails;
@@ -1361,8 +1452,10 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
     final gone = _present(bar);
     _showing = next;
     // Whatever already waits takes its place once it has had its time.
-    _yieldPending = _waiting.isNotEmpty;
-    _held = _Countdown(_leastTimeOf(next), () {
+    _yieldPending = _wanted;
+    final least = _leastTimeOf(next);
+    final reached = action != null && WaxScreenReader.of(context);
+    _held = _Countdown(reached && least < _offerTime ? _offerTime : least, () {
       if (mounted) _yieldIfDue();
     }, paused: _still);
     _checkCover();
@@ -1379,6 +1472,7 @@ class _ShellMessageHostState extends ConsumerState<ShellMessageHost>
   /// its own: null while it waits for its action. The one place a
   /// message's time is decided.
   Duration? _timeOf(ShellMessage message, {required bool acts}) {
+    if (message.underWay) return null;
     final reading = _readingTimeOf(message);
     if (!acts) return reading;
     // An offer made to wait waits, and one read aloud needs the time to

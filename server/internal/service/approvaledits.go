@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -31,6 +32,39 @@ type approvalEdits struct {
 	// agreedFacts is, by album and group, the facts there it leaves so, as
 	// their files are owed them (owedFact).
 	agreedFacts map[model.PID][]string
+	// along is the entry's items the match pairs with nothing that go where
+	// the others do (recordJoin).
+	along []model.PID
+	// standing is the songs other approvals put to this very release.
+	standing *standingSongs
+}
+
+// standingSongs tells which songs an approval that stands, but the entry's own,
+// put to a release, each looked up once. A later approval of that release may
+// write their files: what it writes there is what their own wanted.
+type standingSongs struct {
+	l              *Ingest
+	entry, release string
+	asked          map[model.PID]bool
+}
+
+func (s *standingSongs) has(ctx context.Context, pid model.PID) (bool, error) {
+	if s == nil || s.release == "" {
+		return false, nil
+	}
+	put, asked := s.asked[pid]
+	if !asked {
+		var err error
+		if put, err = s.l.db.ApprovedTo(ctx, s.entry, s.release, string(pid)); err != nil {
+			return false, &Error{Kind: KindInternal, Err: err}
+		}
+		s.asked[pid] = put
+	}
+	return put, nil
+}
+
+func (l *Ingest) standing(entryID, release string) *standingSongs {
+	return &standingSongs{l: l, entry: entryID, release: release, asked: map[model.PID]bool{}}
 }
 
 // approvedTag is a custom tag as it stands and what an approval leaves it
@@ -40,6 +74,18 @@ type approvedTag struct {
 	before reviewTagDoc
 	wrote  []string
 	as     *reviewTagDoc
+}
+
+// moved is every item of the entry an approval can take to another album.
+func (a approvalEdits) moved() []model.PID { return slices.Concat(a.order, a.along) }
+
+// keepsAlbum reports whether the names an approval gives an item are its
+// album's already.
+func (a approvalEdits) keepsAlbum(pid model.PID) bool {
+	it, fields := a.before[pid], a.fields[pid]
+	by := cmp.Or(it.AlbumArtist, it.Artist)
+	return it.AlbumPID != "" && identity.MatchKey(cmp.Or(fields["album"], it.Album)) == identity.MatchKey(it.Album) &&
+		identity.MatchKey(cmp.Or(fields["album_artist"], by)) == identity.MatchKey(by)
 }
 
 // name is what the warnings call an item, its file's name.
@@ -55,14 +101,16 @@ func (a approvalEdits) name(pid model.PID) string {
 // earlier approval wrote gives way, or goes where this release has nothing
 // for it, a disc title to the one it replaced. A field a person holds that
 // reads as the release has it is left out too: written, its lock would be
-// the approval's.
-func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, payload *reviewPayload, records *approvalRecords, readers decisionReaders) (approvalEdits, []decisionWarning) {
+// the approval's. A song that joins an album the library holds takes that
+// one's names.
+func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, payload *reviewPayload, join *heldJoin, records *approvalRecords, readers decisionReaders) (approvalEdits, []decisionWarning) {
 	n := len(cand.Pairings)
 	a := approvalEdits{
 		before: make(map[model.PID]*model.ItemView, n), rows: make(map[model.PID]itemRows, n),
 		fields: make(map[model.PID]map[string]string, n), lists: map[model.PID][]string{},
 		credits: make(map[model.PID][]reviewCreditDoc, n), tags: map[model.PID]map[string]approvedTag{},
 		agreed: map[model.PID][]string{}, agreedFacts: map[model.PID][]string{},
+		standing: l.standing(records.entryID, cand.MBID),
 	}
 	var warnings []decisionWarning
 	for _, p := range cand.Pairings {
@@ -103,6 +151,9 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 		}
 		if cand.Year > 0 {
 			fields["year"] = strconv.Itoa(cand.Year)
+		}
+		if join.takes(it) {
+			maps.Copy(fields, join.names)
 		}
 		if p.Disc > 0 {
 			fields["disc_no"] = strconv.Itoa(p.Disc)
@@ -345,7 +396,7 @@ func (l *Ingest) typedReleaseIDs(ctx context.Context, cand *reviewCandidateDoc, 
 			if !f.persons() || f.Value == e.id {
 				continue
 			}
-			if reach, writes := l.approvalReach(ctx, e.et, e.pid, a.order, f.Value, e.id); writes && f.takes("mbid", e.id, reach) {
+			if reach, writes := l.approvalReach(ctx, e.et, e.pid, a, f.Value, e.id); writes && f.takes("mbid", e.id, reach) {
 				out = append(out, it.Album+": the match would change the "+e.words+", which somebody set")
 			}
 		}

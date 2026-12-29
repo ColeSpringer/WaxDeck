@@ -55,6 +55,13 @@ type Ingest struct {
 	// reviewTallyHook runs as the inbox recounts its review queue, in a
 	// test; nothing in the server sets it.
 	reviewTallyHook func()
+	// joinStepHook runs ahead of each write that puts songs on an album the
+	// library holds or takes them off one, in a test. An error stops it there.
+	// Nothing in the server sets it.
+	joinStepHook func(what string) error
+	// heldSongsHook runs as the songs on the albums held of some candidates
+	// are read, in a test; nothing in the server sets it.
+	heldSongsHook func()
 	// pictureFillHook runs as a fill has stored an entry's picture and
 	// before it records it, in a test. Nothing in the server sets it.
 	pictureFillHook func(entryID string)
@@ -100,6 +107,16 @@ type Ingest struct {
 	// deciding holds the ids of the review entries a decision, revert,
 	// search or discard is changing, one at a time.
 	deciding sync.Map
+	// releaseLocks let one approval or undo at a time look for the album that
+	// holds a release and change it, by the release's id (holdReleases).
+	releaseLocks sessionLocks
+	// unseenMu runs one apply without review at a time, from its reading of
+	// what the library holds: two entries over one song would each find it
+	// missing.
+	unseenMu sync.Mutex
+	// offers is what the identify worker owes the entries people opened of
+	// the releases the library holds.
+	offers heldOffers
 	// waitingForCatalog holds the declined submissions whose import met
 	// another job holding the catalog, and the auto-applies that met that
 	// or another entry being decided over their tracks, tried again when a
