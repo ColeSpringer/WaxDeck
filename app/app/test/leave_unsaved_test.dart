@@ -777,26 +777,19 @@ void main() {
   });
 
   group('where the editor stays', () {
-    for (final way in _Back.values) {
+    for (final way in [_Back.arrow, _Back.browser]) {
       testWidgets("the ${way.name}'s back to another tab asks nothing, and "
           'the typing is there', (tester) async {
-        final native = way != _Back.browser;
         final (router, browser) = await _open(
           tester,
           _repo(),
           'tr-A',
-          native: native,
+          native: way == _Back.arrow,
         );
         await _type(tester, 'title', 'Half typed');
         await _tab(tester, 'books');
         await _tab(tester, 'music');
         expect(find.text('Half typed'), findsOneWidget);
-        // The system's climbs out of a tab's own visit, and so asks.
-        if (way == _Back.system) {
-          await _press(tester, way, browser);
-          expect(_question, findsOneWidget);
-          return;
-        }
         await _press(tester, way, browser);
         expect(_question, findsNothing);
         expect(_top(router), WaxRoute.books);
@@ -827,6 +820,18 @@ void main() {
       await _answer(tester, discard: true);
       expect(_top(router), WaxRoute.music);
     });
+  });
+
+  testWidgets("the system's back on a tab come back to asks, then pops the "
+      'editor', (tester) async {
+    final (router, _) = await _open(tester, _repo(), 'tr-A', native: true);
+    await _type(tester, 'title', 'Half typed');
+    await _tab(tester, 'books');
+    await _tab(tester, 'music');
+    expect(find.text('Half typed'), findsOneWidget);
+    await _systemBack(tester);
+    await _answer(tester, discard: true);
+    expect(_top(router), WaxRoute.music);
   });
 
   testWidgets('the lit tab asks before it drops the typing, and another tab '

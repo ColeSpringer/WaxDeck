@@ -962,7 +962,7 @@ class _AdaptiveShellState extends ConsumerState<AdaptiveShell> {
         return false;
       case SystemBackAnswer.routerPop:
         if (!asked) return false;
-        _router.pop();
+        unawaited(_router.popPage());
       case SystemBackAnswer.historyStep:
         history?.back();
       case SystemBackAnswer.leave:
