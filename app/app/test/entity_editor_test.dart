@@ -1010,6 +1010,7 @@ void main() {
           entityType: 'artist',
           entityPid: _artist,
           replace: replace,
+          writeBack: false,
         ));
         expect(said(raised), [en.artworkPictureFound]);
         expect(repo.artRolesReads.length, greaterThan(read));

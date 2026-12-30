@@ -20,6 +20,8 @@ import (
 type AcoustIDConfig struct {
 	// Log receives a Debug line per network answer; nil logs nothing.
 	Log *slog.Logger
+	// Rests is told when the source is left alone; nil for none.
+	Rests *Rests
 	// BaseURL defaults to "https://api.acoustid.org/v2".
 	BaseURL string
 	// APIKey is required for use; when empty, lookups return (nil, nil)
@@ -27,7 +29,7 @@ type AcoustIDConfig struct {
 	APIKey string
 	// UserAgent defaults to the WaxDeck identifying string.
 	UserAgent string
-	// HTTPClient defaults to a 15s-timeout client.
+	// HTTPClient defaults to one of the package's own.
 	HTTPClient *http.Client
 	// MinInterval defaults to 350ms (etiquette: three requests per second).
 	MinInterval time.Duration
@@ -76,7 +78,7 @@ func NewAcoustID(cfg AcoustIDConfig) *AcoustID {
 		base:   strings.TrimRight(base, "/"),
 		apiKey: cfg.APIKey,
 		ttl:    ttl,
-		core:   withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
+		core:   withLog(cfg.Rests.watch(newCore("acoustid", cfg.HTTPClient, ua, interval)), cfg.Log),
 		log:    cfg.Log,
 	}
 }

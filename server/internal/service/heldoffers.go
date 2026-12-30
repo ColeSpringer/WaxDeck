@@ -11,6 +11,7 @@ import (
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/match"
+	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
 const (
@@ -210,12 +211,12 @@ type heldFound struct {
 }
 
 // lookUpHeld fetches releases by id within bound, leaving out what MusicBrainz
-// has no answer for.
+// has no answer for. Somebody waits: the entry is open, or being decided.
 func (l *Ingest) lookUpHeld(ctx context.Context, ids []string, bound time.Duration) []heldFound {
 	if len(ids) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, bound)
+	ctx, cancel := context.WithTimeout(providers.WithUrgency(ctx), bound)
 	defer cancel()
 	var found []heldFound
 	for _, id := range ids {

@@ -162,6 +162,10 @@ void main() {
         'in 12 min',
       );
       expect(
+        en.relativeUntil(now.add(const Duration(seconds: 40)), now: now),
+        'in under a minute',
+      );
+      expect(
         en.relativeUntil(now.add(const Duration(hours: 3)), now: now),
         'in 3 h',
       );
@@ -184,6 +188,10 @@ void main() {
       expect(
         es.relativeUntil(now.add(const Duration(days: 2)), now: now),
         'en 2 d',
+      );
+      expect(
+        es.relativeUntil(now.add(const Duration(seconds: 40)), now: now),
+        'en menos de un minuto',
       );
     });
   });

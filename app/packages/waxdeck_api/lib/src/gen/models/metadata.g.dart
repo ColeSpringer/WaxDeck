@@ -11,18 +11,24 @@ class AlbumFill {
   const AlbumFill({
     required this.filled,
     required this.unanswered,
+    this.creditsUnanswered = false,
     this.unknownRelease = false,
     this.writeBackFailures = const [],
   });
 
   /// The fields that took the release's value: `barcode`, `label`,
-  /// `catalog_number`, `media`, `country`, and `track_total` and `disc_total`
-  /// where any track took one. Empty when none did.
+  /// `catalog_number`, `media`, `country`, and `track_total`, `disc_total`,
+  /// `genre` and `credits` where any track took one. Empty when none did.
   final List<String> filled;
 
   /// MusicBrainz did not answer, so nothing was filled in. The same call may
   /// work later.
   final bool unanswered;
+
+  /// MusicBrainz did not answer for the tracks' genres and credits, which it is
+  /// asked for apart, so `filled` names neither. The same call may work later.
+  /// Absent when it did.
+  final bool creditsUnanswered;
 
   /// MusicBrainz knows no release by the album's id. Absent when it does, or
   /// did not answer.
@@ -73,7 +79,23 @@ class ArtworkLock {
 }
 
 class ArtworkRefresh {
-  const ArtworkRefresh({required this.outcome});
+  const ArtworkRefresh({
+    required this.outcome,
+    this.provider,
+    this.providerName,
+    this.writeBackFailures = const [],
+  });
+
+  /// The id of the source that gave the picture for `found`, or of the one that
+  /// did not answer for `unanswered`. Absent for a podcast, for `none`, and
+  /// where the slot kept what it held.
+  final String? provider;
+
+  /// Its name as a person reads it, beside `provider`.
+  final String? providerName;
+
+  /// Files that did not take the picture under `writeBack`.
+  final List<WriteBackFailure> writeBackFailures;
 
   /// `found`: the slot holds the automatic picture, or, without `replace`, the
   /// picture it already held. `none`: there is no automatic picture to have,
@@ -84,10 +106,14 @@ class ArtworkRefresh {
 }
 
 class ArtworkRefreshRequest {
-  const ArtworkRefreshRequest({this.replace = false});
+  const ArtworkRefreshRequest({this.replace = false, this.writeBack = false});
 
   /// Put the picture found in place of the one there, and lift the pin.
   final bool replace;
+
+  /// Write an album's picture into its files too, as on `setEntityArtwork`. The
+  /// other types ignore it.
+  final bool writeBack;
 }
 
 /// The same scalar edits applied to many items.

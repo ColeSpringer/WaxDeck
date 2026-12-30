@@ -54,6 +54,14 @@ func reviewEntryJSON(e service.ReviewEntryDTO) ReviewEntry {
 		out.IdentifyFailure = new(e.IdentifyFailure)
 	}
 	out.FiledName = reviewNameJSON(e.FiledName)
+	if o := e.CoverOwed; o != nil {
+		out.CoverOwed = &CoverOwed{}
+		setOpt(&out.CoverOwed.Provider, o.Provider)
+		setOpt(&out.CoverOwed.ProviderName, o.ProviderName)
+		if !o.NextTryAt.IsZero() {
+			out.CoverOwed.NextTryAt = new(o.NextTryAt)
+		}
+	}
 	// The catalog cover the entry names (the album or book staged files
 	// join, or once filed its first item or the book its parts joined),
 	// else the entry's own rendition of what its staged files carry.
@@ -150,6 +158,7 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		IdentifyState:   base.IdentifyState,
 		IdentifyFailure: base.IdentifyFailure,
 		FiledName:       base.FiledName,
+		CoverOwed:       base.CoverOwed,
 		ArtUrl:          base.ArtUrl,
 		Tracks:          make([]ReviewTrack, 0, len(d.Tracks)),
 		Candidates:      make([]ReviewCandidate, 0, len(d.Candidates)),

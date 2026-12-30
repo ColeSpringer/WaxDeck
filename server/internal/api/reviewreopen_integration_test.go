@@ -106,27 +106,23 @@ func TestADecisionOnADecidedEntryCarriesItsReason(t *testing.T) {
 	wantDecided("bulk", *bulk.Results[0].Code, bulk.Results[0].Params)
 }
 
-// stalledCovers holds every cover ask until the test lets go, as a slow
-// archive holds an approval asking for its release's front: the decision
-// runs, holding its entry, meanwhile. entered closes at the first ask.
-type stalledCovers struct {
-	countingCovers
-	once    sync.Once
+// stalledReleases holds the lookup of one release until the test lets go, as
+// a slow MusicBrainz holds a decision looking up the edition the library has:
+// the decision runs, holding its entry, meanwhile. entered closes as it asks.
+type stalledReleases struct {
+	cannedSource
+	held    string
 	entered chan struct{}
 	release chan struct{}
 }
 
-func (c *stalledCovers) FrontCover(ctx context.Context, _ string) ([]byte, string, error) {
-	c.once.Do(func() { close(c.entered) })
-	select {
-	case <-c.release:
-	case <-ctx.Done():
+func (s *stalledReleases) ReleaseByMBID(ctx context.Context, mbid string) (*match.Release, error) {
+	if s.held == "" || mbid != s.held {
+		return s.cannedSource.ReleaseByMBID(ctx, mbid)
 	}
-	return nil, "", errors.New("no cover")
-}
-
-func (c *stalledCovers) GroupFrontCover(ctx context.Context, id string) ([]byte, string, error) {
-	return c.FrontCover(ctx, id)
+	close(s.entered)
+	<-s.release
+	return nil, errors.New("no answer")
 }
 
 // A change to an entry another decision still holds, from a second
@@ -143,23 +139,36 @@ func TestAChangeToAnEntryBeingDecidedCarriesItsReason(t *testing.T) {
 			Title:         "Quiet Wire", Position: 1, DurationSec: 3,
 		}},
 	}
-	covers := &stalledCovers{entered: make(chan struct{}), release: make(chan struct{})}
+	// Another edition of it, which the library has a song of.
+	held := *release
+	held.MBID = "00000000-0000-4000-8000-0000000000e4"
+	held.Tracks = []match.ReleaseTrack{{
+		RecordingMBID: "00000000-0000-4000-8000-0000000000e5",
+		Title:         "Other Side", Position: 2, DurationSec: 3,
+	}}
+	source := &stalledReleases{entered: make(chan struct{}), release: make(chan struct{})}
+	source.releases = []*match.Release{&held}
 	h := newHarnessWith(t, func(cfg *service.Config) {
-		cfg.MatchSource = &cannedSource{releases: []*match.Release{release}}
+		cfg.MatchSource = source
 		for i := range cfg.Roots {
 			cfg.Roots[i].Managed = true
 		}
-		cfg.ReleaseCovers = covers
 	})
+	other := *uploadFile(t, h, h.token, quietTrack(t, "Other Side"), "music", "").ReviewEntryId
+	drainMatches(t, h)
+	decideAs(t, h, h.token, other, map[string]any{"action": "approve", "candidateMbid": held.MBID})
+	source.releases = []*match.Release{release}
 	up := uploadFile(t, h, h.token, quietTrack(t, "Quiet Wire"), "music", "")
 	id := *up.ReviewEntryId
 	drainMatches(t, h)
+	source.held = held.MBID
 
-	// The approval runs on a goroutine of its own and parks asking for
-	// its front. No t.Fatal in there: that is the test goroutine's alone.
+	// The approval runs on a goroutine of its own and parks looking the
+	// library's edition up. No t.Fatal in there: that is the test goroutine's
+	// alone.
 	approved := make(chan int, 1)
 	go func() {
-		body, _ := json.Marshal(map[string]any{"action": "approve", "candidateMbid": release.MBID})
+		body, _ := json.Marshal(map[string]any{"action": "approve"})
 		req, err := http.NewRequest("POST", h.ts.URL+"/api/v1/review/queue/"+id+"/decide", bytes.NewReader(body))
 		if err != nil {
 			approved <- 0
@@ -175,12 +184,12 @@ func TestAChangeToAnEntryBeingDecidedCarriesItsReason(t *testing.T) {
 		resp.Body.Close()
 		approved <- resp.StatusCode
 	}()
-	letGo := sync.OnceFunc(func() { close(covers.release) })
+	letGo := sync.OnceFunc(func() { close(source.release) })
 	defer letGo()
 	select {
-	case <-covers.entered:
+	case <-source.entered:
 	case <-time.After(20 * time.Second):
-		t.Fatal("the approval never asked for its release's front")
+		t.Fatal("the approval never looked the library's edition up")
 	}
 
 	wantBusy := func(what string, resp *http.Response) {

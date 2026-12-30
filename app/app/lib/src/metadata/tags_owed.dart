@@ -50,6 +50,7 @@ String partLabel(AppLocalizations l10n, String part) => switch (part) {
   _lyrics => l10n.metadataLyricsTitle,
   'unofficial' => l10n.metadataUnofficialTitle,
   'origin' => l10n.metadataOriginEditTitle,
+  'credits' => l10n.metadataCreditsTitle,
   'name' => l10n.musicFieldArtistName,
   'sort' => l10n.musicFieldSort,
   _ when part.startsWith('credit.') => metadataRoleLabel(

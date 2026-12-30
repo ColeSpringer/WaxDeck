@@ -87,19 +87,31 @@ abstract interface class ReviewApi {
   /// id. An id another artist already holds is not recorded and is named in
   /// `warnings`. A track marked unofficial (`RELEASESTATUS` of `unofficial` or
   /// `bootleg`) loses the mark, in the catalog and the files, unless the
-  /// release's `status` is `Bootleg` or absent. It fetches a cover: the
-  /// release's front cover, else its release group's, else a cover provider's
-  /// answer for the release. That cover replaces a cover that came with a
-  /// download (`ArtSource.source` `acquisition`) and fills a missing one; the
-  /// release's own front also replaces a provider's cover found by name or by
-  /// release group, a looser match. It is written into the files and locked. A
-  /// cover an earlier approval wrote gives way to a later approval's; a cover a
-  /// person set or locked, and a file's own art (embedded in an uploaded or
-  /// scanned file, or an image beside it), are kept. An item left with no cover
-  /// or a download's thumbnail, because no source has a cover or it could not
-  /// be fetched (in time), is named in `warnings` and keeps what it had, which
-  /// a later enrichment may still replace. The time spent fetching covers is
-  /// bounded per decision (one bound for a whole bulk decision).
+  /// release's `status` is `Bootleg` or absent. It takes the release's front
+  /// cover, else its release group's, else a cover provider's answer for the
+  /// release, and waits for none of them: one the server fetched already to
+  /// show the candidates is in place as the decision answers, and the
+  /// full-sized one follows on its own (`coverOwed`). Until the release's own
+  /// arrives, the next best stands in. A source that does not answer is asked
+  /// again for seven days, restarts included, at most six hours apart. That
+  /// cover replaces a cover that came with a download (`ArtSource.source`
+  /// `acquisition`) and fills a missing one; the release's own front also
+  /// replaces a provider's cover found by name or by release group, a looser
+  /// match. It is locked, and written into the files once, when nothing better
+  /// is awaited. A cover an earlier approval wrote gives way to a later
+  /// approval's; a cover a person set or locked, on the track or on its album,
+  /// and a file's own art (embedded in an uploaded or scanned file, or an image
+  /// beside it), are kept. An item that gets none, because no source has one or
+  /// none answered in the seven days, keeps what it had, which a later
+  /// enrichment may still replace: the entry's `warnings` then name it, and
+  /// `cover-not-found` says so. A cover set or pinned by hand meanwhile,
+  /// another release applied to the track and a revert each end the wait.
+  ///
+  /// The release's credits and genres follow the same way: a track with no
+  /// composer, lyricist, writer, arranger, conductor, producer or remixer takes
+  /// the ones MusicBrainz names for it, and one with no genre up to three of
+  /// the release's, each role and the genre only where it is empty and not
+  /// locked.
   ///
   /// `as-is` accepts the unit's current metadata (staged files enter the
   /// library as they are). `unofficial` is `as-is` plus a locked
@@ -324,11 +336,8 @@ abstract interface class ReviewApi {
   /// needs the single-entry endpoint too; so does `useSuggested`). `unofficial`
   /// files each music acquisition that offers a suggestion under its own
   /// suggested name, as the single-entry decide does without `useSuggested`.
-  /// The time bound on an approval's cover fetches is shared across the whole
-  /// call, so an entry the bound did not reach keeps its cover and, left with
-  /// none or a download's thumbnail, carries the cover warning. Entries are
-  /// decided independently: one failure does not stop the rest, and the
-  /// response reports each outcome.
+  /// Entries are decided independently: one failure does not stop the rest, and
+  /// the response reports each outcome.
   Future<List<ReviewBulkOutcome>> decideReviewBulk(
     List<String> entryIds, {
     required String action,

@@ -20,6 +20,8 @@ import (
 type DiscogsConfig struct {
 	// Log receives a Debug line per network answer; nil logs nothing.
 	Log *slog.Logger
+	// Rests is told when the source is left alone; nil for none.
+	Rests *Rests
 	// BaseURL defaults to "https://api.discogs.com".
 	BaseURL string
 	// Token is a personal access token, required for use; when empty,
@@ -27,7 +29,7 @@ type DiscogsConfig struct {
 	Token string
 	// UserAgent defaults to the WaxDeck identifying string.
 	UserAgent string
-	// HTTPClient defaults to a 15s-timeout client.
+	// HTTPClient defaults to one of the package's own.
 	HTTPClient *http.Client
 	// MinInterval defaults to 1100ms: Discogs allows 60 requests a
 	// minute per token, and a search that hits fetches an image through
@@ -69,7 +71,7 @@ func NewDiscogs(cfg DiscogsConfig) *Discogs {
 		base:  strings.TrimRight(base, "/"),
 		token: cfg.Token,
 		ttl:   ttl,
-		core:  withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
+		core:  withLog(cfg.Rests.watch(newCore("discogs", cfg.HTTPClient, ua, interval)), cfg.Log),
 	}
 	// The header, not a query parameter: a token in the URL rides into
 	// every wrapped transport error and from there into the server log.

@@ -39,6 +39,7 @@ export 'models.g.dart'
         EnrichmentRunRequest,
         EnrichmentRunResult,
         EnrichmentSourcesUpdate,
+        EnrichmentUnanswered,
         EntityCardQuery,
         EntityEdit,
         EntityRename,
@@ -451,6 +452,8 @@ AlbumFill decodeAlbumFill(Map<String, Object?> json, WireContext ctx) {
       (v, at) => wireList(v, at, wireString),
     ),
     unanswered: readRequired(json, 'unanswered', type, wireBool),
+    creditsUnanswered:
+        readOptional(json, 'creditsUnanswered', type, wireBool) ?? false,
     unknownRelease:
         readOptional(json, 'unknownRelease', type, wireBool) ?? false,
     writeBackFailures:
@@ -471,6 +474,7 @@ AlbumFill decodeAlbumFill(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodeAlbumFill(AlbumFill value) => {
   'filled': value.filled,
   'unanswered': value.unanswered,
+  'creditsUnanswered': value.creditsUnanswered,
   'unknownRelease': value.unknownRelease,
   'writeBackFailures': [
     for (final e in value.writeBackFailures) encodeWriteBackFailure(e),
@@ -675,11 +679,30 @@ ArtworkRefresh decodeArtworkRefresh(
 ) {
   const type = 'ArtworkRefresh';
   return ArtworkRefresh(
+    provider: readOptional(json, 'provider', type, wireString),
+    providerName: readOptional(json, 'providerName', type, wireString),
+    writeBackFailures:
+        readOptional(
+          json,
+          'writeBackFailures',
+          type,
+          (v, at) => wireList(
+            v,
+            at,
+            (e, at) => decodeWriteBackFailure(wireObject(e, at), ctx),
+          ),
+        ) ??
+        const [],
     outcome: readRequired(json, 'outcome', type, wireString),
   );
 }
 
 Map<String, Object?> encodeArtworkRefresh(ArtworkRefresh value) => {
+  'provider': ?value.provider,
+  'providerName': ?value.providerName,
+  'writeBackFailures': [
+    for (final e in value.writeBackFailures) encodeWriteBackFailure(e),
+  ],
   'outcome': value.outcome,
 };
 
@@ -690,11 +713,12 @@ ArtworkRefreshRequest decodeArtworkRefreshRequest(
   const type = 'ArtworkRefreshRequest';
   return ArtworkRefreshRequest(
     replace: readOptional(json, 'replace', type, wireBool) ?? false,
+    writeBack: readOptional(json, 'writeBack', type, wireBool) ?? false,
   );
 }
 
 Map<String, Object?> encodeArtworkRefreshRequest(ArtworkRefreshRequest value) =>
-    {'replace': value.replace};
+    {'replace': value.replace, 'writeBack': value.writeBack};
 
 AuditEvent decodeAuditEvent(Map<String, Object?> json, WireContext ctx) {
   const type = 'AuditEvent';
@@ -1918,6 +1942,21 @@ CommitLyrics decodeCommitLyrics(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodeCommitLyrics(CommitLyrics value) => {
   'lrc': ?value.lrc,
   'plain': ?value.plain,
+};
+
+CoverOwed decodeCoverOwed(Map<String, Object?> json, WireContext ctx) {
+  const type = 'CoverOwed';
+  return CoverOwed(
+    provider: readOptional(json, 'provider', type, wireString),
+    providerName: readOptional(json, 'providerName', type, wireString),
+    nextTryAt: readOptional(json, 'nextTryAt', type, wireDateTime),
+  );
+}
+
+Map<String, Object?> encodeCoverOwed(CoverOwed value) => {
+  'provider': ?value.provider,
+  'providerName': ?value.providerName,
+  if (value.nextTryAt case final v?) 'nextTryAt': v.toUtc().toIso8601String(),
 };
 
 CoverageCount decodeCoverageCount(Map<String, Object?> json, WireContext ctx) {
@@ -3200,6 +3239,29 @@ Map<String, Object?> encodeEnrichmentStatus(EnrichmentStatus value) => {
   'musicbrainzConfigured': value.musicbrainzConfigured,
   'phases': value.phases,
   if (value.lastRun case final v?) 'lastRun': encodeEnrichmentLastRun(v),
+};
+
+EnrichmentUnanswered decodeEnrichmentUnanswered(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'EnrichmentUnanswered';
+  return EnrichmentUnanswered(
+    sources: readRequired(
+      json,
+      'sources',
+      type,
+      (v, at) => wireList(
+        v,
+        at,
+        (e, at) => decodeSourceUnanswered(wireObject(e, at), ctx),
+      ),
+    ),
+  );
+}
+
+Map<String, Object?> encodeEnrichmentUnanswered(EnrichmentUnanswered value) => {
+  'sources': [for (final e in value.sources) encodeSourceUnanswered(e)],
 };
 
 EntityCard decodeEntityCard(Map<String, Object?> json, WireContext ctx) {
@@ -9303,6 +9365,12 @@ ReviewEntry decodeReviewEntry(Map<String, Object?> json, WireContext ctx) {
     decidedAt: readOptional(json, 'decidedAt', type, wireDateTime),
     decidedBy: readOptional(json, 'decidedBy', type, wireString),
     revertible: readOptional(json, 'revertible', type, wireBool) ?? false,
+    coverOwed: readOptional(
+      json,
+      'coverOwed',
+      type,
+      (v, at) => decodeCoverOwed(wireObject(v, at), ctx),
+    ),
     filedName: readOptional(
       json,
       'filedName',
@@ -9339,6 +9407,7 @@ Map<String, Object?> encodeReviewEntry(ReviewEntry value) => {
   if (value.decidedAt case final v?) 'decidedAt': v.toUtc().toIso8601String(),
   'decidedBy': ?value.decidedBy,
   'revertible': value.revertible,
+  if (value.coverOwed case final v?) 'coverOwed': encodeCoverOwed(v),
   if (value.filedName case final v?) 'filedName': encodeReviewName(v),
   'artUrl': ?value.artUrl,
 };
@@ -9379,6 +9448,12 @@ ReviewEntryDetail decodeReviewEntryDetail(
     decidedAt: readOptional(json, 'decidedAt', type, wireDateTime),
     decidedBy: readOptional(json, 'decidedBy', type, wireString),
     revertible: readOptional(json, 'revertible', type, wireBool) ?? false,
+    coverOwed: readOptional(
+      json,
+      'coverOwed',
+      type,
+      (v, at) => decodeCoverOwed(wireObject(v, at), ctx),
+    ),
     filedName: readOptional(
       json,
       'filedName',
@@ -9475,6 +9550,7 @@ Map<String, Object?> encodeReviewEntryDetail(ReviewEntryDetail value) => {
   if (value.decidedAt case final v?) 'decidedAt': v.toUtc().toIso8601String(),
   'decidedBy': ?value.decidedBy,
   'revertible': value.revertible,
+  if (value.coverOwed case final v?) 'coverOwed': encodeCoverOwed(v),
   if (value.filedName case final v?) 'filedName': encodeReviewName(v),
   'artUrl': ?value.artUrl,
   'tracks': [for (final e in value.tracks) encodeReviewTrack(e)],
@@ -10617,6 +10693,28 @@ Map<String, Object?> encodeSoundbite(Soundbite value) => {
   'startMs': value.startMs,
   'durationMs': value.durationMs,
   'title': ?value.title,
+};
+
+SourceUnanswered decodeSourceUnanswered(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'SourceUnanswered';
+  return SourceUnanswered(
+    provider: readRequired(json, 'provider', type, wireString),
+    providerName: readRequired(json, 'providerName', type, wireString),
+    since: readRequired(json, 'since', type, wireDateTime),
+    nextTryAt: readRequired(json, 'nextTryAt', type, wireDateTime),
+    reason: readRequired(json, 'reason', type, wireString),
+  );
+}
+
+Map<String, Object?> encodeSourceUnanswered(SourceUnanswered value) => {
+  'provider': value.provider,
+  'providerName': value.providerName,
+  'since': value.since.toUtc().toIso8601String(),
+  'nextTryAt': value.nextTryAt.toUtc().toIso8601String(),
+  'reason': value.reason,
 };
 
 StarUpdate decodeStarUpdate(Map<String, Object?> json, WireContext ctx) {

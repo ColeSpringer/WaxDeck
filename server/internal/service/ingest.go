@@ -11,6 +11,7 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/source"
 	"github.com/colespringer/waxdeck/server/internal/match"
+	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
 // Ingest is getting media in: uploads, matching, review, acquisition,
@@ -84,6 +85,8 @@ type Ingest struct {
 	// test shortens it.
 	releases        match.CandidateSource
 	fillLookupBound time.Duration
+	// releaseCredits is Config.ReleaseCredits.
+	releaseCredits func(context.Context, string) (providers.ReleaseCredits, error)
 	// stagingDir holds upload staging; uploadFormats is the accepted
 	// extension set (uploadFormatsList the sorted health-payload form,
 	// deny-list subtracted); uploadRetention bounds staged-byte
@@ -105,7 +108,8 @@ type Ingest struct {
 	// appendLocks serialize the chunk appends of one upload session.
 	appendLocks sessionLocks
 	// deciding holds the ids of the review entries a decision, revert,
-	// search or discard is changing, one at a time.
+	// search or discard is changing, one at a time, a *payment for those
+	// that get what their approval owed.
 	deciding sync.Map
 	// releaseLocks let one approval or undo at a time look for the album that
 	// holds a release and change it, by the release's id (holdReleases).
@@ -151,19 +155,16 @@ type Ingest struct {
 	// acquireItemCap is how many items one acquisition takes at most; zero
 	// is syncsource.MaxListed. A test lowers it.
 	acquireItemCap int
-	// releaseCovers fetches an approved release's cover; nil when matching
-	// is off. reviewCoverDir keeps the front an approval replaced, per
+	// releaseCovers is the archive's client, for candidates' covers and
+	// approved releases' alike; nil when matching is off. reviewCoverDir keeps the front an approval replaced, per
 	// entry, for its revert.
 	releaseCovers  ReleaseCovers
 	reviewCoverDir string
 	// candidateCovers keeps candidates' covers and review entries' own
 	// pictures under the data dir, nil only on a core never opened.
 	candidateCovers *candidateCoverStore
-	// coverArchive asks the archive for candidates' covers, for the
-	// worker and approvals, nil when matching is off. coverWork is the
-	// candidate cover worker's state.
-	coverArchive *coverArchive
-	coverWork    coverWork
+	// coverWork is the cover worker's state.
+	coverWork coverWork
 	// sidecar is the attestation sidecar's probe and its last answer.
 	sidecar sidecarWatch
 }

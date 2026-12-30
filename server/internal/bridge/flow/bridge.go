@@ -155,7 +155,7 @@ type Bridge struct {
 
 	retryMin, retryMax, probeEvery, probeTimeout time.Duration
 	// stallLimit bounds one wait on the engine during a stream: for its
-	// headers, and for each read of its body (stallTransport).
+	// headers, and for each read of its body (engineTransport).
 	stallLimit time.Duration
 	// reloadTimeout bounds a root reload; zero leaves the client's own
 	// bound on a call.

@@ -152,6 +152,11 @@ class _StatusTiles extends ConsumerWidget {
     final streaming = server.value?.streaming;
     final sidecarStatus = ref.watch(sidecarStatusProvider);
     final sidecar = sidecarStatus.value;
+    final unanswered =
+        ref.watch(unansweredSourcesProvider).value ??
+        const <SourceUnanswered>[];
+    final nextTries = [for (final source in unanswered) source.nextTryAt]
+      ..sort();
 
     return WaxStatGrid(
       tiles: <StatTile>[
@@ -364,6 +369,24 @@ class _StatusTiles extends ConsumerWidget {
             glyph: WaxIcons.downloads,
             semanticsId: SemanticsIds.adminTile('sidecar'),
             ready: (status) => _sidecarFace(l10n, colors, status),
+          ),
+        if (unanswered.isNotEmpty)
+          StatTile(
+            label: l10n.adminTileUnanswered,
+            value: unanswered.length == 1
+                ? unanswered.single.providerName
+                : l10n.adminTileUnansweredCount(unanswered.length),
+            caption: switch (nextTries
+                .map(l10n.relativeAhead)
+                .nonNulls
+                .firstOrNull) {
+              final next? => l10n.adminTileUnansweredNext(next),
+              null => null,
+            },
+            glyph: WaxIcons.warning,
+            tone: colors.error,
+            semanticsId: SemanticsIds.adminTile('unanswered'),
+            onTap: () => context.go(WaxRoute.adminEnrichment),
           ),
       ],
     );

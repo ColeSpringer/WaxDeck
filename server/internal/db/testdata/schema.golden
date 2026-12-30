@@ -458,6 +458,20 @@ table organize_profiles
   column tag_write|INTEGER|notnull=1|default=0|pk=0
   column updated_at_ns|INTEGER|notnull=1|default=<none>|pk=0
   autoindex pk|unique=1|(name)
+table owed_lookups
+  column album_mbid|TEXT|notnull=1|default=''|pk=0
+  column attempts|INTEGER|notnull=1|default=0|pk=0
+  column created_at_ns|INTEGER|notnull=1|default=<none>|pk=0
+  column entry_id|TEXT|notnull=1|default=<none>|pk=0
+  column item_pid|TEXT|notnull=1|default=<none>|pk=1
+  column last_error|TEXT|notnull=1|default=''|pk=0
+  column last_source|TEXT|notnull=1|default=''|pk=0
+  column next_at_ns|INTEGER|notnull=1|default=0|pk=0
+  column release_mbid|TEXT|notnull=1|default=<none>|pk=0
+  column what|TEXT|notnull=1|default=<none>|pk=2
+  autoindex pk|unique=1|(item_pid,what)
+  index owed_lookups_due|unique=0|partial=0|(what,next_at_ns)
+  index owed_lookups_entry|unique=0|partial=0|(entry_id)
 table play_state_stamps
   column gpodder_action|INTEGER|notnull=1|default=0|pk=0
   column item_pid|TEXT|notnull=1|default=<none>|pk=2

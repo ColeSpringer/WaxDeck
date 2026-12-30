@@ -205,6 +205,19 @@ func (d *DB) SetPendingSnapshot(ctx context.Context, id, snapshot string) error 
 	return nil
 }
 
+// SwapDecidedSnapshot sets the snapshot of an entry an approval decided to
+// now where it still is was, touching nothing else. ok is false when it was
+// not: another entry's import rewrote it, or the decision was taken back.
+func (d *DB) SwapDecidedSnapshot(ctx context.Context, id, was, now string) (bool, error) {
+	res, err := d.w.ExecContext(ctx, `UPDATE review_entries SET snapshot = ?
+		WHERE id = ? AND status IN ('applied', 'auto-applied') AND snapshot = ?`, now, id, was)
+	if err != nil {
+		return false, fmt.Errorf("db: writing a decided entry's before-state: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 // RewriteRevertSnapshots rewrites, in one transaction, the snapshots a
 // revert would restore that hold any of needles as text: those of the
 // applied, auto-applied, as-is and unofficial entries but except. rewrite
@@ -389,6 +402,31 @@ func (d *DB) StoppedDecisions(ctx context.Context, except string) ([]StoredSnaps
 // worker does, would put back a reference written since.
 func (d *DB) UpdateReviewEntry(ctx context.Context, e ReviewEntry) error {
 	return updateReviewEntry(ctx, d.w, e, false)
+}
+
+// ApplyReviewEntry is UpdateReviewEntry for an approval as it is decided,
+// with what it still owes its tracks, in one transaction.
+func (d *DB) ApplyReviewEntry(ctx context.Context, e ReviewEntry, owed []OwedLookup) error {
+	tx, err := d.w.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("db: applying review entry: %w", err)
+	}
+	defer tx.Rollback()
+	if err := updateReviewEntry(ctx, tx, e, false); err != nil {
+		return err
+	}
+	if err := dropOwedOf(ctx, tx, e.ID); err != nil {
+		return err
+	}
+	for _, o := range owed {
+		if err := oweLookup(ctx, tx, o); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("db: applying review entry: %w", err)
+	}
+	return nil
 }
 
 // UpdateReviewEntryArt is UpdateReviewEntry writing the picture
@@ -759,19 +797,19 @@ type MatchQueueRow struct {
 }
 
 // LeaseMatch claims the lease-free identify job with the smallest
-// priority, the oldest of those, and charges it the attempt, answering
+// priority, lowest at most, the oldest of those, and charges it the attempt, answering
 // the charged count: an attempt that never reports back (a panic, a
 // killed process) has been counted. ErrNotFound when the queue is idle.
-func (d *DB) LeaseMatch(ctx context.Context, nowNS, leaseNS int64, maxAttempts int) (MatchQueueRow, error) {
+func (d *DB) LeaseMatch(ctx context.Context, nowNS, leaseNS int64, maxAttempts, lowest int) (MatchQueueRow, error) {
 	row := d.w.QueryRowContext(ctx, `
 		UPDATE match_queue SET lease_until_ns = ? + ?, attempts = attempts + 1
 		WHERE id = (
 			SELECT id FROM match_queue
-			WHERE lease_until_ns < ? AND next_at_ns <= ? AND attempts < ?
+			WHERE lease_until_ns < ? AND next_at_ns <= ? AND attempts < ? AND priority <= ?
 			ORDER BY priority, id LIMIT 1
 		)
 		RETURNING id, entry_id, attempts`,
-		nowNS, leaseNS, nowNS, nowNS, maxAttempts)
+		nowNS, leaseNS, nowNS, nowNS, maxAttempts, lowest)
 	var r MatchQueueRow
 	if err := row.Scan(&r.ID, &r.EntryID, &r.Attempts); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -829,6 +867,22 @@ func (d *DB) FailMatch(ctx context.Context, id int64, charged int, msg string, r
 		return false, fmt.Errorf("db: failing match: %w", err)
 	}
 	return held, nil
+}
+
+// PutOffMatch is FailMatch for a run that is not to cost its attempt: the
+// job goes back with one fewer than the charged count, held until
+// retryAtNS.
+func (d *DB) PutOffMatch(ctx context.Context, id int64, charged int, msg string, retryAtNS int64) error {
+	_, err := d.w.ExecContext(ctx, `
+		UPDATE match_queue SET lease_until_ns = 0,
+			next_at_ns = CASE WHEN attempts = ? THEN ? ELSE next_at_ns END,
+			last_error = CASE WHEN attempts = ? THEN ? ELSE last_error END,
+			attempts = CASE WHEN attempts = ? THEN attempts - 1 ELSE attempts END
+		WHERE id = ?`, charged, retryAtNS, charged, msg, charged, id)
+	if err != nil {
+		return fmt.Errorf("db: putting off match: %w", err)
+	}
+	return nil
 }
 
 // RenewMatchLease holds a leased job until untilNS.

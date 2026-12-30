@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/colespringer/waxbin/read"
 
 	"github.com/colespringer/waxdeck/server/internal/match"
+	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
 // AlbumFillDTO is what filling an album in from its release did: the fields
@@ -19,7 +21,10 @@ import (
 type AlbumFillDTO struct {
 	Filled                     []string
 	Unanswered, UnknownRelease bool
-	Failures                   []WriteBackFailureDTO
+	// CreditsUnanswered says that MusicBrainz did not answer for the tracks'
+	// genres and credits, the rest being filled in.
+	CreditsUnanswered bool
+	Failures          []WriteBackFailureDTO
 }
 
 // albumFillLookup bounds a fill's one lookup. MusicBrainz is asked at a
@@ -27,15 +32,17 @@ type AlbumFillDTO struct {
 const albumFillLookup = 20 * time.Second
 
 // albumFillFields is what a fill may write, in the order it is answered.
-var albumFillFields = []string{"barcode", "label", "catalog_number", "media", "country", "track_total", "disc_total"}
+var albumFillFields = []string{"barcode", "label", "catalog_number", "media", "country", "track_total", "disc_total", "genre", "credits"}
 
 // FillAlbum looks up the release an album's id names and writes what the
 // album and its tracks lack of it, and what MusicBrainz gave them before
 // that this release has otherwise, as an earlier id's. It clears nothing,
 // and changes nothing a person set or locked nor a value from the files or
-// another provider. A release group is an administrator's, so its type is
-// left. A lookup that fails or runs late, and an id MusicBrainz does not
-// know, write nothing. A server with matching off refuses.
+// another provider. A second lookup gives its tracks the credits and genres
+// they lack, as an approval's worker does. A release group is an
+// administrator's, so its type is left. A lookup that fails or runs late, and
+// an id MusicBrainz does not know, write nothing. A server with matching off
+// refuses.
 func (l *Ingest) FillAlbum(ctx context.Context, apiAlbumPID string, writeBack bool) (AlbumFillDTO, error) {
 	if l.releases == nil {
 		return AlbumFillDTO{}, &Error{Kind: KindFeature, Msg: "matching is off on this server, so it looks no release up",
@@ -58,7 +65,7 @@ func (l *Ingest) FillAlbum(ctx context.Context, apiAlbumPID string, writeBack bo
 	if id == "" {
 		return AlbumFillDTO{}, &Error{Kind: KindConflict, Msg: "the album has no MusicBrainz release ID to fill it in from"}
 	}
-	release, err := l.lookUpRelease(ctx, id)
+	release, err := l.lookUpRelease(providers.WithUrgency(ctx), id)
 	switch {
 	case err != nil:
 		l.log.Info("filling an album in: MusicBrainz did not answer", "album", apiAlbumPID, "release", id, "err", err)
@@ -101,6 +108,10 @@ func (l *Ingest) FillAlbum(ctx context.Context, apiAlbumPID string, writeBack bo
 		return AlbumFillDTO{}, err
 	}
 	out.Failures = append(out.Failures, failures...)
+	if failures, out.CreditsUnanswered, err = l.fillCredits(ctx, album, id, release, writeBack, filled); err != nil {
+		return AlbumFillDTO{}, err
+	}
+	out.Failures = append(out.Failures, failures...)
 	for _, field := range albumFillFields {
 		if filled[field] {
 			out.Filled = append(out.Filled, field)
@@ -112,13 +123,68 @@ func (l *Ingest) FillAlbum(ctx context.Context, apiAlbumPID string, writeBack bo
 // lookUpRelease asks MusicBrainz for a release within the fill's bound; nil
 // for one it does not have.
 func (l *Ingest) lookUpRelease(ctx context.Context, id string) (*match.Release, error) {
-	bound := albumFillLookup
-	if l.fillLookupBound > 0 {
-		bound = l.fillLookupBound
-	}
-	ctx, cancel := context.WithTimeout(ctx, bound)
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(l.fillLookupBound, albumFillLookup))
 	defer cancel()
 	return l.releases.ReleaseByMBID(ctx, id)
+}
+
+// fillCredits gives the album's tracks the genres and credits of release they
+// lack, each those of its recording, or of the one at its disc and number. It
+// notes in filled which of the two any track took and answers the files that
+// did not take them. id is the album's own, which release has another one than
+// where MusicBrainz merged the two. A lookup that fails gives none, unanswered.
+func (l *Ingest) fillCredits(ctx context.Context, album model.PID, id string, release *match.Release, writeBack bool, filled map[string]bool) (failures []WriteBackFailureDTO, unanswered bool, err error) {
+	if l.releaseCredits == nil {
+		return nil, false, nil
+	}
+	lookup, cancel := context.WithTimeout(providers.WithUrgency(ctx), cmp.Or(l.fillLookupBound, albumFillLookup))
+	defer cancel()
+	credits, err := l.releaseCredits(lookup, release.MBID)
+	if err != nil {
+		l.log.Info("filling an album in: MusicBrainz did not answer for its credits", "album", album, "release", release.MBID, "err", err)
+		return nil, true, nil
+	}
+	tracks, err := l.albumTracks(ctx, album, 200)
+	if err != nil {
+		return nil, false, err
+	}
+	late := map[model.PID]lateCredits{}
+	for _, it := range tracks {
+		// Moved off the release while it was asked for, or without a file.
+		if it.AlbumMBID != id || len(it.Path) == 0 {
+			continue
+		}
+		rec, ok := credits[it.MBID]
+		if disc := discOn(it, release); !ok {
+			for _, t := range release.Tracks {
+				if t.Disc == disc && t.Position == it.TrackNo {
+					rec = credits[t.RecordingMBID]
+				}
+			}
+		}
+		c, err := l.lateFor(ctx, it, rec)
+		if err != nil {
+			l.log.Info("filling an album in: a track takes no credits or genre", "item", it.PID, "err", err)
+			continue
+		}
+		late[it.PID] = c
+		filled["genre"] = filled["genre"] || c.genre != ""
+		filled["credits"] = filled["credits"] || len(c.roles) > 0
+	}
+	refused, err := l.writeLate(ctx, late, writeBack)
+	for _, wbe := range refused {
+		failures = append(failures, writeBackFailures(wbe)...)
+	}
+	return failures, false, err
+}
+
+// discOn is the disc of release a track is on: the one its number names, or
+// the only one.
+func discOn(it *model.ItemView, release *match.Release) int {
+	if it.DiscNo == 0 && release.Media == 1 && len(release.Tracks) > 0 {
+		return release.Tracks[0].Disc
+	}
+	return it.DiscNo
 }
 
 // fillTotals writes the album's tracks' totals from release in one batch,
@@ -137,10 +203,7 @@ func (l *Ingest) fillTotals(ctx context.Context, album model.PID, release *match
 	var batch []model.ItemFieldEdit
 	var pids []model.PID
 	for _, it := range tracks {
-		disc := it.DiscNo
-		if disc == 0 && release.Media == 1 && len(release.Tracks) > 0 {
-			disc = release.Tracks[0].Disc
-		}
+		disc := discOn(it, release)
 		want := map[string]int{"disc_total": discTotal(disc, release.Media)}
 		if total := perDisc[disc]; it.TrackNo <= total {
 			want["track_total"] = total

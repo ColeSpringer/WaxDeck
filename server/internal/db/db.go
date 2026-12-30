@@ -884,6 +884,27 @@ const baselineSchema = `
 		item_pid TEXT PRIMARY KEY,
 		art_hash TEXT NOT NULL
 	);
+	-- What an approval still owes an item: the release's cover, or its
+	-- credits and genres (what), asked for again at next_at_ns. entry_id is
+	-- the approval, release_mbid what it applied and album_mbid the id the
+	-- item's album held just after, which another release's takes the place
+	-- of. last_source is the source that did not answer last, empty while
+	-- none was asked or all answered, and last_error what it said.
+	CREATE TABLE owed_lookups (
+		item_pid      TEXT    NOT NULL,
+		what          TEXT    NOT NULL,
+		entry_id      TEXT    NOT NULL,
+		release_mbid  TEXT    NOT NULL,
+		album_mbid    TEXT    NOT NULL DEFAULT '',
+		attempts      INTEGER NOT NULL DEFAULT 0,
+		next_at_ns    INTEGER NOT NULL DEFAULT 0,
+		last_source   TEXT    NOT NULL DEFAULT '',
+		last_error    TEXT    NOT NULL DEFAULT '',
+		created_at_ns INTEGER NOT NULL,
+		PRIMARY KEY (item_pid, what)
+	) WITHOUT ROWID;
+	CREATE INDEX owed_lookups_due ON owed_lookups (what, next_at_ns);
+	CREATE INDEX owed_lookups_entry ON owed_lookups (entry_id);
 	-- The fields a person locked with the lock button, by item. WaxBin
 	-- keeps a provider as the source of its value's lock, so without
 	-- this a person's lock there reads as an approval's. It counts only

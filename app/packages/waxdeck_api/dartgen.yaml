@@ -30,6 +30,7 @@ models:
       mayFill: {default: false}
   AlbumFill:
     fields:
+      creditsUnanswered: {default: false}
       unknownRelease: {default: false}
   ArtRoleInfo:
     fields:
@@ -655,6 +656,7 @@ operations:
   # before it answers, here and in renameEntity, bulkEditMetadata and
   # setEntityArtwork.
   editEntity: {long: true}
+  enrichItem: {long: true}
   exchangeOidcCode: {as: oidcExchange, hand: true}
   # A paced lookup, then the album's files.
   fillAlbumFromRelease: {long: true}
@@ -680,6 +682,7 @@ operations:
   # The check counts the whole catalog before it answers.
   getCatalogConsistency: {long: true}
   getDiagnosticSummary: {unwrap: counts}
+  getEnrichmentUnanswered: {unwrap: sources}
   getEntityArtworkLock:
     unwrap: locked
     params:
@@ -774,7 +777,9 @@ operations:
     params:
       ids: {default: []}
   oidcCallback: {skip: true}
+  # As refreshEntityArtwork, one source after another.
   previewEnrichItem:
+    long: true
     params:
       proposal: {omit: true}
   previewInvite: {positional: [token]}

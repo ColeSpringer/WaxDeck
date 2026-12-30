@@ -1452,6 +1452,19 @@ mixin _EnrichmentCalls on _WaxDeckTransport implements EnrichmentApi {
     );
   });
 
+  Future<Response<Object?>> _getEnrichmentUnanswered() =>
+      _send('GET', '/library/enrichment/unanswered');
+
+  @override
+  Future<List<SourceUnanswered>> getEnrichmentUnanswered() => _guard(() async {
+    final response = await _getEnrichmentUnanswered();
+    return _decode(
+      response,
+      'getEnrichmentUnanswered',
+      (v, at) => decodeEnrichmentUnanswered(wireObject(v, at), _wire).sources,
+    );
+  });
+
   Future<Response<Object?>> _putEnrichmentSources({
     required EnrichmentSourcesUpdate body,
   }) => _send(
@@ -2521,11 +2534,12 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     String entityType,
     String entityPid, {
     bool replace = false,
+    bool writeBack = false,
   }) => _guard(() async {
     final response = await _refreshEntityArtwork(
       entityType,
       entityPid,
-      body: ArtworkRefreshRequest(replace: replace),
+      body: ArtworkRefreshRequest(replace: replace, writeBack: writeBack),
     );
     return _decode(
       response,
@@ -2881,6 +2895,7 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     '/items/${Uri.encodeComponent(pid)}/enrich',
     body: encodeEnrichItemRequest(body),
     contentType: 'application/json',
+    extra: const {_longOperation: true},
   );
 
   @override
@@ -2908,6 +2923,7 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     '/items/${Uri.encodeComponent(pid)}/enrich/preview',
     body: encodeEnrichItemRequest(body),
     contentType: 'application/json',
+    extra: const {_longOperation: true},
   );
 
   @override

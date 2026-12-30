@@ -60,22 +60,25 @@ func GenerateExoticCover(dir string) (string, error) {
 }
 
 // RasterCoverSize is the side of the square cover RasterCover draws: the
-// Cover Art Archive's 500 px rendition, which is the one WaxDeck asks it
-// for.
+// Cover Art Archive's 500 px rendition, which is the one a review row draws.
 const RasterCoverSize = 500
 
 // RasterCover encodes a square PNG cover for seed, the picture an archive
 // stub serves for a release: a field and a diagonal band in two colours
 // the seed picks, the band's slope turning with it, so each seed draws a
 // cover of its own and the same seed draws the same bytes.
-func RasterCover(seed int) ([]byte, error) {
+func RasterCover(seed int) ([]byte, error) { return RasterCoverAt(seed, RasterCoverSize) }
+
+// RasterCoverAt is RasterCover size pixels square, as an archive's larger
+// rendition of the same picture.
+func RasterCoverAt(seed, size int) ([]byte, error) {
 	field, band := coverColour(seed), coverColour(seed+7)
 	slope := seed%3 + 1
-	img := image.NewRGBA(image.Rect(0, 0, RasterCoverSize, RasterCoverSize))
-	for y := range RasterCoverSize {
-		for x := range RasterCoverSize {
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	for y := range size {
+		for x := range size {
 			c := field
-			if (x+y*slope)%160 < 48 {
+			if at := RasterCoverSize * (x + y*slope) / size; at%160 < 48 {
 				c = band
 			}
 			img.SetRGBA(x, y, c)

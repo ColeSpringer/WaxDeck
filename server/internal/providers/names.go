@@ -15,6 +15,7 @@ var displayNames = map[string]string{
 	enrich.ProviderListenBrainz:   "ListenBrainz",
 	enrich.ProviderLRCLIB:         "LRCLIB",
 	string(model.SourceYouTube):   "YouTube",
+	"acoustid":                    "AcoustID",
 	"audnexus":                    "Audnexus",
 	"deezer":                      "Deezer",
 	"discogs":                     "Discogs",

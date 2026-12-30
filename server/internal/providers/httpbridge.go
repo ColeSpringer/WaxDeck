@@ -39,7 +39,7 @@ type HTTPBridgeConfig struct {
 	Token string
 	// UserAgent defaults to the WaxDeck identifying string.
 	UserAgent string
-	// HTTPClient defaults to a 15s-timeout client.
+	// HTTPClient defaults to one of the package's own.
 	HTTPClient *http.Client
 	// MinInterval defaults to 500ms. Self-hosted remotes tolerate more,
 	// but the bridge cannot know what the remote itself calls out to.
@@ -47,6 +47,8 @@ type HTTPBridgeConfig struct {
 	// Log records the images an answer carried that were refused; nil
 	// discards.
 	Log *slog.Logger
+	// Rests is told when the remote is left alone; nil for none.
+	Rests *Rests
 }
 
 // HTTPBridge implements enrich.Provider over the published contract.
@@ -72,7 +74,8 @@ const (
 	// container and this server together, and losing that race must not
 	// crash-loop the whole server before the sidecar's first breath; a
 	// remote still unreachable after the retries is a configuration
-	// error, not a race.
+	// error, not a race. The reads are urgent, so a rest the failed ones
+	// earn does not spend the tries left.
 	bridgeProbeAttempts = 5
 	bridgeProbeTimeout  = 5 * time.Second
 )
@@ -98,7 +101,7 @@ func NewHTTPBridge(ctx context.Context, cfg HTTPBridgeConfig) (*HTTPBridge, erro
 	}
 	b := &HTTPBridge{
 		base: strings.TrimRight(cfg.BaseURL, "/"),
-		core: newCore(cfg.HTTPClient, ua, interval),
+		core: newCore(cfg.Label, cfg.HTTPClient, ua, interval),
 		log:  cfg.Log,
 	}
 	if b.log == nil {
@@ -120,7 +123,7 @@ func NewHTTPBridge(ctx context.Context, cfg HTTPBridgeConfig) (*HTTPBridge, erro
 			case <-time.After(backoff):
 			}
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, bridgeProbeTimeout)
+		probeCtx, cancel := context.WithTimeout(WithUrgency(ctx), bridgeProbeTimeout)
 		body, status, err = b.core.get(probeCtx, b.base+"/capabilities", 0)
 		cancel()
 		if err == nil {
@@ -147,6 +150,8 @@ func NewHTTPBridge(ctx context.Context, cfg HTTPBridgeConfig) (*HTTPBridge, erro
 	}
 	b.caps = parseCapabilities(caps.Capabilities)
 	b.name = strings.TrimSpace(caps.Name)
+	b.core.source = b.name
+	cfg.Rests.watch(b.core)
 	b.displayName = cmp.Or(strings.TrimSpace(caps.DisplayName), b.name)
 	if caps.CapabilitiesAt != nil {
 		// What no known rung lists is not served, so it is not advertised

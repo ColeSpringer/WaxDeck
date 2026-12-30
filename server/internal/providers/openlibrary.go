@@ -19,11 +19,13 @@ import (
 type OpenLibraryConfig struct {
 	// Log receives a Debug line per network answer; nil logs nothing.
 	Log *slog.Logger
+	// Rests is told when the source is left alone; nil for none.
+	Rests *Rests
 	// BaseURL defaults to "https://openlibrary.org" (key-free API).
 	BaseURL string
 	// UserAgent defaults to the WaxDeck identifying string.
 	UserAgent string
-	// HTTPClient defaults to a 15s-timeout client.
+	// HTTPClient defaults to one of the package's own.
 	HTTPClient *http.Client
 	// MinInterval defaults to 500ms.
 	MinInterval time.Duration
@@ -62,7 +64,7 @@ func NewOpenLibrary(cfg OpenLibraryConfig) *OpenLibrary {
 	return &OpenLibrary{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
-		core: withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
+		core: withLog(cfg.Rests.watch(newCore("openlibrary", cfg.HTTPClient, ua, interval)), cfg.Log),
 	}
 }
 

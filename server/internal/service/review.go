@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -68,6 +69,16 @@ type ReviewEntryDTO struct {
 	// FiledName is what a decision that filed the track under the
 	// suggested name filed it as, nil otherwise.
 	FiledName *ReviewNameDTO
+	// CoverOwed is where the release's cover stands that some of an applied
+	// entry's tracks still wait for, nil for none.
+	CoverOwed *CoverOwedDTO
+}
+
+// CoverOwedDTO is a cover on its way: the source that did not answer last,
+// and when it is asked again, all empty while nothing went wrong.
+type CoverOwedDTO struct {
+	Provider, ProviderName string
+	NextTryAt              time.Time
 }
 
 // ReviewNameDTO is an artist and a title a track reads.
@@ -253,6 +264,10 @@ func (l *Ingest) ListReviewQueue(ctx context.Context, uc *UserCtx, status, curso
 	if err != nil {
 		return nil, "", &Error{Kind: KindInternal, Err: err}
 	}
+	covers, err := l.coversOwed(ctx, rows...)
+	if err != nil {
+		return nil, "", &Error{Kind: KindInternal, Err: err}
+	}
 	art := l.entriesArt(ctx, uc, rows)
 	states, err := l.identifyStates(ctx, rows...)
 	if err != nil {
@@ -263,7 +278,7 @@ func (l *Ingest) ListReviewQueue(ctx context.Context, uc *UserCtx, status, curso
 	for _, r := range rows {
 		dto := reviewDTO(r)
 		dto.Best = cmp.Or(best[r.ID], dto.Best)
-		dto.IdentifyState = states[r.ID]
+		dto.IdentifyState, dto.CoverOwed = states[r.ID], covers[r.ID]
 		dto.ArtPID, dto.ArtHash = art[r.ID].ref, art[r.ID].hash
 		dto.DuplicateCount = dups[r.ID]
 		dto.Revertible = mayUndo(uc, &r, func() bool { return l.stagedFilesGone(uploads[r.ID]) })
@@ -306,6 +321,33 @@ func (l *Ingest) identifyStates(ctx context.Context, rows ...wdb.ReviewEntry) (m
 			out[id] = identifyRetrying
 		default:
 			out[id] = identifyQueued
+		}
+	}
+	return out, nil
+}
+
+// coversOwed is where the covers stand that the applied ones of rows owe
+// their tracks, by entry, in one read: the source that did not answer, of the
+// track due first.
+func (l *Ingest) coversOwed(ctx context.Context, rows ...wdb.ReviewEntry) (map[string]*CoverOwedDTO, error) {
+	var ids []string
+	for _, r := range rows {
+		if r.Status == reviewApplied || r.Status == reviewAutoApplied {
+			ids = append(ids, r.ID)
+		}
+	}
+	owed, err := l.db.OwedLookupsOf(ctx, wdb.OwedCover, ids...)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*CoverOwedDTO{}
+	for _, o := range owed {
+		if out[o.EntryID] == nil {
+			out[o.EntryID] = &CoverOwedDTO{}
+		}
+		if dto := out[o.EntryID]; o.LastSource != "" && dto.Provider == "" {
+			dto.Provider, dto.ProviderName = o.LastSource, l.Enrichment.ProviderName(o.LastSource)
+			dto.NextTryAt = time.Unix(0, o.NextAtNS).UTC()
 		}
 	}
 	return out, nil
@@ -359,6 +401,11 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 		l.heldOpened(ctx, &e, &payload, held.missing)
 	}
 	detail.IdentifyState = states[e.ID]
+	covers, err := l.coversOwed(ctx, e)
+	if err != nil {
+		return ReviewDetailDTO{}, &Error{Kind: KindInternal, Err: err}
+	}
+	detail.CoverOwed = covers[e.ID]
 	// The caller passed reviewEntryForCaller, so it is the entry's
 	// submitter or an administrator: the name goes to no one else.
 	if e.UploadedBy != "" {
@@ -529,6 +576,11 @@ func (l *Ingest) entryDTO(ctx context.Context, uc *UserCtx, e wdb.ReviewEntry) R
 		l.log.Warn("reading an entry's identify job", "entry", e.ID, "err", err)
 	}
 	dto.IdentifyState = states[e.ID]
+	covers, err := l.coversOwed(ctx, e)
+	if err != nil {
+		l.log.Warn("reading the covers an entry is owed", "entry", e.ID, "err", err)
+	}
+	dto.CoverOwed = covers[e.ID]
 	dto.ArtPID, dto.ArtHash = l.entryArt(ctx, uc, e)
 	dto.Revertible = l.mayUndoNow(ctx, uc, &e)
 	return dto
@@ -547,8 +599,10 @@ func (l *Ingest) mayUndoNow(ctx context.Context, uc *UserCtx, e *wdb.ReviewEntry
 // first's half-done state as its own; ok is false while another holds it.
 // A track is held the same way, by its pid (holdTracks). A declined import
 // the claim held off goes once it is released.
-func (l *Ingest) claimEntry(id string) (release func(), ok bool) {
-	if _, busy := l.deciding.LoadOrStore(id, struct{}{}); busy {
+func (l *Ingest) claimEntry(id string) (release func(), ok bool) { return l.claim(id, struct{}{}) }
+
+func (l *Ingest) claim(id string, by any) (release func(), ok bool) {
+	if _, busy := l.deciding.LoadOrStore(id, by); busy {
 		return nil, false
 	}
 	return func() {
@@ -557,6 +611,94 @@ func (l *Ingest) claimEntry(id string) (release func(), ok bool) {
 			l.importLater([]string{id})
 		}
 	}, true
+}
+
+// payment is the claim on an entry whose tracks are getting what its approval
+// owed them. done closes as it ends, and wanted asks it to end soon.
+type payment struct {
+	done   chan struct{}
+	wanted atomic.Bool
+}
+
+// claimToPay is claimEntry for a payment, which waits as untilFree does.
+func (l *Ingest) claimToPay(id string) (p *payment, release func(), ok bool) {
+	p = &payment{done: make(chan struct{})}
+	for l.untilFree(id) {
+		if free, ok := l.claim(id, p); ok {
+			return p, func() { free(); close(p.done) }, true
+		}
+	}
+	return nil, nil, false
+}
+
+// claimGrace is how long a payment waits for a decision to let go: one shows
+// what it owes a moment before it does.
+const claimGrace = time.Second
+
+// untilFree waits for whoever holds an entry or a track: a decision for
+// claimGrace, another payment its turn, since an approval's cover and its
+// credits come at much the same time. It reports whether nobody holds it.
+func (l *Ingest) untilFree(id string) bool {
+	for began := time.Now(); ; {
+		by, held := l.deciding.Load(id)
+		if !held {
+			return true
+		}
+		if other, paying := by.(*payment); paying {
+			if other.wanted.Load() || !other.over(undoWait-time.Since(began)) {
+				return false
+			}
+			continue
+		}
+		if time.Since(began) > claimGrace {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// over waits for the payment to end, for wait at most, and reports whether it
+// did.
+func (p *payment) over(wait time.Duration) bool {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-p.done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
+// undoWait is how long an undo waits for a payment under way.
+const undoWait = 5 * time.Second
+
+// claimToUndo is claimEntry for an undo, which waits for a payment under way
+// where it would be refused over a decision.
+func (l *Ingest) claimToUndo(ctx context.Context, id string) (release func(), ok bool) {
+	limit := time.NewTimer(undoWait)
+	defer limit.Stop()
+	for {
+		if release, ok := l.claimEntry(id); ok {
+			return release, true
+		}
+		by, held := l.deciding.Load(id)
+		if !held {
+			continue
+		}
+		p, paying := by.(*payment)
+		if !paying {
+			return nil, false
+		}
+		p.wanted.Store(true)
+		select {
+		case <-p.done:
+		case <-limit.C:
+			return nil, false
+		case <-ctx.Done():
+			return nil, false
+		}
+	}
 }
 
 // holdTracks holds the tracks a decision or an undo of an entry writes over,
@@ -1400,7 +1542,7 @@ func (l *Ingest) revertReviewEntry(ctx context.Context, uc *UserCtx, id string) 
 	fail := func(err error) (wdb.ReviewEntry, DecisionWords, error) {
 		return wdb.ReviewEntry{}, DecisionWords{}, err
 	}
-	release, ok := l.claimEntry(id)
+	release, ok := l.claimToUndo(ctx, id)
 	if !ok {
 		return fail(errEntryBusy())
 	}
@@ -1577,8 +1719,6 @@ type BulkOutcome struct {
 // DecideReviewBulk applies one decision to many entries independently,
 // reporting each as the single decide would.
 func (l *Ingest) DecideReviewBulk(ctx context.Context, uc *UserCtx, entryIDs []string, action string) []BulkOutcome {
-	// One bound on the approvals' cover fetches for the whole call.
-	ctx = withCoverBudget(ctx, bulkCoverBudget)
 	out := make([]BulkOutcome, 0, len(entryIDs))
 	for _, id := range entryIDs {
 		e, said, err := l.decideReviewEntry(ctx, uc, id, action, "", "", nil, true)

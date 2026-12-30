@@ -133,7 +133,7 @@ func TestCompleteMatchKeepsTheJobOfANewSearch(t *testing.T) {
 	}
 	lease := func() MatchQueueRow {
 		t.Helper()
-		row, err := d.LeaseMatch(ctx, 10, 1000, 5)
+		row, err := d.LeaseMatch(ctx, 10, 1000, 5, MatchBackground)
 		if err != nil {
 			t.Fatalf("leasing: %v", err)
 		}
@@ -164,7 +164,7 @@ func TestCompleteMatchKeepsTheJobOfANewSearch(t *testing.T) {
 	if err := d.CompleteMatch(ctx, again.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.LeaseMatch(ctx, 10, 1000, 5); err != ErrNotFound {
+	if _, err := d.LeaseMatch(ctx, 10, 1000, 5, MatchBackground); err != ErrNotFound {
 		t.Fatalf("lease after the new run completed = %v, want an empty queue", err)
 	}
 }
@@ -369,7 +369,7 @@ func TestLeaseMatchChargesTheAttempt(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
 	identifyingEntry(t, d, "rv-1")
-	row, err := d.LeaseMatch(ctx, 10, 1000, 5)
+	row, err := d.LeaseMatch(ctx, 10, 1000, 5, MatchBackground)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +382,7 @@ func TestLeaseMatchChargesTheAttempt(t *testing.T) {
 	if n := matchAttempts(t, d, row.ID); n != 1 {
 		t.Fatalf("after a failure attempts = %d, want the lease's 1 alone", n)
 	}
-	row, err = d.LeaseMatch(ctx, 30, 1000, 5)
+	row, err = d.LeaseMatch(ctx, 30, 1000, 5, MatchBackground)
 	if err != nil || row.Attempts != 2 {
 		t.Fatalf("the second lease = %+v, %v; want attempt 2", row, err)
 	}
@@ -507,14 +507,14 @@ func TestReleaseMatchLeasesFreesACutRun(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
 	identifyingEntry(t, d, "rv-1")
-	row, err := d.LeaseMatch(ctx, 10, 1000, 5)
+	row, err := d.LeaseMatch(ctx, 10, 1000, 5, MatchBackground)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := d.ReleaseMatchLeases(ctx); err != nil {
 		t.Fatal(err)
 	}
-	again, err := d.LeaseMatch(ctx, 20, 1000, 5)
+	again, err := d.LeaseMatch(ctx, 20, 1000, 5, MatchBackground)
 	if err != nil || again.ID != row.ID || again.Attempts != 2 {
 		t.Fatalf("lease after the release = %+v, %v; want the cut job again at attempt 2", again, err)
 	}
@@ -535,7 +535,7 @@ func leaseOrder(t *testing.T, d *DB) []string {
 	t.Helper()
 	var got []string
 	for {
-		row, err := d.LeaseMatch(context.Background(), 10, 1000, 5)
+		row, err := d.LeaseMatch(context.Background(), 10, 1000, 5, MatchBackground)
 		if errors.Is(err, ErrNotFound) {
 			return got
 		}

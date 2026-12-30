@@ -1,10 +1,10 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -23,13 +23,6 @@ const (
 	// a wake inside it works the entries people opened and the ones
 	// identifications named only.
 	coverRelistEvery = time.Minute
-	// coverBackoffFirst is the pause after a failure, doubling with each
-	// failure in a row up to coverBackoffMax: long enough to sit out a
-	// throttle or a busy spell, short enough to notice the archive is back
-	// within the hour. They match the identify worker's back-off on its
-	// providers.
-	coverBackoffFirst = time.Minute
-	coverBackoffMax   = 30 * time.Minute
 	// coverFailLimit is how many failures pass a key over until an
 	// identification names it again.
 	coverFailLimit = 3
@@ -46,9 +39,9 @@ const (
 	coverSweepEvery = time.Hour
 )
 
-// coverWork is the candidate cover worker's state, all of it in memory:
-// a restart derives the work again from the pending entries and the
-// store's listing.
+// coverWork is the cover worker's state, all of it in memory: a restart
+// derives the work again from the pending entries, the store's listing and
+// what approvals owe.
 type coverWork struct {
 	wake chan struct{}
 
@@ -72,21 +65,20 @@ type coverWork struct {
 	// when the pending entries were last read.
 	list   []wdb.PendingCandidates
 	listed time.Time
-	// failed are the keys that failed since the pass under way started,
-	// asked again in the next one rather than straight after the
-	// back-off.
-	failed map[coverKey]bool
+	// failed are the keys that failed and when, asked again in a pass that
+	// starts coverRelistEvery on or later.
+	failed map[coverKey]time.Time
 	// touched are the entries owed a marker once their covers settle:
 	// the worker asked for one of their covers, or a person or an
 	// identification saw one still to settle. Both queues' owed flags move
 	// here together at the top of each step, so an entry on both is owed
 	// one marker, and its marker clears them on both.
 	touched map[string]bool
-	// inRow counts failures in a row, and resumeAt is when the worker may
-	// ask the archive again.
-	inRow    int
-	resumeAt time.Time
-	swept    time.Time
+	// resumeAt is when the archive, left alone for now, is asked again for
+	// what nobody waits on, and owedAt when the next cover an approval owes
+	// is due, zero for none.
+	resumeAt, owedAt time.Time
+	swept            time.Time
 	// full says background fetching met the cap. It stays off until a
 	// sweep leaves the store below the cap, so a cover a person's write
 	// displaced is not fetched straight back.
@@ -133,12 +125,13 @@ func (l *Ingest) coverWakeup() {
 	}
 }
 
-// RunCandidateCovers is the candidate cover worker: it fetches the covers
-// review candidates show into the cover store, one at a time at the
-// archive's pace, on each wake, on a slow tick, and when a back-off from
-// the archive ends. Without an archive client there is nothing to run.
+// RunCandidateCovers is the cover worker: it fetches the covers review
+// candidates show into the cover store and those approvals owe onto their
+// tracks, one at a time at the archive's pace, on each wake, on a slow tick,
+// when the archive's rest ends, and when the next one owed is due. Without an
+// archive client there is nothing to run.
 func (l *Ingest) RunCandidateCovers(ctx context.Context) error {
-	if l.coverArchive == nil {
+	if l.releaseCovers == nil {
 		return nil
 	}
 	tick := time.NewTicker(coverWorkerTick)
@@ -148,8 +141,14 @@ func (l *Ingest) RunCandidateCovers(ctx context.Context) error {
 		}
 		var resume <-chan time.Time
 		var timer *time.Timer
-		if d := l.coverWork.resumeAt.Sub(l.candidateCovers.now()); d > 0 {
-			timer = time.NewTimer(d)
+		now, next := l.candidateCovers.now(), time.Time{}
+		for _, at := range []time.Time{l.coverWork.resumeAt, l.coverWork.owedAt} {
+			if at.After(now) && (next.IsZero() || at.Before(next)) {
+				next = at
+			}
+		}
+		if !next.IsZero() {
+			timer = time.NewTimer(next.Sub(now))
 			resume = timer.C
 		}
 		select {
@@ -167,28 +166,28 @@ func (l *Ingest) RunCandidateCovers(ctx context.Context) error {
 	}
 }
 
-// drainCandidateCovers runs one step of the candidate cover worker, one
-// ask of the archive, and answers whether to go on. Entries people opened
-// go first, as their writes, then as background writes the entries
-// identifications named and a pass over the pending entries, newest
-// first. At the store's cap nothing runs in the background, so nothing is
-// listed. An idle worker sweeps the store.
+// drainCandidateCovers runs one step of the cover worker, one cover, and
+// answers whether to go on. Entries people opened go first, as their writes,
+// then what approvals owe and is due, then as background writes the entries
+// identifications named and a pass over the pending entries, newest first.
+// While the archive rests, and at the store's cap, nothing runs in the
+// background, so nothing is listed. An idle worker sweeps the store.
 func (l *Ingest) drainCandidateCovers(ctx context.Context) bool {
-	a, w := l.coverArchive, &l.coverWork
-	if a == nil || ctx.Err() != nil {
+	w := &l.coverWork
+	if l.releaseCovers == nil || ctx.Err() != nil {
 		return false
 	}
-	now := a.store.now()
-	if now.Before(w.resumeAt) {
-		return false
-	}
+	now := l.candidateCovers.now()
 	if w.failed == nil {
-		w.failed = map[coverKey]bool{}
+		w.failed = map[coverKey]time.Time{}
 		w.touched = map[string]bool{}
 	}
 	w.takeUpOwed()
-	if l.coversQueued(ctx, &w.opened, coverPerson) {
+	if l.coversQueued(ctx, &w.opened, coverPerson) || l.payOwedCovers(ctx, now) {
 		return true
+	}
+	if now.Before(w.resumeAt) {
+		return false
 	}
 	if !l.roomForBackground() {
 		// No pass runs at the cap. Each wake starts afresh, so what failed
@@ -274,8 +273,9 @@ func (l *Ingest) coversListed(ctx context.Context, now time.Time) bool {
 	w.mu.Unlock()
 	if (w.list == nil || relist) && now.Sub(w.listed) >= coverRelistEvery {
 		if w.list == nil {
-			// A pass starts: what failed in the last is asked again.
-			clear(w.failed)
+			// A pass starts: what failed in the last is asked again, and what
+			// failed a moment ago in the next.
+			maps.DeleteFunc(w.failed, func(_ coverKey, at time.Time) bool { return now.Sub(at) >= coverRelistEvery })
 		}
 		if !l.listCoverWork(ctx, now) {
 			return false
@@ -453,7 +453,7 @@ func (w *coverWork) enqueueLocked(q *[]queuedCover, id string, limit int) bool {
 // to settle: a release's front, unless MusicBrainz says it has none, and
 // its release group's once the release is a miss or passed over. A key
 // passed over, and one in skip, settle nothing.
-func (l *Ingest) coverWant(cands []wdb.CandidateRef, skip map[coverKey]bool) (coverJob, coverStep) {
+func (l *Ingest) coverWant(cands []wdb.CandidateRef, skip map[coverKey]time.Time) (coverJob, coverStep) {
 	w, s := &l.coverWork, l.candidateCovers
 	passedOver := func(k coverKey) bool {
 		w.mu.Lock()
@@ -471,7 +471,7 @@ func (l *Ingest) coverWant(cands []wdb.CandidateRef, skip map[coverKey]bool) (co
 			continue
 		case st.miss, passedOver(rk):
 			// The group's front may stand in for the release's.
-		case skip[rk]:
+		case !skip[rk].IsZero():
 			later = true
 			continue
 		case c.Front != nil && !*c.Front:
@@ -485,7 +485,7 @@ func (l *Ingest) coverWant(cands []wdb.CandidateRef, skip map[coverKey]bool) (co
 		}
 		switch gs := s.state(gk); {
 		case gs.stored, gs.miss, passedOver(gk):
-		case skip[gk]:
+		case !skip[gk].IsZero():
 			later = true
 		default:
 			return coverJob{key: gk, mbid: c.ReleaseGroupMBID}, coverAsk
@@ -511,49 +511,73 @@ func (l *Ingest) nextCoverJob(ctx context.Context, e *wdb.PendingCandidates) (co
 			if ctx.Err() == nil {
 				l.log.Warn("recording a release with no front", "key", job.key.stem(), "err", err)
 			}
-			w.failed[job.key] = true
+			w.failed[job.key] = l.candidateCovers.now()
 		}
 	}
 }
 
-// runCoverJob asks the archive for one key of e, by writing what it
-// fetches, and reads the answer: a failure that is not a miss pauses the
-// whole worker on a growing delay and counts against the key. An entry
-// it leaves settled is marked at once.
+// fetchCandidateCover asks the archive for one key's front and keeps the
+// answer as by writes it: a cover, or a miss. err is the archive's failure, and
+// kept the store's. One somebody waits on is asked urgently, past a rest.
+func (l *Ingest) fetchCandidateCover(ctx context.Context, job coverJob, by coverWriter) (err, kept error) {
+	if by == coverPerson {
+		ctx = providers.WithUrgency(ctx)
+	}
+	fetch := l.releaseCovers.FrontCover
+	if job.key.kind == coverGroup {
+		fetch = l.releaseCovers.GroupFrontCover
+	}
+	data, _, err := fetch(ctx, job.mbid)
+	switch {
+	case err == nil:
+		_, kept = l.candidateCovers.putCover(job.key, data, by)
+	case errors.Is(err, providers.ErrNoCover):
+		err, kept = nil, l.candidateCovers.putMiss(job.key)
+	}
+	return err, kept
+}
+
+// runCoverJob fetches one key of e. A failure passes the key over for this
+// pass and counts against it. An archive left alone for now is no failure, nor
+// is a store that takes nothing: what nobody waits on sleeps until the one is
+// asked again, and for a while over the other. An entry it leaves settled is
+// marked at once.
 func (l *Ingest) runCoverJob(ctx context.Context, e *wdb.PendingCandidates, job coverJob, by coverWriter) {
 	w := &l.coverWork
 	w.touched[e.ID] = true
-	ans := l.coverArchive.ask(ctx, job.key, job.mbid, false, by)
+	err, kept := l.fetchCandidateCover(ctx, job, by)
+	resting, rests := errors.AsType[*providers.RestingError](err)
 	switch {
 	case ctx.Err() != nil:
 		return
-	case ans.held:
-	case ans.kept == nil && (ans.err == nil || errors.Is(ans.err, providers.ErrNoCover)):
-		w.inRow = 0
-	case ans.err == nil && errors.Is(ans.kept, errCoverStoreFull):
-		w.inRow = 0
+	case rests:
+		w.resumeAt = resting.Until
+		if by == coverPerson {
+			w.failed[job.key] = l.candidateCovers.now()
+		}
+	case err == nil && kept == nil:
+	case errors.Is(kept, errCoverStoreFull):
 		w.full = true
-	case ans.err == nil && errors.Is(ans.kept, errCoverUnusable):
+	case errors.Is(kept, errCoverUnusable):
 		// No row could draw it, and asking again would fetch the same
-		// picture. Passed over: an approval still takes the bytes.
-		w.inRow = 0
-		l.log.Info("passing over a candidate cover no rendition comes from", "key", job.key.stem(), "err", ans.kept)
+		// picture.
+		l.log.Info("passing over a candidate cover no rendition comes from", "key", job.key.stem(), "err", kept)
 		w.mu.Lock()
 		w.fails[job.key] = coverFailLimit
 		w.mu.Unlock()
+	case kept != nil:
+		// The store takes nothing, a full disk say, which is no failure of the
+		// cover: fetching on would only throw more away.
+		w.failed[job.key] = l.candidateCovers.now()
+		w.resumeAt = l.candidateCovers.now().Add(coverWorkerTick)
+		l.log.Warn("keeping a candidate cover", "key", job.key.stem(), "pause", coverWorkerTick, "err", kept)
 	default:
-		// The archive unwell, or the store unable to keep its answer:
-		// either way asking on now would spend requests for nothing.
-		err := cmp.Or(ans.err, ans.kept)
-		w.inRow++
-		w.failed[job.key] = true
-		pause := min(coverBackoffFirst<<min(w.inRow-1, 5), coverBackoffMax)
-		w.resumeAt = l.candidateCovers.now().Add(pause)
+		w.failed[job.key] = l.candidateCovers.now()
 		w.mu.Lock()
 		w.fails[job.key]++
 		n := w.fails[job.key]
 		w.mu.Unlock()
-		l.log.Warn("fetching a candidate cover", "key", job.key.stem(), "failures", n, "pause", pause, "err", err)
+		l.log.Warn("fetching a candidate cover", "key", job.key.stem(), "failures", n, "err", err)
 	}
 	if _, step := l.coverWant(e.Candidates, w.failed); step == coverSettled {
 		l.coversSettled(ctx, e.ID)
@@ -591,7 +615,7 @@ func (l *Ingest) coversSettled(ctx context.Context, id string) {
 // coversOpened puts an entry a person opened ahead of the worker's other
 // work when a cover it shows is still to settle, and wakes the worker.
 func (l *Ingest) coversOpened(e *wdb.ReviewEntry, cands []reviewCandidateDoc) {
-	if l.coverArchive == nil || e.Status != reviewPending || e.Identifying {
+	if l.releaseCovers == nil || e.Status != reviewPending || e.Identifying {
 		return
 	}
 	if _, step := l.coverWant(candidateRefs(cands), nil); step != coverAsk {
@@ -610,7 +634,7 @@ func (l *Ingest) coversOpened(e *wdb.ReviewEntry, cands []reviewCandidateDoc) {
 // show is still to settle the entry goes ahead of the pass and the worker
 // wakes.
 func (l *Ingest) coversNamed(id string, cands []reviewCandidateDoc) {
-	if l.coverArchive == nil {
+	if l.releaseCovers == nil {
 		return
 	}
 	w := &l.coverWork

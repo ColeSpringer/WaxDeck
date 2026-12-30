@@ -703,7 +703,9 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   }
 
   /// Every ask for an entity's automatic picture.
-  final List<({String entityType, String entityPid, bool replace})>
+  final List<
+    ({String entityType, String entityPid, bool replace, bool writeBack})
+  >
   refreshEntityArtworkCalls = [];
 
   /// What [refreshEntityArtwork] answers, and what fills the front slot
@@ -720,6 +722,12 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     providerName: 'Deezer',
   );
 
+  /// Who [refreshEntityArtwork] names beside that outcome.
+  ({String id, String name})? artworkRefreshSource;
+
+  /// The files that do not take the picture it finds.
+  List<WriteBackFailure> artworkRefreshFailures = const [];
+
   /// Refuses [refreshEntityArtwork], leaving everything as it was.
   WaxDeckApiException? artworkRefreshError;
 
@@ -731,11 +739,13 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     String entityType,
     String entityPid, {
     bool replace = false,
+    bool writeBack = false,
   }) async {
     refreshEntityArtworkCalls.add((
       entityType: entityType,
       entityPid: entityPid,
       replace: replace,
+      writeBack: writeBack,
     ));
     await artworkRefreshGate?.future;
     final error = artworkRefreshError;
@@ -752,7 +762,12 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
       artRoles.removeWhere((r) => r.role == 'front');
       entityArtworkLocks[pin] = false;
     }
-    return ArtworkRefresh(outcome: artworkRefreshOutcome);
+    return ArtworkRefresh(
+      outcome: artworkRefreshOutcome,
+      provider: artworkRefreshSource?.id,
+      providerName: artworkRefreshSource?.name,
+      writeBackFailures: artworkRefreshFailures,
+    );
   }
 
   /// Holds [setItemAcquisition] until completed.

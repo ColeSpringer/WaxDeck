@@ -163,14 +163,28 @@ release. Decisions:
   or another one, takes neither the ids nor the fields, and the decision
   says so.
 
-  An approval also fetches
-  the release's cover (its front, else its release group's, else a
-  cover provider's) where an item has none, a download's thumbnail,
-  or an earlier approval's cover, and writes it into the files,
-  locked. The release's own front also replaces a provider's cover
-  found by name or by release group, a looser match; a cover someone
-  set or locked and a file's own art stay. An item left without a
-  better cover is named in the decision's warnings. The release's
+  An approval also gives the tracks the release's cover (its front, else
+  its release group's, else a cover provider's) where an item has none,
+  a download's thumbnail, or an earlier approval's cover. The release's
+  own front also replaces a provider's cover found by name or by release
+  group, a looser match. A cover someone set or locked, on the track or
+  on its album, and a file's own art stay. The approval waits for no
+  cover. The small one the queue drew shows at once, and the full-sized
+  one is fetched right after and written into the files, locked. While a
+  source does not answer, the next best cover stands in, the entry says
+  that the cover is still on its way and which source is asked again
+  when, and the server keeps asking for seven days, restarts included,
+  at most six hours apart. The files are written once, with the cover
+  that ends the wait. A cover you set by hand meanwhile stays and ends
+  it. An item that gets no cover is named on the entry, and a
+  notification says so.
+
+  The release's genres and credits follow the same way: a track without
+  a genre takes up to three, the ones MusicBrainz has the most votes for
+  on the song, the release and its group, and a track without a
+  composer, lyricist, writer, arranger, conductor, producer or remixer
+  takes those MusicBrainz names. What a track has already stays, and so
+  does a genre or credit somebody emptied and locked. The release's
   artist ids go onto the artists the tracks credit, as performers and
   as album artist, wherever such an artist holds no id of its own: an
   id already there is never replaced. An artist the approval renames,
@@ -241,7 +255,10 @@ release. Decisions:
   album title or album artist those others state too came with the album
   and goes with it. A song whose own names and folder are that album's
   stays on it, which the Revert says. Revert puts back the cover the approval
-  replaced, or removes one it added, and takes off an artist id the
+  replaced, or removes one it added, however late it came, with the late
+  genres and credits, and nothing still awaited comes any more. A song
+  still on the album the approval put it on keeps a cover you set for
+  that album since. It takes off an artist id the
   approval gave wherever no other track credits that artist. An artist
   the approval renamed gets back the id it held under its old name,
   attributed and locked as it was, unless someone changed that id
@@ -353,17 +370,18 @@ have aged out, while an entry a person opens is still fetched,
 displacing the covers named least recently. A cover no pending entry
 has named for a day is dropped, so a Reopen or a search again within
 the day costs no request. When the
-archive answers anything but a cover or a plain miss (a server error, a
-throttle, an error page, no answer at all) the whole worker pauses, for
-a minute and then twice as long after each failure in a row, up to 30
-minutes, and a cover that has failed three times is passed over until
-an identification names it again. Once every cover an entry's
+archive fails three times in a row, the worker leaves it alone for a
+while (see When a source does not answer), and a cover that has failed
+three times is passed over until an identification names it again. A
+folder that takes nothing, as on a full disk, has it wait five minutes
+and counts against no cover. Once every cover an entry's
 candidates name is stored, known to be missing or passed over, the
 server tells the entry's readers, and an open entry reads itself again
 and shows them, keeping the row picked. An approval takes the release's
-cover from that folder where the worker has fetched it, which asks the
-archive nothing, and otherwise asks ahead of the worker's next request,
-so a large import's background fetching does not hold an approval up.
+cover from that folder where the worker has fetched it. The full-sized
+covers approvals wait for are fetched by the same worker, after those of
+the entries people have open and ahead of everything else, one request
+for all the tracks of a release.
 
 The queue works from the keyboard, though never while a text field has
 focus. `j` and `k`, or the arrow keys, move down and up the list, and
@@ -469,8 +487,8 @@ out.
 Entries are identified one at a time: what somebody is waiting on (an
 upload, a download, a rematch, a typed search, a reopened entry) goes
 ahead of what a scan found. An entry's row in the queue reads
-**Waiting to identify**, **Identifying** or **Lookup failed, retrying
-in a few minutes**. An attempt's lookups get five minutes, and a failed
+**Waiting to identify**, **Identifying** or **Lookup failed, it will be
+tried again**. An attempt's lookups get five minutes, and a failed
 attempt is tried again after one, two, four and then eight minutes,
 five attempts in all. An entry whose every attempt failed reads
 **Could not identify**, which is not the same as finding no match:
@@ -949,37 +967,46 @@ list. The list drives from the keyboard - j/k and
 the arrows move, space checks, e opens, Escape backs out -
 and never while a text field has focus.
 
-The album form holds the cover in the same artwork grid the item
-editor uses (set, clear, the source mark, and the pin), the release's
-own name and handle (**Sort name** and the **MusicBrainz release
-ID**), and its edition columns (barcode, label, catalog number, media,
-country), each showing where its current value came from and whether
-it is locked. On a release with an ID, **Fill in from the release** asks
-MusicBrainz for that release and fills in the edition columns that are
-empty, and its tracks' missing track and disc totals: for an album
+The album form holds the cover in the same artwork grid the item editor
+uses (set, clear, the source mark, and the pin), the release's own name
+and handle (**Sort name** and the **MusicBrainz release ID**), and its
+edition columns (barcode, label, catalog number, media, country), each
+showing where its current value came from and whether it is locked. On a
+release with an ID, **Fill in from the release** asks MusicBrainz for
+that release and fills in the edition columns that are empty, and its
+tracks' missing track and disc totals, genres and credits: for an album
 approved before approvals wrote these, or whose release ID was typed by
-hand. It writes over nothing but what MusicBrainz gave earlier, so it can
-be pressed again once a wrong ID is put right. A field somebody cleared
-and locked stays empty. The values go into the files with the write-back
-switch on. Behind the write-back switch the sort name, the release
-ID and every edition column but media reach the member files' tags,
-the release ID only when every file can take it. Clearing the release
-ID with write-back off leaves it in the member files: the form counts
-the files that still name it and offers to write the clear now. A clear
-of an ID the enrichment pass matched, with its tag writes off, owes
-nothing: no file names it. When the clear merged the album into
-another, the files refused the write, or the server is read-only, the
-form points to Health's **File tags out of sync with the catalog** rule
-instead. A clear that
-leaves files owing the strip queues a health sweep, so that rule lists
-them. Only the fields that changed are sent, so a one-word correction
-does not lock the other six. Total tracks appears among them as a
-derived number, not a field: the release stores none - it is its
+hand. The genres and credits are a second question to MusicBrainz, and
+one it does not answer is said, with the rest filled in. It writes over
+nothing but what MusicBrainz gave earlier, so it can be pressed again
+once a wrong ID is put right. A field somebody cleared and locked stays
+empty. The values go into the files with the write-back switch on.
+Behind the write-back switch the sort name, the release ID and every
+edition column but media reach the member files' tags, the release ID
+only when every file can take it. Clearing the release ID with
+write-back off leaves it in the member files: the form counts the files
+that still name it and offers to write the clear now. A clear of an ID
+the enrichment pass matched, with its tag writes off, owes nothing: no
+file names it. When the clear merged the album into another, the files
+refused the write, or the server is read-only, the form points to
+Health's **File tags out of sync with the catalog** rule instead. A
+clear that leaves files owing the strip queues a health sweep, so that
+rule lists them. Only the fields that changed are sent, so a one-word
+correction does not lock the other six. Total tracks appears among them
+as a derived number, not a field: the release stores none - it is its
 membership counted - so the row shows the count and marks it derived.
 Each track keeps its own track and disc totals, the "of 12" its file
 carries, and the track editor edits them; renumbering a track past a
 total the edit does not also set clears that total, in the file too
 under write-back, so nothing reads "7 of 1".
+
+Where the album or its release group has a MusicBrainz ID, **Use the
+release's cover** in the artwork grid fetches what an approval gives:
+the release's front from the Cover Art Archive, else its group's, else a
+cover provider's. It takes the place of the cover there and lifts the
+pin. A cover that is not the archive's says whose it is. Only where no
+source has one does the cover there stay, and a source that did not
+answer is named.
 
 The album title and album artist live on the tracks rather than the
 release: an album's page is headed by the album artist most of its
@@ -1500,8 +1527,28 @@ their fetch and write are one engine pass - so they run fill-when-empty
 when the apply lands, and the sheet says so; an empty preview offers the
 fetch for exactly that reason. An item marked unofficial is left out of
 that pass, and the fetch's answer says so: the pass matches by name,
-and would give an edit the official release's cover. The fetch keeps
+and would give an edit the official release's cover. For a track whose
+album names its MusicBrainz release, the cover is asked for by that
+release first, as an approval asks, and by the album's name after. The fetch keeps
 the source order: a want that a switched-on built-in ranks ahead of
 this server's providers for is left to that pass, which asks the
 built-in first and the rest after it. The bodyless `enrichItem` stays
 as the blind one-shot for older clients.
+
+### When a source does not answer
+
+WaxDeck gives a source ten seconds to connect and fifteen to send
+something, so a slow picture that keeps arriving is not cut short, up to
+a minute. One that says it is busy is asked again when it says so. After
+three failures in a row the source is left alone for a minute, and twice
+as long after each failure from then on, up to half an hour. What runs in
+the background waits meanwhile and nothing is lost: an entry waiting to
+be identified keeps its tries for the first two hours MusicBrainz is
+away, and covers, credits and genres that approvals wait for are asked
+for later. What you
+wait for yourself, such as **Fetch metadata** or **Fill in from the
+release**, still asks, but for a search in the review queue, which waits
+as well. The **Enrichment** screen says since when a source
+has not answered and when it is asked next, and the dashboard shows a
+tile while there is one. The catalog's own pass asks its built-in
+sources by itself and keeps to its own rules, above.

@@ -47,6 +47,7 @@ String notifyRowTitle(
         ? l10n.notifJoinRequestedResolvedTitle
         : l10n.notifJoinRequestedRowTitle(count),
   'import-completed' => l10n.notifImportCompletedRowTitle(count),
+  'cover-not-found' => l10n.notifCoverNotFoundRowTitle(count),
   'backup-completed' => l10n.notifBackupCompletedRowTitle(count),
   'playlist-synced' => l10n.notifPlaylistSyncedRowTitle(count),
   'episode-arrived' => l10n.notifEpisodeArrivedRowTitle(count),
@@ -60,6 +61,7 @@ String? _title(AppLocalizations l, String token) => switch (token) {
   'backup-completed' => l.notifBackupCompletedTitle,
   'backup-failed' => l.notifBackupFailedTitle,
   'catalog-reset' => l.notifCatalogResetTitle,
+  'cover-not-found' => l.notifCoverNotFoundTitle,
   'download-incomplete' => l.notifDownloadIncompleteTitle,
   'episode-arrived' => l.notifEpisodeArrivedTitle,
   'episode-downloaded' => l.notifEpisodeDownloadedTitle,
@@ -82,6 +84,7 @@ _Help? _help(AppLocalizations l, String token) => switch (token) {
   'backup-completed' => _Help(l.notifBackupCompletedHelp, drawn: false),
   'backup-failed' => _Help(l.notifBackupFailedHelp, drawn: false),
   'catalog-reset' => _Help(l.notifCatalogResetHelp, drawn: true),
+  'cover-not-found' => _Help(l.notifCoverNotFoundHelp, drawn: true),
   'download-incomplete' => _Help(l.notifDownloadIncompleteHelp, drawn: false),
   'episode-arrived' => _Help(l.notifEpisodeArrivedHelp, drawn: false),
   'episode-downloaded' => _Help(l.notifEpisodeDownloadedHelp, drawn: false),

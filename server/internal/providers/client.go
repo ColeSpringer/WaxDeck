@@ -3,13 +3,14 @@
 // candidates for the match engine, and Deezer, iTunes, fanart.tv, and
 // Audnexus supply covers and audiobook metadata through WaxBin's enrich
 // port. Every client shares one HTTP core that enforces per-host request
-// pacing, an in-memory response cache, a required User-Agent, and typed
-// throttle errors, so no remote service is ever hammered or fetched
-// without attribution.
+// pacing, time limits, a rest for a host that keeps failing, an in-memory
+// response cache, a required User-Agent, and typed throttle errors, so no
+// remote service is ever hammered or fetched without attribution.
 package providers
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,6 +27,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/colespringer/waxdeck/server/internal/silence"
 )
 
 // ErrThrottled reports a 429 or 503 from a remote service. Callers treat
@@ -41,7 +45,15 @@ var errBodyTooLarge = errors.New("body exceeds the size cap")
 
 const (
 	defaultUserAgent = "WaxDeck/1.0 (+https://github.com/colespringer/waxdeck)"
-	defaultTimeout   = 15 * time.Second
+
+	// What one try of a request may take, its wait for a slot apart:
+	// connecting, any one wait for its headers or more of its body, and the
+	// whole of it, which a picture still arriving needs more of than an API
+	// answer does.
+	connectBound = 10 * time.Second
+	silenceBound = 15 * time.Second
+	jsonBound    = 15 * time.Second
+	imageBound   = 60 * time.Second
 
 	// maxCacheEntries bounds the in-memory response cache per client, and
 	// maxCacheBytes what its keys and bodies add up to: a body can be
@@ -73,13 +85,18 @@ var throttleFallback = 5 * time.Second
 // by URL (plus body hash for POSTs) up to a count and a size, and stamps
 // the client's User-Agent on every request. Safe for concurrent use.
 type core struct {
+	// source is the provider id its hosts rest under.
+	source      string
 	httpClient  *http.Client
 	userAgent   string
 	minInterval time.Duration
-	// authorization, when set, rides every request as the Authorization
+	// authorization, when set, rides every API request as the Authorization
 	// header (Hardcover's bearer token). Key-in-query providers leave it
 	// empty.
 	authorization string
+	// jsonBound, imageBound and silence are the package's bounds; fields so
+	// a test need not wait them out.
+	jsonBound, imageBound, silence time.Duration
 
 	mu    sync.Mutex
 	hosts map[string]*hostPace
@@ -107,10 +124,11 @@ type cacheEntry struct {
 	fetchedAt time.Time
 }
 
-// newCore builds a core around the injected client (a 15s-timeout default
-// when nil), the required User-Agent, and the per-host minimum interval.
-func newCore(client *http.Client, userAgent string, minInterval time.Duration) *core {
-	return newBoundedCore(client, userAgent, minInterval, maxCacheEntries)
+// newCore builds a core for a source around the injected client (one with
+// the package's own transport when nil), the required User-Agent, and the
+// per-host minimum interval.
+func newCore(source string, client *http.Client, userAgent string, minInterval time.Duration) *core {
+	return newBoundedCore(source, client, userAgent, minInterval, maxCacheEntries)
 }
 
 // withLog gives the core the provider's logger.
@@ -121,23 +139,41 @@ func withLog(c *core, log *slog.Logger) *core {
 
 // newBoundedCore is newCore with an explicit cache bound, for a client
 // whose cache keys are free text rather than catalog-derived.
-func newBoundedCore(client *http.Client, userAgent string, minInterval time.Duration, maxEntries int) *core {
-	if client == nil {
-		client = &http.Client{Timeout: defaultTimeout}
-	}
+func newBoundedCore(source string, client *http.Client, userAgent string, minInterval time.Duration, maxEntries int) *core {
 	if maxEntries <= 0 {
 		maxEntries = maxCacheEntries
 	}
-	return &core{
-		httpClient:  client,
+	c := &core{
+		source:      source,
+		httpClient:  &http.Client{},
 		userAgent:   userAgent,
 		minInterval: minInterval,
+		jsonBound:   jsonBound,
+		imageBound:  imageBound,
+		silence:     silenceBound,
 		hosts:       make(map[string]*hostPace),
 		cache:       make(map[string]cacheEntry),
 		maxEntries:  maxEntries,
 		maxBytes:    maxCacheBytes,
 	}
+	if client != nil {
+		*c.httpClient = *client
+	}
+	c.httpClient.Transport = silence.Transport{
+		Base:  cmp.Or[http.RoundTripper](c.httpClient.Transport, directTransport),
+		Limit: func() time.Duration { return c.silence },
+		Err:   errSilent,
+	}
+	return c
 }
+
+// directTransport is the connection pool of every client that is handed
+// none of its own.
+var directTransport http.RoundTripper = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: connectBound}).DialContext
+	return t
+}()
 
 // pastCacheKey marks a request that goes past the kept answer and keeps the
 // fresh one; searchesAnewKey asks that of the searches made under a context.
@@ -200,105 +236,219 @@ func (c *core) do(ctx context.Context, method, rawURL, contentType string, reqBo
 			return body, http.StatusOK, nil
 		}
 	}
-	// Every error below names the query-stripped URL rather than the raw
-	// one: some API keys still ride as query parameters, and a transport
-	// error string ends up in the server log.
-	safe := stripQuery(rawURL)
-	u, err := url.Parse(rawURL)
+	ans, err := c.send(ctx, call{
+		method: method, url: rawURL, contentType: contentType, body: reqBody,
+		bound: c.jsonBound, limit: maxResponseBytes, authorized: true,
+	})
 	if err != nil {
-		return nil, 0, fmt.Errorf("providers: parse url %q: %w", safe, err)
+		return nil, ans.status, err
 	}
-	// A refusal is asked again after the host's push: a loaded MusicBrainz
-	// sheds a share of requests and answers the rest.
-	var resp *http.Response
-	for attempt := 0; ; attempt++ {
-		if err := c.pace(ctx, u.Host); err != nil {
-			if attempt > 0 {
-				// Ended while a refusal was waited out: still the throttle.
-				return nil, 0, fmt.Errorf("providers: %s: %w: %w", u.Host, ErrThrottled, err)
-			}
-			return nil, 0, fmt.Errorf("providers: wait for %s: %w", u.Host, err)
-		}
-		var rd io.Reader
-		if reqBody != nil {
-			rd = bytes.NewReader(reqBody)
-		}
-		req, err := http.NewRequestWithContext(ctx, method, rawURL, rd)
-		if err != nil {
-			return nil, 0, fmt.Errorf("providers: build request for %s: %w", safe, err)
-		}
-		req.Header.Set("User-Agent", c.userAgent)
-		if c.authorization != "" {
-			req.Header.Set("Authorization", c.authorization)
-		}
-		if contentType != "" {
-			req.Header.Set("Content-Type", contentType)
-		}
-		began := time.Now()
-		resp, err = c.httpClient.Do(req)
-		if err != nil {
-			c.debugAnswer(u, 0, time.Since(began), err)
-			// A transport failure is a *url.Error carrying the full URL
-			// inside its own message, so wrapping it verbatim would undo
-			// the stripping above; the inner cause is kept, the echo is
-			// not.
-			if uerr, ok := errors.AsType[*url.Error](err); ok {
-				return nil, 0, fmt.Errorf("providers: request %s: %s: %w", safe, uerr.Op, uerr.Err)
-			}
-			return nil, 0, fmt.Errorf("providers: request %s: %w", safe, err)
-		}
-		if !isThrottle(resp.StatusCode) {
-			c.debugAnswer(u, resp.StatusCode, time.Since(began), nil)
-			break
-		}
-		wait := c.throttled(u, resp, time.Since(began))
-		resp.Body.Close()
-		if attempt == throttleRetries || !c.roomToRetry(ctx, u.Host, wait) {
-			return nil, resp.StatusCode, fmt.Errorf("providers: %s: %w", u.Host, ErrThrottled)
-		}
-	}
-	defer resp.Body.Close()
-	body, err := readCapped(resp.Body, maxResponseBytes)
-	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("providers: read response from %s: %w", u.Host, err)
-	}
-	if resp.StatusCode == http.StatusOK && reduce != nil {
+	body := ans.body
+	if ans.status == http.StatusOK && reduce != nil {
 		if body, err = reduce(body); err != nil {
-			return nil, resp.StatusCode, err
+			return nil, ans.status, err
 		}
 	}
-	if resp.StatusCode == http.StatusOK && ttl > 0 {
+	if ans.status == http.StatusOK && ttl > 0 {
 		c.store(key, body)
 	}
-	return body, resp.StatusCode, nil
+	return body, ans.status, nil
+}
+
+// call is one request as its client words it.
+type call struct {
+	method, url, contentType string
+	body                     []byte
+	// bound is what one try may take, limit what its body may weigh.
+	bound time.Duration
+	limit int64
+	// authorized sends the core's authorization, which is for the source's
+	// own API and no other host.
+	authorized bool
+	// redirect is the call's own rule for one; nil keeps the client's.
+	redirect func(*http.Request, []*http.Request) error
+	// accept, when set, sees the answer before its body is read, and its
+	// error is the call's.
+	accept func(*http.Response) error
+}
+
+type answer struct {
+	status int
+	body   []byte
+}
+
+// unanswered is a request the source gave no answer to: a connection that
+// failed, or a time limit run out.
+type unanswered struct {
+	doing string
+	err   error
+}
+
+func (e *unanswered) Error() string { return "providers: " + e.doing + ": " + e.err.Error() }
+func (e *unanswered) Unwrap() error { return e.err }
+
+// send is the one way out of the package. It waits for the host's slot,
+// holds each try to its bounds, asks a refused request again after the
+// host's push (a loaded MusicBrainz sheds a share of requests and answers
+// the rest), and keeps the count that rests a failing host. A request
+// under WithUrgency goes ahead of the ones waiting and past a rest. Every
+// error names the query-stripped URL: some API keys still ride as query
+// parameters, and an error string ends up in the server log.
+func (c *core) send(ctx context.Context, q call) (answer, error) {
+	u, err := url.Parse(q.url)
+	if err != nil {
+		return answer{}, fmt.Errorf("providers: parse url %q: %w", stripQuery(q.url), bareCause(err))
+	}
+	urgent := isUrgent(ctx)
+	for attempt := 0; ; attempt++ {
+		if err := c.resting(u.Host, urgent); err != nil {
+			return answer{}, err
+		}
+		if err := c.paceFor(ctx, u.Host, urgent); err != nil {
+			if attempt > 0 {
+				// Ended while a refusal was waited out: still the throttle.
+				return answer{}, fmt.Errorf("providers: %s: %w: %w", u.Host, ErrThrottled, err)
+			}
+			return answer{}, fmt.Errorf("providers: wait for %s: %w", u.Host, err)
+		}
+		// It may have begun to rest while this one waited.
+		if err := c.resting(u.Host, urgent); err != nil {
+			return answer{}, err
+		}
+		began := time.Now()
+		ans, push, err := c.try(ctx, u, q)
+		if err != nil || !isThrottle(ans.status) {
+			return ans, err
+		}
+		last := attempt == throttleRetries
+		if last {
+			c.failed(u.Host, began, answeredWord(ans.status))
+		}
+		if last || !c.roomToRetry(ctx, u.Host, push) {
+			return ans, fmt.Errorf("providers: %s: %w", u.Host, ErrThrottled)
+		}
+	}
+}
+
+// try sends q once and reads its answer. push is how long a refusal keeps
+// its host alone.
+func (c *core) try(ctx context.Context, u *url.URL, q call) (ans answer, push time.Duration, err error) {
+	safe := stripQuery(q.url)
+	tryCtx, cancel := context.WithTimeout(ctx, q.bound)
+	defer cancel()
+	var rd io.Reader
+	if q.body != nil {
+		rd = bytes.NewReader(q.body)
+	}
+	req, err := http.NewRequestWithContext(tryCtx, q.method, q.url, rd)
+	if err != nil {
+		return ans, 0, fmt.Errorf("providers: build request for %s: %w", safe, bareCause(err))
+	}
+	req.Header.Set("User-Agent", c.userAgent)
+	if q.authorized && c.authorization != "" {
+		req.Header.Set("Authorization", c.authorization)
+	}
+	if q.contentType != "" {
+		req.Header.Set("Content-Type", q.contentType)
+	}
+	client := c.httpClient
+	if q.redirect != nil {
+		// A copy carries the rule; the transport is still shared.
+		own := *client
+		own.CheckRedirect = q.redirect
+		client = &own
+	}
+	began := time.Now()
+	// The host never answered, unless the asker is who gave up.
+	lost := func(doing string, err error) error {
+		err = bareCause(err)
+		c.debugAnswer(u, 0, time.Since(began), err)
+		if !gaveUp(ctx) {
+			c.failed(u.Host, began, failureWord(err))
+		}
+		return &unanswered{doing: doing, err: err}
+	}
+	resp, err := client.Do(req)
+	if errors.Is(err, errImageGone) {
+		// A redirect the call will not follow is an answer.
+		c.debugAnswer(u, 0, time.Since(began), err)
+		c.answered(u.Host)
+		return ans, 0, fmt.Errorf("providers: request %s: %w", safe, bareCause(err))
+	}
+	if err != nil {
+		return ans, 0, lost("request "+safe, err)
+	}
+	defer resp.Body.Close()
+	ans.status = resp.StatusCode
+	if isThrottle(resp.StatusCode) {
+		return ans, c.throttled(u, resp, time.Since(began)), nil
+	}
+	c.debugAnswer(u, resp.StatusCode, time.Since(began), nil)
+	var refused error
+	if q.accept != nil {
+		refused = q.accept(resp)
+	}
+	if refused == nil {
+		ans.body, err = readCapped(resp.Body, q.limit)
+		if err != nil && !errors.Is(err, errBodyTooLarge) {
+			return ans, 0, lost("read "+safe, err)
+		}
+		if err != nil {
+			refused = fmt.Errorf("providers: read %s: %w", safe, err)
+		}
+	}
+	if resp.StatusCode >= http.StatusInternalServerError {
+		c.failed(u.Host, began, answeredWord(resp.StatusCode))
+	} else {
+		c.answered(u.Host)
+	}
+	return ans, 0, refused
+}
+
+// gaveUp reports whether ctx has ended, or its deadline has passed with
+// its own timer a moment behind.
+func gaveUp(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return ctx.Err() != nil || ok && !time.Now().Before(deadline)
+}
+
+// bareCause is err without the *url.Error around it, which quotes the full
+// URL, key and all.
+func bareCause(err error) error {
+	if uerr, ok := errors.AsType[*url.Error](err); ok {
+		return uerr.Err
+	}
+	return err
 }
 
 // hostPace is one host's pacing state, guarded by core.mu.
 type hostPace struct {
 	// next is when the host's following request may start.
 	next time.Time
+	rest hostRest
 	// urgent counts the urgent waiters, and changed is closed when that
 	// count falls to zero so the waiters yielding to them look again.
 	urgent  int
 	changed chan struct{}
 }
 
-// pace blocks until the host's next-allowed time, honoring context
-// cancellation while waiting, then reserves the following slot.
-func (c *core) pace(ctx context.Context, host string) error {
-	return c.paceFor(ctx, host, false)
-}
-
-// paceFor is pace with a priority: an urgent waiter takes the first slot
-// that frees, and a waiter that is not urgent yields while one is waiting
-// for the same host.
-func (c *core) paceFor(ctx context.Context, host string, urgent bool) error {
-	c.mu.Lock()
-	h := c.hosts[host]
+// host is a host's state, made on first use. mu is held.
+func (c *core) host(name string) *hostPace {
+	h := c.hosts[name]
 	if h == nil {
 		h = &hostPace{}
-		c.hosts[host] = h
+		c.hosts[name] = h
 	}
+	return h
+}
+
+// paceFor blocks until the host's next-allowed time, honoring context
+// cancellation while waiting, then reserves the following slot. An urgent
+// waiter takes the first slot that frees, and a waiter that is not urgent
+// yields while one is waiting for the same host.
+func (c *core) paceFor(ctx context.Context, host string, urgent bool) error {
+	c.mu.Lock()
+	h := c.host(host)
 	if urgent {
 		h.urgent++
 		// Taken or given up, the waiter leaves no count behind.
@@ -354,11 +504,7 @@ func (c *core) paceFor(ctx context.Context, host string, urgent bool) error {
 func (c *core) pushHost(host string, wait time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	h := c.hosts[host]
-	if h == nil {
-		h = &hostPace{}
-		c.hosts[host] = h
-	}
+	h := c.host(host)
 	if until := time.Now().Add(wait); until.After(h.next) {
 		h.next = until
 	}
@@ -396,18 +542,14 @@ func (c *core) throttleWait(h http.Header, now time.Time) time.Duration {
 }
 
 // debugAnswer logs one network answer: host, query-stripped path, status
-// and duration, or the error when the transport failed. The error is the
-// bare cause: the *url.Error around it quotes the full URL, key and all.
+// and duration, or the error when the transport failed.
 func (c *core) debugAnswer(u *url.URL, status int, took time.Duration, err error) {
 	if c.log == nil {
 		return
 	}
 	args := []any{"host", u.Host, "path", u.Path, "ms", took.Milliseconds()}
 	if err != nil {
-		if uerr, ok := errors.AsType[*url.Error](err); ok {
-			err = uerr.Err
-		}
-		c.log.Debug("provider request failed", append(args, "err", err)...)
+		c.log.Debug("provider request failed", append(args, "err", bareCause(err))...)
 		return
 	}
 	c.log.Debug("provider answered", append(args, "status", status)...)
@@ -506,98 +648,74 @@ func (c *core) forgetPrefix(prefix string) {
 // and refuses non-image content types. It returns the bytes and the media
 // type from the Content-Type header.
 func fetchImage(ctx context.Context, c *core, rawURL string) ([]byte, string, error) {
+	safe := stripQuery(rawURL)
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, "", fmt.Errorf("providers: parse image url %q: %w: %w", rawURL, err, errImageGone)
+		return nil, "", fmt.Errorf("providers: parse image url %q: %w: %w", safe, bareCause(err), errImageGone)
 	}
 	if u.Scheme != "https" {
-		return nil, "", fmt.Errorf("providers: image url %q: https required: %w", rawURL, errImageGone)
+		return nil, "", fmt.Errorf("providers: image url %q: https required: %w", safe, errImageGone)
 	}
-	if err := c.pace(ctx, u.Host); err != nil {
-		return nil, "", fmt.Errorf("providers: wait for %s: %w", u.Host, err)
+	var mediaType string
+	sniff := false
+	ans, err := c.send(ctx, call{
+		method: http.MethodGet, url: rawURL, bound: c.imageBound, limit: maxImageBytes,
+		redirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" {
+				return fmt.Errorf("redirect to non-https url: %w", errImageGone)
+			}
+			if len(via) >= 5 {
+				return fmt.Errorf("too many redirects: %w", errImageGone)
+			}
+			return nil
+		},
+		accept: func(resp *http.Response) error {
+			if resp.StatusCode != http.StatusOK {
+				err := fmt.Errorf("providers: fetch image %s: status %d", safe, resp.StatusCode)
+				// A refusal of the request itself comes back the same next time.
+				if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout {
+					err = fmt.Errorf("%w: %w", err, errImageGone)
+				}
+				return err
+			}
+			mediaType = strings.TrimSpace(resp.Header.Get("Content-Type"))
+			if mt, _, err := mime.ParseMediaType(mediaType); err == nil {
+				mediaType = mt
+			}
+			mediaType = strings.ToLower(mediaType)
+			// Bytes of no stated type are judged by what they are.
+			sniff = mediaType == "" || mediaType == "application/octet-stream" || mediaType == "binary/octet-stream"
+			if !sniff && !strings.HasPrefix(mediaType, "image/") {
+				return fmt.Errorf("providers: fetch image %s: content type %q is not an image", safe, mediaType)
+			}
+			// SVG is the one image type a browser runs rather than paints, and
+			// this type is taken on the remote's word: the bytes behind it reach
+			// the catalog as a cover and are served back from WaxDeck's own
+			// origin. Nothing here can draw one either, so refusing at the door
+			// costs no picture anybody would have seen.
+			if strings.HasSuffix(mediaType, "/svg+xml") || strings.HasSuffix(mediaType, "/svg") {
+				return fmt.Errorf("providers: fetch image %s: content type %q is markup: %w", safe, mediaType, errImageGone)
+			}
+			return nil
+		},
+	})
+	if errors.Is(err, errBodyTooLarge) {
+		return nil, "", fmt.Errorf("%w: %w", err, errImageGone)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, "", fmt.Errorf("providers: build image request for %s: %w", rawURL, err)
-	}
-	req.Header.Set("User-Agent", c.userAgent)
-	// A copy of the injected client carries the redirect policy without
-	// mutating shared state; the Transport is still shared.
-	client := *c.httpClient
-	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if req.URL.Scheme != "https" {
-			return fmt.Errorf("redirect to non-https url: %w", errImageGone)
-		}
-		if len(via) >= 5 {
-			return fmt.Errorf("too many redirects: %w", errImageGone)
-		}
-		return nil
-	}
-	began := time.Now()
-	resp, err := client.Do(req)
-	if err == nil && isThrottle(resp.StatusCode) {
-		c.throttled(u, resp, time.Since(began))
-	} else {
-		c.debugAnswer(u, statusOf(resp), time.Since(began), err)
-	}
-	if err != nil {
-		return nil, "", fmt.Errorf("providers: fetch image %s: %w", rawURL, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
-		return nil, "", fmt.Errorf("providers: %s: %w", u.Host, ErrThrottled)
-	}
-	if resp.StatusCode != http.StatusOK {
-		err := fmt.Errorf("providers: fetch image %s: status %d", rawURL, resp.StatusCode)
-		// A refusal of the request itself comes back the same next time.
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusRequestTimeout {
-			err = fmt.Errorf("%w: %w", err, errImageGone)
-		}
 		return nil, "", err
 	}
-	mediaType := strings.TrimSpace(resp.Header.Get("Content-Type"))
-	if mt, _, err := mime.ParseMediaType(mediaType); err == nil {
-		mediaType = mt
-	}
-	mediaType = strings.ToLower(mediaType)
-	// Bytes of no stated type are judged by what they are.
-	sniff := mediaType == "" || mediaType == "application/octet-stream" || mediaType == "binary/octet-stream"
-	if !sniff && !strings.HasPrefix(mediaType, "image/") {
-		return nil, "", fmt.Errorf("providers: fetch image %s: content type %q is not an image", rawURL, mediaType)
-	}
-	// SVG is the one image type a browser runs rather than paints, and
-	// this type is taken on the remote's word: the bytes behind it reach
-	// the catalog as a cover and are served back from WaxDeck's own
-	// origin. Nothing here can draw one either, so refusing at the door
-	// costs no picture anybody would have seen.
-	if strings.HasSuffix(mediaType, "/svg+xml") || strings.HasSuffix(mediaType, "/svg") {
-		return nil, "", fmt.Errorf("providers: fetch image %s: content type %q is markup: %w", rawURL, mediaType, errImageGone)
-	}
-	body, err := readCapped(resp.Body, maxImageBytes)
-	if errors.Is(err, errBodyTooLarge) {
-		return nil, "", fmt.Errorf("providers: read image %s: %w: %w", rawURL, err, errImageGone)
-	}
-	if err != nil {
-		return nil, "", fmt.Errorf("providers: read image %s: %w", rawURL, err)
-	}
 	if sniff {
-		mediaType = http.DetectContentType(body)
+		mediaType = http.DetectContentType(ans.body)
 		if !strings.HasPrefix(mediaType, "image/") || strings.Contains(mediaType, "svg") {
-			return nil, "", fmt.Errorf("providers: fetch image %s: its bytes are %q: %w", rawURL, mediaType, errImageGone)
+			return nil, "", fmt.Errorf("providers: fetch image %s: its bytes are %q: %w", safe, mediaType, errImageGone)
 		}
 	}
-	return body, mediaType, nil
+	return ans.body, mediaType, nil
 }
 
 func isThrottle(status int) bool {
 	return status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable
-}
-
-func statusOf(resp *http.Response) int {
-	if resp == nil {
-		return 0
-	}
-	return resp.StatusCode
 }
 
 // stripQuery drops everything from the first "?" on, for URLs quoted in

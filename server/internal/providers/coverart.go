@@ -23,7 +23,9 @@ type CoverArtConfig struct {
 	// UserAgent is required by MusicBrainz etiquette (the archive is
 	// theirs); defaults to the WaxDeck identifying string.
 	UserAgent string
-	// HTTPClient defaults to a client bounded by RequestTimeout.
+	// Rests is told when the archive is left alone; nil for none.
+	Rests *Rests
+	// HTTPClient defaults to one of the package's own.
 	HTTPClient *http.Client
 	// MinInterval defaults to 1100ms, the same one-per-second pacing the
 	// MusicBrainz client keeps.
@@ -31,9 +33,8 @@ type CoverArtConfig struct {
 	// MaxBytes bounds one downloaded image; defaults to 2 MiB, an order
 	// of magnitude past what the 500px rendition weighs.
 	MaxBytes int64
-	// RequestTimeout bounds one archive fetch, pacing excluded; defaults
-	// to 15s and is what the default client's own timeout is built from,
-	// so raising it raises the bound rather than colliding with it.
+	// RequestTimeout bounds one try of an archive fetch, pacing excluded;
+	// defaults to 60s, as any picture's.
 	RequestTimeout time.Duration
 	// MissTTL is how long a 404 is remembered; defaults to 24h. Finite
 	// because a release entered this week can have a cover next week.
@@ -51,8 +52,6 @@ type CoverArtConfig struct {
 type CoverArt struct {
 	base     string
 	maxBytes int64
-	client   *http.Client
-	agent    string
 	core     *core
 
 	// misses remembers the releases the archive answered 404 for; not
@@ -63,8 +62,6 @@ type CoverArt struct {
 	missMu    sync.Mutex
 	misses    map[string]time.Time
 	missOrder []string
-
-	reqTimeout time.Duration
 }
 
 // NewCoverArt builds a client from cfg, applying defaults for zero
@@ -86,13 +83,9 @@ func NewCoverArt(cfg CoverArtConfig) *CoverArt {
 	if maxBytes == 0 {
 		maxBytes = 2 << 20
 	}
-	reqTimeout := cfg.RequestTimeout
-	if reqTimeout == 0 {
-		reqTimeout = 15 * time.Second
-	}
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: reqTimeout}
+	core := withLog(cfg.Rests.watch(newCore(ProviderCoverArtArchive, cfg.HTTPClient, ua, interval)), cfg.Log)
+	if cfg.RequestTimeout > 0 {
+		core.imageBound = cfg.RequestTimeout
 	}
 	missTTL := cfg.MissTTL
 	if missTTL == 0 {
@@ -103,15 +96,12 @@ func NewCoverArt(cfg CoverArtConfig) *CoverArt {
 		maxMisses = maxCacheEntries
 	}
 	return &CoverArt{
-		base:       strings.TrimRight(base, "/"),
-		maxBytes:   maxBytes,
-		client:     client,
-		agent:      ua,
-		core:       withLog(newCore(client, ua, interval), cfg.Log),
-		missTTL:    missTTL,
-		maxMisses:  maxMisses,
-		misses:     map[string]time.Time{},
-		reqTimeout: reqTimeout,
+		base:      strings.TrimRight(base, "/"),
+		maxBytes:  maxBytes,
+		core:      core,
+		missTTL:   missTTL,
+		maxMisses: maxMisses,
+		misses:    map[string]time.Time{},
 	}
 }
 
@@ -127,14 +117,10 @@ var errNotAnImage = errors.New("providers: the archive answered with something t
 
 type urgentKey struct{}
 
-type fetchCheckKey struct{}
-
-// WithUrgency marks ctx urgent for the Cover Art Archive client. A
-// FrontCover or GroupFrontCover made under it takes the next free slot on
-// the archive's host, ahead of any waiter that is not urgent, so a fetch a
-// person is waiting on does not queue behind background ones. It changes
-// only the order of waiting, never the archive's pace. Other clients
-// ignore it.
+// WithUrgency marks ctx as a request a person waits on, for every client.
+// One made under it takes the next free slot on its host, ahead of any
+// waiter that is not urgent, and goes out while the host rests. It changes
+// the order of waiting, never a host's pace.
 func WithUrgency(ctx context.Context) context.Context {
 	return context.WithValue(ctx, urgentKey{}, true)
 }
@@ -142,17 +128,6 @@ func WithUrgency(ctx context.Context) context.Context {
 func isUrgent(ctx context.Context) bool {
 	urgent, _ := ctx.Value(urgentKey{}).(bool)
 	return urgent
-}
-
-// WithFetchCheck attaches check to ctx for the Cover Art Archive client.
-// FrontCover and GroupFrontCover run it after their pacing wait and before
-// the request: a non-nil error from it is returned as is and no request is
-// made (the slot waited for is spent). It lets a caller that waited ask
-// again whether the fetch is still wanted, since another caller may have
-// fetched the same cover meanwhile. A fetch answered from the miss memory
-// neither waits nor runs it.
-func WithFetchCheck(ctx context.Context, check func(context.Context) error) context.Context {
-	return context.WithValue(ctx, fetchCheckKey{}, check)
 }
 
 // FrontCoverURL is the address FrontCover fetches a release's front
@@ -199,6 +174,47 @@ func (c *CoverArt) FrontCover(ctx context.Context, releaseMBID string) ([]byte, 
 	return c.fetchFront(ctx, releaseMBID, c.FrontCoverURL(releaseMBID))
 }
 
+// Front is a front cover and the address it came from.
+type Front struct {
+	Data      []byte
+	MIME, URL string
+}
+
+// maxLargeFrontBytes bounds a 1200px rendition.
+const maxLargeFrontBytes = 8 << 20
+
+// LargeFront downloads a release's front cover for the library: the
+// archive's 1200px rendition, or the 500px one of a picture it made no
+// larger one of.
+func (c *CoverArt) LargeFront(ctx context.Context, releaseMBID string) (Front, error) {
+	return c.largeFront(ctx, c.FrontCoverURL(releaseMBID), func(ctx context.Context) ([]byte, string, error) {
+		return c.FrontCover(ctx, releaseMBID)
+	})
+}
+
+// LargeGroupFront is LargeFront for a release group.
+func (c *CoverArt) LargeGroupFront(ctx context.Context, releaseGroupMBID string) (Front, error) {
+	return c.largeFront(ctx, c.GroupFrontCoverURL(releaseGroupMBID), func(ctx context.Context) ([]byte, string, error) {
+		return c.GroupFrontCover(ctx, releaseGroupMBID)
+	})
+}
+
+func (c *CoverArt) largeFront(ctx context.Context, small string, fetchSmall func(context.Context) ([]byte, string, error)) (Front, error) {
+	if small == "" {
+		return Front{}, ErrNoCover
+	}
+	large := strings.TrimSuffix(small, "-500") + "-1200"
+	data, mime, err := c.fetchFront(ctx, large, large)
+	if errors.Is(err, ErrNoCover) {
+		data, mime, err = fetchSmall(ctx)
+		large = small
+	}
+	if err != nil {
+		return Front{}, err
+	}
+	return Front{Data: data, MIME: mime, URL: large}, nil
+}
+
 // fetchFront fetches one front from raw, remembering a 404 under key.
 func (c *CoverArt) fetchFront(ctx context.Context, key, raw string) ([]byte, string, error) {
 	// Asked and answered. Releases with nothing on file are the bulk of
@@ -206,53 +222,25 @@ func (c *CoverArt) fetchFront(ctx context.Context, key, raw string) ([]byte, str
 	if c.knownBare(key) {
 		return nil, "", ErrNoCover
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, "", err
+	limit := c.maxBytes
+	if strings.HasSuffix(raw, "-1200") {
+		limit = max(limit, maxLargeFrontBytes)
 	}
-	if err := c.core.paceFor(ctx, u.Host, isUrgent(ctx)); err != nil {
-		return nil, "", err
-	}
-	if check, _ := ctx.Value(fetchCheckKey{}).(func(context.Context) error); check != nil {
-		if err := check(ctx); err != nil {
-			return nil, "", err
-		}
-	}
-	// After the pacer, so queueing is not charged as request time. One
-	// unresponsive release must not spend the whole walk's budget.
-	ctx, cancel := context.WithTimeout(ctx, c.reqTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	req.Header.Set("User-Agent", c.agent)
-	// Pushed and logged as core's own requests are: a refusal holds the
-	// archive's next fetch back, and every answer writes its Debug line.
-	began := time.Now()
-	resp, err := c.client.Do(req)
-	if err == nil && isThrottle(resp.StatusCode) {
-		c.core.throttled(u, resp, time.Since(began))
-	} else {
-		c.core.debugAnswer(u, statusOf(resp), time.Since(began), err)
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		// The only outcome that is about this release rather than about
-		// the archive's afternoon, so the only one remembered.
-		c.rememberBare(key)
-		return nil, "", ErrNoCover
-	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-		return nil, "", fmt.Errorf("providers: cover art archive: status %d: %w", resp.StatusCode, ErrThrottled)
-	default:
-		return nil, "", fmt.Errorf("providers: cover art archive: status %d", resp.StatusCode)
-	}
-	data, err := readCapped(resp.Body, c.maxBytes)
+	ans, err := c.core.send(ctx, call{
+		method: http.MethodGet, url: raw, bound: c.core.imageBound, limit: limit,
+		accept: func(resp *http.Response) error {
+			switch resp.StatusCode {
+			case http.StatusOK:
+				return nil
+			case http.StatusNotFound:
+				// The only outcome that is about this release rather than about
+				// the archive's afternoon, so the only one remembered.
+				c.rememberBare(key)
+				return ErrNoCover
+			}
+			return fmt.Errorf("providers: cover art archive: status %d", resp.StatusCode)
+		},
+	})
 	if err != nil {
 		return nil, "", err
 	}
@@ -260,11 +248,11 @@ func (c *CoverArt) fetchFront(ctx context.Context, key, raw string) ([]byte, str
 	// served back from WaxDeck's own origin, so what they actually are
 	// is the only thing worth trusting - the same rule the station logo
 	// path settled on.
-	mime, ok := coverArtMimes[http.DetectContentType(data)]
+	mime, ok := coverArtMimes[http.DetectContentType(ans.body)]
 	if !ok {
 		return nil, "", errNotAnImage
 	}
-	return data, mime, nil
+	return ans.body, mime, nil
 }
 
 // knownBare reports whether the archive has already said it holds no

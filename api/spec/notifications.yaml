@@ -21,8 +21,9 @@ paths:
         `episode-downloaded`, `feed-disabled`, `subscription-failed`,
         `gpodder-device-removed`, `review-ready`, `import-completed`,
         `playlist-synced`, `invite-used`, `job-finished`, `job-failed`,
-        `tool-task-failed`, `download-incomplete`, and
-        `health-fix-finished`. The last five
+        `tool-task-failed`, `download-incomplete`,
+        `health-fix-finished`, and `cover-not-found`. The five before
+        the last
         reach the account that started the work: a catalog job (a scan,
         an analysis, an enrichment or organize run, emptying the
         trash) finished or failed, a book merge or split or a CUE split
@@ -32,6 +33,10 @@ paths:
         playlist or binding was removed meanwhile files nothing), a URL
         download finished without some of its videos, which the row's
         body names, or a health fix finished.
+        `cover-not-found` says that an approved match got no cover, because
+        no source has one or none answered in seven days, to the person who approved it, or for one
+        that applied itself to its uploader, else the administrators. One
+        unread row counts them all.
         Work the server started on its own schedule notifies nobody,
         backups apart. `backup-failed` also says that a backup could not
         take everything it was asked for, naming what it saved and what
@@ -677,6 +682,7 @@ components:
             (`tk-`) for `tool-task-failed` (a book merge or split, a CUE
             split, a URL download, a playlist sync or a file restore) and
             for `download-incomplete`,
+            the review entry of the latest for `cover-not-found`,
             the job or the tool task that ran the fix for `health-fix-finished`, and the
             new account (`us-`) for `invite-used`. Absent for
             other events that are about the server rather than an item,

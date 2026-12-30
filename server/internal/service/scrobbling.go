@@ -42,7 +42,7 @@ const (
 	scrobbleMaxAttempts   = 100
 	scrobbleLeaseSeconds  = 120
 	scrobbleHorizon       = 14 * 24 * time.Hour
-	scrobbleBackoffCap    = 6 * time.Hour
+	outageBackoffCap      = 6 * time.Hour
 	lastfmConnectStateTTL = 10 * time.Minute
 )
 
@@ -300,7 +300,7 @@ func (l *Integrations) DrainScrobbleOutbox(ctx context.Context) bool {
 			}
 			return true
 		}
-		retryAt := time.Now().Add(queueRetryDelayCapped(row.Attempts, scrobbleBackoffCap)).UnixNano()
+		retryAt := time.Now().Add(queueRetryDelayCapped(row.Attempts, outageBackoffCap)).UnixNano()
 		if err := l.db.FailScrobble(ctx, row.ID, err.Error(), retryAt); err != nil {
 			l.log.Warn("failing scrobble", "err", err)
 		}

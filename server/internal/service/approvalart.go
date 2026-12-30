@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/art"
@@ -30,8 +29,11 @@ import (
 // ReleaseCovers fetches the Cover Art Archive's front covers for an
 // approved release: the release's own, and its release group's. Each
 // answers the bytes and their media type; the URL methods name the
-// address each fetches from, which the cover is attributed to.
+// address each fetches from, which the cover is attributed to. The large
+// ones are what the library keeps, the others what a review row draws.
 type ReleaseCovers interface {
+	LargeFront(ctx context.Context, releaseMBID string) (providers.Front, error)
+	LargeGroupFront(ctx context.Context, releaseGroupMBID string) (providers.Front, error)
 	FrontCover(ctx context.Context, releaseMBID string) ([]byte, string, error)
 	GroupFrontCover(ctx context.Context, releaseGroupMBID string) ([]byte, string, error)
 	FrontCoverURL(releaseMBID string) string
@@ -42,21 +44,16 @@ type ReleaseCovers interface {
 // fronts it replaced in, one folder per entry.
 const reviewCoverDirName = "review-covers"
 
-// The cover fetches one decision may wait on, and those one bulk
-// decision shares across its entries.
-const (
-	decideCoverBudget = 5 * time.Second
-	bulkCoverBudget   = 10 * time.Second
-)
-
 // reviewCoverDoc is the front an approval replaced on one item, its
 // bytes kept under reviewCoverDir. Had is false for an item with no
 // front of its own, which a revert leaves with none. Locked and Approval
 // say the slot was locked and the front an earlier approval's, and
 // Placeholder that it was a download's stand-in, a mark a catalog repair
 // drops once nothing maps the picture. Applied is the hash of the cover
-// the approval set: a revert leaves a front that changed since alone. InFiles
-// is, of an album's, that no file of it was owed the picture.
+// the approval set, and Coming that of the one about to take its place, which
+// a stop can leave on either side of its write: a revert leaves a front that
+// is neither alone. InFiles is, of an album's, that no file of it was owed the
+// picture.
 type reviewCoverDoc struct {
 	Had         bool                   `json:"had,omitempty"`
 	Format      string                 `json:"format,omitempty"`
@@ -67,7 +64,13 @@ type reviewCoverDoc struct {
 	Approval    bool                   `json:"approval,omitempty"`
 	Placeholder bool                   `json:"placeholder,omitempty"`
 	Applied     string                 `json:"applied"`
+	Coming      string                 `json:"coming,omitempty"`
 	InFiles     bool                   `json:"inFiles,omitempty"`
+}
+
+// gave reports whether the approval put the picture of a hash there.
+func (d reviewCoverDoc) gave(hash string) bool {
+	return hash != "" && (hash == d.Applied || hash == d.Coming)
 }
 
 // reviewEntityDoc is the fields of an album, release group or artist an
@@ -152,30 +155,6 @@ func (f entityFact) stillAs(left entityFact, held bool) bool {
 // of an attempt that stopped before it could keep how it left the entity.
 func (d reviewFactDoc) stands(now entityFact) bool {
 	return (now.Value == d.Applied || d.Handed != nil && now.Value == *d.Handed) && now.Source != model.SourceUser
-}
-
-// coverBudget is the fetching time a decision's covers have left. A bulk
-// call shares one across its decisions, which run one after another;
-// only the fetches spend it.
-type coverBudget struct{ left time.Duration }
-
-type coverBudgetKey struct{}
-
-// withCoverBudget gives every decision made under ctx one shared budget
-// for its cover fetches, unless an outer call already set one.
-func withCoverBudget(ctx context.Context, d time.Duration) context.Context {
-	if _, ok := ctx.Value(coverBudgetKey{}).(*coverBudget); ok {
-		return ctx
-	}
-	return context.WithValue(ctx, coverBudgetKey{}, &coverBudget{left: d})
-}
-
-// coverBudgetFor is the budget ctx shares, else one decision's own.
-func coverBudgetFor(ctx context.Context) *coverBudget {
-	if b, ok := ctx.Value(coverBudgetKey{}).(*coverBudget); ok {
-		return b
-	}
-	return &coverBudget{left: decideCoverBudget}
 }
 
 // entityWrite is what an approval records on an album, group or artist.
@@ -1438,174 +1417,169 @@ func (l *Ingest) entityHoldsOthers(ctx context.Context, et model.MergeEntity, pi
 	return slices.ContainsFunc(members, func(it *model.ItemView) bool { return !slices.Contains(pids, it.PID) }), nil
 }
 
-// approvalCover is one source's answer for the approved release, asked
-// at most once per decision.
-type approvalCover struct {
-	rank                  int
-	ask                   func(context.Context) (data []byte, format, provider, url string, err error)
-	data                  []byte
-	format, provider, url string
-	asked, late, failed   bool
+// coverStanding is the front a track has, as the cover of an approved release
+// meets it. rank is what a cover must better: one an approval of another
+// release put there counts as none, and one of this release's by what it is
+// of. approvals says an approval put it there, and small that the archive's
+// large picture of the same rank betters it. kept is a front no approval's
+// goes over: a person's, on the track or its album, and a file's own. bare is
+// a download's picture or none.
+type coverStanding struct {
+	model.ArtRoleInfo
+	rank                         int
+	approvals, small, kept, bare bool
 }
 
-var errNoApprovalCover = errors.New("no cover for the release")
-
-// approvalWant is an item an approval's cover may replace the front of.
-// rank is the bar a cover must rank above; stands is the rank the front
-// holds for the warning. An earlier approval's front is replaced by any
-// cover the chain finds.
-type approvalWant struct {
-	pid             model.PID
-	rank, stands    int
-	locked, earlier bool
+// wants reports whether a cover of src is better than the one standing.
+func (s coverStanding) wants(src coverAsker) bool {
+	return !s.kept && (src.rank < s.rank || src.rank == s.rank && s.small && src.provider == enrich.ProviderCoverArt)
 }
 
-// approvalCoverWrite is a cover an approval puts on an item. kept is
-// where this attempt kept the front it replaces, "" for none; before is
-// the snapshot doc an earlier attempt left for the item.
-type approvalCoverWrite struct {
-	w          approvalWant
-	name, kept string
-	cover      *approvalCover
-	before     *reviewCoverDoc
-}
-
-// planApprovalArt picks the cover each edited item takes where its own
-// front ranks below the one found, and keeps the front it replaces for
-// the revert: the release's front, else its group's, else a cover
-// provider's answer for the release. A cover an earlier approval wrote
-// gives way; a cover set by hand, any other locked one, and a file's own
-// art are kept. Fetches stop when the decision's budget is spent; an
-// item left with no cover better than a thumbnail is named in the
-// warnings. It never fails the approval.
-func (l *Ingest) planApprovalArt(ctx context.Context, entryID string, cand *reviewCandidateDoc, order []model.PID, items map[model.PID]*model.ItemView, snap *reviewSnapshot) ([]approvalCoverWrite, []string) {
-	if l.releaseCovers == nil || len(order) == 0 {
-		return nil, nil
+// coverStands reads the front of a track for r. doc is what the approval that
+// asks put there already. A track it owes a cover (owed) goes by its own front
+// alone, where another shows its album's or a sibling's: those are what the
+// approval gave them.
+func (l *Ingest) coverStands(ctx context.Context, r releaseAsk, it *model.ItemView, doc reviewCoverDoc, owed bool) (coverStanding, error) {
+	ref := model.EntityRef{Type: model.ArtTrack, PID: it.PID}
+	own, err := l.Editor.frontSlot(ctx, ref)
+	if err != nil {
+		return coverStanding{}, err
 	}
-	var wanting []approvalWant
-	for _, pid := range order {
-		ref := model.EntityRef{Type: model.ArtTrack, PID: pid}
-		locked, err := l.lib.ArtLocked(ctx, model.ArtTrack, pid, model.ArtRoleFront)
+	s := coverStanding{ArtRoleInfo: own, rank: artRankNone}
+	if own.SourceHash != "" && own.Source == model.SourceEnrichment {
+		put, err := l.db.ApprovalArt(ctx, string(it.PID))
+		if err != nil && !errors.Is(err, wdb.ErrNotFound) {
+			return s, err
+		}
+		s.approvals = put == own.SourceHash || doc.gave(own.SourceHash)
+	}
+	switch {
+	case s.approvals:
+		s.small = own.Provider != enrich.ProviderCoverArt || !strings.HasSuffix(own.SourceURL, "-1200")
+		switch {
+		case archiveCoverOf(own.Attribution, r.mbid):
+			s.rank = artRankRelease
+		case archiveCoverOf(own.Attribution, r.group), doc.gave(own.SourceHash):
+			s.rank = artRankGroup
+		}
+	case own.Locked:
+		s.rank = artRankHeld
+	case own.SourceHash != "" || !owed:
+		s.rank = l.frontArtRank(ctx, ref, false)
+	}
+	s.kept = s.rank == artRankFile || !s.approvals && s.rank <= artRankRelease
+	s.bare = !s.approvals && s.rank >= artRankDownload
+	// An approval's cover of another release goes, whoever chose the album's.
+	if other := s.approvals && s.rank == artRankNone; !s.kept && !other && it.AlbumPID != "" {
+		album, err := l.albumFront(ctx, it.AlbumPID)
+		if err != nil {
+			return s, err
+		}
+		s.kept = album.Locked || album.Had && album.Source == model.SourceUser
+	}
+	return s, nil
+}
+
+// archiveCoverOf reports whether a is the archive's front of the release or
+// release group id.
+func archiveCoverOf(a model.Attribution, id string) bool {
+	return id != "" && a.Provider == enrich.ProviderCoverArt && strings.Contains(strings.ToLower(a.SourceURL), "/"+strings.ToLower(id)+"/")
+}
+
+// approvalWant is a track whose front an approval's cover may replace, as it
+// stands.
+type approvalWant struct {
+	it *model.ItemView
+	coverStanding
+}
+
+// name is the track as a warning calls it.
+func (w approvalWant) name() string { return filepath.Base(string(w.it.Path)) }
+
+// coverWants is those of pids whose front a cover of r may replace.
+func (l *Ingest) coverWants(ctx context.Context, r releaseAsk, pids []model.PID, snap reviewSnapshot) []approvalWant {
+	if l.releaseCovers == nil {
+		return nil
+	}
+	var out []approvalWant
+	for _, pid := range pids {
+		it, err := l.lib.Get(ctx, pid)
 		if err != nil {
 			continue
 		}
-		if prov, ok := l.approvalFront(ctx, ref); ok {
-			if prov.SourceURL != l.releaseCovers.FrontCoverURL(cand.MBID) {
-				wanting = append(wanting, approvalWant{pid: pid, rank: artRankNone, stands: artRank(prov, false), locked: locked, earlier: true})
-			}
+		s, err := l.coverStands(ctx, r, it, snap.Covers[string(pid)], false)
+		if err != nil {
+			l.log.Warn("reading the front an approval may replace", "item", pid, "err", err)
 			continue
 		}
-		rank := l.frontArtRank(ctx, ref, locked)
-		if rank == artRankHeld || rank == artRankFile || rank <= artRankRelease {
-			continue
+		if !s.kept {
+			out = append(out, approvalWant{it, s})
 		}
-		wanting = append(wanting, approvalWant{pid: pid, rank: rank, stands: rank, locked: locked})
 	}
-	if len(wanting) == 0 {
+	return out
+}
+
+// storedCover is the picture the review rows drew of r, by its rank: the
+// release's, or its group's where the release is known to have none. nil for
+// neither.
+func (l *Ingest) storedCover(r releaseAsk) (*fetchedFront, int) {
+	s := l.candidateCovers
+	stored := func(k coverKey, address string) *fetchedFront {
+		data, format, ok := s.fetched(k)
+		if !ok {
+			return nil
+		}
+		return &fetchedFront{raw: data, opts: waxbin.ArtEditOptions{
+			Source: model.SourceEnrichment, Provider: enrich.ProviderCoverArt, SourceURL: address, Format: format,
+		}}
+	}
+	none := r.noFront
+	if k, ok := releaseCoverKey(r.mbid); ok {
+		if f := stored(k, l.releaseCovers.FrontCoverURL(r.mbid)); f != nil {
+			return f, artRankRelease
+		}
+		st := s.state(k)
+		none = none || st.miss && s.now().Sub(st.asked) < coverMissTTL
+	} else {
+		none = true
+	}
+	if k, ok := groupCoverKey(r.group); ok && none {
+		return stored(k, l.releaseCovers.GroupFrontCoverURL(r.group)), artRankGroup
+	}
+	return nil, 0
+}
+
+// approvalCoverWrite is the stored cover going onto a track. kept is where
+// this attempt kept the front it replaces, "" for none; before is the snapshot
+// doc an earlier attempt left for the track.
+type approvalCoverWrite struct {
+	approvalWant
+	front  *fetchedFront
+	kept   string
+	before *reviewCoverDoc
+}
+
+// planApprovalArt picks the tracks the stored cover of r goes onto as the
+// decision answers, and keeps the front each has for the revert. It asks
+// nobody: what is not in the store is owed (oweCovers). It never fails the
+// approval.
+func (l *Ingest) planApprovalArt(ctx context.Context, entryID string, r releaseAsk, wants []approvalWant, snap *reviewSnapshot) ([]approvalCoverWrite, []decisionWarning) {
+	if len(wants) == 0 {
 		return nil, nil
 	}
-
-	release := &approvalCover{rank: artRankRelease, ask: func(ctx context.Context) ([]byte, string, string, string, error) {
-		if !isUUID(cand.MBID) {
-			return nil, "", "", "", errNoApprovalCover
-		}
-		data, mime, err := l.releaseCovers.FrontCover(ctx, cand.MBID)
-		return data, mime, enrich.ProviderCoverArt, l.releaseCovers.FrontCoverURL(cand.MBID), err
-	}}
-	group := &approvalCover{rank: artRankGroup, ask: func(ctx context.Context) ([]byte, string, string, string, error) {
-		if !isUUID(cand.ReleaseGroupMBID) {
-			return nil, "", "", "", errNoApprovalCover
-		}
-		data, mime, err := l.releaseCovers.GroupFrontCover(ctx, cand.ReleaseGroupMBID)
-		return data, mime, enrich.ProviderCoverArt, l.releaseCovers.GroupFrontCoverURL(cand.ReleaseGroupMBID), err
-	}}
-	provided := &approvalCover{rank: artRankGroup, ask: func(ctx context.Context) ([]byte, string, string, string, error) {
-		req := enrich.Request{
-			Type: enrich.TargetRelease, MBID: cand.MBID, ReleaseGroupMBID: cand.ReleaseGroupMBID,
-			Title: cand.Title, Artist: cand.Artist,
-		}
-		for _, p := range l.Enrichment.enrichProvidersWith(enrich.CapCover, enrich.TargetRelease) {
-			if err := ctx.Err(); err != nil {
-				return nil, "", "", "", err
-			}
-			got, err := enrichAsk(ctx, p, req, enrich.CapCover)
-			if err != nil || got == nil || got.Cover == nil || validateArtworkBytes(got.Cover.Data) != nil {
-				continue
-			}
-			return got.Cover.Data, got.Cover.Format, p.Name(), got.Cover.SourceURL, nil
-		}
-		return nil, "", "", "", errNoApprovalCover
-	}}
-	chain := []*approvalCover{release, group, provided}
-
-	budget := coverBudgetFor(ctx)
-	fetch := func(c *approvalCover) {
-		if c.asked {
-			return
-		}
-		c.asked = true
-		if budget.left <= 0 {
-			c.late = true
-			return
-		}
-		start := time.Now()
-		fctx, cancel := context.WithTimeout(ctx, budget.left)
-		data, format, provider, url, err := c.ask(fctx)
-		late := errors.Is(fctx.Err(), context.DeadlineExceeded)
-		cancel()
-		budget.left -= time.Since(start)
-		switch {
-		case err == nil && validateArtworkBytes(data) == nil:
-			c.data, c.format, c.provider, c.url = data, format, provider, url
-		case late:
-			c.late = true
-		case errors.Is(err, providers.ErrNoCover), errors.Is(err, errNoApprovalCover):
-		default:
-			if err == nil {
-				err = validateArtworkBytes(data)
-			}
-			l.log.Warn("fetching an approval's cover", "release", cand.MBID, "err", err)
-			c.failed = true
-		}
+	front, rank := l.storedCover(r)
+	if front == nil {
+		return nil, nil
 	}
-
 	var writes []approvalCoverWrite
-	var warnings []string
-	for _, w := range wanting {
-		name, path := string(w.pid), ""
-		if it := items[w.pid]; it != nil {
-			name, path = filepath.Base(string(it.Path)), string(it.Path)
-		}
-		var cover *approvalCover
-		late, failed := false, false
-		for _, c := range chain {
-			// Only a cover that ranks above the item's own replaces it.
-			if c.rank >= w.rank {
-				break
-			}
-			fetch(c)
-			late, failed = late || c.late, failed || c.failed
-			if c.data != nil {
-				cover = c
-				break
-			}
-		}
-		if cover == nil {
-			// One keeping a cover better than a thumbnail lost nothing.
-			switch {
-			case w.stands < artRankDownload:
-			case late:
-				warnings = append(warnings, name+": the release's cover could not be fetched in time; it keeps the cover it had")
-			case failed:
-				warnings = append(warnings, name+": the cover could not be fetched; it keeps the cover it had")
-			default:
-				warnings = append(warnings, name+": no cover found for the release; it keeps the cover it had")
-			}
+	var warnings []decisionWarning
+	for _, w := range wants {
+		if rank >= w.rank {
 			continue
 		}
-		write, ok := l.keepApprovalFront(ctx, entryID, w, name, path, cover, snap)
+		write, ok := l.keepApprovalFront(ctx, entryID, w, front, snap)
 		if !ok {
-			warnings = append(warnings, name+": the cover it had could not be kept for a revert, so it was not replaced")
+			warnings = append(warnings, everyones(w.name()+": the cover it had could not be kept for a revert, so it was not replaced"))
 			continue
 		}
 		writes = append(writes, write)
@@ -1613,47 +1587,29 @@ func (l *Ingest) planApprovalArt(ctx context.Context, entryID string, cand *revi
 	return writes, warnings
 }
 
-// approvalFront answers an item's own front when it is the one an
-// approval wrote, known by the hash recorded when it was set.
-func (l *Ingest) approvalFront(ctx context.Context, ref model.EntityRef) (*model.ArtProvenance, bool) {
-	prov, err := l.lib.ArtProvenance(ctx, ref, model.ArtRoleFront)
-	if err != nil || prov.Level != ref.Type || prov.Derived || prov.Source != model.SourceEnrichment || prov.SourceHash == "" {
-		return nil, false
-	}
-	if hash, err := l.db.ApprovalArt(ctx, string(ref.PID)); err != nil || hash != prov.SourceHash {
-		return nil, false
-	}
-	return prov, true
-}
-
-// forgetApprovalFront makes an item's front no approval's: a person set,
-// cleared or pinned it, so no later approval may replace it.
-func (c *core) forgetApprovalFront(ctx context.Context, pid model.PID) {
-	if err := c.db.ForgetApprovalArt(ctx, string(pid)); err != nil {
-		c.log.Warn("forgetting an approval's cover", "item", pid, "err", err)
-	}
-}
-
-// keepApprovalFront keeps the front an approval's cover replaces on an
-// item, for the revert, and records it in the snapshot under the hash of
-// the cover going in. An earlier attempt's doc for the item stands: the
-// front it kept is the one from before. ok is false when the front
-// could not be kept. path is the item's file.
-func (l *Ingest) keepApprovalFront(ctx context.Context, entryID string, w approvalWant, name, path string, c *approvalCover, snap *reviewSnapshot) (approvalCoverWrite, bool) {
-	pid := w.pid
-	write := approvalCoverWrite{w: w, name: name, cover: c}
+// keepApprovalFront keeps the front an approval's cover replaces on a track,
+// for the revert, and records in the snapshot the cover going in beside the
+// one that stands. An earlier doc of the track's stays: the front it kept is
+// the one from before the approval. ok is false when the front could not be
+// kept.
+func (l *Ingest) keepApprovalFront(ctx context.Context, entryID string, w approvalWant, front *fetchedFront, snap *reviewSnapshot) (approvalCoverWrite, bool) {
+	pid := w.it.PID
+	write := approvalCoverWrite{approvalWant: w, front: front}
 	if snap.Covers == nil {
 		snap.Covers = map[string]reviewCoverDoc{}
 	}
 	if doc, ok := snap.Covers[string(pid)]; ok {
 		before := doc
 		write.before = &before
-		doc.Applied = art.Hash(c.data)
+		if doc.Applied = ""; before.gave(w.SourceHash) {
+			doc.Applied = w.SourceHash
+		}
+		doc.Coming = art.Hash(front.raw)
 		snap.Covers[string(pid)] = doc
 		return write, true
 	}
 	ref := model.EntityRef{Type: model.ArtTrack, PID: pid}
-	prior := reviewCoverDoc{Applied: art.Hash(c.data)}
+	prior := reviewCoverDoc{Coming: art.Hash(front.raw)}
 	resolve := l.lib.ResolveArt
 	if l.resolveArtHook != nil {
 		resolve = l.resolveArtHook
@@ -1675,7 +1631,7 @@ func (l *Ingest) keepApprovalFront(ctx context.Context, entryID string, w approv
 		} else {
 			// The walk answers an album's or a sibling's cover above the
 			// item's own placeholder, which the cover replaces all the same.
-			own, pic, ok := l.ownFrontPicture(ctx, ref, path)
+			own, pic, ok := l.ownFrontPicture(ctx, ref, string(w.it.Path))
 			if !ok {
 				return write, false
 			}
@@ -1697,7 +1653,7 @@ func (l *Ingest) keepApprovalFront(ctx context.Context, entryID string, w approv
 		}
 		write.kept = kept
 		prior.Had, prior.Format, prior.Source, prior.Provider, prior.SourceURL = true, format, a.Source, a.Provider, a.SourceURL
-		prior.Locked, prior.Approval, prior.Placeholder = w.locked, w.earlier, placeholder
+		prior.Locked, prior.Approval, prior.Placeholder = w.Locked, w.approvals, placeholder
 	}
 	snap.Covers[string(pid)] = prior
 	return write, true
@@ -1740,49 +1696,45 @@ func (l *Ingest) ownFrontPicture(ctx context.Context, ref model.EntityRef, path 
 	return own, nil, false
 }
 
-// writeApprovalArt puts the planned covers in place, written into the
-// files and locked: the reviewer chose it, and the lock keeps the
-// catalog's enrichment pass off it. A cover the write misses leaves the
-// item's snapshot doc as it was before.
-func (l *Ingest) writeApprovalArt(ctx context.Context, writes []approvalCoverWrite, order []model.PID, snap *reviewSnapshot, readers decisionReaders) []decisionWarning {
-	if len(writes) == 0 {
-		return nil
-	}
-	writeBack := l.unitWritable(ctx, order)
+// writeApprovalArt puts the planned covers in place. A cover the write misses
+// leaves the item's snapshot doc as it was before.
+func (l *Ingest) writeApprovalArt(ctx context.Context, writes []approvalCoverWrite, snap *reviewSnapshot) []decisionWarning {
 	var warnings []decisionWarning
 	for _, cw := range writes {
-		pid, c := cw.w.pid, cw.cover
-		err := l.lib.SetItemArt(ctx, pid, model.ArtRoleFront, c.data, waxbin.ArtEditOptions{
-			Source: model.SourceEnrichment, Provider: c.provider, SourceURL: c.url, Format: c.format,
-			Lock: model.LockOn, Force: cw.w.locked, WriteBack: writeBack,
-		})
-		var wbe *waxbin.WriteBackError
-		if err != nil && !errors.As(err, &wbe) {
+		pid := string(cw.it.PID)
+		if err := l.putApprovalFront(ctx, cw.approvalWant, cw.front); err != nil {
 			l.log.Warn("storing an approval's cover", "item", pid, "err", err)
 			if cw.before != nil {
-				snap.Covers[string(pid)] = *cw.before
+				snap.Covers[pid] = *cw.before
 			} else {
-				delete(snap.Covers, string(pid))
+				delete(snap.Covers, pid)
 			}
 			if cw.kept != "" {
 				_ = os.Remove(cw.kept)
 			}
-			warnings = append(warnings, everyones(cw.name+": the release's cover could not be stored"))
+			warnings = append(warnings, everyones(cw.name()+": the release's cover could not be stored"))
 			continue
 		}
-		if wbe != nil {
-			warnings = append(warnings, l.coverWarnings(ctx, readers, cw.name, wbe)...)
-		}
-		if prov, err := l.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid}, model.ArtRoleFront); err == nil {
-			doc := snap.Covers[string(pid)]
-			doc.Applied = prov.SourceHash
-			snap.Covers[string(pid)] = doc
-			if err := l.db.RecordApprovalArt(ctx, string(pid), prov.SourceHash); err != nil {
-				l.log.Warn("recording an approval's cover", "item", pid, "err", err)
-			}
-		}
+		doc := snap.Covers[pid]
+		doc.Applied, doc.Coming = doc.Coming, ""
+		snap.Covers[pid] = doc
 	}
 	return warnings
+}
+
+// putApprovalFront puts a cover on a track in the catalog alone, its file
+// owing it, and records it as an approval's. It is locked: the reviewer chose
+// it, and the lock keeps the catalog's enrichment pass off it.
+func (l *Ingest) putApprovalFront(ctx context.Context, w approvalWant, front *fetchedFront) error {
+	opts := front.opts
+	opts.Lock, opts.Force = model.LockOn, w.Locked
+	if err := l.lib.SetItemArt(ctx, w.it.PID, model.ArtRoleFront, front.raw, opts); err != nil {
+		return err
+	}
+	if err := l.db.RecordApprovalArt(ctx, string(w.it.PID), art.Hash(front.raw)); err != nil {
+		l.log.Warn("recording an approval's cover", "item", w.it.PID, "err", err)
+	}
+	return nil
 }
 
 // keptCoverPath is where an approval keeps the front it replaced on pid.
@@ -1814,9 +1766,27 @@ func (l *Ingest) revertApprovalCovers(ctx context.Context, entryID string, snap 
 		if err != nil && KindOf(classify(err)) != KindNotFound {
 			return classify(err)
 		}
-		if err != nil || prov.Level != model.ArtTrack || prov.SourceHash != c.Applied {
+		if err != nil || prov.Level != model.ArtTrack || !c.gave(prov.SourceHash) {
 			l.log.Info("reverting an approval's cover: the front changed since; left as it is", "item", pid)
 			continue
+		}
+		c.Applied = prov.SourceHash
+		// Set by hand since, on the album the approval left the song on, it is the
+		// song's as well.
+		if slices.ContainsFunc(snap.Stood, func(e reviewEntityDoc) bool { return e.Type == model.MergeAlbum && e.PID == string(it.AlbumPID) }) {
+			cover, err := l.albumCoverByHand(ctx, it)
+			if err != nil {
+				return classify(err)
+			}
+			if cover != nil {
+				err := l.giveAlbumCover(ctx, it, cover, writeBack)
+				if wbe, ok := errors.AsType[*waxbin.WriteBackError](err); ok {
+					said.add(l.coverWarnings(ctx, said.readers, name, wbe)...)
+				} else if err != nil {
+					return classify(err)
+				}
+				continue
+			}
 		}
 		var data []byte
 		opts := waxbin.ArtEditOptions{Lock: model.LockOff, Force: true, WriteBack: writeBack && len(it.Path) > 0}
@@ -1850,6 +1820,35 @@ func (l *Ingest) revertApprovalCovers(ctx context.Context, entryID string, snap 
 		l.reRecordApprovalFront(ctx, pid, c)
 	}
 	return nil
+}
+
+// albumCoverByHand is the cover a person set for a track's album, nil for none.
+func (l *Ingest) albumCoverByHand(ctx context.Context, it *model.ItemView) (*fetchedFront, error) {
+	if it.AlbumPID == "" {
+		return nil, nil
+	}
+	album := model.EntityRef{Type: model.ArtAlbum, PID: it.AlbumPID}
+	front, err := l.Editor.frontSlot(ctx, album)
+	if err != nil || front.SourceHash == "" || front.Source != model.SourceUser {
+		return nil, err
+	}
+	blob, err := l.lib.ResolveArt(ctx, album, model.ArtRoleFront, 0)
+	if err != nil || blob.SourceHash != front.SourceHash {
+		return nil, err
+	}
+	return &fetchedFront{raw: blob.Bytes, opts: waxbin.ArtEditOptions{Source: model.SourceUser, Format: blob.Format}}, nil
+}
+
+// giveAlbumCover gives a track the cover a person set for its album in place of
+// the one an approval put on it, in its file too.
+func (l *Ingest) giveAlbumCover(ctx context.Context, it *model.ItemView, cover *fetchedFront, writeBack bool) error {
+	opts := cover.opts
+	opts.Lock, opts.Force, opts.WriteBack = model.LockOff, true, writeBack && len(it.Path) > 0
+	err := l.lib.SetItemArt(ctx, it.PID, model.ArtRoleFront, cover.raw, opts)
+	if _, partly := errors.AsType[*waxbin.WriteBackError](err); err != nil && !partly {
+		return err
+	}
+	return errors.Join(err, l.db.ForgetApprovalArt(ctx, string(it.PID)))
 }
 
 // coverWarnings names to each of readers the files of an item that did not
@@ -1937,11 +1936,12 @@ func (l *Ingest) revertEntity(ctx context.Context, snap reviewSnapshot, e review
 	return l.putBack(ctx, e.Type, pid, back, l.unitWritable(ctx, pids), said)
 }
 
-// remarkPlaceholder marks a restored front a placeholder again.
+// remarkPlaceholder marks a restored front a placeholder again: the track's
+// own, where what the track shows can be its album's or a sibling's.
 func (l *Ingest) remarkPlaceholder(ctx context.Context, pid model.PID) {
-	prov, err := l.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid}, model.ArtRoleFront)
+	own, err := l.Editor.frontSlot(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid})
 	if err == nil {
-		_, err = l.lib.SetArtPlaceholder(ctx, prov.SourceHash, true)
+		_, err = l.lib.SetArtPlaceholder(ctx, own.SourceHash, true)
 	}
 	if err != nil {
 		l.log.Warn("marking a reverted approval's thumbnail a placeholder", "item", pid, "err", err)

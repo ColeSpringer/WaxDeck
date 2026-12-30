@@ -20,6 +20,21 @@ func (s *Server) GetEnrichmentStatus(ctx context.Context, _ GetEnrichmentStatusR
 	return GetEnrichmentStatus200JSONResponse(s.enrichmentStatusJSON(st)), nil
 }
 
+func (s *Server) GetEnrichmentUnanswered(ctx context.Context, _ GetEnrichmentUnansweredRequestObject) (GetEnrichmentUnansweredResponseObject, error) {
+	rests, err := s.svc.Enrichment.UnansweredFor(userCtx(ctx))
+	if err != nil {
+		return nil, err
+	}
+	out := EnrichmentUnanswered{Sources: make([]SourceUnanswered, 0, len(rests))}
+	for _, r := range rests {
+		out.Sources = append(out.Sources, SourceUnanswered{
+			Provider: r.Source, ProviderName: s.svc.Enrichment.ProviderName(r.Source),
+			Since: r.Since, NextTryAt: r.Until, Reason: r.Reason,
+		})
+	}
+	return GetEnrichmentUnanswered200JSONResponse(out), nil
+}
+
 // enrichmentStatusJSON is the status surface on the wire.
 func (s *Server) enrichmentStatusJSON(st service.EnrichmentStatusDTO) EnrichmentStatus {
 	phases := make([]EnrichmentPhase, 0, len(st.Phases))

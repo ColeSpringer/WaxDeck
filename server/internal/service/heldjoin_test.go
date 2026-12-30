@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
@@ -508,12 +507,11 @@ func TestTwoEntriesOfOneDeliveredAlbumBothJoin(t *testing.T) {
 	})
 }
 
-// Two songs approved within the time one cover takes to fetch: the album has
-// its ids before the covers, so the second finds it.
+// Two songs of one release approved at once: the second finds the album the
+// first made.
 func TestTwoApprovalsAtOnceShareAnAlbum(t *testing.T) {
 	t.Parallel()
 	r := newJoinRig(t)
-	r.covers.delay = 700 * time.Millisecond
 	r.put("First Channel", "One", delivered("First Channel", "", "One"))
 	r.put("Second Channel", "Two", delivered("Second Channel", "", "Two"))
 	r.scan(false)

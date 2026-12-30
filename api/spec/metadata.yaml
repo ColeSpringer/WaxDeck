@@ -854,7 +854,11 @@ paths:
         Asks for an entity's `front` picture now, and answers once it has:
         an `artist`'s from the enrichment sources that serve artist
         pictures, in their order, a `podcast`'s from the address the show's
-        feed names for it. Any other type answers `invalid-request`.
+        feed names for it, and an `album`'s from what serves an approved
+        match its cover: the release's front, its release group's, then the
+        cover providers. An album with neither a release nor a release
+        group id answers `conflict`. Any other type answers
+        `invalid-request`.
 
 
         Without `replace` it fills an empty slot. One that holds a picture
@@ -869,8 +873,8 @@ paths:
         nothing.
 
 
-        Administrators for an artist, and `managePodcasts` for a show whose
-        detail answers the caller, as on `setEntityArtwork`.
+        Administrators for an artist or an album, and `managePodcasts` for
+        a show whose detail answers the caller, as on `setEntityArtwork`.
       tags: [metadata]
       requestBody:
         required: false
@@ -896,7 +900,8 @@ paths:
         "409":
           description: >
             The slot is pinned empty and `replace` is not set (code
-            `field-locked`).
+            `field-locked`), or the album has no MusicBrainz id to ask by
+            (code `conflict`).
           content:
             application/json:
               schema:
@@ -1259,8 +1264,9 @@ paths:
       description: >
         Looks up the MusicBrainz release the album's id names and fills
         in what the album lacks: its barcode, label, catalog number,
-        media and country, and the track and disc totals of its tracks.
-        A field is written where it is empty, or holds another value
+        media and country, the track and disc totals of its tracks, and
+        their credits and genres as an approved match gives them
+        (`decideReviewEntry`). A field is written where it is empty, or holds another value
         MusicBrainz gave it earlier, as after a wrong release id is put
         right. One a person set or locked is not, nor one from the files
         or another provider. The values are recorded as MusicBrainz's and
@@ -2214,11 +2220,34 @@ components:
           description: >
             Put the picture found in place of the one there, and lift the
             pin.
+        writeBack:
+          type: boolean
+          default: false
+          description: >
+            Write an album's picture into its files too, as on
+            `setEntityArtwork`. The other types ignore it.
 
     ArtworkRefresh:
       type: object
       required: [outcome]
       properties:
+        provider:
+          type: string
+          description: >
+            The id of the source that gave the picture for `found`, or of the
+            one that did not answer for `unanswered`. Absent for a podcast,
+            for `none`, and where the slot kept what it held.
+          example: coverartarchive
+        providerName:
+          type: string
+          description: Its name as a person reads it, beside `provider`.
+          example: Cover Art Archive
+        writeBackFailures:
+          type: array
+          default: []
+          description: Files that did not take the picture under `writeBack`.
+          items:
+            $ref: "#/components/schemas/WriteBackFailure"
         outcome:
           type: string
           description: >
@@ -3213,8 +3242,9 @@ components:
           type: array
           description: >
             The fields that took the release's value: `barcode`, `label`,
-            `catalog_number`, `media`, `country`, and `track_total` and
-            `disc_total` where any track took one. Empty when none did.
+            `catalog_number`, `media`, `country`, and `track_total`,
+            `disc_total`, `genre` and `credits` where any track took one.
+            Empty when none did.
           items:
             type: string
         unanswered:
@@ -3222,6 +3252,12 @@ components:
           description: >
             MusicBrainz did not answer, so nothing was filled in. The same
             call may work later.
+        creditsUnanswered:
+          type: boolean
+          description: >
+            MusicBrainz did not answer for the tracks' genres and credits,
+            which it is asked for apart, so `filled` names neither. The same
+            call may work later. Absent when it did.
         unknownRelease:
           type: boolean
           description: >

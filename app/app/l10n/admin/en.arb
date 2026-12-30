@@ -1291,6 +1291,16 @@
       }
     }
   },
+  "adminEnrichmentSourceUnanswered": "Not answering since {when}.",
+  "@adminEnrichmentSourceUnanswered": {
+    "description": "Line on an enrichment source the server leaves alone for now, because it failed several times in a row, with commonNextTry after it while that try is ahead. {when} is a date and time.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "Aug 12, 2026 3:04 PM"
+      }
+    }
+  },
   "adminEnrichmentSourceUp": "Move {name} up",
   "@adminEnrichmentSourceUp": {
     "description": "Accessible name of the button moving a source earlier.",
@@ -3742,6 +3752,30 @@
       "count": {
         "type": "int",
         "example": "120"
+      }
+    }
+  },
+  "adminTileUnanswered": "Not answering",
+  "@adminTileUnanswered": {
+    "description": "Label of the dashboard tile drawn while an outside source of details or artwork does not answer. Its value is the source's name, or how many."
+  },
+  "adminTileUnansweredCount": "{count, plural, =1{1 source} other{{count} sources}}",
+  "@adminTileUnansweredCount": {
+    "description": "Value of the dashboard's Not answering tile where several sources do not.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "adminTileUnansweredNext": "Next try {when}",
+  "@adminTileUnansweredNext": {
+    "description": "Caption of the dashboard's Not answering tile. {when} is an already-worded relative phrase like \"in 12 min\", not a date.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "in 12 min"
       }
     }
   },

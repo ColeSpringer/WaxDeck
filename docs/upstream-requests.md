@@ -654,6 +654,18 @@ note.
   leaves alone a label or catalog number from the files that is one of
   those the release lists. It writes over any other, and a second one in
   the file is lost.
+- **A scan drops the credits a file names.** Of a track's credits a scan
+  keeps its artists, album artist and composers (`meta/waxlabel.go`).
+  `LYRICIST`, `WRITER`, `ARRANGER`, `CONDUCTOR`, `PRODUCER`, `REMIXER`
+  and the like are written by a credit edit (`roleTagKeys` in
+  `meta/writer.go`) and read by nothing. Real use: Picard writes all of
+  them, so a tagged library shows no producer or lyricist though every
+  file names one, and a host that fills in empty credits takes them for
+  missing: its write replaces what the file says, and taking it back
+  leaves the tag empty. Wanted: those keys read into the item's credits as
+  the composers are, with the file as their source. Shipped workaround:
+  WaxDeck looks into the file first and leaves alone a credit it names,
+  which then shows nowhere.
 - **The rule that names a release group's type is not exported.**
   `mapReleaseGroupType` in `enrich/map.go` turns MusicBrainz's primary
   and secondary types into the five words `release_group.type` takes, and

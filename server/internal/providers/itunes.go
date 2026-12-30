@@ -19,11 +19,13 @@ import (
 type ITunesConfig struct {
 	// Log receives a Debug line per network answer; nil logs nothing.
 	Log *slog.Logger
+	// Rests is told when the source is left alone; nil for none.
+	Rests *Rests
 	// BaseURL defaults to "https://itunes.apple.com" (key-free API).
 	BaseURL string
 	// UserAgent defaults to the WaxDeck identifying string.
 	UserAgent string
-	// HTTPClient defaults to a 15s-timeout client.
+	// HTTPClient defaults to one of the package's own.
 	HTTPClient *http.Client
 	// MinInterval defaults to 500ms.
 	MinInterval time.Duration
@@ -61,7 +63,7 @@ func NewITunes(cfg ITunesConfig) *ITunes {
 	return &ITunes{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
-		core: withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
+		core: withLog(cfg.Rests.watch(newCore("itunes", cfg.HTTPClient, ua, interval)), cfg.Log),
 	}
 }
 

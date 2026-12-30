@@ -560,6 +560,7 @@ abstract final class SemanticsIds {
   static const String artLock = 'art-lock';
   static String artLockRole(Object role) => 'art-lock-$role';
   static const String artLookAgain = 'art-look-again';
+  static const String artReleaseCover = 'art-release-cover';
   static String artSlot(Object role) => 'art-slot-$role';
   static String artSlotClear(Object role) => 'art-slot-clear-$role';
   static String artSlotDrop(Object role) => 'art-slot-drop-$role';
@@ -1004,6 +1005,7 @@ abstract final class SemanticsIds {
   static const String reviewBulkApprove = 'review-bulk-approve';
   static const String reviewBulkAsIs = 'review-bulk-as-is';
   static const String reviewBulkSkip = 'review-bulk-skip';
+  static const String reviewCoverOwed = 'review-cover-owed';
   static const String reviewDiscard = 'review-discard';
   static const String reviewDuplicate = 'review-duplicate';
   static String reviewDuplicateRow(Object index) => 'review-duplicate-$index';

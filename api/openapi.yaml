@@ -3652,6 +3652,27 @@ paths:
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
+  /library/enrichment/unanswered:
+    get:
+      operationId: getEnrichmentUnanswered
+      summary: Outside sources that are not answering
+      description: >
+        The sources this server leaves alone for now, because each failed
+        three times in a row. A cheap read, unlike the status, so a screen
+        may repeat it while it is open. Administrators only.
+      tags: [enrichment]
+      responses:
+        "200":
+          description: The sources.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrichmentUnanswered"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /library/enrichment/sources:
     put:
       operationId: putEnrichmentSources
@@ -6127,7 +6148,11 @@ paths:
         Asks for an entity's `front` picture now, and answers once it has:
         an `artist`'s from the enrichment sources that serve artist
         pictures, in their order, a `podcast`'s from the address the show's
-        feed names for it. Any other type answers `invalid-request`.
+        feed names for it, and an `album`'s from what serves an approved
+        match its cover: the release's front, its release group's, then the
+        cover providers. An album with neither a release nor a release
+        group id answers `conflict`. Any other type answers
+        `invalid-request`.
 
 
         Without `replace` it fills an empty slot. One that holds a picture
@@ -6142,8 +6167,8 @@ paths:
         nothing.
 
 
-        Administrators for an artist, and `managePodcasts` for a show whose
-        detail answers the caller, as on `setEntityArtwork`.
+        Administrators for an artist or an album, and `managePodcasts` for
+        a show whose detail answers the caller, as on `setEntityArtwork`.
       tags: [metadata]
       requestBody:
         required: false
@@ -6169,7 +6194,8 @@ paths:
         "409":
           description: >
             The slot is pinned empty and `replace` is not set (code
-            `field-locked`).
+            `field-locked`), or the album has no MusicBrainz id to ask by
+            (code `conflict`).
           content:
             application/json:
               schema:
@@ -6532,8 +6558,9 @@ paths:
       description: >
         Looks up the MusicBrainz release the album's id names and fills
         in what the album lacks: its barcode, label, catalog number,
-        media and country, and the track and disc totals of its tracks.
-        A field is written where it is empty, or holds another value
+        media and country, the track and disc totals of its tracks, and
+        their credits and genres as an approved match gives them
+        (`decideReviewEntry`). A field is written where it is empty, or holds another value
         MusicBrainz gave it earlier, as after a wrong release id is put
         right. One a person set or locked is not, nor one from the files
         or another provider. The values are recorded as MusicBrainz's and
@@ -6976,8 +7003,9 @@ paths:
         `episode-downloaded`, `feed-disabled`, `subscription-failed`,
         `gpodder-device-removed`, `review-ready`, `import-completed`,
         `playlist-synced`, `invite-used`, `job-finished`, `job-failed`,
-        `tool-task-failed`, `download-incomplete`, and
-        `health-fix-finished`. The last five
+        `tool-task-failed`, `download-incomplete`,
+        `health-fix-finished`, and `cover-not-found`. The five before
+        the last
         reach the account that started the work: a catalog job (a scan,
         an analysis, an enrichment or organize run, emptying the
         trash) finished or failed, a book merge or split or a CUE split
@@ -6987,6 +7015,10 @@ paths:
         playlist or binding was removed meanwhile files nothing), a URL
         download finished without some of its videos, which the row's
         body names, or a health fix finished.
+        `cover-not-found` says that an approved match got no cover, because
+        no source has one or none answered in seven days, to the person who approved it, or for one
+        that applied itself to its uploader, else the administrators. One
+        unread row counts them all.
         Work the server started on its own schedule notifies nobody,
         backups apart. `backup-failed` also says that a backup could not
         take everything it was asked for, naming what it saved and what
@@ -12222,21 +12254,34 @@ paths:
         unofficial (`RELEASESTATUS` of `unofficial` or `bootleg`) loses
         the mark, in the catalog and
         the files, unless the release's `status` is `Bootleg` or absent.
-        It fetches a cover: the release's front cover, else its release
-        group's, else a cover provider's answer for the release. That cover
+        It takes the release's front cover, else its release group's, else
+        a cover provider's answer for the release, and waits for none of
+        them: one the server fetched already to show the candidates is in
+        place as the decision answers, and the full-sized one follows on
+        its own (`coverOwed`). Until the release's own arrives, the next
+        best stands in. A source that does not answer is asked again for
+        seven days, restarts included, at most six hours apart. That cover
         replaces a cover that came with a download (`ArtSource.source`
         `acquisition`) and fills a missing one; the release's own front
         also replaces a provider's cover found by name or by release
-        group, a looser match. It is written into the files and locked.
+        group, a looser match. It is locked, and written into the files
+        once, when nothing better is awaited.
         A cover an earlier approval wrote gives way to a later
-        approval's; a cover a person set or locked, and a file's own
-        art (embedded in an uploaded or scanned file, or an image beside
-        it), are kept. An item left with no cover or a download's
-        thumbnail, because no source has a cover or it could not be
-        fetched (in time), is named in `warnings` and keeps what it had,
-        which a later enrichment may still replace. The time spent
-        fetching covers is bounded per decision (one bound for a whole
-        bulk decision).
+        approval's; a cover a person set or locked, on the track or on its
+        album, and a file's own art (embedded in an uploaded or scanned
+        file, or an image beside it), are kept. An item that gets none,
+        because no source has one or none answered in the seven days, keeps
+        what it had, which a later enrichment may still replace: the
+        entry's `warnings` then name it, and `cover-not-found` says so.
+        A cover set or pinned by hand meanwhile, another release applied to
+        the track and a revert each end the wait.
+
+
+        The release's credits and genres follow the same way: a track with
+        no composer, lyricist, writer, arranger, conductor, producer or
+        remixer takes the ones MusicBrainz names for it, and one with no
+        genre up to three of the release's, each role and the genre
+        only where it is empty and not locked.
 
 
         `as-is` accepts the unit's current metadata (staged files enter
@@ -12632,10 +12677,7 @@ paths:
         too; so does `useSuggested`). `unofficial` files each music
         acquisition that offers a suggestion under its own suggested
         name, as the single-entry decide does without `useSuggested`.
-        The time bound on an approval's
-        cover fetches is shared across the whole call, so an entry the
-        bound did not reach keeps its cover and, left with none or a
-        download's thumbnail, carries the cover warning. Entries are decided independently:
+        Entries are decided independently:
         one failure does not stop the rest, and the response reports
         each outcome.
       tags: [review]
@@ -19246,6 +19288,49 @@ components:
         lastRun:
           $ref: "#/components/schemas/EnrichmentLastRun"
 
+    EnrichmentUnanswered:
+      type: object
+      description: The outside sources that are not answering.
+      required: [sources]
+      properties:
+        sources:
+          type: array
+          description: Ordered by `provider`, empty while all of them answer.
+          items:
+            $ref: "#/components/schemas/SourceUnanswered"
+
+    SourceUnanswered:
+      type: object
+      description: >
+        An outside source left alone for a while. What asks it in the
+        background waits until `nextTryAt`, and what a person waits on asks
+        it all the same. Each failure after that doubles the wait, from one
+        minute to thirty, and an answer ends it.
+      required: [provider, providerName, since, nextTryAt, reason]
+      properties:
+        provider:
+          type: string
+          description: >
+            Its id: a provider's `name`, or a source that is no enrichment
+            provider (`musicbrainz`, `acoustid`).
+          example: musicbrainz
+        providerName:
+          type: string
+          description: Its name as a person reads it.
+          example: MusicBrainz
+        since:
+          type: string
+          format: date-time
+          description: When the first of the failures in a row happened.
+        nextTryAt:
+          type: string
+          format: date-time
+          description: When it is asked again.
+        reason:
+          type: string
+          description: What the last failure was, in English.
+          example: "timed out"
+
     EnrichmentProvider:
       type: object
       description: One enrichment provider.
@@ -22419,11 +22504,34 @@ components:
           description: >
             Put the picture found in place of the one there, and lift the
             pin.
+        writeBack:
+          type: boolean
+          default: false
+          description: >
+            Write an album's picture into its files too, as on
+            `setEntityArtwork`. The other types ignore it.
 
     ArtworkRefresh:
       type: object
       required: [outcome]
       properties:
+        provider:
+          type: string
+          description: >
+            The id of the source that gave the picture for `found`, or of the
+            one that did not answer for `unanswered`. Absent for a podcast,
+            for `none`, and where the slot kept what it held.
+          example: coverartarchive
+        providerName:
+          type: string
+          description: Its name as a person reads it, beside `provider`.
+          example: Cover Art Archive
+        writeBackFailures:
+          type: array
+          default: []
+          description: Files that did not take the picture under `writeBack`.
+          items:
+            $ref: "#/components/schemas/WriteBackFailure"
         outcome:
           type: string
           description: >
@@ -23418,8 +23526,9 @@ components:
           type: array
           description: >
             The fields that took the release's value: `barcode`, `label`,
-            `catalog_number`, `media`, `country`, and `track_total` and
-            `disc_total` where any track took one. Empty when none did.
+            `catalog_number`, `media`, `country`, and `track_total`,
+            `disc_total`, `genre` and `credits` where any track took one.
+            Empty when none did.
           items:
             type: string
         unanswered:
@@ -23427,6 +23536,12 @@ components:
           description: >
             MusicBrainz did not answer, so nothing was filled in. The same
             call may work later.
+        creditsUnanswered:
+          type: boolean
+          description: >
+            MusicBrainz did not answer for the tracks' genres and credits,
+            which it is asked for apart, so `filled` names neither. The same
+            call may work later. Absent when it did.
         unknownRelease:
           type: boolean
           description: >
@@ -23807,6 +23922,7 @@ components:
             (`tk-`) for `tool-task-failed` (a book merge or split, a CUE
             split, a URL download, a playlist sync or a file restore) and
             for `download-incomplete`,
+            the review entry of the latest for `cover-not-found`,
             the job or the tool task that ran the fix for `health-fix-finished`, and the
             new account (`us-`) for `invite-used`. Absent for
             other events that are about the server rather than an item,
@@ -28233,6 +28349,14 @@ components:
             every other entry. A later decision over the same tracks can
             still refuse the revert until it is reverted itself
             (`later-decision`).
+        coverOwed:
+          allOf:
+            - $ref: "#/components/schemas/CoverOwed"
+          description: >
+            On an applied entry, that the release's cover for some of its
+            tracks is still to come. Absent once each has it, once every
+            source has answered that there is none, and when the wait ended.
+            A `review` marker announces its end.
         filedName:
           allOf:
             - $ref: "#/components/schemas/ReviewName"
@@ -28271,6 +28395,25 @@ components:
             none of those covers (an artist's photo or a genre's picture
             is not the unit's).
           example: /api/v1/review/queue/rv-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
+
+    CoverOwed:
+      type: object
+      description: >
+        A cover on its way. With no `provider` nothing went wrong yet: it
+        waits its turn or is being fetched.
+      properties:
+        provider:
+          type: string
+          description: The id of the source that did not answer last.
+          example: coverartarchive
+        providerName:
+          type: string
+          description: Its name as a person reads it, beside `provider`.
+          example: Cover Art Archive
+        nextTryAt:
+          type: string
+          format: date-time
+          description: When the source is asked again, beside `provider`.
 
     CandidateSummary:
       type: object

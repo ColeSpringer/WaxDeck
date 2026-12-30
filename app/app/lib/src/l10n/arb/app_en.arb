@@ -1378,6 +1378,16 @@
       }
     }
   },
+  "adminEnrichmentSourceUnanswered": "Not answering since {when}.",
+  "@adminEnrichmentSourceUnanswered": {
+    "description": "Line on an enrichment source the server leaves alone for now, because it failed several times in a row, with commonNextTry after it while that try is ahead. {when} is a date and time.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "Aug 12, 2026 3:04 PM"
+      }
+    }
+  },
   "adminEnrichmentSourceUp": "Move {name} up",
   "@adminEnrichmentSourceUp": {
     "description": "Accessible name of the button moving a source earlier.",
@@ -3832,6 +3842,30 @@
       }
     }
   },
+  "adminTileUnanswered": "Not answering",
+  "@adminTileUnanswered": {
+    "description": "Label of the dashboard tile drawn while an outside source of details or artwork does not answer. Its value is the source's name, or how many."
+  },
+  "adminTileUnansweredCount": "{count, plural, =1{1 source} other{{count} sources}}",
+  "@adminTileUnansweredCount": {
+    "description": "Value of the dashboard's Not answering tile where several sources do not.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "2"
+      }
+    }
+  },
+  "adminTileUnansweredNext": "Next try {when}",
+  "@adminTileUnansweredNext": {
+    "description": "Caption of the dashboard's Not answering tile. {when} is an already-worded relative phrase like \"in 12 min\", not a date.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "in 12 min"
+      }
+    }
+  },
   "adminTrashColumnFile": "File",
   "@adminTrashColumnFile": {
     "description": "Column heading for a trashed file's path."
@@ -4661,6 +4695,38 @@
       "slot": {
         "type": "String",
         "example": "the disc art"
+      }
+    }
+  },
+  "artworkReleaseCover": "Use the release's cover",
+  "@artworkReleaseCover": {
+    "description": "Button under an album's artwork: put the cover its MusicBrainz release has in place of the one there."
+  },
+  "artworkReleaseCoverFound": "The release's cover is in place",
+  "@artworkReleaseCoverFound": {
+    "description": "Message after the release's cover replaced an album's."
+  },
+  "artworkReleaseCoverFrom": "A cover from {source} is in place",
+  "@artworkReleaseCoverFrom": {
+    "description": "Message after asking for the release's cover put another source's in an album's place, since the Cover Art Archive had none or did not answer. {source} is its name, a brand.",
+    "placeholders": {
+      "source": {
+        "type": "String",
+        "example": "Deezer"
+      }
+    }
+  },
+  "artworkReleaseCoverNone": "No source has a cover for this release.",
+  "@artworkReleaseCoverNone": {
+    "description": "Message after every source answered and none has a cover for the album's release."
+  },
+  "artworkReleaseCoverUnanswered": "{source} did not answer. Nothing changed. Try again in a while.",
+  "@artworkReleaseCoverUnanswered": {
+    "description": "Failure to fetch the release's cover for an album. {source} is the name of the source that did not answer, a brand.",
+    "placeholders": {
+      "source": {
+        "type": "String",
+        "example": "Cover Art Archive"
       }
     }
   },
@@ -6172,6 +6238,16 @@
   "commonLoadingTitle": "Loading…",
   "@commonLoadingTitle": {
     "description": "Stands in for a track's name while the row it sits in is still resolving. The trailing character is a single-glyph ellipsis."
+  },
+  "commonNextTry": "Next try {when}.",
+  "@commonNextTry": {
+    "description": "Sentence after one saying that an outside source did not answer. {when} is an already-worded relative phrase like \"in 12 min\", not a date.",
+    "placeholders": {
+      "when": {
+        "type": "String",
+        "example": "in 12 min"
+      }
+    }
   },
   "commonOpen": "Open",
   "@commonOpen": {
@@ -10145,6 +10221,10 @@
   "@musicAlbumFill": {
     "description": "Button beside the album editor's five fields, on an album that holds a MusicBrainz release ID: looks that release up and writes what the album lacks, and what MusicBrainz gave it earlier."
   },
+  "musicAlbumFillCreditsUnanswered": "MusicBrainz did not answer for the tracks' genres and credits. Try again later.",
+  "@musicAlbumFillCreditsUnanswered": {
+    "description": "After an album was filled in from its release, where the second lookup, for its tracks' genres and people, got no answer. Stands under musicAlbumFillDone where other fields were filled."
+  },
   "musicAlbumFillDone": "Filled in: {fields}",
   "@musicAlbumFillDone": {
     "description": "Message after the album was filled in from its release: which fields took a value, one that replaced an earlier MusicBrainz value included. {fields} is the fields' own labels, joined with commas.",
@@ -10155,9 +10235,9 @@
       }
     }
   },
-  "musicAlbumFillHelp": "Fills empty fields and totals, and updates earlier MusicBrainz values",
+  "musicAlbumFillHelp": "Fills empty fields, genres and credits, updates earlier MusicBrainz values",
   "@musicAlbumFillHelp": {
-    "description": "Tip on the button that fills an album in from its release: what is empty is written, and what MusicBrainz gave earlier is replaced. Nothing a person set or a file holds is."
+    "description": "Tip on the button that fills an album in from its release: what is empty is written, on the album and on its tracks, and what MusicBrainz gave earlier is replaced. Nothing a person set or a file holds is."
   },
   "musicAlbumFillNothing": "MusicBrainz had nothing to add",
   "@musicAlbumFillNothing": {
@@ -10694,6 +10774,24 @@
   "notifCatalogResetTitle": "Catalog recreated",
   "@notifCatalogResetTitle": {
     "description": "Switch label for the `catalog-reset` notification."
+  },
+  "notifCoverNotFoundHelp": "An approved match got no cover from any source",
+  "@notifCoverNotFoundHelp": {
+    "description": "What the `cover-not-found` notification is about, drawn under its switch: no source has a cover, or none answered in seven days."
+  },
+  "notifCoverNotFoundRowTitle": "{count, plural, =1{No cover found} other{No cover found for {count} matches}}",
+  "@notifCoverNotFoundRowTitle": {
+    "description": "Heading of an inbox row for approved matches that got no cover: the count where several folded into the row.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "notifCoverNotFoundTitle": "No cover found",
+  "@notifCoverNotFoundTitle": {
+    "description": "Switch label for the `cover-not-found` notification."
   },
   "notifDownloadIncompleteHelp": "A URL download finished without some of its videos",
   "@notifDownloadIncompleteHelp": {
@@ -15598,7 +15696,7 @@
       }
     }
   },
-  "relInMinutes": "{minutes, plural, =1{in 1 min} other{in {minutes} min}}",
+  "relInMinutes": "{minutes, plural, =0{in under a minute} =1{in 1 min} other{in {minutes} min}}",
   "@relInMinutes": {
     "description": "How long until a scheduled job runs, in minutes.",
     "placeholders": {
@@ -15909,6 +16007,20 @@
   "@reviewCandidatesTitle": {
     "description": "Heading over the ranked releases the sources offered for this entry."
   },
+  "reviewCoverOwed": "The cover is still on its way.",
+  "@reviewCoverOwed": {
+    "description": "Quiet line on an applied entry whose release's cover the server is still to fetch."
+  },
+  "reviewCoverWaiting": "{source} did not answer.",
+  "@reviewCoverWaiting": {
+    "description": "Follows reviewCoverOwed where a source failed, with commonNextTry after it while that try is ahead. {source} is its name, a brand.",
+    "placeholders": {
+      "source": {
+        "type": "String",
+        "example": "Cover Art Archive"
+      }
+    }
+  },
   "reviewDecidedCount": "{count, plural, =1{Decided 1 entry} other{Decided {count} entries}}",
   "@reviewDecidedCount": {
     "description": "Snackbar after a decision where every entry took it: a bulk one, or one on a single entry, from its buttons or a key.",
@@ -16208,9 +16320,9 @@
   "@reviewIdentifyingQueuedLong": {
     "description": "Beside a still glyph on the entry itself while its identification waits for its turn."
   },
-  "reviewIdentifyingRetrying": "Lookup failed, retrying in a few minutes",
+  "reviewIdentifyingRetrying": "Lookup failed, it will be tried again",
   "@reviewIdentifyingRetrying": {
-    "description": "Beside a still glyph on a queue row whose last lookup failed and will be tried again in a few minutes."
+    "description": "Beside a still glyph on a queue row whose last lookup failed and will be tried again, in minutes or once the service answers."
   },
   "reviewInLibraryAlbum": "Album in your library, edition unknown",
   "@reviewInLibraryAlbum": {
@@ -16541,9 +16653,9 @@
       }
     }
   },
-  "reviewSearchRetrying": "{service} did not answer. Trying again in a few minutes.",
+  "reviewSearchRetrying": "{service} did not answer. It will be asked again.",
   "@reviewSearchRetrying": {
-    "description": "On an entry whose last lookup failed, while it waits a few minutes to try again. {service} is the lookup service's name.",
+    "description": "On an entry whose last lookup failed, while it waits to try again, in minutes or once the service answers. {service} is the lookup service's name.",
     "placeholders": {
       "service": {
         "type": "String",

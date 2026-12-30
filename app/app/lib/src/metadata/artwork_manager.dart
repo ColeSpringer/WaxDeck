@@ -43,6 +43,9 @@ const kArtworkExtensions = {
 /// refused with a sentence rather than with a 400 after the upload.
 const kArtworkMaxBytes = 16 * 1024 * 1024;
 
+/// The source whose cover of a release is the release's own.
+const _coverArtArchive = 'coverartarchive';
+
 /// What an [ArtworkManager] manages: every slot a release or a book has,
 /// or the front alone, under the name the thing's picture goes by.
 enum ArtworkForm {
@@ -70,6 +73,8 @@ class ArtworkManager extends ConsumerStatefulWidget {
     this.form = ArtworkForm.slots,
     this.editable = true,
     this.domain = WaxDomain.music,
+    this.releaseCover = false,
+    this.releaseCoverWaits,
   }) : assert(
          form == ArtworkForm.slots || !editable || entityType != null,
          'a picture or a cover is written through its entity',
@@ -106,6 +111,12 @@ class ArtworkManager extends ConsumerStatefulWidget {
   final bool writeBack;
 
   final ArtworkForm form;
+
+  /// Whether the grid offers the cover of an album's MusicBrainz release.
+  final bool releaseCover;
+
+  /// Why that cover cannot be asked for yet; null when it can.
+  final String? releaseCoverWaits;
 
   /// Whether a picture or a cover can be changed here. An episode's is the
   /// feed's and the catalog refuses every art write on it, so it is shown
@@ -198,6 +209,34 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
       channel: ShellChannel.artwork,
       subject: subject,
       name: name,
+    );
+  }
+
+  /// Says that the picture put in [slot] is in the catalog and not in
+  /// [failures], the files that did not take it, which are still owed it once
+  /// a sheet has closed. A picture its files take settles [subject].
+  void _unwritten(
+    AskedFrom asked,
+    AppLocalizations l10n,
+    ArtSlot slot,
+    List<WriteBackFailure> failures, {
+    required String subject,
+    required String? title,
+    required (NotificationKind, String) leadsTo,
+    String? lead,
+  }) {
+    final text = l10n.artworkReplacedTagsFailed(slot.labelOf(l10n));
+    _saidHere(asked, slot, lead == null ? text : '$lead\n$text');
+    final (about, location) = leadsTo;
+    sayTagsOwed(
+      asked,
+      l10n,
+      subject: subject,
+      names: {subject: ?title},
+      text: text,
+      failures: failures,
+      about: about,
+      location: location,
     );
   }
 
@@ -333,10 +372,20 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
         redraw();
         asked.settled(ShellChannel.artwork, subject);
         final unwritten = result.writeBackFailures;
+        if (unwritten.isNotEmpty) {
+          _unwritten(
+            asked,
+            l10n,
+            slot,
+            unwritten,
+            subject: inFile,
+            title: title,
+            leadsTo: leadsTo,
+            lead: lead,
+          );
+          return;
+        }
         final text = switch (form) {
-          _ when unwritten.isNotEmpty => l10n.artworkReplacedTagsFailed(
-            slot.labelOf(l10n),
-          ),
           ArtworkForm.slots => l10n.artworkReplaced(slot.labelOf(l10n)),
           ArtworkForm.picture => l10n.artworkPictureReplaced,
           ArtworkForm.cover => l10n.artworkCoverReplaced,
@@ -345,23 +394,8 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
           asked,
           slot,
           lead == null ? text : '$lead\n$text',
-          failed: unwritten.isNotEmpty,
+          failed: false,
         );
-        if (unwritten.isNotEmpty) {
-          // Still owed once the sheet has closed.
-          final (about, location) = leadsTo;
-          sayTagsOwed(
-            asked,
-            l10n,
-            subject: inFile,
-            names: {inFile: ?title},
-            text: text,
-            failures: unwritten,
-            about: about,
-            location: location,
-          );
-          return;
-        }
         if (writeBack) asked.settled(ShellChannel.tagsOwed, inFile);
         if (!here) messenger.answer(text);
       } on WaxDeckApiException catch (e) {
@@ -442,17 +476,22 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     });
   }
 
-  /// Asks for the automatic picture: in place of the one there with
-  /// [replace], else into an empty slot. [held] is whether one is there.
+  /// Asks for the automatic picture, an album's the cover of its release: in
+  /// place of the one there with [replace], else into an empty slot. [held]
+  /// is whether one is there.
   Future<void> _refresh({required bool replace, required bool held}) async {
     final entity = widget.entityType!;
     final pid = widget.pid;
     final picture = _round;
+    final release = widget.form == ArtworkForm.slots;
+    final writeBack = widget.writeBack;
     final l10n = context.l10n;
     final asked = AskedFrom.of(context);
     final leadsTo = _leadsTo;
     final subject = _subject('find', ArtSlot.front);
     final name = _name(l10n, ArtSlot.front);
+    final inFile = tagsOwedOf(pid, 'cover');
+    final title = widget.title;
     final repository = ref.read(repositoryProvider);
     final writes = ref.read(catalogWritesProvider);
     final redraw = _redrawer();
@@ -473,20 +512,45 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
           entity,
           pid,
           replace: replace,
+          writeBack: writeBack,
         );
         writes.landed();
         redraw();
         if (result.outcome == 'unanswered') {
-          failed(
-            picture
-                ? l10n.artworkPictureUnanswered
-                : l10n.artworkCoverUnanswered,
-          );
+          failed(switch (result.providerName) {
+            final source? when release => l10n.artworkReleaseCoverUnanswered(
+              source,
+            ),
+            _ when picture || release => l10n.artworkPictureUnanswered,
+            _ => l10n.artworkCoverUnanswered,
+          });
           return;
         }
         asked.settled(ShellChannel.artwork, subject);
+        if (result.writeBackFailures case final failures
+            when failures.isNotEmpty) {
+          _unwritten(
+            asked,
+            l10n,
+            ArtSlot.front,
+            failures,
+            subject: inFile,
+            title: title,
+            leadsTo: leadsTo,
+          );
+          return;
+        }
+        if (writeBack && result.outcome == 'found') {
+          asked.settled(ShellChannel.tagsOwed, inFile);
+        }
         // Any word but these two reads as none.
         final text = switch (result.outcome) {
+          'found' when release => switch (result.providerName) {
+            final source? when result.provider != _coverArtArchive =>
+              l10n.artworkReleaseCoverFrom(source),
+            _ => l10n.artworkReleaseCoverFound,
+          },
+          _ when release => l10n.artworkReleaseCoverNone,
           'found' =>
             picture ? l10n.artworkPictureFound : l10n.artworkCoverFound,
           _ when !picture => l10n.artworkCoverNotFound,
@@ -695,6 +759,10 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
               ),
           ],
         ),
+        if (widget.releaseCover) ...<Widget>[
+          const SizedBox(height: WaxSpace.s12),
+          _releaseCover(l10n, held: own[ArtSlot.front.role] != null),
+        ],
         const SizedBox(height: WaxSpace.s12),
         Builder(
           builder: (context) {
@@ -736,6 +804,22 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
         // Under the switch, which stays where it was pressed.
         ?_noteAt(null),
       ],
+    );
+  }
+
+  Widget _releaseCover(AppLocalizations l10n, {required bool held}) {
+    final working = _workOn(ArtSlot.front) == _ArtAction.automatic;
+    final waits = widget.releaseCoverWaits;
+    return WaxButton(
+      label: l10n.artworkReleaseCover,
+      icon: WaxIcons.refresh,
+      kind: WaxButtonKind.tonal,
+      detail: waits,
+      semanticsId: SemanticsIds.artReleaseCover,
+      busy: working,
+      onPressed: waits == null && (!busy || working)
+          ? () => _refresh(replace: true, held: held)
+          : null,
     );
   }
 

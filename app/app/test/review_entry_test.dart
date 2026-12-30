@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/review/review_controller.dart';
@@ -2021,6 +2022,93 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repo.revertedReviewEntryIds, ['rv-1']);
+  });
+
+  group('a cover on its way', () {
+    Future<void> pump(
+      WidgetTester tester,
+      CoverOwed? owed, {
+      String status = 'applied',
+      Locale locale = const Locale('en'),
+    }) => pumpReviewEntry(
+      tester,
+      reviewRepoWith(reviewDetail(status: status, coverOwed: owed)),
+      locale: locale,
+    );
+    Finder line() => find.bySemanticsIdentifier(SemanticsIds.reviewCoverOwed);
+
+    for (final (locale, coming, waiting) in const [
+      (
+        Locale('en'),
+        'The cover is still on its way.',
+        'Cover Art Archive did not answer. Next try in 12 min.',
+      ),
+      (
+        Locale('es'),
+        'La portada aún está en camino.',
+        'Cover Art Archive no ha respondido. Próximo intento en 12 min.',
+      ),
+    ]) {
+      testWidgets('is said on the applied entry, with who did not answer and '
+          'when it is asked again, in $locale', (tester) async {
+        await pump(tester, const CoverOwed(), locale: locale);
+        expect(
+          find.descendant(of: line(), matching: find.text(coming)),
+          findsOneWidget,
+        );
+
+        await tester.pumpWidget(const SizedBox());
+        await pump(
+          tester,
+          status: 'auto-applied',
+          CoverOwed(
+            provider: 'coverartarchive',
+            providerName: 'Cover Art Archive',
+            nextTryAt: DateTime.now().add(
+              const Duration(minutes: 12, seconds: 30),
+            ),
+          ),
+          locale: locale,
+        );
+        expect(
+          find.descendant(of: line(), matching: find.text('$coming $waiting')),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets('names no next try once its time has passed', (tester) async {
+      await pump(
+        tester,
+        CoverOwed(
+          provider: 'coverartarchive',
+          providerName: 'Cover Art Archive',
+          nextTryAt: DateTime.now().subtract(const Duration(minutes: 2)),
+        ),
+      );
+      expect(
+        find.descendant(
+          of: line(),
+          matching: find.text(
+            'The cover is still on its way. Cover Art Archive did not answer.',
+          ),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('goes when the entry is read again without it', (tester) async {
+      final repo = reviewRepoWith(
+        reviewDetail(status: 'applied', coverOwed: const CoverOwed()),
+      );
+      await pumpReviewEntry(tester, repo);
+      expect(line(), findsOneWidget);
+      final container = ProviderScope.containerOf(tester.element(line()));
+      repo.reviewEntryDetails['rv-1'] = reviewDetail(status: 'applied');
+      container.invalidate(reviewEntryProvider('rv-1'));
+      await tester.pumpAndSettle();
+      expect(line(), findsNothing);
+    });
   });
 
   group('what the server could not do', () {

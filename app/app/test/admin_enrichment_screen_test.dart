@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/admin/admin_providers.dart';
 import 'package:waxdeck/src/admin/enrichment_screen.dart';
+import 'package:waxdeck/src/l10n/formats.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -941,4 +943,81 @@ void main() {
     await tester.pumpAndSettle();
     expect(run().busy, isFalse);
   });
+
+  for (final (locale, since, next) in const [
+    (Locale('en'), 'Not answering since', 'Next try in 12 min.'),
+    (Locale('es'), 'Sin responder desde', 'Próximo intento en 12 min.'),
+  ]) {
+    testWidgets('a source that does not answer says so on its row, one with '
+        'no row on a line of its own, and the next try while it is ahead '
+        '($locale)', (tester) async {
+      final now = DateTime.now();
+      final from = now.subtract(const Duration(hours: 2));
+      SourceUnanswered resting(String id, String name, DateTime next) =>
+          SourceUnanswered(
+            provider: id,
+            providerName: name,
+            since: from,
+            nextTryAt: next,
+            reason: 'timed out',
+          );
+      final (:repo, :container) = _setUp(tester);
+      repo.unansweredSources = [
+        resting(
+          'deezer',
+          'Deezer',
+          now.add(const Duration(minutes: 12, seconds: 30)),
+        ),
+        resting(
+          'acoustid',
+          'AcoustID',
+          now.subtract(const Duration(minutes: 2)),
+        ),
+      ];
+      await pumpApp(
+        tester,
+        const EnrichmentScreen(),
+        container: container,
+        routed: false,
+        locale: locale,
+      );
+      final line =
+          '$since ${lookupAppLocalizations(locale).formatStamp(from)}.';
+      for (final (id, texts) in [
+        ('deezer', ['Deezer', '$line $next']),
+        ('acoustid', ['AcoustID', line]),
+      ]) {
+        final row = _id(SemanticsIds.enrichmentSource(id));
+        expect(row, findsOneWidget, reason: id);
+        for (final text in texts) {
+          expect(
+            find.descendant(of: row, matching: find.text(text)),
+            findsOneWidget,
+            reason: id,
+          );
+        }
+      }
+      expect(find.textContaining(since), findsNWidgets(2));
+      expect(
+        _id(SemanticsIds.enrichmentSourceEnabled('acoustid')),
+        findsNothing,
+      );
+
+      repo
+        ..unansweredError = const WaxDeckApiException(
+          code: 'transport',
+          message: 'connection refused',
+        )
+        ..unansweredSources = const [];
+      final reads = repo.enrichmentStatusReads;
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(since), findsNothing);
+      expect(
+        repo.enrichmentStatusReads,
+        reads,
+        reason: 'it counts the library',
+      );
+    });
+  }
 }

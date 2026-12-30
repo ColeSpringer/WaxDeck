@@ -17,6 +17,8 @@ import (
 type HardcoverConfig struct {
 	// Log receives a Debug line per network answer; nil logs nothing.
 	Log *slog.Logger
+	// Rests is told when the source is left alone; nil for none.
+	Rests *Rests
 	// BaseURL defaults to "https://api.hardcover.app/v1/graphql".
 	BaseURL string
 	// Token is the Hardcover API token, required for use; when empty,
@@ -24,7 +26,7 @@ type HardcoverConfig struct {
 	Token string
 	// UserAgent defaults to the WaxDeck identifying string.
 	UserAgent string
-	// HTTPClient defaults to a 15s-timeout client.
+	// HTTPClient defaults to one of the package's own.
 	HTTPClient *http.Client
 	// MinInterval defaults to 1100ms (Hardcover allows 60 requests a
 	// minute per token).
@@ -65,7 +67,7 @@ func NewHardcover(cfg HardcoverConfig) *Hardcover {
 	h := &Hardcover{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
-		core: withLog(newCore(cfg.HTTPClient, ua, interval), cfg.Log),
+		core: withLog(cfg.Rests.watch(newCore("hardcover", cfg.HTTPClient, ua, interval)), cfg.Log),
 	}
 	if cfg.Token != "" {
 		h.core.authorization = "Bearer " + cfg.Token

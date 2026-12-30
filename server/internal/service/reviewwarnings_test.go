@@ -38,12 +38,12 @@ func detailOf(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, id s
 }
 
 // uncoverable is two tracks of one album, the second in a read-only
-// library, under an archive that does not answer, and a match for them
-// its account waits on: an approval can write neither the second's tags
-// nor either's cover.
+// library, of a release nobody has a cover of, and a match for them its
+// account waits on: an approval can write neither the second's tags nor
+// either's cover.
 func uncoverable(t *testing.T) (f tracksFixture, member *UserCtx, e wdb.ReviewEntry) {
 	t.Helper()
-	f = openApprovalTracks(t, &fakeReleaseCovers{fail: errors.New("the archive did not answer")},
+	f = openApprovalTracks(t, &fakeReleaseCovers{},
 		approvalTrack{title: "Open Cut", album: "Split Album"}, approvalTrack{title: "Shut Cut", album: "Split Album", other: true})
 	if err := f.svc.Settings.LibraryReadOnlySet(f.ctx, f.uc, libraryAt(t, f.ctx, f.svc, f.other).PID, true); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func wantUncoverable(t *testing.T, f tracksFixture, member *UserCtx, id string) 
 	open, shut := filepath.Base(f.paths[0]), filepath.Base(f.paths[1])
 	for name, uc := range map[string]*UserCtx{"the uploader": member, "an administrator": f.uc} {
 		got := detailOf(t, f.ctx, f.svc, uc, id).Warnings
-		for _, want := range []string{shut + ": tags not written", open + ": the cover could not be fetched", shut + ": the cover could not be fetched"} {
+		for _, want := range []string{shut + ": tags not written", open + ": no cover found", shut + ": no cover found"} {
 			if !hasWarning(got, want) {
 				t.Errorf("%s reads %q, want %q among them", name, got, want)
 			}
@@ -81,17 +81,18 @@ func TestADecisionsWarningsStayOnTheEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantUncoverable(t, f, member, e.ID)
 	if kept := detailOf(t, f.ctx, f.svc, member, e.ID).Warnings; !slices.Equal(kept, once(answered.Warnings)) {
 		t.Errorf("the entry keeps %q, want what the decision answered, %q", kept, answered.Warnings)
 	}
+	drainCovers(t, f.ctx, f.svc)
+	wantUncoverable(t, f, member, e.ID)
 	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, member, e.ID); err != nil {
 		t.Fatal(err)
 	}
 	if kept := detailOf(t, f.ctx, f.svc, member, e.ID).Warnings; len(kept) != 0 {
 		t.Errorf("the reverted entry keeps %q, want nothing", kept)
 	}
-	if _, p := decidedEntry(t, f.ctx, f.svc, e.ID); strings.Contains(marshalJSON(p), "could not be fetched") {
+	if _, p := decidedEntry(t, f.ctx, f.svc, e.ID); strings.Contains(marshalJSON(p), "no cover found") {
 		t.Errorf("the reverted entry still stores what the approval could not do: %s", marshalJSON(p))
 	}
 }
@@ -119,7 +120,11 @@ func TestAnAutoAppliesWarningsStayOnTheEntry(t *testing.T) {
 	if status, _ := decidedEntry(t, f.ctx, f.svc, e.ID); status != reviewAutoApplied {
 		t.Fatalf("entry = %s, want auto-applied", status)
 	}
+	drainCovers(t, f.ctx, f.svc)
 	wantUncoverable(t, f, member, e.ID)
+	if mine, admins := coverNotices(t, f.ctx, f.svc, member), coverNotices(t, f.ctx, f.svc, f.uc); len(mine) != 1 || len(admins) != 0 {
+		t.Errorf("of the missing cover the uploader is told %q and the administrator %q, want the uploader alone", mine, admins)
+	}
 }
 
 // A submission that declined identification imports itself, so its entry
@@ -274,8 +279,8 @@ func TestARetriedDecisionDropsWhatItManaged(t *testing.T) {
 	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, member, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	got := detailOf(t, f.ctx, f.svc, member, e.ID).Warnings
-	if hasWarning(got, "tags not written") || !hasWarning(got, "the cover could not be fetched") {
+	got := paidWarnings(t, f.ctx, f.svc, e.ID)
+	if hasWarning(got, "tags not written") || !hasWarning(got, "no cover found") {
 		t.Errorf("the entry reads %q, want the covers alone: the tags went in", got)
 	}
 }

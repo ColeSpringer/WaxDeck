@@ -25,6 +25,27 @@ paths:
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
+  /library/enrichment/unanswered:
+    get:
+      operationId: getEnrichmentUnanswered
+      summary: Outside sources that are not answering
+      description: >
+        The sources this server leaves alone for now, because each failed
+        three times in a row. A cheap read, unlike the status, so a screen
+        may repeat it while it is open. Administrators only.
+      tags: [enrichment]
+      responses:
+        "200":
+          description: The sources.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrichmentUnanswered"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /library/enrichment/sources:
     put:
       operationId: putEnrichmentSources
@@ -145,6 +166,49 @@ components:
             $ref: "#/components/schemas/EnrichmentPhase"
         lastRun:
           $ref: "#/components/schemas/EnrichmentLastRun"
+
+    EnrichmentUnanswered:
+      type: object
+      description: The outside sources that are not answering.
+      required: [sources]
+      properties:
+        sources:
+          type: array
+          description: Ordered by `provider`, empty while all of them answer.
+          items:
+            $ref: "#/components/schemas/SourceUnanswered"
+
+    SourceUnanswered:
+      type: object
+      description: >
+        An outside source left alone for a while. What asks it in the
+        background waits until `nextTryAt`, and what a person waits on asks
+        it all the same. Each failure after that doubles the wait, from one
+        minute to thirty, and an answer ends it.
+      required: [provider, providerName, since, nextTryAt, reason]
+      properties:
+        provider:
+          type: string
+          description: >
+            Its id: a provider's `name`, or a source that is no enrichment
+            provider (`musicbrainz`, `acoustid`).
+          example: musicbrainz
+        providerName:
+          type: string
+          description: Its name as a person reads it.
+          example: MusicBrainz
+        since:
+          type: string
+          format: date-time
+          description: When the first of the failures in a row happened.
+        nextTryAt:
+          type: string
+          format: date-time
+          description: When it is asked again.
+        reason:
+          type: string
+          description: What the last failure was, in English.
+          example: "timed out"
 
     EnrichmentProvider:
       type: object

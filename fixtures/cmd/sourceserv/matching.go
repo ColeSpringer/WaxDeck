@@ -40,6 +40,8 @@ type stubTrack struct {
 
 type stubGroup struct {
 	id, primaryType, firstDate string
+	// genre is the one genre the group has a vote for, "" for none.
+	genre string
 	// front says the archive holds a front for the group, drawn from
 	// cover (a fixtures.RasterCover seed).
 	front bool
@@ -57,6 +59,9 @@ type stubRelease struct {
 	front  bool
 	cover  int
 	tracks []stubTrack
+	// producer and composer are who produced the release and wrote its
+	// tracks, "" for nobody MusicBrainz names.
+	producer, composer string
 }
 
 // The recordings the downloads are of.
@@ -71,6 +76,8 @@ const (
 // one. "Undertow" has none, so the worker goes to its group, whose front
 // is another edition's. "Harbour Lights" is in it twice, as two pressings
 // that differ in what an edition differs in and in nothing a file says.
+// "Night Ferry" is the one with a genre and people behind it, and its group's
+// front is another edition's.
 var stubReleases = []stubRelease{
 	{
 		id: "7d4c2a90-3b1e-4f6a-8c2d-5e9b1a0f4d21", title: "Long Dive", date: "2019-03-08",
@@ -117,6 +124,15 @@ var stubReleases = []stubRelease{
 		cover:  7,
 		tracks: harbourTracks,
 	},
+	{
+		id: "a8d3f6b1-4e9c-4b2d-9f7a-6c1e5b0d3a84", title: "Night Ferry", date: "2023-02-10",
+		country: "GB", status: "Official", format: "Digital Media", catalogNumber: "TW036D", barcode: "5056321640369",
+		group:    stubGroup{id: "c7e1b9d4-3f5a-4c8e-8d2b-0a6f4e9c1b37", primaryType: "Single", firstDate: "2023-02-10", genre: "dream pop", front: true, cover: 12},
+		front:    true,
+		cover:    10,
+		tracks:   []stubTrack{{"f1a6c3e8-7b2d-4d9f-b5e0-3c8a1f7d6e42", "Night Ferry", 4000, "GBTDW2300361"}},
+		producer: "Ines Vale", composer: "Tomas Reyes",
+	},
 }
 
 // The album two of the downloads are songs of, each from a channel of its
@@ -160,6 +176,7 @@ var matchDownloads = []matchDownload{
 	{id: "vid-match-2", title: "Mono Tides - Undertow (Slowed)", uploader: "Reverb Rooms", duration: 5 * time.Second, thumbnail: 5},
 	{id: "vid-match-3", title: "Mono Tides - Signal Fire", uploader: "TidesVEVO", duration: 4 * time.Second, thumbnail: 8},
 	{id: "vid-match-4", title: "Mono Tides - Slack Water", uploader: "Tidal Works Records", duration: 5 * time.Second, thumbnail: 9},
+	{id: "vid-match-5", title: "Mono Tides - Night Ferry", uploader: "TidesVEVO", duration: 4 * time.Second, thumbnail: 11},
 }
 
 // generateMatching synthesizes every take of the matching downloads, each
@@ -239,6 +256,29 @@ type mbGroup struct {
 	PrimaryType      string   `json:"primary-type"`
 	SecondaryTypes   []string `json:"secondary-types"`
 	FirstReleaseDate string   `json:"first-release-date"`
+	// Genres is there only where a lookup asked for genres.
+	Genres []mbGenre `json:"genres,omitempty"`
+}
+
+type mbGenre struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// mbRelation ties a recording to an artist or a work, and a work to an
+// artist.
+type mbRelation struct {
+	Type       string       `json:"type"`
+	TargetType string       `json:"target-type"`
+	Attributes []string     `json:"attributes"`
+	Artist     *mbArtistRef `json:"artist,omitempty"`
+	Work       *mbWork      `json:"work,omitempty"`
+}
+
+type mbWork struct {
+	ID        string       `json:"id"`
+	Title     string       `json:"title"`
+	Relations []mbRelation `json:"relations"`
 }
 
 type mbRecording struct {
@@ -247,6 +287,8 @@ type mbRecording struct {
 	Length int    `json:"length"`
 	// ISRCs is an empty list where the recording has none.
 	ISRCs []string `json:"isrcs"`
+	// Relations is there only where a lookup asked for relationships.
+	Relations []mbRelation `json:"relations,omitempty"`
 }
 
 type mbTrack struct {
@@ -329,6 +371,31 @@ func (r stubRelease) lookup() mbRelease {
 	}
 }
 
+// credited is lookup with the genres and the relationships a lookup asks for
+// by its inc.
+func (r stubRelease) credited() mbRelease {
+	out := r.lookup()
+	if r.group.genre != "" {
+		out.ReleaseGroup.Genres = []mbGenre{{Name: r.group.genre, Count: 3}}
+	}
+	person := func(name string) *mbArtistRef {
+		return &mbArtistRef{ID: fmt.Sprintf("5c2e7a91-0000-4000-8000-%012x", len(name)), Name: name, SortName: name}
+	}
+	for i := range out.Media[0].Tracks {
+		rec := &out.Media[0].Tracks[i].Recording
+		if r.producer != "" {
+			rec.Relations = append(rec.Relations, mbRelation{Type: "producer", TargetType: "artist", Attributes: []string{}, Artist: person(r.producer)})
+		}
+		if r.composer != "" {
+			rec.Relations = append(rec.Relations, mbRelation{Type: "performance", TargetType: "work", Attributes: []string{}, Work: &mbWork{
+				ID: "9d4b1c7e" + rec.ID[8:], Title: rec.Title,
+				Relations: []mbRelation{{Type: "composer", TargetType: "artist", Attributes: []string{}, Artist: person(r.composer)}},
+			}})
+		}
+	}
+	return out
+}
+
 // phrases reads a Lucene query's quoted phrases by field, unescaped and
 // case folded: `recording:"Long Dive" AND artist:"Mono Tides"`.
 var phraseRE = regexp.MustCompile(`([a-z]+):"((?:[^"\\]|\\.)*)"`)
@@ -372,6 +439,10 @@ func serveMusicBrainz(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":"Not Found","help":"For usage, please see: https://musicbrainz.org/development/mmd"}` + "\n"))
+			return
+		}
+		if strings.Contains(r.URL.Query().Get("inc"), "genres") {
+			writeJSON(w, stubReleases[i].credited())
 			return
 		}
 		writeJSON(w, stubReleases[i].lookup())
@@ -441,33 +512,38 @@ func releaseSearch(asked map[string][]string) map[string]any {
 }
 
 // archive is the stub Cover Art Archive under /coverart: the table's
-// release and group fronts at the 500 px rendition the client asks for,
-// 404 for anything else, and a count of every request by path.
+// release and group fronts at the 500 and 1200 px renditions the client asks
+// for, 404 for anything else, and a count of every request by path.
 type archive struct {
 	fronts map[string][]byte // by path under /coverart
 
 	mu   sync.Mutex
 	hits map[string]int
+	// manner is how it answers for an id that a spec made unwell: "fail" is
+	// a server error at once, "hang" no answer till the client gives up.
+	manner map[string]string
 }
 
 func newArchive() (*archive, error) {
-	a := &archive{fronts: map[string][]byte{}, hits: map[string]int{}}
+	a := &archive{fronts: map[string][]byte{}, hits: map[string]int{}, manner: map[string]string{}}
 	add := func(path string, seed int) error {
-		png, err := fixtures.RasterCover(seed)
-		if err != nil {
-			return err
+		for _, size := range []int{500, 1200} {
+			png, err := fixtures.RasterCoverAt(seed, size)
+			if err != nil {
+				return err
+			}
+			a.fronts[fmt.Sprintf("%s/front-%d", path, size)] = png
 		}
-		a.fronts[path] = png
 		return nil
 	}
 	for _, rel := range stubReleases {
 		if rel.front {
-			if err := add("/coverart/release/"+rel.id+"/front-500", rel.cover); err != nil {
+			if err := add("/coverart/release/"+rel.id, rel.cover); err != nil {
 				return nil, err
 			}
 		}
 		if rel.group.front {
-			if err := add("/coverart/release-group/"+rel.group.id+"/front-500", rel.group.cover); err != nil {
+			if err := add("/coverart/release-group/"+rel.group.id, rel.group.cover); err != nil {
 				return nil, err
 			}
 		}
@@ -478,6 +554,10 @@ func newArchive() (*archive, error) {
 // hitsPath answers the counts, which a spec reads to see what the server
 // asked the archive for. It is not counted itself.
 const hitsPath = "/coverart/hits"
+
+// mannerPath and a release's or a group's id sets how the archive answers
+// for it (?as=fail, ?as=hang), until ?as=well.
+const mannerPath = "/coverart/manner/"
 
 func (a *archive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == hitsPath {
@@ -490,9 +570,29 @@ func (a *archive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, counts)
 		return
 	}
+	if id, ok := strings.CutPrefix(r.URL.Path, mannerPath); ok {
+		a.mu.Lock()
+		a.manner[id] = r.URL.Query().Get("as")
+		a.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	id := strings.Split(strings.TrimPrefix(r.URL.Path, "/coverart/"), "/")
 	a.mu.Lock()
 	a.hits[r.URL.Path]++
+	manner := ""
+	if len(id) > 1 {
+		manner = a.manner[id[1]]
+	}
 	a.mu.Unlock()
+	switch manner {
+	case "fail":
+		http.Error(w, "the archive is unwell", http.StatusInternalServerError)
+		return
+	case "hang":
+		<-r.Context().Done()
+		return
+	}
 	png, ok := a.fronts[r.URL.Path]
 	if !ok {
 		http.NotFound(w, r)

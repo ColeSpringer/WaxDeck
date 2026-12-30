@@ -834,7 +834,7 @@ void main() {
       expect(
         find.descendant(
           of: _row('rv-3'),
-          matching: find.text('Lookup failed, retrying in a few minutes'),
+          matching: find.text('Lookup failed, it will be tried again'),
         ),
         findsOneWidget,
       );
@@ -855,7 +855,7 @@ void main() {
       );
       expect(
         label(tester, 'rv-3'),
-        'Retrying Tape by The Cardinal Waves, Lookup failed, retrying in a few minutes, Music',
+        'Retrying Tape by The Cardinal Waves, Lookup failed, it will be tried again, Music',
       );
       expect(
         label(tester, 'rv-4'),

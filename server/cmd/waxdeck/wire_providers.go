@@ -71,12 +71,12 @@ func sidecarProbe(cfg acquisitionConfig) service.SidecarProbe {
 
 // newMatchSource is the matching engine's candidate source; nil when
 // matching is off.
-func newMatchSource(cfg matchingConfig, agent string, log *slog.Logger) *waxproviders.Source {
+func newMatchSource(cfg matchingConfig, agent string, rests *waxproviders.Rests, log *slog.Logger) *waxproviders.Source {
 	var matchSource *waxproviders.Source
 	if cfg.on {
 		matchSource = &waxproviders.Source{
-			MB: waxproviders.NewMusicBrainz(waxproviders.MusicBrainzConfig{BaseURL: cfg.musicBrainzBase, UserAgent: agent, Log: log}),
-			Acoust: waxproviders.NewAcoustID(waxproviders.AcoustIDConfig{Log: log,
+			MB: waxproviders.NewMusicBrainz(waxproviders.MusicBrainzConfig{BaseURL: cfg.musicBrainzBase, UserAgent: agent, Log: log, Rests: rests}),
+			Acoust: waxproviders.NewAcoustID(waxproviders.AcoustIDConfig{Log: log, Rests: rests,
 				APIKey: cfg.acoustIDKey, UserAgent: agent,
 			}),
 		}
@@ -87,7 +87,7 @@ func newMatchSource(cfg matchingConfig, agent string, log *slog.Logger) *waxprov
 // buildEnrichmentProviders are the server's own enrichment providers, in
 // their default order.
 func buildEnrichmentProviders(ctx context.Context, cfg matchingConfig, agent string, deezer *waxproviders.Deezer,
-	log *slog.Logger) ([]enrich.Provider, error) {
+	rests *waxproviders.Rests, log *slog.Logger) ([]enrich.Provider, error) {
 	// The artist-art switch is applied to the enrichment port itself:
 	// hiding the capability is what takes the artist rung out of the
 	// catalog's walk, since a provider that does not advertise it is
@@ -100,28 +100,28 @@ func buildEnrichmentProviders(ctx context.Context, cfg matchingConfig, agent str
 	}
 	enrichProviders := []enrich.Provider{
 		hideArtistArt(deezer),
-		waxproviders.NewITunes(waxproviders.ITunesConfig{Log: log, UserAgent: agent}),
+		waxproviders.NewITunes(waxproviders.ITunesConfig{Log: log, Rests: rests, UserAgent: agent}),
 	}
 	if cfg.discogsToken != "" {
-		enrichProviders = append(enrichProviders, waxproviders.NewDiscogs(waxproviders.DiscogsConfig{Log: log, Token: cfg.discogsToken, UserAgent: agent}))
+		enrichProviders = append(enrichProviders, waxproviders.NewDiscogs(waxproviders.DiscogsConfig{Log: log, Rests: rests, Token: cfg.discogsToken, UserAgent: agent}))
 	}
 	// The book ladder, identifier-anchored end first: Audnexus answers
 	// the ASIN outright, Hardcover bridges an ASIN to the ISBN the two
 	// fallbacks key on, and the fallbacks also take a name-gated title
 	// search for books carrying neither identifier's answer yet.
-	enrichProviders = append(enrichProviders, waxproviders.NewAudnexus(waxproviders.AudnexusConfig{Log: log, UserAgent: agent}))
+	enrichProviders = append(enrichProviders, waxproviders.NewAudnexus(waxproviders.AudnexusConfig{Log: log, Rests: rests, UserAgent: agent}))
 	if cfg.hardcoverKey != "" {
-		enrichProviders = append(enrichProviders, waxproviders.NewHardcover(waxproviders.HardcoverConfig{Log: log, Token: cfg.hardcoverKey, UserAgent: agent}))
+		enrichProviders = append(enrichProviders, waxproviders.NewHardcover(waxproviders.HardcoverConfig{Log: log, Rests: rests, Token: cfg.hardcoverKey, UserAgent: agent}))
 	}
 	enrichProviders = append(enrichProviders,
-		waxproviders.NewGoogleBooks(waxproviders.GoogleBooksConfig{Log: log, APIKey: cfg.googleBooksKey, UserAgent: agent}),
-		waxproviders.NewOpenLibrary(waxproviders.OpenLibraryConfig{Log: log, UserAgent: agent}),
+		waxproviders.NewGoogleBooks(waxproviders.GoogleBooksConfig{Log: log, Rests: rests, APIKey: cfg.googleBooksKey, UserAgent: agent}),
+		waxproviders.NewOpenLibrary(waxproviders.OpenLibraryConfig{Log: log, Rests: rests, UserAgent: agent}),
 	)
 	// fanart.tv is registered ahead of the other art providers, so it
 	// leads the default order: it is the only one answering per role.
 	// One client for the same pacing reason as Deezer's.
 	if cfg.fanartTVKey != "" {
-		fanart := waxproviders.NewFanartTV(waxproviders.FanartTVConfig{Log: log, APIKey: cfg.fanartTVKey, UserAgent: agent})
+		fanart := waxproviders.NewFanartTV(waxproviders.FanartTVConfig{Log: log, Rests: rests, APIKey: cfg.fanartTVKey, UserAgent: agent})
 		enrichProviders = append([]enrich.Provider{hideArtistArt(fanart)}, enrichProviders...)
 	}
 	// Custom providers ride ahead of everything: an operator who wired a
@@ -162,7 +162,7 @@ func buildEnrichmentProviders(ctx context.Context, cfg matchingConfig, agent str
 		bridged := make([]enrich.Provider, 0, len(bridgePairs))
 		for _, p := range bridgePairs {
 			bridge, err := waxproviders.NewHTTPBridge(ctx, waxproviders.HTTPBridgeConfig{
-				Label: p[0], BaseURL: p[1], Token: authFor[p[0]], Log: log, UserAgent: agent,
+				Label: p[0], BaseURL: p[1], Token: authFor[p[0]], Log: log, Rests: rests, UserAgent: agent,
 			})
 			if err != nil {
 				return nil, err

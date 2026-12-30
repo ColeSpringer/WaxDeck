@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/enrich"
@@ -28,6 +29,11 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
+// SourceRests says which outside sources are left alone, a row each.
+type SourceRests interface {
+	Now(time.Time) []providers.Rest
+}
+
 // Enrichment is metadata enrichment: its sources and its response cache.
 type Enrichment struct {
 	*core
@@ -39,6 +45,8 @@ type Enrichment struct {
 	// phases can run. The provider-gated phases run without it, so this
 	// is not "enrichment is configured" - see Enrichment.phases.
 	musicbrainzConfigured bool
+	// sourceRests mirrors Config.SourceRests.
+	sourceRests SourceRests
 }
 
 func newEnrichment(c *core, _ Config) *Enrichment { return &Enrichment{core: c} }
@@ -397,6 +405,33 @@ func (l *Enrichment) StatusFor(ctx context.Context, uc *UserCtx) (EnrichmentStat
 	return out, nil
 }
 
+// UnansweredFor is the outside sources left alone for now, for an
+// administrator.
+func (l *Enrichment) UnansweredFor(uc *UserCtx) ([]providers.Rest, error) {
+	if !uc.Admin {
+		return nil, &Error{Kind: KindForbidden, Msg: "administrators only"}
+	}
+	if l.sourceRests == nil {
+		return nil, nil
+	}
+	return l.sourceRests.Now(time.Now()), nil
+}
+
+// resting is the rest of a source left alone, zero for one that may be
+// asked now.
+func (l *Enrichment) resting(source string) providers.Rest {
+	if l.sourceRests == nil {
+		return providers.Rest{}
+	}
+	now := time.Now()
+	for _, r := range l.sourceRests.Now(now) {
+		if r.Source == source && r.Until.After(now) {
+			return r
+		}
+	}
+	return providers.Rest{}
+}
+
 // progress is the status less its roster: coverage, the running
 // pass and the newest finished one.
 func (l *Enrichment) progress(ctx context.Context) (EnrichmentStatusDTO, error) {
@@ -669,7 +704,7 @@ func (l *Enrichment) EnrichPreviewFor(ctx context.Context, uc *UserCtx, apiItemP
 	if err != nil {
 		return EnrichPreviewDTO{}, err
 	}
-	return l.enrichProposeNow(ctx, it.PID, wants)
+	return l.enrichProposeNow(providers.WithUrgency(ctx), it.PID, wants)
 }
 
 // EnrichItemFor is the API's per-item enrichment: resolve the item
@@ -684,8 +719,9 @@ func (l *Enrichment) EnrichItemFor(ctx context.Context, uc *UserCtx, apiItemPID 
 	if err != nil {
 		return EnrichOutcomeDTO{}, err
 	}
+	ctx = providers.WithUrgency(ctx)
 	if proposal == nil {
-		return l.enrichItemFully(ctx, it, wants)
+		return l.enrichItemFully(providers.WithUrgency(ctx), it, wants)
 	}
 	out, err := l.enrichCommitProposal(ctx, it.PID, wants, *proposal)
 	if err != nil {
@@ -1067,7 +1103,7 @@ func (l *Enrichment) validateEnrichProposal(wants []string, proposal EnrichPropo
 	}
 	// A registered source the operator switched off is called that.
 	unusable := func(what, name string) error {
-		if l.sources.provider(name) != nil {
+		if l.sources.provider(name) != nil || name == enrich.ProviderCoverArt && l.Ingest.releaseCovers != nil {
 			return errInvalid(what + " " + name + " is switched off on this server")
 		}
 		return errInvalid(what + " " + name + " is not registered on this server")
@@ -1076,7 +1112,7 @@ func (l *Enrichment) validateEnrichProposal(wants []string, proposal EnrichPropo
 		if !wanted[enrichWantCover] {
 			return errInvalid("the proposal carries a cover the request does not want")
 		}
-		if !enabled[c.Provider] {
+		if !enabled[c.Provider] && !(c.Provider == enrich.ProviderCoverArt && l.archiveCovers()) {
 			return unusable("cover provider", c.Provider)
 		}
 		if err := validateArtworkBytes(c.Data); err != nil {
@@ -1264,31 +1300,78 @@ func (l *Enrichment) coverGuard(ctx context.Context, it *model.ItemView, locked 
 	return "", rank
 }
 
-// proposeCover asks the cover providers for one item's front cover and
-// returns the first answer as a proposal, writing nothing.
+// archiveCovers reports whether an item's cover may come from the Cover
+// Art Archive: its client is there and nobody switched it off.
+func (l *Enrichment) archiveCovers() bool {
+	return l.Ingest.releaseCovers != nil && slices.ContainsFunc(l.sources.resolved(), func(s EnrichmentSource) bool {
+		return s.Name == enrich.ProviderCoverArt && s.Enabled
+	})
+}
+
+// itemReleaseCover asks for the cover of the release a track's album holds
+// the ids of. failed are the providers that did not answer.
+func (l *Enrichment) itemReleaseCover(ctx context.Context, it *model.ItemView) (pic *fetchedFront, failed []string) {
+	if it.Kind != model.KindTrack || it.AlbumPID == "" {
+		return nil, nil
+	}
+	r, err := l.albumRelease(ctx, it.AlbumPID)
+	if err != nil {
+		l.log.Warn("enrich: reading an album's release", "album", it.AlbumPID, "err", err)
+		return nil, nil
+	}
+	if !r.named() {
+		return nil, nil
+	}
+	asks := l.Ingest.coverSources(r)
+	if !l.archiveCovers() {
+		asks = slices.DeleteFunc(asks, func(a coverAsker) bool { return a.provider == enrich.ProviderCoverArt })
+	}
+	return l.firstCover(ctx, asks)
+}
+
+// proposeCover asks for one item's front cover, by the release its album
+// holds and then by name, and returns the first answer as a proposal,
+// writing nothing.
 func (l *Enrichment) proposeCover(ctx context.Context, st enrichItemState) (proposal *EnrichCoverProposalDTO, skippedEntry, warning string) {
 	it, locked := st.it, st.locked
 	if s, _ := l.coverGuard(ctx, it, locked); s != "" {
 		return nil, s, ""
 	}
+	pic, failed := l.itemReleaseCover(ctx, it)
+	if pic != nil {
+		return &EnrichCoverProposalDTO{
+			Provider: pic.opts.Provider, Format: pic.opts.Format, SourceURL: pic.opts.SourceURL, Data: pic.raw,
+		}, "", ""
+	}
+	none := func(reason string) (*EnrichCoverProposalDTO, string, string) {
+		names := make([]string, len(failed))
+		for i, id := range failed {
+			names[i] = l.ProviderName(id)
+		}
+		s, w := unmet(enrichWantCover, reason, names)
+		return nil, s, w
+	}
 	providers, viaCatalog := l.itemProviders(st, enrichWantCover, enrich.CapCover, enrich.TargetReleaseGroup)
 	if viaCatalog {
-		return nil, "cover: asked through the catalog", ""
+		return none("asked through the catalog")
 	}
 	if len(providers) == 0 {
-		return nil, "cover: no provider", ""
+		return none("no provider")
 	}
 	req := enrich.Request{
 		Type:   enrich.TargetReleaseGroup,
 		Title:  firstNonEmpty(it.Album, it.Title),
 		Artist: firstNonEmpty(it.AlbumArtist, it.Artist),
 	}
-	var failed []string
 	for _, p := range providers {
+		if slices.Contains(failed, p.Name()) {
+			// It did not answer for the release a moment ago.
+			continue
+		}
 		cand, err := enrichAsk(ctx, p, req, enrich.CapCover)
 		if err != nil {
 			l.log.Warn("enrich: cover provider", "provider", p.Name(), "err", err)
-			failed = append(failed, l.ProviderName(p.Name()))
+			failed = append(failed, p.Name())
 			continue
 		}
 		if cand == nil || cand.Cover == nil || len(cand.Cover.Data) == 0 {
@@ -1307,8 +1390,7 @@ func (l *Enrichment) proposeCover(ctx context.Context, st enrichItemState) (prop
 			SourceURL: cand.Cover.SourceURL, Data: cand.Cover.Data,
 		}, "", ""
 	}
-	skippedEntry, warning = unmet(enrichWantCover, "no provider hit", failed)
-	return nil, skippedEntry, warning
+	return none("no provider hit")
 }
 
 // commitCover stores a proposed cover. The bytes were validated with

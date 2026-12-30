@@ -2,16 +2,21 @@ package service
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/enrich"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/read"
+
+	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
 // Fetching an entity's automatic front picture on request: an artist's
-// from the enrichment sources, a show's from the address its feed named.
+// from the enrichment sources, a show's from the address its feed named,
+// an album's from whoever is asked for an approved release's cover.
 // Nothing is written before the answer is in, so a failure changes
 // nothing.
 
@@ -26,9 +31,15 @@ const (
 // pass bounds it.
 const artistArtAskTimeout = 15 * time.Second
 
+// albumArtAskTimeout bounds asking every source for one album's cover.
+const albumArtAskTimeout = 60 * time.Second
+
 var errNoArtistArtSource = &Error{Kind: KindUnsupported,
 	Msg: "no enabled source serves artist pictures; switch one on under Enrichment in the admin console, " +
 		"or set WAXDECK_ARTIST_ART=true, and WAXDECK_FANARTTV_KEY for fanart.tv"}
+
+var errAlbumNoID = &Error{Kind: KindConflict,
+	Msg: "the album has no MusicBrainz release or release group id to ask for a cover by"}
 
 // fetchedFront is a picture a source or a feed answered with, and how the
 // catalog is to credit it.
@@ -37,74 +48,126 @@ type fetchedFront struct {
 	opts waxbin.ArtEditOptions
 }
 
-// RefreshEntityArtwork fetches an artist's or a podcast show's automatic
-// front picture now. Without replace it fills an empty slot alone. With it
-// the picture found takes the place of the one there and the pin comes
-// off, and with none found the one there stays as it stood.
-func (l *Editor) RefreshEntityArtwork(ctx context.Context, uc *UserCtx, entityType, apiEntityPID string, replace bool) (string, error) {
+// ArtRefreshDTO is what a fetch came to: its outcome, and the source that
+// gave the picture or did not answer, by its id, empty where there is none
+// to name.
+type ArtRefreshDTO struct {
+	Outcome  string
+	Provider string
+	// Failures are the files that did not take the picture.
+	Failures []WriteBackFailureDTO
+}
+
+// frontAsk asks for an entity's front: a picture, or the outcome that says
+// why there is none.
+type frontAsk func(context.Context, model.PID) (*fetchedFront, ArtRefreshDTO, error)
+
+// RefreshEntityArtwork fetches an album's, an artist's or a podcast show's
+// automatic front picture now. Without replace it fills an empty slot
+// alone. With it the picture found takes the place of the one there and the
+// pin comes off, and with none found the one there stays as it stood.
+// writeBack puts an album's into its files too, as an upload's is.
+func (l *Editor) RefreshEntityArtwork(ctx context.Context, uc *UserCtx, entityType, apiEntityPID string, replace, writeBack bool) (ArtRefreshDTO, error) {
 	ent, _ := artEntityForType(entityType)
-	if ent != model.ArtArtist && ent != model.ArtPodcast {
-		return "", errInvalid("only an artist's or a podcast's picture can be fetched")
+	if ent != model.ArtAlbum && ent != model.ArtArtist && ent != model.ArtPodcast {
+		return ArtRefreshDTO{}, errInvalid("only an album's, an artist's or a podcast's picture can be fetched")
 	}
 	pid, err := editorEntityPID(entityType, apiEntityPID)
 	if err != nil {
-		return "", err
+		return ArtRefreshDTO{}, err
 	}
-	ask := l.Enrichment.askArtistFront
-	if ent == model.ArtPodcast {
+	writeBack = writeBack && ent == model.ArtAlbum
+	var ask frontAsk
+	switch ent {
+	case model.ArtAlbum:
+		if writeBack {
+			if err := l.Settings.CheckWritable(ctx, ""); err != nil {
+				return ArtRefreshDTO{}, err
+			}
+		}
+		ask = l.askAlbumFront
+	case model.ArtArtist:
+		ask = l.Enrichment.askArtistFront
+	default:
 		if err := l.showArtworkReached(ctx, uc, ent, pid, apiEntityPID); err != nil {
-			return "", err
+			return ArtRefreshDTO{}, err
 		}
 		ask = l.Podcasts.askShowFront
 	}
-	outcome, err := l.refreshFront(ctx, model.EntityRef{Type: ent, PID: pid}, replace, ask)
-	return outcome, entityMiss(err, entityType, apiEntityPID)
+	got, err := l.refreshFront(ctx, model.EntityRef{Type: ent, PID: pid}, replace, writeBack, ask)
+	if err != nil {
+		return ArtRefreshDTO{}, entityMiss(err, entityType, apiEntityPID)
+	}
+	if ent == model.ArtAlbum && got.Outcome == artRefreshFound {
+		l.hastenAlbumCovers(ctx, pid)
+	}
+	return got, nil
 }
 
 // refreshFront is RefreshEntityArtwork over what ask answers for the
-// entity: a picture, or the outcome that says why there is none.
-func (l *Editor) refreshFront(ctx context.Context, ref model.EntityRef, replace bool,
-	ask func(context.Context, model.PID) (*fetchedFront, string, error)) (string, error) {
+// entity.
+func (l *Editor) refreshFront(ctx context.Context, ref model.EntityRef, replace, writeBack bool, ask frontAsk) (ArtRefreshDTO, error) {
+	kept := ArtRefreshDTO{Outcome: artRefreshFound}
 	before, err := l.frontSlot(ctx, ref)
 	if err != nil {
-		return "", err
+		return ArtRefreshDTO{}, err
 	}
 	if !replace {
 		switch {
 		case before.SourceHash != "":
-			return artRefreshFound, nil
+			return kept, nil
 		case before.Locked:
-			return "", &Error{Kind: KindLocked, Msg: "the picture is kept empty by its pin"}
+			return ArtRefreshDTO{}, &Error{Kind: KindLocked, Msg: "the picture is kept empty by its pin"}
 		}
 	}
-	pic, outcome, err := ask(ctx, ref.PID)
+	pic, answer, err := ask(ctx, ref.PID)
 	if err != nil {
-		return "", err
+		return ArtRefreshDTO{}, err
 	}
 	now, err := l.frontSlot(ctx, ref)
 	if err != nil {
-		return "", err
+		return ArtRefreshDTO{}, err
 	}
 	if now.SourceHash != "" && now.SourceHash != before.SourceHash {
 		// Somebody chose another while the source was asked.
-		return artRefreshFound, nil
+		return kept, nil
 	}
 	if pic == nil {
-		if outcome == artRefreshNone && replace && now.Locked && now.SourceHash == "" {
+		if answer.Outcome == artRefreshNone && replace && now.Locked && now.SourceHash == "" {
 			// No longer kept empty, it is the next run's to fill.
 			if _, err := l.lib.SetArtLock(ctx, ref.Type, ref.PID, model.ArtRoleFront, false); err != nil {
-				return "", classify(err)
+				return ArtRefreshDTO{}, classify(err)
 			}
 		}
-		return outcome, nil
+		return answer, nil
 	}
+	pic.opts.WriteBack = writeBack
 	if replace {
 		pic.opts.Lock, pic.opts.Force = model.LockOff, true
 	}
-	if err := l.lib.SetEntityArt(ctx, ref.Type, ref.PID, model.ArtRoleFront, pic.raw, pic.opts); err != nil {
-		return "", classify(err)
+	out, err := editOutcomeFromWriteBack(l.lib.SetEntityArt(ctx, ref.Type, ref.PID, model.ArtRoleFront, pic.raw, pic.opts))
+	if err != nil {
+		return ArtRefreshDTO{}, err
 	}
-	return artRefreshFound, nil
+	return ArtRefreshDTO{Outcome: artRefreshFound, Provider: pic.opts.Provider, Failures: out.Failures}, nil
+}
+
+// hastenAlbumCovers has the covers approvals owe an album's tracks asked
+// for now. What fails here waits for its own time.
+func (l *Editor) hastenAlbumCovers(ctx context.Context, album model.PID) {
+	tracks, err := l.Ingest.albumTracks(ctx, album, 500)
+	if err == nil {
+		pids := make([]string, len(tracks))
+		for i, it := range tracks {
+			pids[i] = string(it.PID)
+		}
+		err = l.db.HastenOwedLookups(ctx, wdb.OwedCover, pids)
+	}
+	if err != nil {
+		l.log.Warn("artwork: hastening the covers an album's tracks are owed", "album", album, "err", err)
+		return
+	}
+	l.Ingest.coverWakeup()
 }
 
 // frontSlot reads an entity's own front slot. One with no SourceHash holds
@@ -122,47 +185,135 @@ func (l *Editor) frontSlot(ctx context.Context, ref model.EntityRef) (model.ArtR
 	return model.ArtRoleInfo{}, nil
 }
 
+// askAlbumFront asks for the cover of the release an album holds the ids
+// of.
+func (l *Editor) askAlbumFront(ctx context.Context, album model.PID) (*fetchedFront, ArtRefreshDTO, error) {
+	r, err := l.Enrichment.albumRelease(ctx, album)
+	if err != nil {
+		return nil, ArtRefreshDTO{}, err
+	}
+	if !r.named() {
+		return nil, ArtRefreshDTO{}, errAlbumNoID
+	}
+	askCtx, cancel := context.WithTimeout(providers.WithUrgency(ctx), albumArtAskTimeout)
+	defer cancel()
+	pic, failed := l.Enrichment.firstCover(askCtx, l.Ingest.coverSources(r))
+	switch {
+	case ctx.Err() != nil:
+		return nil, ArtRefreshDTO{}, ctx.Err()
+	case pic != nil:
+		return pic, ArtRefreshDTO{Outcome: artRefreshFound}, nil
+	case len(failed) > 0:
+		return nil, ArtRefreshDTO{Outcome: artRefreshUnanswered, Provider: failed[0]}, nil
+	}
+	return nil, ArtRefreshDTO{Outcome: artRefreshNone}, nil
+}
+
+// albumRelease is the release an album's own ids name, by the title and
+// artist the library has it under. An id that is no MusicBrainz id is left
+// out.
+func (l *Enrichment) albumRelease(ctx context.Context, album model.PID) (releaseAsk, error) {
+	info, err := l.lib.EntityByPID(ctx, read.EntityAlbum, album)
+	if err != nil {
+		return releaseAsk{}, classify(err)
+	}
+	r := releaseAsk{barcode: info.Barcode, title: info.Name}
+	if isUUID(info.MBID) {
+		r.mbid = info.MBID
+	}
+	if info.ReleaseGroupPID == "" {
+		return r, nil
+	}
+	group, err := l.lib.EntityByPID(ctx, read.EntityReleaseGroup, info.ReleaseGroupPID)
+	if err != nil {
+		return releaseAsk{}, classify(err)
+	}
+	if isUUID(group.MBID) {
+		r.group = group.MBID
+	}
+	if group.ArtistPID != "" {
+		artist, err := l.lib.EntityByPID(ctx, read.EntityArtist, group.ArtistPID)
+		if err != nil {
+			return releaseAsk{}, classify(err)
+		}
+		r.artist = artist.Name
+	}
+	return r, nil
+}
+
+// named reports an ask that holds an id.
+func (r releaseAsk) named() bool { return r.mbid != "" || r.group != "" }
+
+// firstCover asks in order until one has a picture, a provider that did not
+// answer no second time. failed are those, in the order they were asked.
+func (l *Enrichment) firstCover(ctx context.Context, asks []coverAsker) (pic *fetchedFront, failed []string) {
+	for _, a := range asks {
+		if slices.Contains(failed, a.provider) {
+			continue
+		}
+		pic, err := a.ask(ctx)
+		if err == nil && pic != nil {
+			return pic, nil
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil {
+			continue
+		}
+		l.log.Warn("enrich: release cover source", "provider", a.provider, "err", err)
+		failed = append(failed, a.provider)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, failed
+}
+
 // askArtistFront asks the enabled sources of artist pictures about one
 // artist, in the administrator's order, until one has a picture. An artist
 // whose id was cleared and locked is asked of nobody, as in the catalog's
 // pass: the name alone is what found the wrong artist.
-func (l *Enrichment) askArtistFront(ctx context.Context, artist model.PID) (*fetchedFront, string, error) {
+func (l *Enrichment) askArtistFront(ctx context.Context, artist model.PID) (*fetchedFront, ArtRefreshDTO, error) {
+	ctx = providers.WithUrgency(ctx)
 	sources := l.enrichProvidersWith(enrich.CapArtistFront, enrich.TargetArtist)
 	if len(sources) == 0 {
-		return nil, "", errNoArtistArtSource
+		return nil, ArtRefreshDTO{}, errNoArtistArtSource
 	}
 	info, err := l.lib.EntityByPID(ctx, read.EntityArtist, artist)
 	if err != nil {
-		return nil, "", classify(err)
+		return nil, ArtRefreshDTO{}, classify(err)
 	}
 	if info.MBID == "" {
 		rows, err := l.lib.EntityCuration(ctx, model.MergeArtist, artist)
 		if err != nil {
-			return nil, "", classify(err)
+			return nil, ArtRefreshDTO{}, classify(err)
 		}
 		for _, r := range rows {
 			if r.Field == "mbid" && r.Locked {
-				return nil, artRefreshNone, nil
+				return nil, ArtRefreshDTO{Outcome: artRefreshNone}, nil
 			}
 		}
 	}
 	req := enrich.Request{Type: enrich.TargetArtist, Artist: info.Name, MBID: info.MBID, Force: true}
-	outcome := artRefreshNone
+	answer := ArtRefreshDTO{Outcome: artRefreshNone}
 	for _, p := range sources {
 		img, err := l.askForFront(ctx, p, req)
 		switch {
 		case ctx.Err() != nil:
-			return nil, "", ctx.Err()
+			return nil, ArtRefreshDTO{}, ctx.Err()
 		case err != nil:
 			l.log.Warn("enrich: artist picture source", "provider", p.Name(), "err", err)
-			outcome = artRefreshUnanswered
+			if answer.Provider == "" {
+				answer = ArtRefreshDTO{Outcome: artRefreshUnanswered, Provider: p.Name()}
+			}
 		case img != nil:
 			return &fetchedFront{raw: img.Data, opts: waxbin.ArtEditOptions{
 				Source: model.SourceEnrichment, Provider: p.Name(), SourceURL: img.SourceURL, Format: img.Format,
-			}}, artRefreshFound, nil
+			}}, ArtRefreshDTO{Outcome: artRefreshFound}, nil
 		}
 	}
-	return nil, outcome, nil
+	return nil, answer, nil
 }
 
 // askForFront is one source's front picture for req, nil for none. One the
@@ -189,16 +340,16 @@ func (l *Enrichment) askForFront(ctx context.Context, p enrich.Provider, req enr
 // Modified and never names it again. A YouTube show's image is that of a
 // video it listed, and a listing that looked up none newer names none, so
 // the newest episode that has one stands in.
-func (l *Podcasts) askShowFront(ctx context.Context, show model.PID) (*fetchedFront, string, error) {
+func (l *Podcasts) askShowFront(ctx context.Context, show model.PID) (*fetchedFront, ArtRefreshDTO, error) {
 	pod, err := l.lib.Podcasts().Get(ctx, show)
 	if err != nil {
-		return nil, "", classify(err)
+		return nil, ArtRefreshDTO{}, classify(err)
 	}
 	image := pod.ImageURL
 	if image == "" && pod.SourceType == model.SourceYouTube {
 		eps, err := l.lib.Podcasts().Episodes(ctx, show, 0)
 		if err != nil {
-			return nil, "", classify(err)
+			return nil, ArtRefreshDTO{}, classify(err)
 		}
 		for _, ep := range eps {
 			if image = ep.ImageURL; image != "" {
@@ -206,22 +357,22 @@ func (l *Podcasts) askShowFront(ctx context.Context, show model.PID) (*fetchedFr
 			}
 		}
 		if image == "" {
-			return nil, artRefreshUnanswered, nil
+			return nil, ArtRefreshDTO{Outcome: artRefreshUnanswered}, nil
 		}
 	}
 	if image == "" {
-		return nil, artRefreshNone, nil
+		return nil, ArtRefreshDTO{Outcome: artRefreshNone}, nil
 	}
 	raw, err := l.fetchShowImage(ctx, pod, image)
 	if ctx.Err() != nil {
-		return nil, "", ctx.Err()
+		return nil, ArtRefreshDTO{}, ctx.Err()
 	}
 	if err != nil {
 		fault := hostFailure(ctx, "service.fetchShowImage", err)
 		l.logFeedFailure("fetching a show's picture failed", image, feedReason(fault), fault)
-		return nil, artRefreshUnanswered, nil
+		return nil, ArtRefreshDTO{Outcome: artRefreshUnanswered}, nil
 	}
-	return &fetchedFront{raw: raw, opts: waxbin.ArtEditOptions{Source: model.SourceFeed, SourceURL: image}}, artRefreshFound, nil
+	return &fetchedFront{raw: raw, opts: waxbin.ArtEditOptions{Source: model.SourceFeed, SourceURL: image}}, ArtRefreshDTO{Outcome: artRefreshFound}, nil
 }
 
 // fetchShowImage reads an image a show's feed named, with the show's own

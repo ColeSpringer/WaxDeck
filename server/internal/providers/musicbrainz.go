@@ -25,7 +25,7 @@ type MusicBrainzConfig struct {
 	// UserAgent is required by MusicBrainz etiquette; defaults to the
 	// WaxDeck identifying string.
 	UserAgent string
-	// HTTPClient defaults to a 15s-timeout client.
+	// HTTPClient defaults to one of the package's own.
 	HTTPClient *http.Client
 	// MinInterval defaults to 1100ms (etiquette: one request per second).
 	MinInterval time.Duration
@@ -33,6 +33,8 @@ type MusicBrainzConfig struct {
 	CacheTTL time.Duration
 	// Log receives a Debug line for each answer (nil discards).
 	Log *slog.Logger
+	// Rests is told when MusicBrainz is left alone; nil for none.
+	Rests *Rests
 }
 
 // MusicBrainz looks up releases against the MusicBrainz web service. It
@@ -67,8 +69,7 @@ func NewMusicBrainz(cfg MusicBrainzConfig) *MusicBrainz {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	core := newCore(cfg.HTTPClient, ua, interval)
-	core.log = log
+	core := withLog(cfg.Rests.watch(newCore("musicbrainz", cfg.HTTPClient, ua, interval)), log)
 	return &MusicBrainz{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,

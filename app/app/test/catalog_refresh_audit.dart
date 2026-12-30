@@ -239,6 +239,8 @@ final catalogRule = CatalogRule(
       'oidcProviders',
     }),
     'EnrichmentApi': const {
+      'getEnrichmentUnanswered':
+          'the outside sources that do not answer, read again each minute',
       'getEnrichmentStatus':
           'the enrichment sources, the state of a run and coverage '
           'counts: its console asks again while a run goes on',

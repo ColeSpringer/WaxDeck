@@ -35,6 +35,24 @@
   "@notifCatalogResetTitle": {
     "description": "Switch label for the `catalog-reset` notification."
   },
+  "notifCoverNotFoundHelp": "An approved match got no cover from any source",
+  "@notifCoverNotFoundHelp": {
+    "description": "What the `cover-not-found` notification is about, drawn under its switch: no source has a cover, or none answered in seven days."
+  },
+  "notifCoverNotFoundRowTitle": "{count, plural, =1{No cover found} other{No cover found for {count} matches}}",
+  "@notifCoverNotFoundRowTitle": {
+    "description": "Heading of an inbox row for approved matches that got no cover: the count where several folded into the row.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "notifCoverNotFoundTitle": "No cover found",
+  "@notifCoverNotFoundTitle": {
+    "description": "Switch label for the `cover-not-found` notification."
+  },
   "notifDownloadIncompleteHelp": "A URL download finished without some of its videos",
   "@notifDownloadIncompleteHelp": {
     "description": "What the download-incomplete event is about: some videos of a playlist or channel download were skipped. The row's own body names them."

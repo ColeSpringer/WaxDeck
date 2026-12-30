@@ -77,7 +77,8 @@ enum NotificationKind {
   jobFailed('job-failed', WaxIcons.warning, WaxRoute.tasks),
   toolTaskFailed('tool-task-failed', WaxIcons.warning, WaxRoute.tasks),
   downloadIncomplete('download-incomplete', WaxIcons.warning, WaxRoute.tasks),
-  healthFixFinished('health-fix-finished', WaxIcons.success, WaxRoute.health);
+  healthFixFinished('health-fix-finished', WaxIcons.success, WaxRoute.health),
+  coverNotFound('cover-not-found', WaxIcons.warning, WaxRoute.review);
 
   const NotificationKind(
     this.token,
@@ -117,7 +118,8 @@ enum NotificationKind {
       this == NotificationKind.episodeArrived ||
       this == NotificationKind.episodeDownloaded ||
       this == NotificationKind.playlistSynced ||
-      this == NotificationKind.importCompleted;
+      this == NotificationKind.importCompleted ||
+      this == NotificationKind.coverNotFound;
 
   /// The kind one catalog event means, or null for an event this build
   /// does not know.
@@ -145,6 +147,7 @@ enum NotificationKind {
     NotificationKind.settings => l10n.settingsTitle,
     NotificationKind.administration => l10n.shellNavAdmin,
     NotificationKind.reviewReady ||
+    NotificationKind.coverNotFound ||
     NotificationKind.reviewQueue => l10n.bellSurfaceReview,
     NotificationKind.download => l10n.bellSurfaceDownloads,
     NotificationKind.joinRequested ||
@@ -192,9 +195,9 @@ enum NotificationKind {
       pid,
     ),
     NotificationKind.playlistSynced when pid != null => WaxRoute.playlist(pid),
-    NotificationKind.importCompleted when pid != null => WaxRoute.reviewEntry(
-      pid,
-    ),
+    NotificationKind.importCompleted || NotificationKind.coverNotFound
+        when pid != null =>
+      WaxRoute.reviewEntry(pid),
     _ => location,
   };
 

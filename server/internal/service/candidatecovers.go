@@ -320,8 +320,8 @@ const (
 	// coverBackground is the worker fetching ahead of anyone looking:
 	// refused at the cap, and never evicts.
 	coverBackground coverWriter = iota
-	// coverPerson is a write someone waits on, an opened entry's fetch or
-	// an approval's write-through: at the cap it displaces the covers
+	// coverPerson is a write someone waits on, an opened entry's fetch: at
+	// the cap it displaces the covers
 	// named least recently until it fits.
 	coverPerson
 )

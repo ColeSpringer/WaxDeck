@@ -19,6 +19,9 @@ const DOWNLOADS = {
   signalFire: 'vid-match-3',
   /// "Mono Tides - Slack Water" by Tidal Works Records, on the same two.
   slackWater: 'vid-match-4',
+  /// "Mono Tides - Night Ferry" by TidesVEVO, on one release, which alone
+  /// has a genre, a composer and a producer.
+  nightFerry: 'vid-match-5',
 } as const;
 
 /// How many takes of each download the stub serves: tagged alike, each
@@ -61,7 +64,19 @@ export const matchingReleases = {
     release: 'b4a9d7e3-2c6f-4e1b-8a5d-7f3c1e9b0d62',
     group: '6e3b9f1d-8a2c-4d5e-b7f0-4c1a8d6e2b93',
   },
+  nightFerry: {
+    release: 'a8d3f6b1-4e9c-4b2d-9f7a-6c1e5b0d3a84',
+    group: 'c7e1b9d4-3f5a-4c8e-8d2b-0a6f4e9c1b37',
+  },
 } as const;
+
+/// How the archive answers for one release's or group's front from now on:
+/// `fail` is a server error at once, `well` as the table says. A spec leaves
+/// its own ids well again.
+export async function archiveAnswers(mbid: string, as: 'fail' | 'well'): Promise<void> {
+  const response = await fetch(`${STUB}/coverart/manner/${mbid}?as=${as}`, { method: 'POST' });
+  if (!response.ok) throw new Error(`the archive stub answered ${response.status} to its manner`);
+}
 
 /// How many times the archive was asked for a release's front, or a
 /// group's, by MusicBrainz id, any rendition, since the stack started.

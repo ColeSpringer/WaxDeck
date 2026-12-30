@@ -20,6 +20,7 @@
     "reviewBulkApprove": "review-bulk-approve",
     "reviewBulkAsIs": "review-bulk-as-is",
     "reviewBulkSkip": "review-bulk-skip",
+    "reviewCoverOwed": "review-cover-owed",
     "reviewDiscard": "review-discard",
     "reviewDuplicate": "review-duplicate",
     "reviewDuplicateRow": "review-duplicate-{index}",

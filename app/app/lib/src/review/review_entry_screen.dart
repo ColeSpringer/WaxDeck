@@ -1485,6 +1485,11 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
                           undone: detail.status == 'reverted',
                         ),
                       ),
+                    if (detail.coverOwed case final owed?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: WaxSpace.s16),
+                        child: _CoverOwedLine(owed: owed),
+                      ),
                     if (detail.status == 'pending')
                       if (detail.applyFailed case final reason?
                           when reason.isNotEmpty)
@@ -1729,6 +1734,37 @@ class _DecisionWarnings extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// That the release's cover is still to come, and who did not answer when it
+/// was last asked for.
+class _CoverOwedLine extends StatelessWidget {
+  const _CoverOwedLine({required this.owed});
+
+  final CoverOwed owed;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return Semantics(
+      identifier: SemanticsIds.reviewCoverOwed,
+      container: true,
+      child: Text(
+        <String>[
+          l10n.reviewCoverOwed,
+          if (owed.providerName case final source?) ...<String>[
+            l10n.reviewCoverWaiting(source),
+            if (owed.nextTryAt case final at?)
+              if (l10n.relativeAhead(at) case final next?)
+                l10n.commonNextTry(next),
+          ],
+        ].join(' '),
+        style: WaxType.bodySmall.copyWith(
+          color: WaxColors.of(context).textSecondary,
+        ),
+      ),
     );
   }
 }

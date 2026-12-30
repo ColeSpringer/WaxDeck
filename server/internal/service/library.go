@@ -32,6 +32,7 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/diskspace"
 	"github.com/colespringer/waxdeck/server/internal/match"
 	"github.com/colespringer/waxdeck/server/internal/pace"
+	"github.com/colespringer/waxdeck/server/internal/providers"
 	"github.com/colespringer/waxdeck/server/internal/supervise"
 	"github.com/colespringer/waxdeck/server/internal/syncsource"
 )
@@ -219,10 +220,17 @@ type Config struct {
 	// ahead of the catalog's built-ins and reused for per-item
 	// enrichment.
 	EnrichmentProviders []enrich.Provider
+	// SourceRests says which outside sources are left alone for failing;
+	// nil when none is ever.
+	SourceRests SourceRests
 	// ReleaseCovers fetches a release's and a release group's front
 	// covers for an approved match; nil when matching is off, and an
 	// approval then fetches no cover.
 	ReleaseCovers ReleaseCovers
+	// ReleaseCredits looks up who made a release's recordings and what
+	// genres they are, for an approved match and an album's fill. Nil when
+	// matching is off, and neither then gives any.
+	ReleaseCredits func(ctx context.Context, releaseMBID string) (providers.ReleaseCredits, error)
 	// FpcalcPath locates the fingerprint binary, WaxDeck's and the
 	// catalog's; empty looks it up on PATH, and a missing binary just
 	// disables fingerprint evidence.
@@ -521,6 +529,7 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 		l.Ingest.engine = match.NewEngine(cfg.MatchSource, cfg.MatchConfig)
 		l.Ingest.releases = cfg.MatchSource
 	}
+	l.Ingest.releaseCredits = cfg.ReleaseCredits
 	l.Ingest.stagingDir = cfg.StagingDir
 	if l.Ingest.stagingDir == "" {
 		l.Ingest.stagingDir = filepath.Join(cfg.DataDir, "staging")
@@ -543,6 +552,7 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 		}
 	}
 	l.Enrichment.musicbrainzConfigured = cfg.EnrichmentContact != ""
+	l.Enrichment.sourceRests = cfg.SourceRests
 	l.Ingest.sourceProviders = cfg.SourceProviders
 	for _, p := range cfg.SourceProviders {
 		if asker, ok := p.(syncsource.CatalogAsker); ok {
@@ -559,12 +569,7 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 		return nil, fmt.Errorf("service: candidate covers: %w", err)
 	}
 	l.Ingest.candidateCovers = covers
-	// An approval reads the store first and keeps what it fetches, so a
-	// cover the worker fetched costs it no request.
-	if cfg.ReleaseCovers != nil {
-		l.Ingest.coverArchive = newCoverArchive(cfg.ReleaseCovers, covers)
-		l.Ingest.releaseCovers = storedReleaseCovers{l.Ingest.coverArchive}
-	}
+	l.Ingest.releaseCovers = cfg.ReleaseCovers
 	l.Ingest.sweepCandidateCovers(ctx)
 	l.Ingest.coverWork.swept = covers.now()
 	l.Ingest.fillLeftPictures()

@@ -12,6 +12,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'left_page.dart';
 import 'wax_finders.dart';
 
 const _album = 'al-01JZX5N8QW3F4V9T2B7KDALBUM';
@@ -626,7 +627,7 @@ void main() {
           'barcode': '036000291452',
         }
         ..albumFillResult = const AlbumFill(
-          filled: ['label', 'barcode', 'track_total'],
+          filled: ['label', 'barcode', 'track_total', 'genre', 'credits'],
           unanswered: false,
         );
       await _pump(tester, repo);
@@ -653,7 +654,10 @@ void main() {
       expect(typed(tester, 'barcode').text, '036000291452');
       expect(typed(tester, 'media').text, '2xVinyl');
       expect(find.text('Save 1 change'), findsOneWidget);
-      expect(said(tester), 'Filled in: Label, Barcode, Track total');
+      expect(
+        said(tester),
+        'Filled in: Label, Barcode, Track total, Genre, Credits',
+      );
     });
 
     testWidgets('waits for a typed release ID to be saved, and says so', (
@@ -708,6 +712,158 @@ void main() {
 
       expect(repo.albumFillCalls, [(pid: _album, writeBack: true)]);
       expect(said(tester), 'MusicBrainz had nothing to add');
+    });
+  });
+
+  group("the release's cover", () {
+    const release = AlbumDetail(
+      pid: _album,
+      title: 'Long Exposure',
+      mbid: 'cc197bad-dc9c-440d-a5b5-d52ba2e14234',
+      mayCurate: true,
+      mayFill: true,
+    );
+    const group = 'rg-01JZX5N8QW3F4V9T2B7KDGROUP0';
+    const grouped = AlbumDetail(
+      pid: _album,
+      title: 'Long Exposure',
+      releaseGroupPid: group,
+      mayCurate: true,
+    );
+    Finder cover() => _byId(SemanticsIds.artReleaseCover);
+
+    WaxButton button(WidgetTester tester) => tester.widget<WaxButton>(
+      waxControl<WaxButton>(SemanticsIds.artReleaseCover),
+    );
+
+    List<String?> heard(WidgetTester tester) {
+      final said = <String?>[];
+      final sub =
+          ProviderScope.containerOf(
+            tester.element(find.byType(ReleaseWorkbench)),
+          ).listen(shellMessagesProvider, (_, next) {
+            if (next != null) said.add(shellMessageText(next));
+          });
+      addTearDown(sub.close);
+      return said;
+    }
+
+    Future<void> ask(WidgetTester tester) async {
+      await tester.ensureVisible(cover());
+      await tester.pumpAndSettle();
+      await tester.tap(cover());
+    }
+
+    testWidgets('is offered for an album with a release or a group ID', (
+      tester,
+    ) async {
+      for (final (what, album, groupId, offered) in [
+        ('a release ID', release, '', true),
+        ('a group ID', grouped, 'e6b7a1c0-1f0e-4d9e-8f39-1a2b3c4d5e6f', true),
+        ('a group without one', grouped, '', false),
+        (
+          'neither',
+          const AlbumDetail(pid: _album, title: 'Long Exposure'),
+          '',
+          false,
+        ),
+      ]) {
+        final repo = _repo(album: album)
+          ..entityValuesByKey['release-group/$group'] = {'mbid': groupId};
+        await tester.pumpWidget(const SizedBox());
+        await _pump(tester, repo);
+        expect(cover(), offered ? findsOneWidget : findsNothing, reason: what);
+      }
+    });
+
+    testWidgets('replaces the one there, with the write-back switch, and is '
+        'busy while it is looked for', (tester) async {
+      final repo = _repo(album: release)
+        ..artworkRefreshGate = Completer<void>();
+      await _pump(tester, repo);
+      final said = heard(tester);
+      final writeBack = _byId(SemanticsIds.metadataWriteback);
+      await tester.ensureVisible(writeBack);
+      await tester.pumpAndSettle();
+      await tester.tap(writeBack);
+      await tester.pumpAndSettle();
+      expect(button(tester).label, "Use the release's cover");
+
+      await ask(tester);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(button(tester).busy, isTrue);
+      expect(repo.refreshEntityArtworkCalls, [
+        (
+          entityType: 'album',
+          entityPid: _album,
+          replace: true,
+          writeBack: true,
+        ),
+      ]);
+      expect(said, isEmpty);
+
+      repo.artworkRefreshGate!.complete();
+      await tester.pumpAndSettle();
+      expect(button(tester).busy, isFalse);
+      expect(said, ["The release's cover is in place"]);
+    });
+
+    testWidgets('that another source gave is said to be of that one', (
+      tester,
+    ) async {
+      final repo = _repo(album: release)
+        ..artworkRefreshSource = (id: 'deezer', name: 'Deezer');
+      await _pump(tester, repo);
+      final said = heard(tester);
+      await ask(tester);
+      await tester.pumpAndSettle();
+      expect(said, ['A cover from Deezer is in place']);
+    });
+
+    testWidgets('that no source has, or that a source did not answer for, is '
+        'said, the last as a problem', (tester) async {
+      final repo = _repo(album: release)..artworkRefreshOutcome = 'none';
+      await _pump(tester, repo);
+      final said = heard(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ReleaseWorkbench)),
+      );
+      await ask(tester);
+      await tester.pumpAndSettle();
+      expect(said.removeLast(), 'No source has a cover for this release.');
+      expect(bellRows(container), isEmpty);
+
+      repo
+        ..artworkRefreshOutcome = 'unanswered'
+        ..artworkRefreshSource = (
+          id: 'coverartarchive',
+          name: 'Cover Art Archive',
+        );
+      await ask(tester);
+      await tester.pumpAndSettle();
+      const why =
+          'Cover Art Archive did not answer. Nothing changed. Try again in a '
+          'while.';
+      expect(said.removeLast(), why);
+      expect(bellRows(container), hasLength(1));
+
+      repo.artworkRefreshOutcome = 'found';
+      await ask(tester);
+      await tester.pumpAndSettle();
+      expect(bellRows(container), isEmpty, reason: 'done again, it is settled');
+    });
+
+    testWidgets('waits for a typed release ID to be saved', (tester) async {
+      final repo = _repo(album: release);
+      await _pump(tester, repo);
+      await tester.enterText(
+        _byId(SemanticsIds.metadataField('mbid')),
+        '11111111-dc9c-440d-a5b5-d52ba2e14234',
+      );
+      await tester.pumpAndSettle();
+      expect(button(tester).onPressed, isNull);
+      expect(button(tester).detail, 'Save the release ID first');
+      expect(repo.refreshEntityArtworkCalls, isEmpty);
     });
   });
 

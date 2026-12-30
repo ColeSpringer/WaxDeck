@@ -3261,6 +3261,28 @@ void main() {
         );
         expectSaidIn(tester, albumSheet(), en.metadataWriteBackWarning);
         expect(raised, hasLength(3));
+
+        // Asked for apart, the tracks' genres and people can be missing alone.
+        const missed =
+            "MusicBrainz did not answer for the tracks' genres and credits. "
+            'Try again later.';
+        await fill(
+          const AlbumFill(
+            filled: ['label'],
+            unanswered: false,
+            creditsUnanswered: true,
+          ),
+        );
+        expectSaidIn(tester, albumSheet(), 'Filled in: Label\n$missed');
+        await fill(
+          const AlbumFill(
+            filled: [],
+            unanswered: false,
+            creditsUnanswered: true,
+          ),
+        );
+        expectSaidIn(tester, albumSheet(), missed);
+        expect(raised.skip(3).map(shellMessageText), [missed, missed]);
       });
     }
 
@@ -3283,6 +3305,37 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(raised.map(shellMessageText), ['Filled in: Label']);
       expect(album()?.label, 'Harbour');
+    });
+
+    testWidgets("the release's cover is said in the sheet, and where the "
+        'visitor is once the workbench was left', (tester) async {
+      FakeRepository repo() => _repo()
+        ..albums[_album] = const AlbumDetail(
+          pid: _album,
+          title: 'Long Exposure',
+          mbid: 'cc197bad-dc9c-440d-a5b5-d52ba2e14234',
+          itemCount: 2,
+        );
+      const found = "The release's cover is in place";
+      await _pump(tester, repo(), size: const Size(500, 900));
+      await tester.tap(_byId(SemanticsIds.workbenchAlbumRow));
+      await tester.pumpAndSettle();
+      await press(tester, SemanticsIds.artReleaseCover);
+      await tester.pumpAndSettle();
+      expectSaidIn(tester, albumSheet(), found);
+
+      await tester.pumpWidget(const SizedBox());
+      final slow = repo()..artworkRefreshGate = Completer<void>();
+      await _pump(tester, slow, pushed: true);
+      final router = GoRouter.of(tester.element(find.byType(ReleaseWorkbench)));
+      await press(tester, SemanticsIds.artReleaseCover);
+      final raised = _raised(tester);
+      router.pop();
+      await tester.pumpAndSettle();
+      slow.artworkRefreshGate!.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(raised.map(shellMessageText), [found]);
     });
 
     testWidgets('a rewrite refused or landed is said in the sheet', (

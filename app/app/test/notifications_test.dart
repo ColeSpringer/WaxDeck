@@ -104,6 +104,7 @@ void main() {
         NotificationKind.jobFailed: 'job-failed',
         NotificationKind.toolTaskFailed: 'tool-task-failed',
         NotificationKind.healthFixFinished: 'health-fix-finished',
+        NotificationKind.coverNotFound: 'cover-not-found',
       };
       for (final entry in events.entries) {
         expect(entry.key.token, entry.value);
@@ -1884,6 +1885,8 @@ void main() {
           _inboxRow('review-ready', count: 1, at: _ago(2)),
           _inboxRow('import-completed', target: 'rv-1', count: 2, at: _ago(3)),
           _inboxRow('import-completed', target: 'rv-2', at: _ago(4)),
+          _inboxRow('cover-not-found', target: 'rv-3', count: 2, at: _ago(5)),
+          _inboxRow('cover-not-found', target: 'rv-4', at: _ago(6)),
         ];
         final rows = (await view()).rows;
         final en = AppLocalizationsEn();
@@ -1893,12 +1896,16 @@ void main() {
           'Waiting for review',
           '2 added to the library',
           'Added to the library',
+          'No cover found for 2 matches',
+          'No cover found',
         ]);
         expect(rows.map((r) => r.messageOf(es)), <String>[
           '3 pendientes de revisión',
           'Pendiente de revisión',
           '2 añadidos a la biblioteca',
           'Añadido a la biblioteca',
+          'Sin portada para 2 coincidencias',
+          'No se ha encontrado portada',
         ]);
       },
     );

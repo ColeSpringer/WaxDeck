@@ -18,7 +18,8 @@
 // recording search (/ws/2/recording?query=...), a release search
 // (/ws/2/release?query=...) and a release lookup (/ws/2/release/<mbid>).
 // Under /coverart: the table's fronts (/coverart/release/<mbid>/front-500,
-// /coverart/release-group/<mbid>/front-500), 404 for anything else, with
+// /coverart/release-group/<mbid>/front-500, and both at front-1200), 404 for
+// anything else, with
 // every request counted by path and the counts at /coverart/hits. The
 // counts are its only state. It must never face a real network.
 //

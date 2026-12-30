@@ -18,6 +18,7 @@
     "artLock": "art-lock",
     "artLockRole": "art-lock-{role}",
     "artLookAgain": "art-look-again",
+    "artReleaseCover": "art-release-cover",
     "artSlot": "art-slot-{role}",
     "artSlotClear": "art-slot-clear-{role}",
     "artSlotDrop": "art-slot-drop-{role}",

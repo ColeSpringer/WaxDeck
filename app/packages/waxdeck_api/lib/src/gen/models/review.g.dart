@@ -122,6 +122,21 @@ class CandidateSummary {
   final CandidateInLibrary? inLibrary;
 }
 
+/// A cover on its way. With no `provider` nothing went wrong yet: it waits its
+/// turn or is being fetched.
+class CoverOwed {
+  const CoverOwed({this.provider, this.providerName, this.nextTryAt});
+
+  /// The id of the source that did not answer last.
+  final String? provider;
+
+  /// Its name as a person reads it, beside `provider`.
+  final String? providerName;
+
+  /// When the source is asked again, beside `provider`.
+  final DateTime? nextTryAt;
+}
+
 /// The library appears to already contain this audio. A warning, not a refusal:
 /// the review decision chooses what happens.
 class DuplicateWarning {
@@ -468,6 +483,7 @@ class ReviewEntry {
     this.decidedAt,
     this.decidedBy,
     this.revertible = false,
+    this.coverOwed,
     this.filedName,
     this.artUrl,
   });
@@ -565,6 +581,12 @@ class ReviewEntry {
   /// refuse the revert until it is reverted itself (`later-decision`).
   final bool revertible;
 
+  /// On an applied entry, that the release's cover for some of its tracks is
+  /// still to come. Absent once each has it, once every source has answered
+  /// that there is none, and when the wait ended. A `review` marker announces
+  /// its end.
+  final CoverOwed? coverOwed;
+
   /// On an entry whose decision filed its track under the suggested name
   /// (`unofficial` unless `useSuggested` was false, or `as-is` with it true),
   /// what the track read once filed: the `suggestedName` the entry's detail
@@ -617,6 +639,7 @@ class ReviewEntryDetail extends ReviewEntry {
     super.decidedAt,
     super.decidedBy,
     super.revertible,
+    super.coverOwed,
     super.filedName,
     super.artUrl,
     this.tracks = const [],

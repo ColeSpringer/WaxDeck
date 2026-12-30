@@ -421,9 +421,9 @@ deployment whose only way out is a proxy loses those.
   mirror) for matching, the ISRC upgrade and radio artwork. The
   catalog's enrichment pass always asks the public service.
 - `WAXDECK_COVERART_BASE`: Cover Art Archive base override (a mirror)
-  for radio artwork, review candidates' covers and the cover a review
-  approval fetches. All three ask the archive only when matching is
-  on.
+  for radio artwork, review candidates' covers, the covers approvals get
+  and those fetched for an album or a track by its release. All of them
+  ask the archive only when matching is on.
   The enrichment pass's Cover Art Archive source always uses the public
   host.
 - `WAXDECK_ENRICHMENT_CONTACT`: MusicBrainz contact (an email or a

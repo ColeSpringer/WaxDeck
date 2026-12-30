@@ -86,6 +86,10 @@
   "@musicAlbumFill": {
     "description": "Button beside the album editor's five fields, on an album that holds a MusicBrainz release ID: looks that release up and writes what the album lacks, and what MusicBrainz gave it earlier."
   },
+  "musicAlbumFillCreditsUnanswered": "MusicBrainz did not answer for the tracks' genres and credits. Try again later.",
+  "@musicAlbumFillCreditsUnanswered": {
+    "description": "After an album was filled in from its release, where the second lookup, for its tracks' genres and people, got no answer. Stands under musicAlbumFillDone where other fields were filled."
+  },
   "musicAlbumFillDone": "Filled in: {fields}",
   "@musicAlbumFillDone": {
     "description": "Message after the album was filled in from its release: which fields took a value, one that replaced an earlier MusicBrainz value included. {fields} is the fields' own labels, joined with commas.",
@@ -96,9 +100,9 @@
       }
     }
   },
-  "musicAlbumFillHelp": "Fills empty fields and totals, and updates earlier MusicBrainz values",
+  "musicAlbumFillHelp": "Fills empty fields, genres and credits, updates earlier MusicBrainz values",
   "@musicAlbumFillHelp": {
-    "description": "Tip on the button that fills an album in from its release: what is empty is written, and what MusicBrainz gave earlier is replaced. Nothing a person set or a file holds is."
+    "description": "Tip on the button that fills an album in from its release: what is empty is written, on the album and on its tracks, and what MusicBrainz gave earlier is replaced. Nothing a person set or a file holds is."
   },
   "musicAlbumFillNothing": "MusicBrainz had nothing to add",
   "@musicAlbumFillNothing": {

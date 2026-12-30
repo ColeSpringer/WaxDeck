@@ -367,8 +367,11 @@ abstract interface class MetadataApi {
   ///
   /// Asks for an entity's `front` picture now, and answers once it has: an
   /// `artist`'s from the enrichment sources that serve artist pictures, in
-  /// their order, a `podcast`'s from the address the show's feed names for it.
-  /// Any other type answers `invalid-request`.
+  /// their order, a `podcast`'s from the address the show's feed names for it,
+  /// and an `album`'s from what serves an approved match its cover: the
+  /// release's front, its release group's, then the cover providers. An album
+  /// with neither a release nor a release group id answers `conflict`. Any
+  /// other type answers `invalid-request`.
   ///
   /// Without `replace` it fills an empty slot. One that holds a picture is left
   /// as it is and answers `found`; one pinned empty answers `field-locked`.
@@ -378,12 +381,13 @@ abstract interface class MetadataApi {
   /// that was there stays, its pin as it stood, and an empty slot is left
   /// unpinned. `unanswered` and a refusal change nothing.
   ///
-  /// Administrators for an artist, and `managePodcasts` for a show whose detail
-  /// answers the caller, as on `setEntityArtwork`.
+  /// Administrators for an artist or an album, and `managePodcasts` for a show
+  /// whose detail answers the caller, as on `setEntityArtwork`.
   Future<ArtworkRefresh> refreshEntityArtwork(
     String entityType,
     String entityPid, {
     bool replace = false,
+    bool writeBack = false,
   });
 
   /// `PUT /items/{pid}/acquisition`: Correct an item's recorded origin.
@@ -526,10 +530,11 @@ abstract interface class MetadataApi {
   ///
   /// Looks up the MusicBrainz release the album's id names and fills in what
   /// the album lacks: its barcode, label, catalog number, media and country,
-  /// and the track and disc totals of its tracks. A field is written where it
-  /// is empty, or holds another value MusicBrainz gave it earlier, as after a
-  /// wrong release id is put right. One a person set or locked is not, nor one
-  /// from the files or another provider. The values are recorded as
+  /// the track and disc totals of its tracks, and their credits and genres as
+  /// an approved match gives them (`decideReviewEntry`). A field is written
+  /// where it is empty, or holds another value MusicBrainz gave it earlier, as
+  /// after a wrong release id is put right. One a person set or locked is not,
+  /// nor one from the files or another provider. The values are recorded as
   /// MusicBrainz's and locked, as an approved match's are.
   ///
   /// For whoever may curate the album (`mayCurate` on its own read). An album

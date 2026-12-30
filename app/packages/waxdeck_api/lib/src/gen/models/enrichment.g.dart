@@ -349,3 +349,41 @@ class EnrichmentStatus {
 
   final EnrichmentLastRun? lastRun;
 }
+
+/// The outside sources that are not answering.
+class EnrichmentUnanswered {
+  const EnrichmentUnanswered({required this.sources});
+
+  /// Ordered by `provider`, empty while all of them answer.
+  final List<SourceUnanswered> sources;
+}
+
+/// An outside source left alone for a while. What asks it in the background
+/// waits until `nextTryAt`, and what a person waits on asks it all the same.
+/// Each failure after that doubles the wait, from one minute to thirty, and an
+/// answer ends it.
+class SourceUnanswered {
+  const SourceUnanswered({
+    required this.provider,
+    required this.providerName,
+    required this.since,
+    required this.nextTryAt,
+    required this.reason,
+  });
+
+  /// Its id: a provider's `name`, or a source that is no enrichment provider
+  /// (`musicbrainz`, `acoustid`).
+  final String provider;
+
+  /// Its name as a person reads it.
+  final String providerName;
+
+  /// When the first of the failures in a row happened.
+  final DateTime since;
+
+  /// When it is asked again.
+  final DateTime nextTryAt;
+
+  /// What the last failure was, in English.
+  final String reason;
+}

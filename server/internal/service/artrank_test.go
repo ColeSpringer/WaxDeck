@@ -542,8 +542,9 @@ func TestATrackShowingABorrowedThumbnailIsTheDownloads(t *testing.T) {
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
+	drainCovers(t, ctx, svc)
 	prov, err := svc.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: bare}, model.ArtRoleFront)
-	if err != nil || prov.Level != model.ArtTrack || prov.SourceURL != fakeArchive+"/release/"+approvedRelease+"/front-500" {
+	if err != nil || prov.Level != model.ArtTrack || prov.SourceURL != archiveFront(approvedRelease) {
 		t.Errorf("front after the approval = %+v (%v), want the release's own", prov, err)
 	}
 }
@@ -633,8 +634,9 @@ func TestAThumbnailOnACoveredAlbumIsStillWanted(t *testing.T) {
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
+	drainCovers(t, ctx, svc)
 	prov, err := svc.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: video}, model.ArtRoleFront)
-	if err != nil || prov.Level != model.ArtTrack || prov.SourceURL != fakeArchive+"/release/"+approvedRelease+"/front-500" {
+	if err != nil || prov.Level != model.ArtTrack || prov.SourceURL != archiveFront(approvedRelease) {
 		t.Errorf("front after the approval = %+v (%v), want the release's own", prov, err)
 	}
 	if !bytes.Equal(filePicture(t, string(it.Path)), release) {

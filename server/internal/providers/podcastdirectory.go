@@ -20,7 +20,7 @@ type PodcastDirectoryConfig struct {
 	BaseURL string
 	// UserAgent defaults to the WaxDeck identifying string.
 	UserAgent string
-	// HTTPClient defaults to a 15s-timeout client.
+	// HTTPClient defaults to one of the package's own.
 	HTTPClient *http.Client
 	// MinInterval defaults to 500ms.
 	MinInterval time.Duration
@@ -102,7 +102,7 @@ func NewPodcastDirectory(cfg PodcastDirectoryConfig) *PodcastDirectory {
 	return &PodcastDirectory{
 		base: strings.TrimRight(base, "/"),
 		ttl:  ttl,
-		core: withLog(newBoundedCore(cfg.HTTPClient, ua, interval, directoryCacheEntries), cfg.Log),
+		core: withLog(newBoundedCore("itunes", cfg.HTTPClient, ua, interval, directoryCacheEntries), cfg.Log),
 	}
 }
 
@@ -124,7 +124,8 @@ func (d *PodcastDirectory) Search(ctx context.Context, query string, limit int) 
 	q.Set("entity", "podcast")
 	q.Set("media", "podcast")
 	q.Set("limit", fmt.Sprint(limit))
-	body, status, err := d.core.get(ctx, d.base+"/search?"+q.Encode(), d.ttl)
+	// Whoever typed it waits.
+	body, status, err := d.core.get(WithUrgency(ctx), d.base+"/search?"+q.Encode(), d.ttl)
 	if err != nil {
 		return nil, err
 	}

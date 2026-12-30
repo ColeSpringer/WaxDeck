@@ -133,6 +133,10 @@ extension WaxFormats on AppLocalizations {
     return relInDays(delta.inDays);
   }
 
+  /// [relativeUntil] while [at] is still ahead, else null.
+  String? relativeAhead(DateTime at) =>
+      at.isAfter(DateTime.now()) ? relativeUntil(at) : null;
+
   /// A wait as words: "6 hours", "1 day", "3 days".
   ///
   /// Days once the hours divide evenly into them: a week offered as

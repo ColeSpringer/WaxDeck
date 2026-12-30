@@ -47,7 +47,7 @@ func TestCoreServiceUnavailableThrottled(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	_, _, err := c.get(context.Background(), srv.URL+"/x", 0)
 	if !errors.Is(err, ErrThrottled) {
 		t.Fatalf("want ErrThrottled, got %v", err)
@@ -62,7 +62,7 @@ func TestCoreUserAgent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := newCore(srv.Client(), "test-agent/1.0", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent/1.0", time.Nanosecond)
 	if _, _, err := c.get(context.Background(), srv.URL+"/x", 0); err != nil {
 		t.Fatal(err)
 	}
@@ -72,13 +72,13 @@ func TestCoreUserAgent(t *testing.T) {
 }
 
 func TestCorePaceRespectsContext(t *testing.T) {
-	c := newCore(nil, "test-agent", time.Hour)
-	if err := c.pace(context.Background(), "h"); err != nil {
+	c := newCore("musicbrainz", nil, "test-agent", time.Hour)
+	if err := c.paceFor(context.Background(), "h", false); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := c.pace(ctx, "h"); !errors.Is(err, context.DeadlineExceeded) {
+	if err := c.paceFor(ctx, "h", false); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("want DeadlineExceeded, got %v", err)
 	}
 }
@@ -110,8 +110,8 @@ func urgentWaiting(t *testing.T, c *core, host string, n int) {
 // fetch that was already waiting for it.
 func TestCorePaceUrgentTakesTheNextSlot(t *testing.T) {
 	const interval = 300 * time.Millisecond
-	c := newCore(nil, "test-agent", interval)
-	if err := c.pace(context.Background(), "h"); err != nil {
+	c := newCore("musicbrainz", nil, "test-agent", interval)
+	if err := c.paceFor(context.Background(), "h", false); err != nil {
 		t.Fatal(err)
 	}
 	order := make(chan string, 2)
@@ -139,8 +139,8 @@ func TestCorePaceUrgentTakesTheNextSlot(t *testing.T) {
 // held back takes the slot it would have had.
 func TestCorePaceUrgentGivingUpReleasesTheSlot(t *testing.T) {
 	const interval = 300 * time.Millisecond
-	c := newCore(nil, "test-agent", interval)
-	if err := c.pace(context.Background(), "h"); err != nil {
+	c := newCore("musicbrainz", nil, "test-agent", interval)
+	if err := c.paceFor(context.Background(), "h", false); err != nil {
 		t.Fatal(err)
 	}
 	c.mu.Lock()
@@ -184,7 +184,7 @@ func TestCorePaceUrgentGivingUpReleasesTheSlot(t *testing.T) {
 }
 
 func TestFetchImageRequiresHTTPS(t *testing.T) {
-	c := newCore(nil, "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", nil, "test-agent", time.Nanosecond)
 	_, _, err := fetchImage(context.Background(), c, "http://example.com/cover.jpg")
 	if err == nil || !strings.Contains(err.Error(), "https required") {
 		t.Fatalf("want https-required error, got %v", err)
@@ -207,7 +207,7 @@ func TestFetchImageContentType(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	data, mediaType, err := fetchImage(context.Background(), c, srv.URL+"/cover.webp")
 	if err != nil {
 		t.Fatal(err)
@@ -236,6 +236,30 @@ func TestFetchImageContentType(t *testing.T) {
 	}
 }
 
+// A picture lies wherever the source's answer says, which is not whom its
+// token is for.
+func TestAPictureIsFetchedWithoutTheToken(t *testing.T) {
+	t.Parallel()
+	sent := map[string]string{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent[r.URL.Path] = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(pngBytes())
+	}))
+	defer srv.Close()
+	c := newCore("discogs", srv.Client(), "test-agent", time.Nanosecond)
+	c.authorization = "Discogs token=secret"
+	if _, _, err := c.get(t.Context(), srv.URL+"/api", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fetchImage(t.Context(), c, srv.URL+"/cover.png"); err != nil {
+		t.Fatal(err)
+	}
+	if sent["/api"] != c.authorization || sent["/cover.png"] != "" {
+		t.Fatalf("the api was sent %q, the picture %q; want the token and nothing", sent["/api"], sent["/cover.png"])
+	}
+}
+
 func TestFetchImageSizeCap(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
@@ -243,7 +267,7 @@ func TestFetchImageSizeCap(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	// Too large now is too large next pass: a miss, not a failure.
 	if _, _, err := fetchImage(context.Background(), c, srv.URL+"/big.jpg"); err == nil ||
 		!strings.Contains(err.Error(), "exceeds") || !errors.Is(err, errImageGone) {
@@ -254,7 +278,7 @@ func TestFetchImageSizeCap(t *testing.T) {
 // A URL that does not parse keeps its parse error for the log, and is a
 // miss: it comes back the same.
 func TestFetchImageKeepsTheParseError(t *testing.T) {
-	c := newCore(http.DefaultClient, "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", http.DefaultClient, "test-agent", time.Nanosecond)
 	_, _, err := fetchImage(context.Background(), c, "https://bad host/cover.jpg")
 	if err == nil || !errors.Is(err, errImageGone) || !strings.Contains(err.Error(), "invalid character") {
 		t.Fatalf("want the parse error kept beside the miss, got %v", err)
@@ -267,7 +291,7 @@ func TestFetchImageRefusesNonHTTPSRedirect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	// The same redirect comes back next pass: a miss, not a failure.
 	if _, _, err := fetchImage(context.Background(), c, srv.URL+"/redir"); err == nil ||
 		!strings.Contains(err.Error(), "non-https") || !errors.Is(err, errImageGone) {
@@ -288,7 +312,7 @@ func TestCoreCacheIsBoundedByBytes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := newCore(srv.Client(), "test", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test", time.Nanosecond)
 	c.maxBytes = 4000
 	get := func(path string) {
 		t.Helper()
@@ -372,7 +396,7 @@ func TestCoreThrottledAnswerPushesTheHost(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := throttledServer(t, tc.status, tc.retryAfter)
-			c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+			c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 			// A budget too short for the push is not waited out.
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 			defer cancel()
@@ -398,7 +422,7 @@ func TestCorePushedHostMakesTheNextRequestWait(t *testing.T) {
 		w.Write([]byte("{}"))
 	}))
 	defer srv.Close()
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	first, cancelFirst := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancelFirst()
 	if _, _, err := c.get(first, srv.URL+"/x", 0); !errors.Is(err, ErrThrottled) {
@@ -416,9 +440,9 @@ func TestCorePushedHostMakesTheNextRequestWait(t *testing.T) {
 
 func TestCoreSmallerRetryAfterNeverPullsNextIn(t *testing.T) {
 	srv := throttledServer(t, http.StatusServiceUnavailable, "2")
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	host := strings.TrimPrefix(srv.URL, "http://")
-	if err := c.pace(context.Background(), host); err != nil {
+	if err := c.paceFor(context.Background(), host, false); err != nil {
 		t.Fatal(err)
 	}
 	c.pushHost(host, 30*time.Second)
@@ -434,7 +458,7 @@ func TestCoreLogsNetworkAnswersWithoutTheQuery(t *testing.T) {
 	}))
 	defer srv.Close()
 	var logged bytes.Buffer
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	c.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	for range 2 {
 		if _, _, err := c.get(context.Background(), srv.URL+"/ws/2/release?apikey=SECRET", time.Minute); err != nil {
@@ -477,7 +501,7 @@ func TestCoreLogsWhatATrafficLimitSaysAboutItself(t *testing.T) {
 	}))
 	defer srv.Close()
 	var logged bytes.Buffer
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	c.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
@@ -519,7 +543,7 @@ func refusingServer(t *testing.T, refusals int64, sent *atomic.Int64) *httptest.
 func TestCoreRetriesARefusalInPlace(t *testing.T) {
 	var sent atomic.Int64
 	srv := refusingServer(t, 1, &sent)
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	body, status, err := c.get(context.Background(), srv.URL+"/x", 0)
 	if err != nil || status != http.StatusOK || string(body) != `{"ok":true}` {
 		t.Fatalf("got %q, %d, %v; want the second answer", body, status, err)
@@ -533,7 +557,7 @@ func TestCoreGivesUpAfterFourRetries(t *testing.T) {
 	var sent atomic.Int64
 	srv := refusingServer(t, 100, &sent)
 	var logged bytes.Buffer
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	c.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	if _, _, err := c.get(context.Background(), srv.URL+"/x", 0); !errors.Is(err, ErrThrottled) {
 		t.Fatalf("err = %v, want ErrThrottled", err)
@@ -565,7 +589,7 @@ func refusedFor(t *testing.T, retryAfter string, sent *atomic.Int64) *httptest.S
 func TestCoreShortBudgetAnswersTheThrottleAtOnce(t *testing.T) {
 	var sent atomic.Int64
 	srv := refusedFor(t, "5", &sent)
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	began := time.Now()
@@ -586,7 +610,7 @@ func TestCoreShortBudgetAnswersTheThrottleAtOnce(t *testing.T) {
 func TestCoreRetryWaitEndsWithTheContext(t *testing.T) {
 	var sent atomic.Int64
 	srv := refusedFor(t, "30", &sent)
-	c := newCore(srv.Client(), "test-agent", time.Nanosecond)
+	c := newCore("musicbrainz", srv.Client(), "test-agent", time.Nanosecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	time.AfterFunc(50*time.Millisecond, cancel)

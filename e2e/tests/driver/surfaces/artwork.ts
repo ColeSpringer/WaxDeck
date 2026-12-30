@@ -50,6 +50,17 @@ export class Artwork extends Surface {
     return `/metadata/${pid}`;
   }
 
+  /// Ask for the cover of the album's release, from its editor.
+  async useReleaseCover(): Promise<void> {
+    const button = this.ctx.page.locator(sem(SemanticsIds.artReleaseCover));
+    await wheelIntoReach(this.ctx.page, button);
+    await clickUntilRequested(
+      this.ctx.page,
+      button,
+      (req) => req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/artwork/refresh'),
+    );
+  }
+
   /// One slot's tile. Its accessible name is what it holds - the format
   /// and pixel size the catalog stored - so a spec asserts that rather
   /// than reading it out of a control.

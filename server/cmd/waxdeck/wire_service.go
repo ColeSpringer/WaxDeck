@@ -57,12 +57,15 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 	// enrichment providers. Key-free providers are always registered;
 	// keyed ones only when configured. All are paced and cached, and all
 	// name this build.
-	matchSource := newMatchSource(cfg.matching, agent, log)
+	// What every source client leaves alone for failing, in one place for
+	// the matcher and the status to read.
+	rests := &waxproviders.Rests{}
+	matchSource := newMatchSource(cfg.matching, agent, rests, log)
 	// One Deezer client, shared: radio's artwork rung and every
 	// enrichment rung go at api.deezer.com, and more clients would be
 	// that many unpaced callers.
-	deezer := waxproviders.NewDeezer(waxproviders.DeezerConfig{Log: log, UserAgent: agent})
-	enrichProviders, err := buildEnrichmentProviders(ctx, cfg.matching, agent, deezer, log)
+	deezer := waxproviders.NewDeezer(waxproviders.DeezerConfig{Log: log, Rests: rests, UserAgent: agent})
+	enrichProviders, err := buildEnrichmentProviders(ctx, cfg.matching, agent, deezer, rests, log)
 	if err != nil {
 		return service.Config{}, err
 	}
@@ -100,6 +103,7 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 		LastfmAPIKey:              cfg.scrobble.lastfmKey,
 		LastfmSecret:              cfg.scrobble.lastfmSecret,
 		EnrichmentProviders:       enrichProviders,
+		SourceRests:               rests,
 		EnrichmentContact:         cfg.matching.enrichContact,
 		EnrichmentMatchReleases:   cfg.matching.enrichMatch,
 		EnrichmentRetryMissesDays: cfg.matching.enrichRetryDays,
@@ -115,11 +119,12 @@ func newServiceConfig(ctx context.Context, cfg *config, secret []byte, store *db
 	}
 	if matchSource != nil {
 		svcCfg.MatchSource = matchSource
+		svcCfg.ReleaseCredits = matchSource.MB.ReleaseCredits
 		// One archive client for radio artwork, candidates' covers and
 		// approval covers, so all of them share its pace: one request every
 		// 1.1 s, a floor WaxDeck keeps of its own accord, not a limit the
 		// archive sets. A second client would keep a second pace beside it.
-		coverArt := waxproviders.NewCoverArt(waxproviders.CoverArtConfig{Log: log, BaseURL: cfg.matching.coverArtBase, UserAgent: agent})
+		coverArt := waxproviders.NewCoverArt(waxproviders.CoverArtConfig{Log: log, Rests: rests, BaseURL: cfg.matching.coverArtBase, UserAgent: agent})
 		svcCfg.ReleaseCovers = coverArt
 		// The ISRC upgrade and the archive half of the rung above ride the
 		// same paced client as matching: a second would be an unthrottled

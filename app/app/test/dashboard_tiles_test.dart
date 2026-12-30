@@ -381,6 +381,15 @@ void main() {
     final now = DateTime.now();
     // Between them, every caption a tile draws.
     FakeRepository busy() => _Server(identifying: 1234)
+      ..unansweredSources = [
+        SourceUnanswered(
+          provider: 'coverartarchive',
+          providerName: 'Cover Art Archive',
+          since: now.subtract(const Duration(minutes: 40)),
+          nextTryAt: now.add(const Duration(minutes: 29)),
+          reason: 'timed out',
+        ),
+      ]
       ..healthSummary = const HealthSummary(
         score: 72,
         totalItems: 123456,
@@ -512,8 +521,8 @@ void main() {
           isEmpty,
           reason: 'cut short at 1.0',
         );
-        // Each of the seventeen captions the tiles can draw, read once.
-        expect(read, hasLength(17), reason: '${read.keys}');
+        // Each of the eighteen captions the tiles can draw, read once.
+        expect(read, hasLength(18), reason: '${read.keys}');
       });
 
       testWidgets('at 2.0 every tile reads whole and a row is one height in '

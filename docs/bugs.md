@@ -10,8 +10,6 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 
 [12-23-26] Can't open to track or album details from the minimized deck player.
 
-[12-23-26] Cover art archive (and other sources) can stall out on a approved track and the track keeps its youtube cover art. Do we have/need a way to re-acquire the cover art from the approved album? In general im not sure we have a good system to deal with timeouts or slow/unresponsive connections to our sources.
-
 [12-23-26] When adding a playlist from url, the "Make a playlist from it" should appear at the bottom instead of right underneath the text entry box. Putting it right underneath causes the entire popup to shift downward repeatedly depending on what you select. Looks better if everything just appears from the bottom.
 
 [12-27-26] Playlist entries should not have the visible x icon that users can click for each track. It would be too easy to accidentally press. Remove from playlist should be in the "More for" dot menu.
@@ -21,3 +19,7 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [12-27-26] The playlist search currently has "Search the library" when it should be "Search the playlist". Unless it's meant to be for adding tracks? That should not be what its being used for. It should just be for filtering/finding tracks already in the playlist. Can also remove the little plus sign in the playlist search bar because this should not be for adding anything.
 
 [12-27-26] Remove the "Clear username" from admin creation and login if it is there. Unnecessary
+
+[12-29-26] For the edit metadata page for a track, if the track was downloaded from youtube it only shows the address without the identifier. So they all look they have the same origin until you click on the origin to actually see the identifier information.
+
+[12-29-26] There is no way to set anything as explicit from what I can tell. Musicbrainz (or any provider i believe) doesn't provide this so it has to be done manually (which i thought we already implemented? or maybe that was just the permissions system for it).

@@ -310,11 +310,12 @@ class ServerNotification {
   /// (`rv-`) for `import-completed`, the catalog job (`jb-`) for `job-finished`
   /// and `job-failed`, the tool task (`tk-`) for `tool-task-failed` (a book
   /// merge or split, a CUE split, a URL download, a playlist sync or a file
-  /// restore) and for `download-incomplete`, the job or the tool task that ran
-  /// the fix for `health-fix-finished`, and the new account (`us-`) for
-  /// `invite-used`. Absent for other events that are about the server rather
-  /// than an item, for `review-ready` and `join-requested`, which count a whole
-  /// queue, for `subscription-failed`, whose feed never became a show, and for
+  /// restore) and for `download-incomplete`, the review entry of the latest for
+  /// `cover-not-found`, the job or the tool task that ran the fix for
+  /// `health-fix-finished`, and the new account (`us-`) for `invite-used`.
+  /// Absent for other events that are about the server rather than an item, for
+  /// `review-ready` and `join-requested`, which count a whole queue, for
+  /// `subscription-failed`, whose feed never became a show, and for
   /// `gpodder-device-removed`.
   final String? targetPid;
 

@@ -619,6 +619,23 @@ final thumbnailCacheProvider =
 /// How often a running pass is asked after: no event says it ended.
 const enrichmentRunningPoll = Duration(seconds: 5);
 
+/// How often the sources that do not answer are asked after again: a read of
+/// the server's memory, where the status counts the library.
+const unansweredSourcesPoll = Duration(minutes: 1);
+
+/// The outside sources the server leaves alone for now, read again on
+/// [unansweredSourcesPoll] while they are shown. A failed read names none.
+final unansweredSourcesProvider =
+    FutureProvider.autoDispose<List<SourceUnanswered>>((ref) async {
+      final again = Timer(unansweredSourcesPoll, ref.invalidateSelf);
+      ref.onDispose(again.cancel);
+      try {
+        return await ref.watch(repositoryProvider).getEnrichmentUnanswered();
+      } on WaxDeckApiException {
+        return const <SourceUnanswered>[];
+      }
+    }, retry: (_, _) => null);
+
 /// Enrichment's roster, coverage, phases and last pass, with the source
 /// order and a run acting on it.
 class EnrichmentStatusController extends AsyncNotifier<EnrichmentStatus> {

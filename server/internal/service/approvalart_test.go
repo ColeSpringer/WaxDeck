@@ -45,8 +45,10 @@ const (
 // or fail when set: the archive not answering.
 type fakeReleaseCovers struct {
 	front, group map[string][]byte
-	delay        time.Duration
-	fail         error
+	// large is the 1200 px front, by release, where it differs from front.
+	large map[string][]byte
+	delay time.Duration
+	fail  error
 
 	mu    sync.Mutex
 	asked []string
@@ -94,6 +96,19 @@ func (f *fakeReleaseCovers) GroupFrontCover(ctx context.Context, mbid string) ([
 	return nil, "", f.miss()
 }
 
+func (f *fakeReleaseCovers) LargeFront(ctx context.Context, mbid string) (providers.Front, error) {
+	data, mime, err := f.FrontCover(ctx, mbid)
+	if b, ok := f.large[mbid]; ok && ctx.Err() == nil {
+		data, mime, err = b, "image/png", nil
+	}
+	return providers.Front{Data: data, MIME: mime, URL: fakeArchive + "/release/" + mbid + "/front-1200"}, err
+}
+
+func (f *fakeReleaseCovers) LargeGroupFront(ctx context.Context, mbid string) (providers.Front, error) {
+	data, mime, err := f.GroupFrontCover(ctx, mbid)
+	return providers.Front{Data: data, MIME: mime, URL: fakeArchive + "/release-group/" + mbid + "/front-1200"}, err
+}
+
 func (f *fakeReleaseCovers) miss() error {
 	if f.fail != nil {
 		return f.fail
@@ -113,20 +128,6 @@ func (f *fakeReleaseCovers) spentAsking() (time.Duration, []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.spent, append([]string(nil), f.asked...)
-}
-
-// coverProvider is an injected cover provider answering every release.
-type coverProvider struct{ data []byte }
-
-func (coverProvider) Name() string                    { return "deezer" }
-func (coverProvider) Capabilities() enrich.Capability { return enrich.CapCover }
-func (p coverProvider) Enrich(_ context.Context, req enrich.Request) (*enrich.Candidate, error) {
-	if req.Type != enrich.TargetRelease {
-		return nil, nil
-	}
-	return &enrich.Candidate{Cover: &model.ArtImage{
-		Data: p.data, Format: "png", Attribution: model.Attribution{SourceURL: "https://cdn.deezer.test/cover/1000x1000.png"},
-	}}, nil
 }
 
 type approvalFixture struct {
@@ -236,14 +237,21 @@ func (f approvalFixture) approve(t *testing.T) (string, []string) {
 	return f.approveAs(t, approvedCandidate())
 }
 
+// approveAs approves cand over the fixture's track and pays what that owes,
+// and answers the warnings the entry keeps then.
 func (f approvalFixture) approveAs(t *testing.T, cand reviewCandidateDoc) (string, []string) {
 	t.Helper()
-	e := pendingMatch(t, f.ctx, f.svc, cand, f.it)
-	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
-	if err != nil {
-		t.Fatalf("approve: %v", err)
-	}
-	return e.ID, said.Warnings
+	dto, _ := f.decide(t, cand)
+	return dto.ID, paidWarnings(t, f.ctx, f.svc, dto.ID)
+}
+
+// paidWarnings runs the cover worker until nothing is due, and answers what an
+// entry keeps of its warnings then.
+func paidWarnings(t *testing.T, ctx context.Context, svc *Library, id string) []string {
+	t.Helper()
+	drainCovers(t, ctx, svc)
+	_, p := decidedEntry(t, ctx, svc, id)
+	return p.Warnings
 }
 
 func (f approvalFixture) front(t *testing.T) *model.ArtProvenance {
@@ -262,6 +270,13 @@ func (f approvalFixture) locked(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return locked
+}
+
+// storeCover puts a release's cover in the store, as the worker does for the
+// review rows.
+func (f approvalFixture) storeCover(t *testing.T, release string, data []byte) {
+	t.Helper()
+	putCoverOK(t, f.svc.Ingest.candidateCovers, mustKey(releaseCoverKey(release)), data, coverBackground)
 }
 
 // filePicture is the front picture the file itself carries.
@@ -353,7 +368,7 @@ func TestApprovalReplacesADownloadsThumbnailWithTheReleaseCover(t *testing.T) {
 	}
 	prov := f.front(t)
 	if prov == nil || prov.Source != model.SourceEnrichment || prov.Provider != enrich.ProviderCoverArt ||
-		prov.SourceURL != fakeArchive+"/release/"+approvedRelease+"/front-500" {
+		prov.SourceURL != fakeArchive+"/release/"+approvedRelease+"/front-1200" {
 		t.Fatalf("front = %+v, want the archive's release front", prov)
 	}
 	if !f.locked(t) {
@@ -395,37 +410,18 @@ func TestAnApprovalsCoverKeepsItsLabelThroughAForcedRescan(t *testing.T) {
 	}
 }
 
-// With no release front the group's is taken, then a cover provider's.
-func TestApprovalFallsBackToTheGroupThenAProvider(t *testing.T) {
+// With no release front the group's is taken.
+func TestApprovalFallsBackToTheGroup(t *testing.T) {
 	t.Parallel()
-	t.Run("group", func(t *testing.T) {
-		t.Parallel()
-		f := openApprovalFixture(t, approvalSetup{
-			origin: model.SourceYouTube, picture: thumbnailPNG(t, 200),
-			covers: &fakeReleaseCovers{group: map[string][]byte{approvedGroup: thumbnailPNG(t, 70)}},
-		})
-		f.approve(t)
-		prov := f.front(t)
-		if prov == nil || prov.Provider != enrich.ProviderCoverArt ||
-			prov.SourceURL != fakeArchive+"/release-group/"+approvedGroup+"/front-500" {
-			t.Fatalf("front = %+v, want the archive's group front", prov)
-		}
-		if !f.locked(t) {
-			t.Error("the group front is not locked")
-		}
+	f := openApprovalFixture(t, approvalSetup{
+		origin: model.SourceYouTube, picture: thumbnailPNG(t, 200),
+		covers: &fakeReleaseCovers{group: map[string][]byte{approvedGroup: thumbnailPNG(t, 70)}},
 	})
-	t.Run("provider", func(t *testing.T) {
-		t.Parallel()
-		f := openApprovalFixture(t, approvalSetup{
-			origin: model.SourceYouTube, picture: thumbnailPNG(t, 200),
-			covers:    &fakeReleaseCovers{},
-			providers: []enrich.Provider{coverProvider{data: thumbnailPNG(t, 90)}},
-		})
-		f.approve(t)
-		if prov := f.front(t); prov == nil || prov.Source != model.SourceEnrichment || prov.Provider != "deezer" {
-			t.Fatalf("front = %+v, want the provider's", prov)
-		}
-	})
+	f.approve(t)
+	wantFront(t, "approved", f.front(t), fakeArchive+"/release-group/"+approvedGroup+"/front-1200")
+	if !f.locked(t) {
+		t.Error("the group front is not locked")
+	}
 }
 
 // A person's cover, a locked cover, and an upload's own art all stay.
@@ -639,57 +635,37 @@ func TestAutoApplyAppliesTheReleaseCover(t *testing.T) {
 	if status, _ := decidedEntry(t, f.ctx, f.svc, e.ID); status != reviewAutoApplied {
 		t.Fatalf("entry = %s, want auto-applied", status)
 	}
+	drainCovers(t, f.ctx, f.svc)
 	if prov := f.front(t); prov == nil || prov.Provider != enrich.ProviderCoverArt || !f.locked(t) {
 		t.Fatalf("front = %+v, want the release's, locked", prov)
 	}
 }
 
-// At the cover store's cap an auto-apply's cover is a background write:
-// the archive is asked and the item takes the cover, but the store evicts
-// nothing a pending entry names and keeps no copy. A person's approval in
-// the same state displaces the cover named least recently.
-func TestAnAutoApplyAtTheCoverCapEvictsNothing(t *testing.T) {
+// The cover store's cap has no say in what an approval owes, and the large
+// picture never goes into the store.
+func TestAnOwedCoverIsPaidAtTheCoverStoresCap(t *testing.T) {
 	t.Parallel()
-	for name, auto := range map[string]bool{"auto-apply": true, "person": false} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			release := thumbnailPNG(t, 30)
-			f := openApprovalFixture(t, approvalSetup{
-				origin: model.SourceYouTube, picture: thumbnailPNG(t, 200),
-				covers: &fakeReleaseCovers{front: map[string][]byte{approvedRelease: release}},
-			})
-			s := f.svc.Ingest.candidateCovers
-			named := mustKey(releaseCoverKey(coverRelease1))
-			pendingCovers(t, f.ctx, f.svc, "rv-01NAMED", "", time.Now().UnixNano(), coverCand(coverRelease1, ""))
-			putCoverOK(t, s, named, thumbnailPNG(t, 10), coverBackground)
-			s.mu.Lock()
-			s.capBytes = s.used
-			s.mu.Unlock()
-
-			e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
-			if auto {
-				var payload reviewPayload
-				if err := json.Unmarshal([]byte(e.Payload), &payload); err != nil {
-					t.Fatal(err)
-				}
-				f.svc.Ingest.autoApplyEntry(f.ctx, &e, &payload, e.BestMBID, false)
-			} else if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
-				t.Fatal(err)
-			}
-			if status, _ := decidedEntry(t, f.ctx, f.svc, e.ID); status == reviewPending {
-				t.Fatal("the entry is still pending")
-			}
-			if _, asked := f.covers.spentAsking(); !slices.Equal(asked, []string{"release/" + approvedRelease}) {
-				t.Errorf("the approval asked %v, want the release's front", asked)
-			}
-			if !bytes.Equal(filePicture(t, f.path), release) {
-				t.Error("the file's picture is not the release's front")
-			}
-			kept := s.state(mustKey(releaseCoverKey(approvedRelease))).stored
-			if stays := s.state(named).stored; stays != auto || kept == auto {
-				t.Errorf("the named cover stays %v and the release's is kept %v, want %v and %v", stays, kept, auto, !auto)
-			}
-		})
+	release := thumbnailPNG(t, 30)
+	f := openApprovalFixture(t, approvalSetup{
+		origin: model.SourceYouTube, picture: thumbnailPNG(t, 200),
+		covers: &fakeReleaseCovers{front: map[string][]byte{approvedRelease: release}},
+	})
+	s := f.svc.Ingest.candidateCovers
+	named := mustKey(releaseCoverKey(coverRelease1))
+	pendingCovers(t, f.ctx, f.svc, "rv-01NAMED", "", time.Now().UnixNano(), coverCand(coverRelease1, ""))
+	putCoverOK(t, s, named, thumbnailPNG(t, 10), coverBackground)
+	s.mu.Lock()
+	s.capBytes = s.used
+	s.mu.Unlock()
+	f.approve(t)
+	if _, asked := f.covers.spentAsking(); !slices.Equal(asked, []string{"release/" + approvedRelease}) {
+		t.Errorf("asked %v, want the release's front", asked)
+	}
+	if !bytes.Equal(filePicture(t, f.path), release) {
+		t.Error("the file's picture is not the release's front")
+	}
+	if !s.state(named).stored || s.state(mustKey(releaseCoverKey(approvedRelease))).stored {
+		t.Error("the store gave the named cover up, or kept the approval's")
 	}
 }
 
@@ -711,71 +687,6 @@ func TestApprovalInAReadOnlyLibraryKeepsTheFile(t *testing.T) {
 	}
 	if !bytes.Equal(filePicture(t, f.path), thumb) {
 		t.Error("a read-only library's file took the new picture")
-	}
-}
-
-// A bulk approval's cover fetches share one time bound: the call
-// returns inside it, and the entries it did not reach carry the warning
-// and keep what they had.
-func TestBulkApprovalStaysInsideItsCoverBudget(t *testing.T) {
-	// Not parallel: it bounds the call's wall-clock time, which sibling
-	// tests sharing the process would eat into.
-	const n = 20
-	covers := &fakeReleaseCovers{delay: 3 * time.Second}
-	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
-		c.ReleaseCovers = covers
-		for i := range n {
-			if _, err := fixtures.Generate(c.Roots[0].Path, fixtures.Spec{
-				Name: fmt.Sprintf("bulk%02d", i), Codec: fixtures.CodecFLAC, Duration: time.Second,
-				Tags: map[string]string{"TITLE": fmt.Sprintf("Bulk Cut %02d", i), "ARTIST": "Bulk Ensemble"},
-			}); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
-	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	var ids []string
-	for i := range n {
-		_, pid := fixtureTrackPID(t, ctx, svc, uc, fmt.Sprintf("Bulk Cut %02d", i))
-		it, err := svc.lib.Get(ctx, pid)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// A release and group each, so no decision finds the archive's
-		// answer to an earlier one kept.
-		cand := approvedCandidate()
-		cand.MBID, cand.ReleaseGroupMBID = backlogRelease(300+i), backlogRelease(400+i)
-		cand.Pairings[0].Title = it.Title
-		ids = append(ids, pendingMatch(t, ctx, svc, cand, it).ID)
-	}
-	start := time.Now()
-	out := svc.Ingest.DecideReviewBulk(ctx, uc, ids, "approve")
-	elapsed := time.Since(start)
-	spent, asked := covers.spentAsking()
-	t.Logf("the bulk call took %v, its cover fetches %v", elapsed, spent)
-	if spent > bulkCoverBudget+500*time.Millisecond {
-		t.Errorf("cover fetches took %v over %d asks, want inside the %v bound", spent, len(asked), bulkCoverBudget)
-	}
-	// Past the bound is only the decisions' catalog work.
-	if limit := bulkCoverBudget + n*bulkDecisionWork; elapsed > limit {
-		t.Errorf("the bulk call took %v, want inside %v: the %v bound and its decisions' catalog work", elapsed, limit, bulkCoverBudget)
-	}
-	unreached := 0
-	for _, o := range out {
-		if !o.OK {
-			t.Fatalf("entry %s: %s %s", o.EntryID, o.Code, o.Error)
-		}
-		if hasWarning(o.Warnings, "in time") {
-			unreached++
-		}
-	}
-	if unreached < n-5 {
-		t.Errorf("%d entries carry the out-of-time warning, want the %d the bound could not reach", unreached, n-5)
-	}
-	if last := out[n-1]; !hasWarning(last.Warnings, "in time") {
-		t.Errorf("the last entry's warnings = %v, want the out-of-time warning", last.Warnings)
 	}
 }
 
@@ -883,6 +794,7 @@ func TestATakenBackItemDropsTheFrontAnEarlierApprovalKept(t *testing.T) {
 	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, entry.ID, "approve", priorRelease, "", nil); err != nil {
 		t.Fatalf("approving the file sent again: %v", err)
 	}
+	drainCovers(t, f.ctx, f.svc)
 	row, err := f.svc.db.ReviewEntryByID(f.ctx, entry.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -901,14 +813,6 @@ func TestATakenBackItemDropsTheFrontAnEarlierApprovalKept(t *testing.T) {
 		t.Errorf("the later approval's own kept front: %v, want it kept", err)
 	}
 }
-
-// bulkDecisionWork is what a test's bulk call may take past the cover
-// bound for each decision in it, its catalog work: about two hundred
-// milliseconds under the race detector alone, the rest of the allowance
-// for other packages' tests sharing the machine. Twenty of them add up
-// to the bound itself, so a call that waited out the bound twice still
-// fails.
-const bulkDecisionWork = 500 * time.Millisecond
 
 const priorRelease = "1f2e3d4c-5b6a-4789-8a7b-6c5d4e3f2a1b"
 
@@ -1035,47 +939,6 @@ func curationOf(t *testing.T, ctx context.Context, svc *Library, et model.MergeE
 	return nil
 }
 
-// The bound is on the cover fetches alone: catalog work, however slow,
-// spends none of it, so quick covers reach every entry of a bulk call.
-func TestBulkApprovalChargesItsBoundOnlyWithCoverFetches(t *testing.T) {
-	t.Parallel()
-	const n = 4
-	// A release each, so no entry's album answers with another's cover.
-	covers := &fakeReleaseCovers{front: map[string][]byte{}}
-	var tracks []approvalTrack
-	var cands []reviewCandidateDoc
-	for i := range n {
-		title := fmt.Sprintf("Slow Cut %02d", i)
-		tracks = append(tracks, approvalTrack{title: title, album: fmt.Sprintf("Slow Album %02d", i)})
-		c := candidateOver(fmt.Sprintf("6a1f4c2e-8b3d-4e5f-9a0b-1c2d3e4f5a%02d", i), approvedGroup, title)
-		c.Title = fmt.Sprintf("The Release %02d", i)
-		covers.front[c.MBID] = thumbnailPNG(t, uint8(30+i))
-		cands = append(cands, c)
-	}
-	f := openApprovalTracks(t, covers, tracks...)
-	// Each decision's catalog work takes a third of the whole bound.
-	f.svc.Ingest.editFieldsHook = func(ctx context.Context, edits []model.ItemFieldEdit, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
-		time.Sleep(bulkCoverBudget / 3)
-		return f.svc.lib.EditItemsFields(ctx, edits, opts)
-	}
-	var ids []string
-	for i, it := range f.items {
-		ids = append(ids, pendingMatch(t, f.ctx, f.svc, cands[i], it).ID)
-	}
-	out := f.svc.Ingest.DecideReviewBulk(f.ctx, f.uc, ids, "approve")
-	for i, o := range out {
-		if !o.OK {
-			t.Fatalf("entry %d: %s %s", i, o.Code, o.Error)
-		}
-		if hasWarning(o.Warnings, "cover") {
-			t.Errorf("entry %d warnings = %v, want its cover fetched", i, o.Warnings)
-		}
-		if prov := f.front(t, i); prov == nil || prov.Level != model.ArtTrack || prov.Provider != enrich.ProviderCoverArt {
-			t.Errorf("entry %d front = %+v, want the release's own", i, prov)
-		}
-	}
-}
-
 // A rematch approving another release takes over what the first approval
 // recorded: the album's release ids, and the cover the first approval
 // wrote and locked. A cover a person chose since is kept. A revert of the
@@ -1107,7 +970,7 @@ func TestARematchApprovalTakesTheNewRelease(t *testing.T) {
 		if it.AlbumMBID != rematchRelease || it.ReleaseGroupMBID != rematchGroup {
 			t.Errorf("album ids = %q / %q, want the rematched release and its group", it.AlbumMBID, it.ReleaseGroupMBID)
 		}
-		if prov := f.front(t); prov == nil || prov.SourceURL != fakeArchive+"/release/"+rematchRelease+"/front-500" {
+		if prov := f.front(t); prov == nil || prov.SourceURL != fakeArchive+"/release/"+rematchRelease+"/front-1200" {
 			t.Fatalf("front = %+v, want the rematched release's", prov)
 		}
 		if !f.locked(t) {
@@ -1131,7 +994,7 @@ func TestARematchApprovalTakesTheNewRelease(t *testing.T) {
 		// The restored cover is the first approval's again: a later
 		// approval may still replace it.
 		f.approveAs(t, rematch)
-		if prov := f.front(t); prov == nil || prov.SourceURL != fakeArchive+"/release/"+rematchRelease+"/front-500" {
+		if prov := f.front(t); prov == nil || prov.SourceURL != fakeArchive+"/release/"+rematchRelease+"/front-1200" {
 			t.Errorf("front after approving again = %+v, want the rematched release's", prov)
 		}
 	})
@@ -1182,19 +1045,6 @@ func TestApprovalWarnsOnlyWhereNoBetterCoverStands(t *testing.T) {
 	}
 	if _, asked := f.covers.spentAsking(); len(asked) != 1 {
 		t.Errorf("the archive was asked %v, want the release front alone", asked)
-	}
-}
-
-// An archive that does not answer is not a release without a cover.
-func TestApprovalSaysTheArchiveDidNotAnswer(t *testing.T) {
-	t.Parallel()
-	f := openApprovalFixture(t, approvalSetup{
-		origin: model.SourceYouTube, picture: thumbnailPNG(t, 200),
-		covers: &fakeReleaseCovers{fail: errors.New("archive: 503 Service Unavailable")},
-	})
-	_, warnings := f.approve(t)
-	if !hasWarning(warnings, "the cover could not be fetched") || hasWarning(warnings, "no cover found") {
-		t.Errorf("warnings = %v, want the cover named as not fetched", warnings)
 	}
 }
 
@@ -1321,16 +1171,16 @@ func TestApprovalNamesTheReadOnlyFileItsCoverMissed(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := pendingMatch(t, f.ctx, f.svc, candidateOver(approvedRelease, approvedGroup, "Open Cut", "Shut Cut"), f.items...)
-	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
-	if err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
+	kept := paidWarnings(t, f.ctx, f.svc, e.ID)
 	open, shut := filepath.Base(f.paths[0]), filepath.Base(f.paths[1])
-	if !hasWarning(said.Warnings, shut+": cover not written") {
-		t.Errorf("warnings = %v, want %s named as not taking the cover", said.Warnings, shut)
+	if !hasWarning(kept, shut+": cover not written") {
+		t.Errorf("warnings = %v, want %s named as not taking the cover", kept, shut)
 	}
-	if hasWarning(said.Warnings, open+": cover") {
-		t.Errorf("warnings = %v, want nothing about %s's cover", said.Warnings, open)
+	if hasWarning(kept, open+": cover") {
+		t.Errorf("warnings = %v, want nothing about %s's cover", kept, open)
 	}
 	if !bytes.Equal(filePicture(t, f.paths[0]), release) {
 		t.Errorf("%s's picture is not the release's", open)
@@ -1358,7 +1208,9 @@ func TestApprovalKeepsAFrontItCannotRead(t *testing.T) {
 		return nil, errors.New("the art store is unreadable")
 	}
 	before := f.front(t)
-	_, warnings := f.approve(t)
+	f.storeCover(t, approvedRelease, thumbnailPNG(t, 30))
+	_, warnings := f.decide(t, approvedCandidate())
+	drainCovers(t, f.ctx, f.svc)
 	if after := f.front(t); after == nil || after.SourceHash != before.SourceHash {
 		t.Errorf("front became %+v, want the thumbnail kept", after)
 	}
@@ -1385,7 +1237,9 @@ func TestApprovalKeepsAFrontItCannotKeepForARevert(t *testing.T) {
 	}
 	f.svc.Ingest.reviewCoverDir = blocked
 	before := f.front(t)
-	_, warnings := f.approve(t)
+	f.storeCover(t, approvedRelease, thumbnailPNG(t, 30))
+	_, warnings := f.decide(t, approvedCandidate())
+	drainCovers(t, f.ctx, f.svc)
 	if after := f.front(t); after == nil || after.SourceHash != before.SourceHash {
 		t.Errorf("front became %+v, want the thumbnail kept", after)
 	}
@@ -1462,6 +1316,7 @@ func TestARetryAfterAFailedApplyRevertsToTheFirstBefore(t *testing.T) {
 	}
 	beforeFront := f.front(t)
 	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
+	f.storeCover(t, approvedRelease, thumbnailPNG(t, 30))
 	var fail atomic.Bool
 	fail.Store(true)
 	f.svc.Ingest.appliedWriteHook = func() error {
@@ -1521,6 +1376,7 @@ func TestAnAsIsDecisionUndoesAFailedApply(t *testing.T) {
 	}
 	beforeFront := f.front(t)
 	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
+	f.storeCover(t, approvedRelease, thumbnailPNG(t, 30))
 	f.svc.Ingest.appliedWriteHook = func() error { return errors.New("the database is full") }
 	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err == nil {
 		t.Fatal("the approval succeeded, want its last write to fail")
@@ -2491,8 +2347,8 @@ func fieldRow(t *testing.T, ctx context.Context, svc *Library, pid model.PID, fi
 	return model.FieldProvenance{}
 }
 
-// approve opens a pending match of cand over the fixture's items and
-// approves it.
+// approve opens a pending match of cand over the fixture's items, approves it
+// and pays what that owes.
 func (f tracksFixture) approve(t *testing.T, cand reviewCandidateDoc, items ...int) (string, []string) {
 	t.Helper()
 	var its []*model.ItemView
@@ -2500,11 +2356,10 @@ func (f tracksFixture) approve(t *testing.T, cand reviewCandidateDoc, items ...i
 		its = append(its, f.items[i])
 	}
 	e := pendingMatch(t, f.ctx, f.svc, cand, its...)
-	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
-	if err != nil {
+	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	return e.ID, said.Warnings
+	return e.ID, paidWarnings(t, f.ctx, f.svc, e.ID)
 }
 
 func (f tracksFixture) revert(t *testing.T, id string) {

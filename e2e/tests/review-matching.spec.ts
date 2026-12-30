@@ -1,6 +1,7 @@
 import { test, expect, Response } from './fixtures';
 import { App, J, T } from './driver';
 import {
+  archiveAnswers,
   archiveHits,
   matchingDownload,
   matchingReleases,
@@ -40,7 +41,7 @@ const servesArt = (artUrl: string) => {
   return (res: Response) => URL.parse(res.url())?.pathname === path;
 };
 
-test('a download is offered its releases with covers, comes back from a skip, and approves without asking the archive again', async ({
+test('a download is offered its releases with covers, comes back from a skip, and approves with the cover it was shown, then its full size', async ({
   app,
   page,
 }) => {
@@ -98,7 +99,7 @@ test('a download is offered its releases with covers, comes back from a skip, an
 
   // Approving the release ranked second, which takes a tap on its row
   // (the pane picks the first by default), files it with the cover the
-  // worker fetched: the archive is not asked for it again.
+  // worker fetched, and the archive is asked once more, for the full size.
   await openEntry(app, entryId);
   const picked = detail.candidates[1];
   await app.review.pick(app.review.candidate(picked.mbid));
@@ -114,24 +115,24 @@ test('a download is offered its releases with covers, comes back from a skip, an
       { timeout: T.fetch, message: 'the entry should be applied as the release picked' },
     )
     .toEqual({ status: 'applied', appliedMbid: picked.mbid });
-  const after = await archiveHits();
-  expect(after.release(picked.mbid), "the release's front is not fetched again").toBe(
-    before.release(picked.mbid),
-  );
-  expect(after.group(picked.releaseGroupMbid!), "nor the group's").toBe(
-    before.group(picked.releaseGroupMbid!),
-  );
-  // Yet the approval took the release's cover: the track now shows it,
-  // attributed to the archive, from the server's own store.
+  // The track shows the release's cover, attributed to the archive, and in
+  // the end the large one.
   const filed = (await app.api.get('/review/queue/{entryId}', { path: { entryId } })).tracks[0].pid;
   expect(filed, 'the file is in the library').toMatch(/^tr-/);
   await expect
     .poll(
       async () =>
         (await app.api.tryGet('/items/{pid}/art-roles', { path: { pid: filed! } }))?.artSource?.sourceUrl,
-      { message: "the track should show the release's cover" },
+      { timeout: T.fetch, message: "the track should show the release's cover, full size" },
     )
-    .toContain(`/release/${picked.mbid}/`);
+    .toContain(`/release/${picked.mbid}/front-1200`);
+  const after = await archiveHits();
+  expect(after.release(picked.mbid), 'one request more, for the full size').toBe(
+    before.release(picked.mbid) + 1,
+  );
+  expect(after.group(picked.releaseGroupMbid!), "and none for the group's").toBe(
+    before.group(picked.releaseGroupMbid!),
+  );
   // And its album says which pressing it is, as the row did.
   const item = await app.api.get('/items/{pid}', { path: { pid: filed! } });
   const album = await app.api.get('/albums/{pid}', { path: { pid: item.albumPid! } });
@@ -313,4 +314,65 @@ test('a song joins the album its release was approved to, leaves it when undone,
   expect((await song(again)).albumPid).not.toBe(album);
   await app.nav.enter('review');
   await expect(app.review.row(again), 'the entry is back in the queue').toBeVisible();
+});
+
+test('an approval waits for no cover: the entry says who did not answer, and the cover, the genre and the credits come after', async ({
+  app,
+}) => {
+  test.setTimeout(J.journey);
+  await app.seed.clearOwnDownloads();
+  const { release, group } = matchingReleases.nightFerry;
+  // From before the download, so nothing of the release is in hand. Its
+  // group answers: three failures in a row would have the server leave the
+  // archive alone, under the other tests too.
+  await archiveAnswers(release, 'fail');
+  try {
+    const entryId = await app.seed.downloadForReview(matchingDownload('nightFerry', test.info().retry));
+    await expect
+      .poll(async () => (await settled(app, entryId))?.candidates.map((c) => c.mbid), {
+        timeout: T.fetch,
+        message: 'the one release should be offered',
+      })
+      .toEqual([release]);
+    await app.nav.enter('review');
+    await openEntry(app, entryId);
+    await app.review.approve(entryId);
+    const entry = () => app.api.get('/review/queue/{entryId}', { path: { entryId } });
+    await expect.poll(async () => (await entry()).status, { timeout: T.fetch }).toBe('applied');
+    const pid = (await entry()).tracks[0].pid!;
+    const source = async () =>
+      (await app.api.tryGet('/items/{pid}/art-roles', { path: { pid } }))?.artSource;
+
+    // Its group's cover stands in, and its page says why.
+    await expect
+      .poll(async () => (await entry()).coverOwed?.providerName, { timeout: T.fetch })
+      .toBe('Cover Art Archive');
+    await expect
+      .poll(async () => (await source())?.sourceUrl, { timeout: T.fetch })
+      .toContain(`/release-group/${group}/front-1200`);
+    await app.nav.open(`/review/${entryId}`, app.review.coverOwed());
+    await expect(app.review.coverOwed()).toContainText('The cover is still on its way.');
+    await expect(app.review.coverOwed()).toContainText('Cover Art Archive did not answer.');
+
+    // The genre and the people wait for no cover.
+    const item = () => app.api.get('/items/{pid}', { path: { pid } });
+    await expect.poll(async () => (await item()).genres, { timeout: T.fetch }).toEqual(['Dream Pop']);
+    const credits = (await app.api.get('/items/{pid}/metadata', { path: { pid } })).credits ?? [];
+    expect(
+      Object.fromEntries(credits.map((c) => [c.role, c.names])),
+      'who wrote and produced it',
+    ).toMatchObject({ composer: ['Tomas Reyes'], producer: ['Ines Vale'] });
+
+    // The archive is back. The album's editor asks at once, and what the
+    // approval still owed comes with it.
+    await archiveAnswers(release, 'well');
+    await app.metadata.openWorkbench((await item()).albumPid!);
+    await app.artwork.useReleaseCover();
+    await expect
+      .poll(async () => (await source())?.sourceUrl, { timeout: T.fetch })
+      .toContain(`/release/${release}/front-1200`);
+    await expect.poll(async () => (await entry()).coverOwed, { timeout: T.fetch }).toBeUndefined();
+  } finally {
+    await archiveAnswers(release, 'well');
+  }
 });

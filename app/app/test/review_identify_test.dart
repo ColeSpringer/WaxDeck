@@ -785,7 +785,7 @@ void main() {
       expect(running, 'Searching MusicBrainz...');
       expect({queued, running, retrying}, hasLength(3));
       expect(queued, contains('Waiting'));
-      expect(retrying, contains('a few minutes'));
+      expect(retrying, contains('asked again'));
     });
 
     testWidgets('an unknown state reads as running', (tester) async {
@@ -897,7 +897,7 @@ void main() {
       expect(busy(tester), isTrue);
       expect(
         said(tester),
-        'MusicBrainz did not answer. Trying again in a few minutes.',
+        'MusicBrainz did not answer. It will be asked again.',
       );
 
       repo.endReviewSearch(

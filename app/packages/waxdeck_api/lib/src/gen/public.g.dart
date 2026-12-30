@@ -97,7 +97,8 @@ export 'models/enrichment.g.dart'
         EnrichmentLastRun,
         EnrichmentProvider,
         EnrichmentSource,
-        EnrichmentStatus;
+        EnrichmentStatus,
+        SourceUnanswered;
 export 'models/health.g.dart'
     show
         DiagnosticCount,
@@ -283,6 +284,7 @@ export 'models/review.g.dart'
         CandidateInLibrary,
         CandidatePairing,
         CandidateSummary,
+        CoverOwed,
         DuplicateWarning,
         LibraryMatching,
         ReviewBulkOutcome,

@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/colespringer/waxbin/enrich"
+	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxdeck/server/internal/service"
 )
 
@@ -66,8 +68,48 @@ func TestRefreshArtistArtworkOnTheWire(t *testing.T) {
 		t.Errorf("fill of a full slot = %q, want found", got.Outcome)
 	}
 
-	album := "al-01JZX5N8QW3F4V9T2B7KD3M9R6"
-	refusedAs(t, reqAs(t, h, "POST", "/api/v1/entities/album/"+album+"/artwork/refresh", h.token, nil), 400, "invalid-request", "an album")
+	group := "rg-01JZX5N8QW3F4V9T2B7KD3M9R6"
+	refusedAs(t, reqAs(t, h, "POST", "/api/v1/entities/release-group/"+group+"/artwork/refresh", h.token, nil), 400, "invalid-request", "a release group")
+}
+
+// albumCover serves the cover it holds for every release, or none.
+type albumCover struct {
+	held atomic.Pointer[model.ArtImage]
+}
+
+func (*albumCover) Name() string                    { return "deezer" }
+func (*albumCover) Capabilities() enrich.Capability { return enrich.CapCover }
+func (a *albumCover) Enrich(context.Context, enrich.Request) (*enrich.Candidate, error) {
+	return &enrich.Candidate{Cover: a.held.Load()}, nil
+}
+
+// Fetching an album's cover is an administrator's, and the answer names who
+// gave the picture or did not answer, by id and by name.
+func TestRefreshAlbumArtworkOnTheWire(t *testing.T) {
+	t.Parallel()
+	source := &albumCover{}
+	h := newPodcastHarnessWith(t, func(c *service.Config) {
+		c.EnrichmentProviders = []enrich.Provider{source}
+		c.ReleaseCovers = &countingCovers{}
+		demoTrack(t, c.Roots[0].Path, "Demo One", "1", 1400*time.Millisecond)
+	})
+	refresh := func(token, album string) *http.Response {
+		t.Helper()
+		return reqAs(t, h, "POST", "/api/v1/entities/album/"+album+"/artwork/refresh", token, map[string]any{"replace": true, "writeBack": true})
+	}
+	album := demoAlbum(t, h, "Demo One")
+	refusedAs(t, refresh(podcastAccount(t, h, "cover-manager", true), album), 403, "forbidden", "a podcast manager")
+	said := func(what, outcome, provider, name string) {
+		t.Helper()
+		got := decodeStatus[ArtworkRefresh](t, refresh(h.token, album), 200, what)
+		if got.Outcome != outcome || deref(got.Provider) != provider || deref(got.ProviderName) != name {
+			t.Errorf("%s = %q by %q (%q), want %q by %q (%q)", what, got.Outcome, deref(got.Provider), deref(got.ProviderName), outcome, provider, name)
+		}
+	}
+	said("with the archive down", "unanswered", "coverartarchive", "Cover Art Archive")
+	source.held.Store(&model.ArtImage{Data: tinyPNG(t), Format: "png"})
+	said("with a provider's cover", "found", "deezer", "Deezer")
+	refusedAs(t, refresh(h.token, "al-01JZX5N8QW3F4V9T2B7KD3M9R6"), 404, "not-found", "an album that is not there")
 }
 
 // With no source of artist pictures on, the ask is a 501 and the picture

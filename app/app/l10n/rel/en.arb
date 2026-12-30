@@ -65,7 +65,7 @@
       }
     }
   },
-  "relInMinutes": "{minutes, plural, =1{in 1 min} other{in {minutes} min}}",
+  "relInMinutes": "{minutes, plural, =0{in under a minute} =1{in 1 min} other{in {minutes} min}}",
   "@relInMinutes": {
     "description": "How long until a scheduled job runs, in minutes.",
     "placeholders": {

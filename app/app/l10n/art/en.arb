@@ -359,6 +359,38 @@
       }
     }
   },
+  "artworkReleaseCover": "Use the release's cover",
+  "@artworkReleaseCover": {
+    "description": "Button under an album's artwork: put the cover its MusicBrainz release has in place of the one there."
+  },
+  "artworkReleaseCoverFound": "The release's cover is in place",
+  "@artworkReleaseCoverFound": {
+    "description": "Message after the release's cover replaced an album's."
+  },
+  "artworkReleaseCoverFrom": "A cover from {source} is in place",
+  "@artworkReleaseCoverFrom": {
+    "description": "Message after asking for the release's cover put another source's in an album's place, since the Cover Art Archive had none or did not answer. {source} is its name, a brand.",
+    "placeholders": {
+      "source": {
+        "type": "String",
+        "example": "Deezer"
+      }
+    }
+  },
+  "artworkReleaseCoverNone": "No source has a cover for this release.",
+  "@artworkReleaseCoverNone": {
+    "description": "Message after every source answered and none has a cover for the album's release."
+  },
+  "artworkReleaseCoverUnanswered": "{source} did not answer. Nothing changed. Try again in a while.",
+  "@artworkReleaseCoverUnanswered": {
+    "description": "Failure to fetch the release's cover for an album. {source} is the name of the source that did not answer, a brand.",
+    "placeholders": {
+      "source": {
+        "type": "String",
+        "example": "Cover Art Archive"
+      }
+    }
+  },
   "artworkRemoveAction": "Remove",
   "@artworkRemoveAction": {
     "description": "Confirming button of the dialog that removes a picture or a cover."

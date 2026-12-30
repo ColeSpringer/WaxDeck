@@ -644,12 +644,19 @@ func (s *Server) RefreshEntityArtwork(ctx context.Context, req RefreshEntityArtw
 	if !entityArtworkPermitted(uc, string(req.EntityType)) {
 		return nil, refuse(http.StatusForbidden, "forbidden", entityArtworkRefusal(string(req.EntityType)))
 	}
-	outcome, err := s.svc.Editor.RefreshEntityArtwork(ctx, uc, string(req.EntityType), req.EntityPid,
-		req.Body != nil && derefBool(req.Body.Replace))
+	got, err := s.svc.Editor.RefreshEntityArtwork(ctx, uc, string(req.EntityType), req.EntityPid,
+		req.Body != nil && derefBool(req.Body.Replace), req.Body != nil && derefBool(req.Body.WriteBack))
 	if err != nil {
 		return nil, err
 	}
-	return RefreshEntityArtwork200JSONResponse(ArtworkRefresh{Outcome: outcome}), nil
+	out := ArtworkRefresh{Outcome: got.Outcome}
+	if got.Provider != "" {
+		out.Provider, out.ProviderName = new(got.Provider), new(s.svc.Enrichment.ProviderName(got.Provider))
+	}
+	if fs := s.writeBackFailuresJSON(ctx, uc, got.Failures); len(fs) > 0 {
+		out.WriteBackFailures = &fs
+	}
+	return RefreshEntityArtwork200JSONResponse(out), nil
 }
 
 // --- custom tags ------------------------------------------------------------------
@@ -840,6 +847,9 @@ func (s *Server) FillAlbumFromRelease(ctx context.Context, req FillAlbumFromRele
 	res := AlbumFill{Filled: append([]string{}, out.Filled...), Unanswered: out.Unanswered}
 	if out.UnknownRelease {
 		res.UnknownRelease = new(true)
+	}
+	if out.CreditsUnanswered {
+		res.CreditsUnanswered = new(true)
 	}
 	if fs := s.writeBackFailuresJSON(ctx, uc, out.Failures); len(fs) > 0 {
 		res.WriteBackFailures = &fs

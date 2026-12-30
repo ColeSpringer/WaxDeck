@@ -265,7 +265,7 @@ func TestAChannelNotLookedUpYetIsUnanswered(t *testing.T) {
 		cfg.SourceProviders = []source.Provider{src}
 	})
 	show := apiPID(PrefixPodcast, model.PID(followShow(t, ctx, svc, uc, SubscribeRequest{URL: channelURL, SourceType: "youtube"})))
-	if got, err := svc.Editor.RefreshEntityArtwork(ctx, uc, "podcast", show, false); err != nil || got != "unanswered" {
+	if got, err := svc.Editor.RefreshEntityArtwork(ctx, uc, "podcast", show, false, false); err != nil || got.Outcome != "unanswered" {
 		t.Errorf("filling = %q, %v; want unanswered", got, err)
 	}
 }

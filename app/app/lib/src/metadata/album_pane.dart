@@ -23,6 +23,7 @@ import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'artwork_manager.dart';
 import 'edit_refused.dart';
+import 'entity_editor_screen.dart';
 import 'field_source_chip.dart';
 import 'item_provenance.dart';
 import 'leave_guard.dart';
@@ -319,6 +320,11 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
                 hasArtwork: album.artSource != null,
                 entityType: 'album',
                 writeBack: _writeBack,
+                releaseCover: _hasReleaseId(album),
+                // The server asks by the stored ID.
+                releaseCoverWaits: changed.containsKey('mbid')
+                    ? l10n.musicAlbumFillUnsavedIdHelp
+                    : null,
               ),
               const SizedBox(height: WaxSpace.s24),
               _FieldSection(
@@ -428,6 +434,17 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
     );
   }
 
+  /// Whether MusicBrainz knows [album] by its release or its group. The
+  /// group's ID is its own record's.
+  bool _hasReleaseId(AlbumDetail album) {
+    if (album.mbid?.isNotEmpty ?? false) return true;
+    final group = album.releaseGroupPid;
+    if (group == null) return false;
+    final key = (type: EditableEntity.releaseGroup.wire, pid: group);
+    final values = ref.watch(entityCurationProvider(key)).value?.values;
+    return values?['mbid']?.isNotEmpty ?? false;
+  }
+
   /// With [idTyped], a release ID not saved yet, it waits for the save: the
   /// server looks up the stored one.
   Widget _fillButton({required bool idTyped}) {
@@ -513,7 +530,21 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
         return;
       }
       writes.landed();
-      asked.settled(ShellChannel.metadata, subject);
+      final missed = result.creditsUnanswered
+          ? l10n.musicAlbumFillCreditsUnanswered
+          : null;
+      if (missed == null) {
+        asked.settled(ShellChannel.metadata, subject);
+      } else {
+        asked.failed(
+          missed,
+          about: NotificationKind.library,
+          location: location,
+          channel: ShellChannel.metadata,
+          subject: subject,
+          name: name,
+        );
+      }
       final failures = result.writeBackFailures;
       if (writeBack || failures.isNotEmpty) {
         if (failures.isNotEmpty && inSheet) note(l10n.metadataWriteBackWarning);
@@ -533,7 +564,10 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
               [for (final field in result.filled) partLabel(l10n, field)]
                   .join(', '),
             );
-      if (inSheet) {
+      if (missed != null) {
+        // The bar and the bell have what is missing, the sheet both.
+        if (inSheet) note(result.filled.isEmpty ? missed : '$done\n$missed');
+      } else if (inSheet) {
         note(done, failed: false);
       } else {
         asked.messenger.answer(done);

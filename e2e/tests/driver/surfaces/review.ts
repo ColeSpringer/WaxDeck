@@ -138,6 +138,11 @@ export class Review extends Surface {
     await clickUntilRequested(this.ctx.page, action, entryCall(entryId, 'revert'));
   }
 
+  /// The line on an applied entry whose cover is still to come.
+  coverOwed(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.reviewCoverOwed));
+  }
+
   /// What an undone import's own page says of it, under Decided.
   undoneNote(): Locator {
     return this.ctx.page.locator(sem(SemanticsIds.reviewUndone));

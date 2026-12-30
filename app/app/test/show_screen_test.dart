@@ -1988,6 +1988,7 @@ void main() {
           entityType: 'podcast',
           entityPid: showPid,
           replace: true,
+          writeBack: false,
         ));
         expectSaidIn(tester, sheet(), said);
         expect(raised.map(shellMessageText), [

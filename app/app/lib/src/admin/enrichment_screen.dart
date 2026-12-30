@@ -379,6 +379,10 @@ class _SourcesState extends ConsumerState<_Sources> {
     final l10n = context.l10n;
     final providers = {for (final p in widget.status.providers) p.name: p};
     final order = _draft ?? _served;
+    final resting =
+        ref.watch(unansweredSourcesProvider).value ??
+        const <SourceUnanswered>[];
+    final unanswered = {for (final s in resting) s.provider: s};
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -396,10 +400,25 @@ class _SourcesState extends ConsumerState<_Sources> {
             builtin: providers[source.name]?.builtin ?? false,
             configured: providers[source.name]?.configured ?? true,
             source: source,
+            unanswered: unanswered[source.name],
             onEnabled: (on) => _set(source.name, on),
             onUp: i > 0 ? () => _move(i, i - 1) : null,
             onDown: i < order.length - 1 ? () => _move(i, i + 1) : null,
           ),
+        // One that is asked for something else, AcoustID for a fingerprint,
+        // has no place in the order.
+        for (final source in resting)
+          if (!providers.containsKey(source.provider))
+            Semantics(
+              identifier: SemanticsIds.enrichmentSource(source.provider),
+              container: true,
+              explicitChildNodes: true,
+              child: WaxSettingRow(
+                title: source.providerName,
+                detail: _unansweredLine(l10n, source),
+                control: const SizedBox.shrink(),
+              ),
+            ),
         const SizedBox(height: WaxSpace.s12),
         Wrap(
           spacing: WaxSpace.s8,
@@ -484,6 +503,15 @@ class _SourcesState extends ConsumerState<_Sources> {
   }
 }
 
+/// Since when [source] does not answer, and when it is asked again while that
+/// is ahead.
+String _unansweredLine(AppLocalizations l10n, SourceUnanswered source) =>
+    <String>[
+      l10n.adminEnrichmentSourceUnanswered(l10n.formatStamp(source.since)),
+      if (l10n.relativeAhead(source.nextTryAt) case final next?)
+        l10n.commonNextTry(next),
+    ].join(' ');
+
 /// One source: its name, what it supplies, its switch and its place.
 class _SourceRow extends StatelessWidget {
   const _SourceRow({
@@ -493,6 +521,7 @@ class _SourceRow extends StatelessWidget {
     required this.builtin,
     required this.configured,
     required this.source,
+    this.unanswered,
     this.onEnabled,
     this.onUp,
     this.onDown,
@@ -505,6 +534,9 @@ class _SourceRow extends StatelessWidget {
   final bool builtin;
   final bool configured;
   final EnrichmentSource source;
+
+  /// Set while the source does not answer.
+  final SourceUnanswered? unanswered;
   final ValueChanged<bool>? onEnabled;
   final VoidCallback? onUp;
   final VoidCallback? onDown;
@@ -532,6 +564,10 @@ class _SourceRow extends StatelessWidget {
           if (builtin && configured && identityStays)
             l10n.adminEnrichmentIdentityStillAsks,
         ].join('. '),
+        detail: switch (unanswered) {
+          final unanswered? => _unansweredLine(l10n, unanswered),
+          null => null,
+        },
         control: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[

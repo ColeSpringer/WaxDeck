@@ -46,6 +46,7 @@ void main() {
     'tool-task-failed': WaxRoute.tasks,
     'download-incomplete': WaxRoute.tasks,
     'health-fix-finished': WaxRoute.health,
+    'cover-not-found': WaxRoute.review,
   };
 
   test('each event opens, in this app, where the server links it', () {

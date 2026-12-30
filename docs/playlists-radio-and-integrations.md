@@ -462,7 +462,8 @@ a podcast app's subscription change refused or its device removed, the
 review queue ready, an upload or acquisition filed without review, a
 synced playlist pulling in changes or being suspended, a failed task
 such as a URL download or a book merge, a URL download that finished
-without some of its videos, and for an administrator
+without some of its videos, a match you approved that got no cover, and
+for an administrator
 somebody joining by their invite and the end of a library job or a
 health fix they started) from the server's event catalog, has
 a per-target test button that waits for the delivery and says whether

@@ -17,6 +17,18 @@ mixin FakeEnrichment on FakeRepositoryState implements EnrichmentApi {
     running: false,
   );
 
+  /// The sources [getEnrichmentUnanswered] names.
+  List<SourceUnanswered> unansweredSources = const [];
+
+  /// Thrown by [getEnrichmentUnanswered] while set.
+  WaxDeckApiException? unansweredError;
+
+  @override
+  Future<List<SourceUnanswered>> getEnrichmentUnanswered() async {
+    if (unansweredError case final error?) throw error;
+    return unansweredSources;
+  }
+
   /// What each [runEnrichment] asked for, in order.
   final List<({bool force, List<String> forcePhases, List<String> phases})>
   runEnrichmentCalls = [];

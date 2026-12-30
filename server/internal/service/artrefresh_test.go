@@ -8,13 +8,20 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/enrich"
 	"github.com/colespringer/waxbin/model"
+
+	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
 
 // pictureSource is a source of artist pictures: one image for every
@@ -92,8 +99,11 @@ func apiRef(t *testing.T, pid string) model.EntityRef {
 	return ref
 }
 
+// refreshOutcome is a fetch's outcome alone.
+func refreshOutcome(got ArtRefreshDTO, err error) (string, error) { return got.Outcome, err }
+
 func (f artistArtFixture) refresh(replace bool) (string, error) {
-	return f.svc.Editor.RefreshEntityArtwork(f.ctx, f.uc, "artist", f.artist, replace)
+	return refreshOutcome(f.svc.Editor.RefreshEntityArtwork(f.ctx, f.uc, "artist", f.artist, replace, false))
 }
 
 // set stores a picture on the artist as a person does, which pins it.
@@ -277,7 +287,7 @@ func TestReplacingAnArtistsPictureNeedsASource(t *testing.T) {
 	if _, err := svc.Editor.SetEntityArtwork(ctx, uc, "artist", artist, "", mine, false); err != nil {
 		t.Fatal(err)
 	}
-	_, err := svc.Editor.RefreshEntityArtwork(ctx, uc, "artist", artist, true)
+	_, err := svc.Editor.RefreshEntityArtwork(ctx, uc, "artist", artist, true, false)
 	if KindOf(err) != KindUnsupported {
 		t.Fatalf("with no source = %v, want %s", err, KindUnsupported)
 	}
@@ -287,7 +297,7 @@ func TestReplacingAnArtistsPictureNeedsASource(t *testing.T) {
 		}
 	}
 	checkFront(t, svc, apiRef(t, artist), byHand(mine))
-	if got, err := svc.Editor.RefreshEntityArtwork(ctx, uc, "artist", artist, false); err != nil || got != "found" {
+	if got, err := svc.Editor.RefreshEntityArtwork(ctx, uc, "artist", artist, false, false); err != nil || got.Outcome != "found" {
 		t.Errorf("a picture that stands = %q, %v; want found, no source needed", got, err)
 	}
 }
@@ -338,21 +348,21 @@ func TestAnArtistsSourcesAreAskedInOrder(t *testing.T) {
 	down.answer(nil, errors.New("the source is down"))
 	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{enrichers: []enrich.Provider{down, second}})
 	_, artist := fixtureEntityPIDs(t, ctx, svc, uc)
-	refresh := func(replace bool) string {
+	refresh := func(replace bool) ArtRefreshDTO {
 		t.Helper()
-		got, err := svc.Editor.RefreshEntityArtwork(ctx, uc, "artist", artist, replace)
+		got, err := svc.Editor.RefreshEntityArtwork(ctx, uc, "artist", artist, replace, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
-	if got := refresh(false); got != "unanswered" {
-		t.Errorf("one down and one with none = %q, want unanswered", got)
+	if got := refresh(false); !reflect.DeepEqual(got, ArtRefreshDTO{Outcome: "unanswered", Provider: "down"}) {
+		t.Errorf("one down and one with none = %+v, want down unanswered", got)
 	}
 	portrait := coverPNG(t, 90)
 	second.answer(portrait, nil)
-	if got := refresh(false); got != "found" {
-		t.Errorf("one down and one with a picture = %q, want found", got)
+	if got := refresh(false); !reflect.DeepEqual(got, ArtRefreshDTO{Outcome: "found", Provider: "second"}) {
+		t.Errorf("one down and one with a picture = %+v, want second's found", got)
 	}
 	want := fromFaces(portrait)
 	want.attr.Provider = "second"
@@ -364,8 +374,8 @@ func TestAnArtistsSourcesAreAskedInOrder(t *testing.T) {
 		}
 	}
 	asked := second.asks()
-	if got := refresh(true); got != "none" || second.asks() != asked {
-		t.Errorf("with its id cleared and locked = %q after %d asks, want none and nobody asked", got, second.asks()-asked)
+	if got := refresh(true); !reflect.DeepEqual(got, ArtRefreshDTO{Outcome: "none"}) || second.asks() != asked {
+		t.Errorf("with its id cleared and locked = %+v after %d asks, want none and nobody asked", got, second.asks()-asked)
 	}
 }
 
@@ -389,7 +399,7 @@ func TestReplacingAnArtistsPictureCutShort(t *testing.T) {
 	f.source.mu.Lock()
 	f.source.onAsk = leave
 	f.source.mu.Unlock()
-	if got, err := f.svc.Editor.RefreshEntityArtwork(ctx, f.uc, "artist", f.artist, true); err == nil {
+	if got, err := f.svc.Editor.RefreshEntityArtwork(ctx, f.uc, "artist", f.artist, true, false); err == nil {
 		t.Errorf("cut short = %q, want an error", got)
 	}
 	checkFront(t, f.svc, f.ref, byHand(mine))
@@ -403,15 +413,240 @@ func TestReplacingAnArtistsPictureCutShort(t *testing.T) {
 	checkFront(t, f.svc, f.ref, byHand(other))
 }
 
-// Only an artist's and a show's picture are fetched.
+// Only an album's, an artist's and a show's picture are fetched.
 func TestRefreshingAnotherEntitysPictureIsRefused(t *testing.T) {
 	t.Parallel()
 	f := openArtistArt(t)
-	album, _ := fixtureEntityPIDs(t, f.ctx, f.svc, f.uc)
-	for _, c := range [][2]string{{"album", album}, {"playlist", "pl-01JZX5N8QW3F4V9T2B7KD3M9R6"}, {"series", "se-1"}} {
-		if _, err := f.svc.Editor.RefreshEntityArtwork(f.ctx, f.uc, c[0], c[1], true); KindOf(err) != KindInvalid {
+	for _, c := range [][2]string{{"release-group", "rg-01JZX5N8QW3F4V9T2B7KD3M9R6"}, {"playlist", "pl-01JZX5N8QW3F4V9T2B7KD3M9R6"}, {"series", "se-1"}} {
+		if _, err := f.svc.Editor.RefreshEntityArtwork(f.ctx, f.uc, c[0], c[1], true, false); KindOf(err) != KindInvalid {
 			t.Errorf("%s = %v, want %s", c[0], err, KindInvalid)
 		}
+	}
+}
+
+// albumIDs are the tags that put a track's album on the approved release.
+func albumIDs() map[string]string {
+	return map[string]string{
+		"MUSICBRAINZ_ALBUMID": approvedRelease, "MUSICBRAINZ_RELEASEGROUPID": approvedGroup, "BARCODE": "0602577915086",
+	}
+}
+
+func (f tracksFixture) refreshAlbum(t *testing.T, replace, writeBack bool) ArtRefreshDTO {
+	t.Helper()
+	album := apiPID(PrefixAlbum, f.items[0].AlbumPID)
+	got, err := f.svc.Editor.RefreshEntityArtwork(f.ctx, f.uc, "album", album, replace, writeBack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func (f tracksFixture) albumRef() model.EntityRef {
+	return model.EntityRef{Type: model.ArtAlbum, PID: f.items[0].AlbumPID}
+}
+
+func fromArchive(raw []byte, of string) heldPicture {
+	return heldPicture{raw: raw, attr: model.Attribution{
+		Source: model.SourceEnrichment, Provider: enrich.ProviderCoverArt, SourceURL: fakeArchive + of + "/front-1200",
+	}}
+}
+
+// An album's cover is its release's front, or its group's where the
+// release has none, written into the files on request as an upload is, and
+// what approvals owe its tracks is asked for again at once.
+func TestAnAlbumsCoverIsFetchedByItsRelease(t *testing.T) {
+	t.Parallel()
+	covers := &fakeReleaseCovers{front: map[string][]byte{}, group: map[string][]byte{approvedGroup: coverPNG(t, 60)}}
+	f := openApprovalTracks(t, covers,
+		approvalTrack{title: "One", album: "Kept", tags: albumIDs()},
+		approvalTrack{title: "Two", album: "Kept", tags: albumIDs(), picture: thumbnailPNG(t, 120)})
+	album := apiPID(PrefixAlbum, f.items[0].AlbumPID)
+	if err := f.svc.Editor.ClearEntityArtwork(f.ctx, f.uc, "album", album, "", true); err != nil {
+		t.Fatal(err)
+	}
+	// Set by a person on the track alone, which hides the album's.
+	own := coverPNG(t, 20)
+	if _, err := f.svc.Editor.SetItemArtwork(f.ctx, f.uc, apiPID(PrefixTrack, f.items[1].PID), "front", own, false, true); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour).UnixNano()
+	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.items[0])
+	e.Status = reviewApplied
+	if err := f.svc.db.ApplyReviewEntry(f.ctx, e, []wdb.OwedLookup{{
+		ItemPID: string(f.items[0].PID), What: wdb.OwedCover, EntryID: e.ID, ReleaseMBID: approvedRelease, NextAtNS: later, CreatedAtNS: 1,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.svc.Editor.RefreshEntityArtwork(f.ctx, f.uc, "album", album, false, false); KindOf(err) != KindLocked {
+		t.Fatalf("filling a slot kept empty = %v, want %s", err, KindLocked)
+	}
+	want := ArtRefreshDTO{Outcome: "found", Provider: enrich.ProviderCoverArt}
+	if got := f.refreshAlbum(t, true, false); !reflect.DeepEqual(got, want) {
+		t.Fatalf("with a cover of the group = %+v, want %+v", got, want)
+	}
+	checkFront(t, f.svc, f.albumRef(), fromArchive(covers.group[approvedGroup], "/release-group/"+approvedGroup))
+	if filePicture(t, f.paths[0]) != nil {
+		t.Error("the cover went into a file unasked")
+	}
+	if owed, err := f.svc.db.OwedLookups(f.ctx, wdb.OwedCover); err != nil || len(owed) != 1 || owed[0].NextAtNS > time.Now().UnixNano() {
+		t.Errorf("owed after a cover was found = %+v, %v; want the track's due now", owed, err)
+	}
+
+	covers.front[approvedRelease] = coverPNG(t, 90)
+	if got := f.refreshAlbum(t, true, true); !reflect.DeepEqual(got, want) {
+		t.Fatalf("with a cover of the release = %+v, want %+v", got, want)
+	}
+	checkFront(t, f.svc, f.albumRef(), fromArchive(covers.front[approvedRelease], "/release/"+approvedRelease))
+	if !bytes.Equal(filePicture(t, f.paths[0]), covers.front[approvedRelease]) {
+		t.Error("the file does not carry the cover it was to be given")
+	}
+	blob, err := f.svc.lib.ResolveArt(f.ctx, model.EntityRef{Type: model.ArtTrack, PID: f.items[1].PID}, model.ArtRoleFront, 0)
+	if err != nil || !bytes.Equal(blob.Bytes, own) {
+		t.Errorf("the track with a front of its own shows another (%v)", err)
+	}
+
+	dir := filepath.Dir(f.paths[0])
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	covers.front[approvedRelease] = coverPNG(t, 95)
+	if got := f.refreshAlbum(t, true, true); got.Outcome != "found" || len(got.Failures) == 0 {
+		t.Errorf("into a folder nothing may write to = %+v, want found with the files it missed", got)
+	}
+
+	// The slot kept what it held, so no source is named.
+	if got := f.refreshAlbum(t, false, false); !reflect.DeepEqual(got, ArtRefreshDTO{Outcome: "found"}) {
+		t.Errorf("with a cover there = %+v, want found, nobody named", got)
+	}
+}
+
+// failingCover is a cover provider that does not answer.
+type failingCover struct{}
+
+func (failingCover) Name() string                    { return "deezer" }
+func (failingCover) Capabilities() enrich.Capability { return enrich.CapCover }
+func (failingCover) Enrich(context.Context, enrich.Request) (*enrich.Candidate, error) {
+	return nil, errors.New("deezer: 503 Service Unavailable")
+}
+
+// With no cover to have, the answer names the first source that did not
+// answer, and what the album holds stays.
+func TestAnAlbumsCoverNamesWhoDidNotAnswer(t *testing.T) {
+	t.Parallel()
+	covers := &fakeReleaseCovers{fail: errors.New("archive: 503 Service Unavailable")}
+	f := openApprovalTracksWith(t, covers, func(c *Config) { c.EnrichmentProviders = []enrich.Provider{failingCover{}} },
+		approvalTrack{title: "One", album: "Unreached", tags: albumIDs()})
+	mine := coverPNG(t, 40)
+	if _, err := f.svc.Editor.SetEntityArtwork(f.ctx, f.uc, "album", apiPID(PrefixAlbum, f.items[0].AlbumPID), "", mine, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.refreshAlbum(t, true, false); !reflect.DeepEqual(got, ArtRefreshDTO{Outcome: "unanswered", Provider: enrich.ProviderCoverArt}) {
+		t.Errorf("with everybody down = %+v, want the archive unanswered", got)
+	}
+	// Each silence can take fifteen seconds of a person's wait.
+	if _, asked := covers.spentAsking(); len(asked) != 1 {
+		t.Errorf("the archive that did not answer was asked for %v, want once", asked)
+	}
+	covers.fail = nil
+	if got := f.refreshAlbum(t, true, false); !reflect.DeepEqual(got, ArtRefreshDTO{Outcome: "unanswered", Provider: "deezer"}) {
+		t.Errorf("with the provider down = %+v, want deezer unanswered", got)
+	}
+	checkFront(t, f.svc, f.albumRef(), byHand(mine))
+}
+
+// An album with neither id is refused, and nobody is asked by its name.
+func TestAnAlbumWithNoIDIsRefused(t *testing.T) {
+	t.Parallel()
+	covers := &fakeReleaseCovers{}
+	f := openApprovalTracks(t, covers, approvalTrack{title: "One", album: "Nameless"})
+	_, err := f.svc.Editor.RefreshEntityArtwork(f.ctx, f.uc, "album", apiPID(PrefixAlbum, f.items[0].AlbumPID), true, false)
+	if KindOf(err) != KindConflict {
+		t.Errorf("with no id = %v, want %s", err, KindConflict)
+	}
+	if _, asked := covers.spentAsking(); len(asked) != 0 {
+		t.Errorf("the refusal asked for %v", asked)
+	}
+	_, err = f.svc.Editor.RefreshEntityArtwork(f.ctx, f.uc, "album", "al-01JZX5N8QW3F4V9T2B7KD3M9R6", true, false)
+	if KindOf(err) != KindNotFound {
+		t.Errorf("an album that is not there = %v, want %s", err, KindNotFound)
+	}
+}
+
+// barcodeCover is a cover provider that knows every release by its barcode.
+type barcodeCover struct{ data []byte }
+
+func (barcodeCover) Name() string                    { return "deezer" }
+func (barcodeCover) Capabilities() enrich.Capability { return enrich.CapCover }
+func (p barcodeCover) Enrich(_ context.Context, req enrich.Request) (*enrich.Candidate, error) {
+	if req.Type != enrich.TargetRelease || req.Barcode == "" {
+		return nil, nil
+	}
+	return &enrich.Candidate{Cover: &model.ArtImage{
+		Data: p.data, Format: "png", Attribution: model.Attribution{SourceURL: "https://cdn.deezer.test/cover/1000x1000.png"},
+	}}, nil
+}
+
+// Fetching a track's cover asks for the release its album holds before it
+// asks by name, and what the preview showed is what is stored. The archive
+// is not asked where an administrator switched it off.
+func TestFetchAsksForTheAlbumsRelease(t *testing.T) {
+	t.Parallel()
+	covers := &fakeReleaseCovers{front: map[string][]byte{approvedRelease: coverPNG(t, 90)}}
+	f := openApprovalTracksWith(t, covers, func(c *Config) { c.EnrichmentProviders = []enrich.Provider{barcodeCover{coverPNG(t, 30)}} },
+		approvalTrack{title: "One", album: "Known", tags: albumIDs()})
+	track, wants := apiPID(PrefixTrack, f.items[0].PID), []string{enrichWantCover}
+	preview := func() *EnrichCoverProposalDTO {
+		t.Helper()
+		got, err := f.svc.Enrichment.EnrichPreviewFor(f.ctx, f.uc, track, wants)
+		if err != nil || got.Cover == nil {
+			t.Fatalf("preview = %+v, %v; want a cover", got, err)
+		}
+		return got.Cover
+	}
+	found := preview()
+	if found.Provider != enrich.ProviderCoverArt || !bytes.Equal(found.Data, covers.front[approvedRelease]) {
+		t.Fatalf("the cover is %s's, want the release's from the archive", found.Provider)
+	}
+
+	// Switched off, neither the preview nor a proposal of its reaches it.
+	off := func(on bool) {
+		t.Helper()
+		if _, err := f.svc.Enrichment.PutEnrichmentSources(f.ctx, f.uc, []EnrichmentSource{{enrich.ProviderCoverArt, on}, {"deezer", true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	off(false)
+	_, before := covers.spentAsking()
+	if got := preview(); got.Provider != "deezer" {
+		t.Errorf("with the archive off the cover is %s's, want deezer's", got.Provider)
+	}
+	if _, after := covers.spentAsking(); len(after) != len(before) {
+		t.Errorf("switched off, the archive was asked for %v", after[len(before):])
+	}
+	if _, err := f.svc.Enrichment.EnrichItemFor(f.ctx, f.uc, track, wants, &EnrichProposalDTO{Cover: found}); KindOf(err) != KindInvalid {
+		t.Errorf("applying a switched-off source's cover = %v, want %s", err, KindInvalid)
+	}
+	off(true)
+
+	out, err := f.svc.Enrichment.EnrichItemFor(f.ctx, f.uc, track, wants, &EnrichProposalDTO{Cover: found})
+	if err != nil || !slices.Equal(out.Applied, []string{"cover: Cover Art Archive"}) {
+		t.Fatalf("apply = %+v, %v; want the archive's cover stored", out, err)
+	}
+	checkFront(t, f.svc, model.EntityRef{Type: model.ArtTrack, PID: f.items[0].PID}, fromArchive(covers.front[approvedRelease], "/release/"+approvedRelease))
+}
+
+// Each source that did not answer is named once, however often it was
+// asked.
+func TestFetchNamesTheSourceThatDidNotAnswer(t *testing.T) {
+	t.Parallel()
+	covers := &fakeReleaseCovers{fail: errors.New("archive: 503 Service Unavailable")}
+	f := openApprovalTracksWith(t, covers, func(c *Config) { c.EnrichmentProviders = []enrich.Provider{failingCover{}} },
+		approvalTrack{title: "One", album: "Unreached", tags: albumIDs()})
+	got, err := f.svc.Enrichment.EnrichPreviewFor(f.ctx, f.uc, apiPID(PrefixTrack, f.items[0].PID), []string{enrichWantCover})
+	if want := []string{"cover: Cover Art Archive, Deezer did not answer"}; err != nil || !slices.Equal(got.Warnings, want) {
+		t.Errorf("warnings = %v, %v; want %v", got.Warnings, err, want)
 	}
 }
 
@@ -528,7 +763,7 @@ func openShowArt(t *testing.T, change func(*pictureFeed)) showArtFixture {
 }
 
 func (f showArtFixture) refresh(replace bool) (string, error) {
-	return f.svc.Editor.RefreshEntityArtwork(f.ctx, f.uc, "podcast", f.show, replace)
+	return refreshOutcome(f.svc.Editor.RefreshEntityArtwork(f.ctx, f.uc, "podcast", f.show, replace, false))
 }
 
 func (f showArtFixture) set(t *testing.T, raw []byte) {
@@ -691,7 +926,7 @@ func TestAShowsPictureCutShort(t *testing.T) {
 				<-r.Context().Done()
 			}
 		})
-		if got, err := f.svc.Editor.RefreshEntityArtwork(ctx, f.uc, "podcast", f.show, true); err == nil {
+		if got, err := f.svc.Editor.RefreshEntityArtwork(ctx, f.uc, "podcast", f.show, true, false); err == nil {
 			t.Errorf("cut short = %q, want an error", got)
 		}
 	}

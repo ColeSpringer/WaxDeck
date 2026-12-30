@@ -413,21 +413,20 @@ void main() {
     Future<ProviderContainer> openSheet(
       WidgetTester tester,
       FakeRepository repo,
-      _Picker picker,
-    ) async {
+      _Picker picker, {
+      Widget manager = const ArtworkManager(
+        pid: 'tr-1',
+        title: 'Salt Harbour',
+        hasArtwork: false,
+        writeBack: true,
+      ),
+    }) async {
       final container = await _open(
         tester,
         _asking(
           (context, ref) => showWaxSheet<void>(
             context: context,
-            builder: (_) => const SingleChildScrollView(
-              child: ArtworkManager(
-                pid: 'tr-1',
-                title: 'Salt Harbour',
-                hasArtwork: false,
-                writeBack: true,
-              ),
-            ),
+            builder: (_) => SingleChildScrollView(child: manager),
           ),
         ),
         repo,
@@ -457,6 +456,36 @@ void main() {
 
       repo.setItemArtworkFailures = const [];
       await _press(tester, set);
+      expect(bellRows(container), isEmpty);
+    });
+
+    testWidgets("a release's cover some files would not take is kept as an "
+        "upload's is, until they take one", (tester) async {
+      final repo = _repo()..artworkRefreshFailures = _unwritten;
+      final container = await openSheet(
+        tester,
+        repo,
+        _Picker(),
+        manager: const ArtworkManager(
+          pid: 'al-1',
+          title: 'Long Exposure',
+          hasArtwork: false,
+          entityType: 'album',
+          writeBack: true,
+          releaseCover: true,
+        ),
+      );
+      await _press(tester, SemanticsIds.artReleaseCover);
+      expect(_kept(container), [
+        [
+          "Front cover replaced, but the file's tags could not be updated",
+          'Long Exposure',
+          ..._lines,
+        ],
+      ]);
+
+      repo.artworkRefreshFailures = const [];
+      await _press(tester, SemanticsIds.artReleaseCover);
       expect(bellRows(container), isEmpty);
     });
 

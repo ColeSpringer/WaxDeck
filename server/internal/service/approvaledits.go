@@ -37,6 +37,8 @@ type approvalEdits struct {
 	along []model.PID
 	// standing is the songs other approvals put to this very release.
 	standing *standingSongs
+	// stale is what an approval of another recording gave the items late.
+	stale map[model.PID]staleCredits
 }
 
 // standingSongs tells which songs an approval that stands, but the entry's own,
@@ -110,7 +112,7 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 		fields: make(map[model.PID]map[string]string, n), lists: map[model.PID][]string{},
 		credits: make(map[model.PID][]reviewCreditDoc, n), tags: map[model.PID]map[string]approvedTag{},
 		agreed: map[model.PID][]string{}, agreedFacts: map[model.PID][]string{},
-		standing: l.standing(records.entryID, cand.MBID),
+		standing: l.standing(records.entryID, cand.MBID), stale: map[model.PID]staleCredits{},
 	}
 	var warnings []decisionWarning
 	for _, p := range cand.Pairings {
@@ -221,6 +223,17 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 				if f.field == "artist" {
 					delete(a.lists, pid)
 				}
+			}
+		}
+		read := it.MBID
+		if was, ok := records.own.Items[doc.PID][recordingIDField]; ok {
+			// A stopped attempt's own is there.
+			read = was
+		}
+		delete(a.stale, pid)
+		if id := fields[recordingIDField]; l.releaseCredits != nil && id != "" && read != "" && id != read {
+			if a.stale[pid], err = l.staleCreditsOf(ctx, it, rows); err != nil {
+				warnings = append(warnings, l.errorWarning(readers, filepath.Base(string(it.Path))+": ", err))
 			}
 		}
 		title := tagDoc(tags, rows.rows, discTitleKey)

@@ -68,6 +68,8 @@ var notifyEventCatalog = []NotifyEvent{
 		Description: "A URL download you started finished without some of its videos."},
 	{Name: "health-fix-finished", Scope: NotifyScopeUser,
 		Description: "A health fix you started finished."},
+	{Name: "cover-not-found", Scope: NotifyScopeUser,
+		Description: "A match you approved got no cover: no source has one, or none answered in seven days."},
 }
 
 // NotifyEvents returns the event catalog.
@@ -746,7 +748,7 @@ func (l *Integrations) notificationLink(event, targetPID string) string {
 		path = "/admin/backups"
 	case "catalog-reset":
 		path = "/admin/libraries"
-	case "import-completed":
+	case "import-completed", "cover-not-found":
 		if targetPID != "" {
 			path = "/review/" + targetPID
 		} else {

@@ -14,6 +14,7 @@ import (
 	waxlabel "github.com/colespringer/waxlabel"
 
 	"github.com/colespringer/waxdeck/fixtures"
+	"github.com/colespringer/waxdeck/server/internal/providers"
 	"github.com/colespringer/waxdeck/server/internal/service"
 )
 
@@ -29,6 +30,16 @@ func (c *countingCovers) FrontCover(context.Context, string) ([]byte, string, er
 func (c *countingCovers) GroupFrontCover(context.Context, string) ([]byte, string, error) {
 	c.asked.Add(1)
 	return nil, "", errors.New("no cover")
+}
+
+func (c *countingCovers) LargeFront(context.Context, string) (providers.Front, error) {
+	c.asked.Add(1)
+	return providers.Front{}, errors.New("no cover")
+}
+
+func (c *countingCovers) LargeGroupFront(context.Context, string) (providers.Front, error) {
+	c.asked.Add(1)
+	return providers.Front{}, errors.New("no cover")
 }
 
 func (c *countingCovers) FrontCoverURL(id string) string {

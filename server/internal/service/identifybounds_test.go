@@ -332,7 +332,7 @@ func TestReleaseMatchLeasesShowsACutRunQueued(t *testing.T) {
 		cfg.MatchSource = lookupSource{search: func(context.Context) error { return nil }}
 	})
 	id := openDownloaded(t, ctx, svc, admin.ID)
-	if _, err := svc.db.LeaseMatch(ctx, time.Now().UnixNano(), int64(identifyLease), maxIdentifyAttempts); err != nil {
+	if _, err := svc.db.LeaseMatch(ctx, time.Now().UnixNano(), int64(identifyLease), maxIdentifyAttempts, wdb.MatchBackground); err != nil {
 		t.Fatal(err)
 	}
 	if got := identifyStateOf(t, ctx, svc, admin, id).IdentifyState; got != "running" {

@@ -1,16 +1,14 @@
 package service
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -113,48 +111,6 @@ func (s *coverStub) waitArrival(t *testing.T, path string) {
 			t.Fatalf("the archive never saw %s", path)
 		}
 	}
-}
-
-// archiveCall is one FrontCover or GroupFrontCover a test archive was
-// asked, with what it answered.
-type archiveCall struct {
-	what string
-	err  error
-}
-
-// enteredArchive is an archive client that says when each ask enters it
-// and records what each ask came to.
-type enteredArchive struct {
-	ReleaseCovers
-	entered chan string
-	mu      sync.Mutex
-	calls   []archiveCall
-}
-
-func (a *enteredArchive) record(what string, err error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.calls = append(a.calls, archiveCall{what, err})
-}
-
-func (a *enteredArchive) answered() []archiveCall {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return slices.Clone(a.calls)
-}
-
-func (a *enteredArchive) FrontCover(ctx context.Context, mbid string) ([]byte, string, error) {
-	a.entered <- "release/" + mbid
-	data, mime, err := a.ReleaseCovers.FrontCover(ctx, mbid)
-	a.record("release/"+mbid, err)
-	return data, mime, err
-}
-
-func (a *enteredArchive) GroupFrontCover(ctx context.Context, mbid string) ([]byte, string, error) {
-	a.entered <- "release-group/" + mbid
-	data, mime, err := a.ReleaseCovers.GroupFrontCover(ctx, mbid)
-	a.record("release-group/"+mbid, err)
-	return data, mime, err
 }
 
 // forget clears what the archive was asked so far.
@@ -308,74 +264,89 @@ func TestTheCoversMarkerFiresOncePerEntryTheWorkerSettled(t *testing.T) {
 	}
 }
 
-// An archive answering a failure, a 500 or its HTML page with a 200, is
-// asked once and then left alone for a back-off that grows. A release
+// A release the archive answers a failure for is asked for once a pass. One
 // that fails three times is passed over and its group asked in its place,
 // which settles the entry: its marker fires.
-func TestAnUnwellArchiveIsAskedOnceThenLeftAloneForTheBackOff(t *testing.T) {
+func TestAFailedCoverIsAskedForOnceAPassThenPassedOver(t *testing.T) {
 	t.Parallel()
-	for name, reply := range map[string]coverReply{
-		"500":  {status: http.StatusInternalServerError},
-		"html": {body: []byte("<!DOCTYPE html><html><body>The archive is busy.</body></html>")},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			stub := newCoverStub(t)
-			stub.set(releasePath(coverRelease1), reply)
-			f := openCoverWorkFixture(t, stub.client(time.Millisecond))
-			pendingCovers(t, f.ctx, f.svc, "rv-01UNWELL", "", time.Now().UnixNano(), coverCand(coverRelease1, coverGroup1))
-			asked := func(want int, when string) {
-				t.Helper()
-				if n := stub.hitsOf(releasePath(coverRelease1)); n != want {
-					t.Fatalf("%s: the archive was asked %d times, want %d", when, n, want)
-				}
-			}
-			marked := func(want int, when string) {
-				t.Helper()
-				if n := markers(t, f.ctx, f.svc, f.uc.ID, eventReviewCovers, "rv-01UNWELL"); n != want {
-					t.Fatalf("%s: %d covers markers, want %d", when, n, want)
-				}
-			}
-			// A pass, and the one the tick starts after it.
-			pass := func() {
-				drainCovers(t, f.ctx, f.svc)
-				drainCovers(t, f.ctx, f.svc)
-			}
+	covers := &fakeReleaseCovers{fail: errNoAnswer, group: map[string][]byte{coverGroup1: thumbnailPNG(t, 40)}}
+	f := openCoverWorkFixture(t, covers)
+	pendingCovers(t, f.ctx, f.svc, "rv-01UNWELL", "", time.Now().UnixNano(), coverCand(coverRelease1, coverGroup1))
+	var want []string
+	for pass := range 5 {
+		drainCovers(t, f.ctx, f.svc)
+		drainCovers(t, f.ctx, f.svc)
+		marked := 0
+		if pass < coverFailLimit {
+			want = append(want, "release/"+coverRelease1)
+		}
+		if pass >= coverFailLimit-1 {
+			marked = 1
+		}
+		if pass == coverFailLimit-1 {
+			want = append(want, "release-group/"+coverGroup1)
+		}
+		if _, asked := covers.spentAsking(); !slices.Equal(asked, want) {
+			t.Fatalf("pass %d: asked %v, want %v", pass, asked, want)
+		}
+		if n := markers(t, f.ctx, f.svc, f.uc.ID, eventReviewCovers, "rv-01UNWELL"); n != marked {
+			t.Fatalf("pass %d: %d covers markers, want %d", pass, n, marked)
+		}
+		f.clock.advance(coverRelistEvery)
+	}
+}
 
-			pass()
-			asked(1, "the first pass")
-			pass()
-			f.clock.advance(coverBackoffFirst - time.Second)
-			pass()
-			asked(1, "inside the first back-off")
-			f.clock.advance(time.Second)
-			pass()
-			asked(2, "past the first back-off")
-			f.clock.advance(2*coverBackoffFirst - time.Second)
-			pass()
-			asked(2, "inside the second back-off, twice the first")
-			marked(0, "two failures in")
-			groupAsked := func(want int, when string) {
-				t.Helper()
-				if n := stub.hitsOf(groupPath(coverGroup1)); n != want {
-					t.Fatalf("%s: the group was asked %d times, want %d", when, n, want)
-				}
-			}
-			f.clock.advance(time.Second)
-			pass()
-			asked(3, "past the second back-off")
-			groupAsked(0, "inside the third back-off")
-			marked(0, "the third failure, the group still to ask")
-			f.clock.advance(4 * coverBackoffFirst)
-			pass()
-			groupAsked(1, "past the third back-off")
-			marked(1, "the group's miss")
-			f.clock.advance(24 * time.Hour)
-			pass()
-			asked(3, "a day on, the key passed over")
-			groupAsked(1, "a day on")
-			marked(1, "a day on")
-		})
+// A cover that failed just before a pass starts is left to the next one.
+func TestAFailedCoverIsNotAskedForAgainByThePassAfterIt(t *testing.T) {
+	t.Parallel()
+	covers := &fakeReleaseCovers{fail: errNoAnswer}
+	f := openCoverWorkFixture(t, covers)
+	cand := coverCand(coverRelease1, coverGroup1)
+	pendingCovers(t, f.ctx, f.svc, "rv-01NAMED", "", time.Now().UnixNano(), cand)
+	f.svc.Ingest.coversNamed("rv-01NAMED", []reviewCandidateDoc{cand})
+	drainCovers(t, f.ctx, f.svc)
+	if _, asked := covers.spentAsking(); len(asked) != 1 {
+		t.Fatalf("asked %v, want the front once", asked)
+	}
+	f.clock.advance(coverRelistEvery)
+	drainCovers(t, f.ctx, f.svc)
+	if _, asked := covers.spentAsking(); len(asked) != 2 {
+		t.Fatalf("asked %v, want it again by the next pass", asked)
+	}
+}
+
+// A store that takes nothing (a full disk) is no failure of the covers: the
+// worker lets a while go by, and fetches them once it takes them again.
+func TestAStoreThatTakesNothingPausesTheWorker(t *testing.T) {
+	t.Parallel()
+	covers := &fakeReleaseCovers{front: map[string][]byte{coverRelease1: thumbnailPNG(t, 10), coverRelease2: thumbnailPNG(t, 20)}}
+	f := openCoverWorkFixture(t, covers)
+	base := time.Now().UnixNano()
+	pendingCovers(t, f.ctx, f.svc, "rv-01FULL", "", base, coverCand(coverRelease1, ""))
+	pendingCovers(t, f.ctx, f.svc, "rv-02FULL", "", base+1, coverCand(coverRelease2, ""))
+	if err := os.Chmod(f.s.dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.s.dir, 0o755) })
+	for range coverFailLimit + 1 {
+		drainCovers(t, f.ctx, f.svc)
+		f.clock.advance(coverRelistEvery)
+	}
+	if _, asked := covers.spentAsking(); len(asked) != 1 {
+		t.Errorf("asked %v in a few minutes, want one cover and then a pause", asked)
+	}
+	if err := os.Chmod(f.s.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The rest of the pass under way, then the next.
+	for range 2 {
+		f.clock.advance(coverWorkerTick)
+		drainCovers(t, f.ctx, f.svc)
+	}
+	for _, id := range []string{coverRelease1, coverRelease2} {
+		if !f.s.state(mustKey(releaseCoverKey(id))).stored {
+			t.Errorf("the cover of %s never came once the store took it", id)
+		}
 	}
 }
 
@@ -619,9 +590,6 @@ func TestAnApprovalOfAFetchedCandidateAsksTheArchiveNothing(t *testing.T) {
 		prov.SourceURL != fakeArchive+"/release/"+approvedRelease+"/front-500" {
 		t.Errorf("front = %+v, want the release's, attributed to the archive", prov)
 	}
-	if !bytes.Equal(filePicture(t, f.path), release) {
-		t.Error("the file's picture is not the release's front")
-	}
 }
 
 // A bulk approval of downloads whose covers the worker fetched covers
@@ -678,139 +646,6 @@ func TestABulkApprovalOfFetchedDownloadsCoversThemAll(t *testing.T) {
 	}
 	if _, asked := covers.spentAsking(); len(asked) != 0 {
 		t.Errorf("the bulk approval asked the archive %v", asked)
-	}
-}
-
-// An approval made while the worker fetches a large backlog takes the
-// archive's next slot ahead of it, for each cover it asks, and gets its
-// cover inside one decision's bound. The approval starts just as the
-// worker has taken a slot, so its first ask waits nearly a whole interval
-// and two asks at the worker's pace would not fit.
-func TestAnApprovalDuringABacklogGetsItsCoverInTime(t *testing.T) {
-	t.Parallel()
-	const interval = 2 * time.Second
-	stub := newCoverStub(t)
-	group := thumbnailPNG(t, 70)
-	stub.set(groupPath(approvedGroup), coverReply{body: group})
-	for i := range 100 {
-		stub.set(releasePath(backlogRelease(i)), coverReply{body: thumbnailPNG(t, uint8(i))})
-	}
-	f := openApprovalFixture(t, approvalSetup{
-		origin: model.SourceYouTube, picture: thumbnailPNG(t, 200), archive: stub.client(interval),
-	})
-	// Older than the backlog, so the worker would come to it last.
-	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
-	base := time.Now().UnixNano()
-	for i := range 100 {
-		pendingCovers(t, f.ctx, f.svc, fmt.Sprintf("rv-BACKLOG%03d", i), "", base+int64(i), coverCand(backlogRelease(i), ""))
-	}
-
-	wctx, cancel := context.WithCancel(f.ctx)
-	worker := make(chan struct{})
-	go func() {
-		defer close(worker)
-		for f.svc.Ingest.drainCandidateCovers(wctx) {
-		}
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-worker
-	})
-	stub.waitArrival(t, releasePath(backlogRelease(99)))
-	stub.waitArrival(t, releasePath(backlogRelease(98)))
-
-	_, said, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hasWarning(said.Warnings, "cover") {
-		t.Errorf("warnings = %v, want the cover fetched inside the bound; the archive saw %v", said.Warnings, stub.requests())
-	}
-	if prov := f.front(t); prov == nil || prov.SourceURL != f.svc.Ingest.releaseCovers.GroupFrontCoverURL(approvedGroup) {
-		t.Errorf("front = %+v, want the group's from the archive", prov)
-	}
-	if n := stub.hitsOf(releasePath(approvedRelease)) + stub.hitsOf(groupPath(approvedGroup)); n != 2 {
-		t.Errorf("the approval's covers were asked %d times, want once each", n)
-	}
-}
-
-// A cover an approval fetched while the worker waited for the archive's
-// next slot is not asked again: past its wait the worker finds it held.
-func TestTheWorkerChecksTheStoreAfterItsWait(t *testing.T) {
-	t.Parallel()
-	const interval = time.Second
-	stub := newCoverStub(t)
-	stub.set(releasePath(coverRelease1), coverReply{body: thumbnailPNG(t, 10)})
-	stub.set(releasePath(coverRelease2), coverReply{body: thumbnailPNG(t, 20)})
-	archive := &enteredArchive{ReleaseCovers: stub.client(interval), entered: make(chan string, 16)}
-	f := openCoverWorkFixture(t, archive)
-	pendingCovers(t, f.ctx, f.svc, "rv-01WAITS", "", time.Now().UnixNano(),
-		coverCand(coverRelease1, ""), coverCand(coverRelease2, ""))
-	if !f.svc.Ingest.drainCandidateCovers(f.ctx) {
-		t.Fatal("the worker did not fetch the first cover")
-	}
-	if got := <-archive.entered; got != "release/"+coverRelease1 {
-		t.Fatalf("the worker asked for %s first", got)
-	}
-
-	step := make(chan bool)
-	go func() { step <- f.svc.Ingest.drainCandidateCovers(f.ctx) }()
-	if got := <-archive.entered; got != "release/"+coverRelease2 {
-		t.Fatalf("the worker asked for %s second", got)
-	}
-	// The worker now waits for the slot after the first cover's. The
-	// approval's urgent ask takes that slot.
-	ctx, cancel := context.WithTimeout(f.ctx, decideCoverBudget)
-	defer cancel()
-	data, _, err := f.svc.Ingest.releaseCovers.FrontCover(ctx, coverRelease2)
-	if err != nil || len(data) == 0 {
-		t.Fatalf("the approval's ask: %d bytes, %v", len(data), err)
-	}
-	<-archive.entered
-	if !<-step {
-		t.Error("the worker's step did no work")
-	}
-	if n := stub.hitsOf(releasePath(coverRelease2)); n != 1 {
-		t.Errorf("the cover was requested %d times, want once", n)
-	}
-	calls := archive.answered()
-	if len(calls) != 3 || !errors.Is(calls[2].err, errCoverHeld) || calls[1].err != nil {
-		t.Errorf("asks came to %+v, want the approval's answered and then the worker's refused as held", calls)
-	}
-	if !f.s.state(mustKey(releaseCoverKey(coverRelease2))).stored {
-		t.Error("the approval's cover was not kept")
-	}
-}
-
-// An approval asking for a cover the worker is requesting joins that
-// request rather than asking again.
-func TestAnApprovalJoinsAFetchUnderWay(t *testing.T) {
-	t.Parallel()
-	stub := newCoverStub(t)
-	gate := make(chan struct{})
-	var once sync.Once
-	open := func() { once.Do(func() { close(gate) }) }
-	t.Cleanup(open)
-	cover := thumbnailPNG(t, 10)
-	stub.set(releasePath(coverRelease1), coverReply{body: cover, gate: gate})
-	f := openCoverWorkFixture(t, stub.client(time.Millisecond))
-	f.svc.Ingest.coverArchive.joinHook = func(coverKey) { open() }
-	pendingCovers(t, f.ctx, f.svc, "rv-01JOIN", "", time.Now().UnixNano(), coverCand(coverRelease1, ""))
-	step := make(chan bool)
-	go func() { step <- f.svc.Ingest.drainCandidateCovers(f.ctx) }()
-	stub.waitArrival(t, releasePath(coverRelease1))
-
-	ctx, cancel := context.WithTimeout(f.ctx, decideCoverBudget)
-	defer cancel()
-	data, mime, err := f.svc.Ingest.releaseCovers.FrontCover(ctx, coverRelease1)
-	if err != nil || !bytes.Equal(data, cover) || mime != "image/png" {
-		t.Fatalf("the approval's ask: %d bytes of %q, %v; want the worker's cover", len(data), mime, err)
-	}
-	if !<-step {
-		t.Error("the worker's step did no work")
-	}
-	if n := stub.hitsOf(releasePath(coverRelease1)); n != 1 {
-		t.Errorf("the cover was requested %d times, want once", n)
 	}
 }
 
@@ -1126,108 +961,30 @@ func TestALaterIdentificationOwesANewCoversMarker(t *testing.T) {
 	}
 }
 
-// An approval takes a stored miss as the archive's answer only while it
-// is under a day old: past that it asks the archive again and keeps the
-// cover it gets.
-func TestAnApprovalAsksAgainPastADayOldMiss(t *testing.T) {
+// The group's cover shows as the decision answers only where the archive's
+// word that the release has none is under a day old.
+func TestAnApprovalTakesTheGroupsCoverPastAFreshMissAlone(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		age   time.Duration
-		asked []string
+		shows bool
 	}{
-		"a day old":   {coverMissTTL + time.Hour, []string{"release/" + approvedRelease}},
-		"an hour old": {time.Hour, nil},
+		"a day old":   {coverMissTTL + time.Hour, false},
+		"an hour old": {time.Hour, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			release := thumbnailPNG(t, 30)
-			f := openApprovalFixture(t, approvalSetup{
-				origin: model.SourceYouTube, picture: thumbnailPNG(t, 200),
-				covers: &fakeReleaseCovers{front: map[string][]byte{approvedRelease: release}},
-			})
-			clock := newCoverClock()
+			f, clock := openOwedFixture(t, &fakeReleaseCovers{})
 			s := f.svc.Ingest.candidateCovers
-			s.now = clock.now
-			rk := mustKey(releaseCoverKey(approvedRelease))
-			for _, k := range []coverKey{rk, mustKey(groupCoverKey(approvedGroup))} {
-				if err := s.putMiss(k); err != nil {
-					t.Fatal(err)
-				}
+			if err := s.putMiss(mustKey(releaseCoverKey(approvedRelease))); err != nil {
+				t.Fatal(err)
 			}
+			putCoverOK(t, s, mustKey(groupCoverKey(approvedGroup)), thumbnailPNG(t, 70), coverBackground)
 			clock.advance(c.age)
-			f.approve(t)
-			if _, asked := f.covers.spentAsking(); !slices.Equal(asked, c.asked) {
-				t.Errorf("the approval asked %v, want %v", asked, c.asked)
-			}
-			if c.asked == nil {
-				return
-			}
-			if st := s.state(rk); !st.stored {
-				t.Errorf("the release reads %+v, want the cover the archive answered kept", st)
-			}
-			if !bytes.Equal(filePicture(t, f.path), release) {
-				t.Error("the file's picture is not the release's front")
-			}
-		})
-	}
-}
-
-// panickingArchive is the archive client WaxDeck runs, which panics the
-// first time its post-wait check lets a request go, once the archive has
-// answered.
-type panickingArchive struct {
-	ReleaseCovers
-	armed atomic.Bool
-}
-
-func (p *panickingArchive) FrontCover(ctx context.Context, mbid string) ([]byte, string, error) {
-	data, mime, err := p.ReleaseCovers.FrontCover(ctx, mbid)
-	if p.armed.CompareAndSwap(true, false) {
-		panic("the archive client broke")
-	}
-	return data, mime, err
-}
-
-// A request that panics leaves no cover in flight: once supervise has the
-// worker back, a later ask of that cover, the worker's or an approval's,
-// asks the archive rather than waiting on the request for good.
-func TestARequestThatPanicsLeavesNoCoverInFlight(t *testing.T) {
-	t.Parallel()
-	for _, later := range []string{"worker", "approval"} {
-		t.Run(later, func(t *testing.T) {
-			t.Parallel()
-			stub := newCoverStub(t)
-			cover := thumbnailPNG(t, 10)
-			stub.set(releasePath(coverRelease1), coverReply{body: cover})
-			archive := &panickingArchive{ReleaseCovers: stub.client(time.Millisecond)}
-			archive.armed.Store(true)
-			f := openCoverWorkFixture(t, archive)
-			pendingCovers(t, f.ctx, f.svc, "rv-01PANICS", "", time.Now().UnixNano(), coverCand(coverRelease1, ""))
-			func() {
-				defer func() {
-					if recover() == nil {
-						t.Fatal("the worker's step did not panic")
-					}
-				}()
-				f.svc.Ingest.drainCandidateCovers(f.ctx)
-			}()
-
-			ctx, cancel := context.WithTimeout(f.ctx, decideCoverBudget)
-			defer cancel()
-			switch later {
-			case "worker":
-				f.svc.Ingest.drainCandidateCovers(ctx)
-				if !f.s.state(mustKey(releaseCoverKey(coverRelease1))).stored {
-					t.Errorf("the worker's next ask did not fetch the cover (%v)", ctx.Err())
-				}
-			case "approval":
-				data, _, err := f.svc.Ingest.releaseCovers.FrontCover(ctx, coverRelease1)
-				if err != nil || !bytes.Equal(data, cover) {
-					t.Errorf("the approval's ask: %d bytes, %v; want the cover", len(data), err)
-				}
-			}
-			if n := stub.hitsOf(releasePath(coverRelease1)); n != 2 {
-				t.Errorf("the cover was requested %d times, want twice: the request that panicked and the later ask", n)
+			f.decide(t, approvedCandidate())
+			prov := f.front(t)
+			if shows := prov != nil && prov.SourceURL == fakeArchive+"/release-group/"+approvedGroup+"/front-500"; shows != c.shows {
+				t.Errorf("front = %+v, want the group's: %v", prov, c.shows)
 			}
 		})
 	}
@@ -1324,11 +1081,11 @@ func TestAPassedOverReleaseFallsBackToItsGroupsCover(t *testing.T) {
 			archive, groupAsks := c.archive(t)
 			f := openCoverWorkFixture(t, archive)
 			pendingCovers(t, f.ctx, f.svc, "rv-01DARK", "", time.Now().UnixNano(), coverCand(coverRelease1, coverGroup1))
-			// A pass per round, each past the back-off the last left.
+			// A pass per round.
 			for range c.asks + 1 {
 				drainCovers(t, f.ctx, f.svc)
 				drainCovers(t, f.ctx, f.svc)
-				f.clock.advance(coverBackoffMax)
+				f.clock.advance(coverRelistEvery)
 			}
 			if n := groupAsks(); n != 1 {
 				t.Errorf("the group was asked %d times, want once", n)

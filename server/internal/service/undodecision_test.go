@@ -108,6 +108,7 @@ func TestAnUndoneRematchWaitsAgainWithItsCandidates(t *testing.T) {
 				if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, action, map[string]string{"approve": rematchRelease}[action], "", nil); err != nil {
 					t.Fatal(err)
 				}
+				drainCovers(t, f.ctx, f.svc)
 				if action == "approve" && f.item(t, 0).Title != "First" {
 					t.Fatalf("round %d: approved = %q, want the second release's title", round, f.item(t, 0).Title)
 				}
@@ -172,6 +173,7 @@ func TestAnUndoneImportSaysWhatItLeft(t *testing.T) {
 	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "approve", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
+	drainCovers(t, ctx, svc)
 	it := entryItem(t, ctx, svc, id)
 	if _, err := svc.Editor.EditItemMetadata(ctx, uc, itemAPIPID(it), map[string]string{"album": ""}, MetadataEditParams{WriteBack: true, Lock: true, Force: true}); err != nil {
 		t.Fatal(err)
@@ -218,6 +220,7 @@ func TestAnUndoSaysWhichCoverAndIDsStayedOff(t *testing.T) {
 	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatal(err)
 	}
+	drainCovers(t, f.ctx, f.svc)
 	if err := os.Remove(f.svc.Ingest.keptCoverPath(e.ID, f.items[0].PID)); err != nil {
 		t.Fatal(err)
 	}

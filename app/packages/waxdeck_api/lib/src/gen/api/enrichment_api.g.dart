@@ -12,6 +12,14 @@ abstract interface class EnrichmentApi {
   /// currently running and which phases one would execute.
   Future<EnrichmentStatus> getEnrichmentStatus();
 
+  /// `GET /library/enrichment/unanswered`: Outside sources that are not
+  /// answering.
+  ///
+  /// The sources this server leaves alone for now, because each failed three
+  /// times in a row. A cheap read, unlike the status, so a screen may repeat it
+  /// while it is open. Administrators only.
+  Future<List<SourceUnanswered>> getEnrichmentUnanswered();
+
   /// `PUT /library/enrichment/sources`: Order and switch the enrichment
   /// sources.
   ///
