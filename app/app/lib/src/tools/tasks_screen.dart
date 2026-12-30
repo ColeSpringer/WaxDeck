@@ -1002,20 +1002,21 @@ class _TaskRow extends ConsumerWidget {
       context: context,
       builder: (dialogContext) {
         final colors = WaxColors.of(dialogContext);
-        return AlertDialog(
+        return WaxFormDialog(
           key: const Key('task-summary-dialog'),
           title: Text(_typeLabel(l10n, task.type, task.summary)),
-          content: SingleChildScrollView(
-            child: WaxProse(
-              const JsonEncoder.withIndent('  ').convert(summary),
-              style: WaxType.monoData.copyWith(color: colors.textSecondary),
-            ),
-          ),
+          width: WaxFormDialog.wide,
           actions: <Widget>[
             WaxButton(
               label: l10n.commonClose,
               kind: WaxButtonKind.text,
               onPressed: () => Navigator.of(dialogContext).pop(),
+            ),
+          ],
+          children: <Widget>[
+            WaxProse(
+              const JsonEncoder.withIndent('  ').convert(summary),
+              style: WaxType.monoData.copyWith(color: colors.textSecondary),
             ),
           ],
         );

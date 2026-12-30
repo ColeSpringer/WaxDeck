@@ -194,6 +194,23 @@ class MediaTileData {
 /// in, and `waxdeck_ui` cannot see the app's queue to ask.
 enum WaxRepeat { off, all, one }
 
+/// Where a line of what is playing leads: the title to its album, the
+/// artist to their page. The line itself is the link's name.
+@immutable
+class NowPlayingLink {
+  const NowPlayingLink({
+    required this.hint,
+    required this.onPressed,
+    this.semanticsId,
+  });
+
+  /// Where it goes, for a screen reader: "Go to album".
+  final String hint;
+
+  final VoidCallback onPressed;
+  final String? semanticsId;
+}
+
 /// What the deck bar and the players need to draw the current item.
 @immutable
 class NowPlayingData {

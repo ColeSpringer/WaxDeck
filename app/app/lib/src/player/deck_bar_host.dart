@@ -15,15 +15,14 @@ import '../connect/remote_session.dart';
 import '../desktop/mini_window.dart';
 import '../l10n/l10n.dart';
 import '../media_view.dart';
-import '../playlists/add_to_playlist_sheet.dart';
 import '../providers.dart';
 import '../queue/queue_controller.dart';
+import '../queue/queue_item.dart';
 import '../queue/queue_persistence.dart';
 import '../queue/queue_state.dart';
 import '../queue/queue_view.dart';
 import '../radio/radio_controller.dart';
 import '../settings/client_prefs.dart';
-import '../sharing/share_dialog.dart';
 import '../shell/commands.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
@@ -31,6 +30,8 @@ import '../shell/shell_messages.dart';
 import 'autoplay_gate.dart';
 import 'lyrics.dart';
 import 'now_playing_controller.dart';
+import 'now_playing_links.dart';
+import 'now_playing_menu.dart';
 import 'now_playing_slot.dart';
 import 'output_volume.dart';
 import 'play_state_controller.dart';
@@ -206,6 +207,10 @@ class _PlayingDeckBarState extends ConsumerState<_PlayingDeckBar> {
     // here, in the full player, or from the menu.
     final spans = _spansTwoWays(session);
     final scope = ref.watch(bookTimelineScopeProvider);
+    final links = item == null ? null : _linksOf(context, item);
+    final VoidCallback? menu = item == null
+        ? null
+        : () => unawaited(_showActions(context, ref, item, session));
 
     return _EngineTransport(
       // Playback's word rather than the session's: a start in flight has
@@ -288,12 +293,10 @@ class _PlayingDeckBarState extends ConsumerState<_PlayingDeckBar> {
                   ),
                 ),
           onExpand: () => context.pushOnce(WaxRoute.nowPlaying),
-          onLongPress: item == null
-              ? null
-              : () => unawaited(_showActions(context, ref, item, session)),
-          onMore: item == null
-              ? null
-              : () => unawaited(_showActions(context, ref, item, session)),
+          onLongPress: menu,
+          onMore: menu,
+          titleLink: links?.title,
+          subtitleLink: links?.subtitle,
           onQueue: () => openQueue(context, ref),
           // The command's own gate, and a cluster only the wide bar has.
           onLyrics: wide && lyricsAvailable(now)
@@ -455,9 +458,8 @@ class _RadioDeckBar extends ConsumerWidget {
 ///
 /// No artwork: a session frame carries a title, an artist, and a duration
 /// per entry and no cover, so the bar draws a monogram from the title.
-/// Asking the catalog for one would be a request per crossing for a
-/// 48-pixel square, and the pid a frame carries is the item's, which the
-/// player screen is the surface for.
+/// The entry's own summary is read for where its lines lead and for its
+/// menu, and only for those: a frame carries no album or artist to go to.
 class _RemoteDeckBar extends ConsumerWidget {
   const _RemoteDeckBar({required this.remote});
 
@@ -482,6 +484,20 @@ class _RemoteDeckBar extends ConsumerWidget {
     // room for a track, and squeezing one in is how that bar stops being
     // one line.
     final volume = remote.volumeControl ? (remote.volume ?? 1.0) : null;
+    final pid = entry?.pid ?? '';
+    final read = pid.isEmpty ? null : ref.watch(queueItemProvider(pid));
+    final item = read?.value;
+    final links = item == null ? null : _linksOf(context, item);
+    final VoidCallback? menu = item == null
+        ? null
+        : () => unawaited(
+            showNowPlayingMenu(
+              context,
+              ref,
+              item,
+              positionMs: controller.position.value.inMilliseconds,
+            ),
+          );
 
     return DeckBar(
       ids: _ids,
@@ -516,6 +532,11 @@ class _RemoteDeckBar extends ConsumerWidget {
         // label rather than becoming a control that cannot undo itself.
         // The slider reaches zero on its own.
         onExpand: () => context.pushOnce(WaxRoute.remote),
+        onLongPress: menu,
+        onMore: menu,
+        menuPending: read != null && read.isLoading,
+        titleLink: links?.title,
+        subtitleLink: links?.subtitle,
         // The cast control is how you get back: the picker is where
         // leaving a remote session is spelled out as a choice.
         onCast: () =>
@@ -703,102 +724,80 @@ class _EngineTransportState extends ConsumerState<_EngineTransport> {
   );
 }
 
-/// The item's context menu: what the bar's overflow opens, and what a
-/// long press on it opens too.
+({NowPlayingLink? title, NowPlayingLink? subtitle}) _linksOf(
+  BuildContext context,
+  ItemSummary item,
+) => nowPlayingLinks(
+  context,
+  item,
+  titleId: SemanticsIds.deckTitle,
+  subtitleId: SemanticsIds.deckSubtitle,
+);
+
+/// The menu of what plays here: the item's own, and what the bar adds.
 Future<void> _showActions(
   BuildContext context,
   WidgetRef ref,
   ItemSummary item,
   PlaybackSession? session,
 ) {
-  // Read at open time, not at tap time: the sheet is a snapshot of where
-  // the item stood when it was asked about.
-  final positionMs = session?.displayPosition.inMilliseconds ?? 0;
-  // Captured for the same reason, and this one is load-bearing. A sheet
-  // outlives the surface that opened it, and this one is opened from a
-  // bar that comes and goes on its own: clearing the queue, a routed
-  // Connect command, or a station taking the engine all replace it while
-  // the sheet is still up. Reaching back through the bar's own context
-  // then lands on an element that is no longer in the tree. The root
-  // navigator and the router outlive both, so what was tapped still
-  // happens.
-  final rootContext = Navigator.of(context, rootNavigator: true).context;
+  // Captured at open time, and this is load-bearing. A sheet outlives the
+  // surface that opened it, and this one is opened from a bar that comes
+  // and goes on its own: clearing the queue, a routed Connect command, or
+  // a station taking the engine all replace it while the sheet is still
+  // up. The router and these notifiers outlive the bar, so what was tapped
+  // still happens.
   final router = GoRouter.of(context);
   final l10n = context.l10n;
   final scope = ref.read(bookTimelineScopeProvider);
   final scopes = ref.read(bookTimelineScopeProvider.notifier);
-  return showWaxSheet<void>(
-    context: context,
-    builder: (sheetContext) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          WaxOptionRow(
-            glyph: WaxIcons.playlists,
-            title: l10n.playerAddToPlaylist,
-            onTap: () {
-              Navigator.of(sheetContext).pop();
-              unawaited(showAddToPlaylistSheet(rootContext, item: item));
-            },
-          ),
-          WaxOptionRow(
-            glyph: WaxIcons.share,
-            title: l10n.playerShareLink,
-            onTap: () {
-              Navigator.of(sheetContext).pop();
-              unawaited(
-                showShareLinkDialog(
-                  rootContext,
-                  pid: item.pid,
-                  title: item.title,
-                  // Episodes offer the current position as the share's
-                  // start point; other media share from the top.
-                  positionMs: item.mediaType == MediaType.podcast
-                      ? positionMs
-                      : null,
-                ),
-              );
-            },
-          ),
-          // The compact bar has no timecode to press, so this row is its
-          // way to switch.
-          if (_spansTwoWays(session))
-            WaxOptionRow(
-              key: const ValueKey(SemanticsIds.deckSpanToggle),
-              semanticsId: SemanticsIds.deckSpanToggle,
-              glyph: WaxIcons.audiobooks,
-              title: _spanAction(l10n, scope),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                scopes.toggle();
-              },
-            ),
-          WaxOptionRow(
-            glyph: WaxIcons.expand,
-            title: l10n.playerOpenPlayer,
-            onTap: () {
-              Navigator.of(sheetContext).pop();
-              router.pushOnce(WaxRoute.nowPlaying);
-            },
-          ),
-          // Desktop, and only where the window layer answered: the
-          // sheet's other rows are true everywhere, and a row that
-          // opened nothing on a phone would be the one exception.
-          if (ref.read(miniWindowProvider).available)
-            WaxOptionRow(
-              // A registered id that never reaches the tree is a spec
-              // that matches nothing (rule 8).
-              key: const ValueKey(SemanticsIds.deckMiniWindow),
-              semanticsId: SemanticsIds.deckMiniWindow,
-              glyph: WaxIcons.collapse,
-              title: l10n.playerMiniWindow,
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                unawaited(ref.read(miniWindowProvider.notifier).enter());
-              },
-            ),
-        ],
+  final miniWindow = ref.read(miniWindowProvider.notifier);
+  final hasMiniWindow = ref.read(miniWindowProvider).available;
+  final spans = _spansTwoWays(session);
+  return showNowPlayingMenu(
+    context,
+    ref,
+    item,
+    // Where the item stood when it was asked about.
+    positionMs: session?.displayPosition.inMilliseconds ?? 0,
+    extras: (close) => <Widget>[
+      // The compact bar has no timecode to press, so this row is its
+      // way to switch.
+      if (spans)
+        WaxOptionRow(
+          key: const ValueKey(SemanticsIds.deckSpanToggle),
+          semanticsId: SemanticsIds.deckSpanToggle,
+          glyph: WaxIcons.audiobooks,
+          title: _spanAction(l10n, scope),
+          onTap: () {
+            close();
+            scopes.toggle();
+          },
+        ),
+      WaxOptionRow(
+        glyph: WaxIcons.expand,
+        title: l10n.playerOpenPlayer,
+        onTap: () {
+          close();
+          router.pushOnce(WaxRoute.nowPlaying);
+        },
       ),
-    ),
+      // Desktop, and only where the window layer answered: the
+      // sheet's other rows are true everywhere, and a row that
+      // opened nothing on a phone would be the one exception.
+      if (hasMiniWindow)
+        WaxOptionRow(
+          // A registered id that never reaches the tree is a spec
+          // that matches nothing (rule 8).
+          key: const ValueKey(SemanticsIds.deckMiniWindow),
+          semanticsId: SemanticsIds.deckMiniWindow,
+          glyph: WaxIcons.collapse,
+          title: l10n.playerMiniWindow,
+          onTap: () {
+            close();
+            unawaited(miniWindow.enter());
+          },
+        ),
+    ],
   );
 }

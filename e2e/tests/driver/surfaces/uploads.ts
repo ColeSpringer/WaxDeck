@@ -384,10 +384,11 @@ export class Uploads extends Surface {
     await this.playlistCopy().waitFor({ timeout: T.nav });
   }
 
-  /// Turn the playlist switch on. The dialog grows both ways as it does,
-  /// so the press waits for the switch to be at rest.
+  /// Turn the playlist switch on. What a link offers stands at the foot of
+  /// the dialog, which a short window scrolls, so it is wheeled into reach
+  /// first, as are the name and the sync switch it brings.
   async makePlaylist(): Promise<void> {
-    await rectAtRest(this.playlistCopy());
+    await wheelIntoReach(this.ctx.page, this.playlistCopy());
     await clickThrough(this.playlistCopy(), this.playlistNameInput());
   }
 
@@ -396,7 +397,7 @@ export class Uploads extends Surface {
   /// reads empty until then.
   async focusPlaylistName(): Promise<Locator> {
     const input = this.playlistNameInput();
-    await rectAtRest(input);
+    await wheelIntoReach(this.ctx.page, input);
     await input.click({ timeout: T.step });
     await expect(input).toBeFocused({ timeout: T.step });
     return input;
@@ -410,7 +411,7 @@ export class Uploads extends Surface {
   /// time to show.
   async keepInSync(): Promise<void> {
     const toggle = this.playlistSync();
-    await rectAtRest(toggle);
+    await wheelIntoReach(this.ctx.page, toggle);
     await clickThrough(toggle, toggle.and(this.ctx.page.locator('[aria-checked="true"]')));
   }
 

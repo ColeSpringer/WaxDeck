@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../tokens/colors.dart';
 import '../tokens/typography.dart';
 import 'controls.dart';
+import 'form_dialog.dart';
 import 'prose.dart';
 
 /// A generated document on screen, selectable, with one button that puts
@@ -32,20 +33,9 @@ Future<void> showDocumentDialog(
   Key? documentKey,
 }) => showDialog<void>(
   context: context,
-  builder: (context) => AlertDialog(
+  builder: (context) => WaxFormDialog(
     title: Text(title),
-    content: SizedBox(
-      width: 480,
-      child: SingleChildScrollView(
-        child: WaxProse(
-          document,
-          key: documentKey,
-          style: WaxType.monoData.copyWith(
-            color: WaxColors.of(context).textPrimary,
-          ),
-        ),
-      ),
-    ),
+    width: WaxFormDialog.wide,
     actions: <Widget>[
       WaxButton(
         label: closeLabel,
@@ -63,6 +53,15 @@ Future<void> showDocumentDialog(
           if (navigator.mounted) navigator.pop();
           onCopied?.call();
         },
+      ),
+    ],
+    children: <Widget>[
+      WaxProse(
+        document,
+        key: documentKey,
+        style: WaxType.monoData.copyWith(
+          color: WaxColors.of(context).textPrimary,
+        ),
       ),
     ],
   ),

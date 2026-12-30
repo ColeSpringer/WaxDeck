@@ -1420,7 +1420,8 @@ class MediaListRow extends StatelessWidget {
 
 /// The one bottom sheet every row menu shares, holding the browser's menu
 /// off as [showWaxMenu] does. Rows scroll unless [scrolls] is false (a sheet
-/// scrolling its own under a pinned header); answers what it closed with.
+/// scrolling its own under a pinned header, which keeps its own sides too,
+/// inside its scroll view); answers what it closed with.
 Future<T?> showWaxOptionSheet<T>(
   BuildContext context, {
   required WidgetBuilder builder,
@@ -1443,7 +1444,10 @@ Future<T?> showWaxOptionSheet<T>(
                 padding: padding,
                 child: builder(sheetContext),
               )
-            : Padding(padding: padding, child: builder(sheetContext)),
+            : Padding(
+                padding: padding.copyWith(left: 0, right: 0),
+                child: builder(sheetContext),
+              ),
       ),
     ),
   );

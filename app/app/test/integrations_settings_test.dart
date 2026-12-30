@@ -19,6 +19,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'wax_finders.dart';
+import 'scroll_lane.dart';
 
 /// The switch inside one event row. The key names the row; the control
 /// is what a tap has to land on.
@@ -234,6 +235,42 @@ void expectSkeletonNotSpinner() {
   expect(find.byType(SkeletonShapes), findsOneWidget);
   expect(find.byType(WaxSpinner), findsNothing);
 }
+
+void _window(WidgetTester tester, Size size) {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+}
+
+/// Every event the server knows, so the editor's checklist is as long as
+/// it gets.
+final _everyEvent = <NotifyEvent>[
+  for (final name in const [
+    'join-requested',
+    'backup-completed',
+    'backup-failed',
+    'catalog-reset',
+  ])
+    NotifyEvent(name: name, scope: 'server', description: ''),
+  for (final name in const [
+    'episode-arrived',
+    'episode-downloaded',
+    'feed-disabled',
+    'subscription-failed',
+    'gpodder-device-removed',
+    'review-ready',
+    'import-completed',
+    'playlist-synced',
+    'invite-used',
+    'job-finished',
+    'job-failed',
+    'tool-task-failed',
+    'download-incomplete',
+    'health-fix-finished',
+    'cover-not-found',
+  ])
+    NotifyEvent(name: name, scope: 'user', description: ''),
+];
 
 void main() {
   group('while loading', () {
@@ -1625,6 +1662,204 @@ void main() {
         expect(find.byKey(row), findsOneWidget);
         expect(tester.widget<WaxIconButton>(find.byKey(press)).busy, isFalse);
       });
+    }
+  });
+
+  group('a dialog keeps clear of its scrollbar', () {
+    Future<void> open(
+      WidgetTester tester,
+      FakeRepository repo,
+      Widget section,
+      String id,
+    ) async {
+      _window(tester, const Size(1280, 600));
+      await _mount(tester, repo, section);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.bySemanticsIdentifier(id));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(id));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the notification target editor', (tester) async {
+      final repo = _adminRepo()
+        ..notifyEvents = _everyEvent
+        ..notificationTargetError = const WaxDeckApiException(
+          code: 'invalid-request',
+          message: 'the destination resolves to a private address',
+        );
+      await open(
+        tester,
+        repo,
+        const PersonalNotificationTargetsSection(),
+        SemanticsIds.notifyTargetAdd,
+      );
+      await tester.tap(find.byKey(const Key('notify-target-kind')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Webhook').last);
+      await tester.pumpAndSettle();
+      expectScrollLanesClear(tester, 'the fields');
+
+      await tester.enterText(
+        find.byKey(const ValueKey('notify-config-url')),
+        'https://hook.example.net/wax',
+      );
+      await tester.ensureVisible(find.byKey(const Key('notify-target-muted')));
+      await tester.pumpAndSettle();
+      expectScrollLanesClear(tester, 'the switches');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('the Last.fm credentials', (tester) async {
+      final repo = _adminRepo()
+        ..scrobblingConfig = const ScrobblingAdminConfig(
+          lastfmConfigured: true,
+          lastfmSource: 'settings',
+          lastfmApiKey: 'key-abc',
+          lastfmSecretSet: true,
+        )
+        ..scrobblers = [
+          const Scrobbler(service: 'lastfm', available: true, connected: false),
+        ];
+      await open(
+        tester,
+        repo,
+        const ScrobblingSection(),
+        SemanticsIds.scrobblerSetupLastfm,
+      );
+      await tester.enterText(find.byKey(const Key('lastfm-api-key-field')), '');
+      await tester.enterText(
+        find.byKey(const Key('lastfm-secret-field')),
+        'secret-456',
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.lastfmCredentialsSave),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('lastfm-refusal')), findsOneWidget);
+      expectScrollLanesClear(tester, 'the pair and its refusal');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('the ListenBrainz token', (tester) async {
+      final repo = FakeRepository()
+        ..connectError = const WaxDeckApiException(
+          code: 'invalid-request',
+          message: 'the service did not accept this token',
+        );
+      await open(
+        tester,
+        repo,
+        const ScrobblingSection(),
+        SemanticsIds.scrobblerConnect('listenbrainz'),
+      );
+      await tester.enterText(
+        find.byKey(const Key('listenbrainz-token-field')),
+        'bad',
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.listenbrainzConnectConfirm),
+      );
+      await tester.pumpAndSettle();
+      expectScrollLanesClear(tester, 'the fields and the refusal');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a new app password', (tester) async {
+      await open(
+        tester,
+        FakeRepository(),
+        const AppPasswordsSection(),
+        SemanticsIds.appPasswordAdd,
+      );
+      expectScrollLanesClear(tester, 'the label');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  });
+
+  testWidgets('changing the kind of a target leaves the picker where it is', (
+    tester,
+  ) async {
+    _window(tester, const Size(1280, 2400));
+    await _mount(
+      tester,
+      FakeRepository(),
+      const PersonalNotificationTargetsSection(),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.notifyTargetAdd));
+    await tester.pumpAndSettle();
+    final picker = find.byKey(const Key('notify-target-kind'));
+    // The control hangs from the row's end, so its width may change.
+    final before = tester.getTopRight(picker);
+
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discord').last);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('notify-config-token')), findsNothing);
+    expect(tester.getTopRight(picker), before);
+  });
+
+  testWidgets('a refused target is brought into view under the checklist', (
+    tester,
+  ) async {
+    _window(tester, const Size(1280, 720));
+    await _mount(
+      tester,
+      _adminRepo()..notifyEvents = _everyEvent,
+      const PersonalNotificationTargetsSection(),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.notifyTargetAdd));
+    await tester.pumpAndSettle();
+
+    final line = find.byKey(const Key('notify-target-error'));
+    await tester.tap(find.byKey(const Key('notify-target-save')));
+    await tester.pumpAndSettle();
+    expect(line.hitTestable(), findsOneWidget);
+
+    // Back up to the field, and refused again for the same reason.
+    await tester.ensureVisible(find.byKey(const Key('notify-target-label')));
+    await tester.pumpAndSettle();
+    expect(line.hitTestable(), findsNothing);
+    await tester.tap(find.byKey(const Key('notify-target-save')));
+    await tester.pumpAndSettle();
+    expect(line.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a refused token and a refused key pair are brought into view, '
+      'over a phone keyboard', (tester) async {
+    tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+    _window(tester, const Size(844, 390));
+    final repo = _adminRepo()
+      ..connectError = const WaxDeckApiException(
+        code: 'invalid-request',
+        message: 'the service did not accept this token',
+      );
+    await _mount(tester, repo, const ScrobblingSection());
+    await tester.pumpAndSettle();
+    for (final (open, field, save, line) in <(String, String, String, String)>[
+      (
+        SemanticsIds.scrobblerConnect('listenbrainz'),
+        'listenbrainz-token-field',
+        SemanticsIds.listenbrainzConnectConfirm,
+        'listenbrainz-refusal',
+      ),
+      (
+        SemanticsIds.scrobblerSetupLastfm,
+        'lastfm-api-key-field',
+        SemanticsIds.lastfmCredentialsSave,
+        'lastfm-refusal',
+      ),
+    ]) {
+      final opener = find.bySemanticsIdentifier(open);
+      await tester.ensureVisible(opener);
+      await tester.pumpAndSettle();
+      await tester.tap(opener);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(Key(field)), 'bad');
+      await tester.tap(find.bySemanticsIdentifier(save));
+      await tester.pumpAndSettle();
+      expect(find.byKey(Key(line)).hitTestable(), findsOneWidget, reason: line);
+      Navigator.of(tester.element(find.byType(WaxFormDialog))).pop();
+      await tester.pumpAndSettle();
     }
   });
 }

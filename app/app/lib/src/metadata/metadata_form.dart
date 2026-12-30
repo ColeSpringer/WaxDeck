@@ -2128,6 +2128,9 @@ class MetadataSaveBar extends StatelessWidget {
                   constraints: const BoxConstraints(maxHeight: 160),
                   child: ListView.builder(
                     shrinkWrap: true,
+                    padding: EdgeInsetsDirectional.only(
+                      end: WaxScrollLane.of(context),
+                    ),
                     itemCount: writeBackFailures.length,
                     itemBuilder: (context, index) {
                       return Text(

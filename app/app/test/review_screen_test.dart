@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/artwork/artwork_providers.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
+import 'package:waxdeck/src/queue/queue_panel.dart';
 import 'package:waxdeck/src/review/review_controller.dart';
 import 'package:waxdeck/src/review/review_entry_screen.dart';
 import 'package:waxdeck/src/review/review_screen.dart';
@@ -19,6 +20,7 @@ import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/shell/shortcuts.dart';
+import 'package:waxdeck/src/shell/side_panel.dart';
 import 'package:waxdeck/src/sync/refresh_in_place.dart';
 import 'package:waxdeck/src/uploads/uploads_controller.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -5430,6 +5432,27 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls.map((c) => c.entryId), ['rv-1', 'rv-2']);
       expect(location(router), WaxRoute.reviewEntry('rv-3'));
+    });
+
+    testWidgets('draw the confirmation at a readable width beside a panel '
+        'over the entry', (tester) async {
+      final repo = signedIn();
+      _seedThree(repo);
+      await openInApp(tester, repo, 'rv-1');
+      tester.view.physicalSize = const Size(1024, 1000);
+      ProviderScope.containerOf(tester.element(find.byType(ReviewSurface)))
+          .read(sidePanelProvider.notifier)
+          .toggle(WaxPanel.queue);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReviewEntryView), findsOneWidget);
+      ProviderScope.containerOf(tester.element(find.byType(ReviewSurface)))
+          .read(shellMessengerProvider)
+          .answer('Decided 1 entry');
+      await tester.pumpAndSettle();
+
+      final bar = messageBar(tester, 'Decided 1 entry');
+      expect(bar.right, lessThan(tester.getRect(find.byType(QueuePanel)).left));
+      expect(bar.width, greaterThan(250));
     });
 
     testWidgets('leave the buttons under a confirmation drawn clear of them '

@@ -157,18 +157,9 @@ class _TimezoneDialogState extends ConsumerState<_TimezoneDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.settingsTimezoneTitle),
-      content: WaxTextField(
-        key: const Key('timezone-field'),
-        controller: _controller,
-        label: l10n.settingsTimezoneFieldLabel,
-        hint: l10n.settingsTimezoneFieldHint,
-        helperText: l10n.settingsTimezoneFieldHelp,
-        errorText: _error,
-        autofocus: true,
-        onSubmitted: (_) => _save(),
-      ),
+      width: WaxFormDialog.narrow,
       actions: [
         WaxButton(
           label: l10n.commonCancel,
@@ -180,6 +171,18 @@ class _TimezoneDialogState extends ConsumerState<_TimezoneDialog> {
           label: l10n.commonSave,
           busy: _busy,
           onPressed: _save,
+        ),
+      ],
+      children: [
+        WaxTextField(
+          key: const Key('timezone-field'),
+          controller: _controller,
+          label: l10n.settingsTimezoneFieldLabel,
+          hint: l10n.settingsTimezoneFieldHint,
+          helperText: l10n.settingsTimezoneFieldHelp,
+          errorText: _error,
+          autofocus: true,
+          onSubmitted: (_) => _save(),
         ),
       ],
     );

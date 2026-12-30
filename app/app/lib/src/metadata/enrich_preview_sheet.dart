@@ -38,18 +38,24 @@ class _EnrichPreviewSheet extends StatelessWidget {
         explicitChildNodes: true,
         identifier: SemanticsIds.enrichPreview,
         child: Padding(
-          padding: const EdgeInsets.all(WaxSpace.s16),
+          padding: const EdgeInsets.symmetric(vertical: WaxSpace.s16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               // Empty, the line under it says the same, so no tip.
-              SectionHeader(
-                title: l10n.metadataPreviewTitle,
-                info: preview.isEmpty ? null : l10n.metadataPreviewBuiltinsHelp,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
+                child: SectionHeader(
+                  title: l10n.metadataPreviewTitle,
+                  info: preview.isEmpty
+                      ? null
+                      : l10n.metadataPreviewBuiltinsHelp,
+                ),
               ),
               Flexible(
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
@@ -91,24 +97,27 @@ class _EnrichPreviewSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: WaxSpace.s16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: <Widget>[
-                  WaxButton(
-                    label: l10n.commonCancel,
-                    kind: WaxButtonKind.text,
-                    semanticsId: SemanticsIds.enrichPreviewCancel,
-                    onPressed: () => Navigator.of(context).pop(false),
-                  ),
-                  const SizedBox(width: WaxSpace.s8),
-                  WaxButton(
-                    label: preview.isEmpty
-                        ? l10n.metadataPreviewFetchAnyway
-                        : l10n.metadataPreviewApply,
-                    semanticsId: SemanticsIds.enrichPreviewApply,
-                    onPressed: () => Navigator.of(context).pop(true),
-                  ),
-                ],
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: <Widget>[
+                    WaxButton(
+                      label: l10n.commonCancel,
+                      kind: WaxButtonKind.text,
+                      semanticsId: SemanticsIds.enrichPreviewCancel,
+                      onPressed: () => Navigator.of(context).pop(false),
+                    ),
+                    const SizedBox(width: WaxSpace.s8),
+                    WaxButton(
+                      label: preview.isEmpty
+                          ? l10n.metadataPreviewFetchAnyway
+                          : l10n.metadataPreviewApply,
+                      semanticsId: SemanticsIds.enrichPreviewApply,
+                      onPressed: () => Navigator.of(context).pop(true),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

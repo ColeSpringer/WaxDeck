@@ -31,6 +31,7 @@ ItemSummary bookItemSummary(BookDetail book) => ComposedSummary(
   mediaType: MediaType.audiobook,
   title: book.title,
   artist: book.authors.isEmpty ? null : book.authors.join(', '),
+  artistPid: book.authorPid,
   album: book.series,
   durationMs: book.durationMs,
   artUrl: book.artUrl,

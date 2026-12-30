@@ -5,6 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../player/now_playing_links.dart';
+import '../player/now_playing_menu.dart';
+import '../queue/queue_item.dart';
 import '../shell/navigation_history.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
@@ -65,6 +68,19 @@ class _Remote extends ConsumerWidget {
     final l10n = context.l10n;
     final entry = remote.currentEntry;
     final session = remote.session;
+    // A session names its entries and carries no more, so what it links to
+    // comes from the item. Null while that resolves and once refused.
+    final pid = entry?.pid ?? '';
+    final read = pid.isEmpty ? null : ref.watch(queueItemProvider(pid));
+    final item = read?.value;
+    final links = item == null
+        ? null
+        : nowPlayingLinks(
+            context,
+            item,
+            titleId: SemanticsIds.remoteTitleLink,
+            subtitleId: SemanticsIds.remoteArtistLink,
+          );
 
     return WaxScaffold(
       title: remote.endpointNameIn(l10n),
@@ -80,6 +96,24 @@ class _Remote extends ConsumerWidget {
           onPressed: () =>
               unawaited(showDevicePicker(context, from: CastSource.elsewhere)),
         ),
+        // In its place while a song is read, or cast would move under the
+        // pointer at each one.
+        if (item != null || (read?.isLoading ?? false))
+          WaxIconButton(
+            glyph: WaxIcons.more,
+            label: context.waxL10n.commonMore,
+            semanticsId: SemanticsIds.remoteMore,
+            onPressed: item == null
+                ? null
+                : () => unawaited(
+                    showNowPlayingMenu(
+                      context,
+                      ref,
+                      item,
+                      positionMs: controller.position.value.inMilliseconds,
+                    ),
+                  ),
+          ),
       ],
       slivers: <Widget>[
         SliverToBoxAdapter(
@@ -100,19 +134,30 @@ class _Remote extends ConsumerWidget {
                     color: colors.accent,
                   ),
                 ),
-                const SizedBox(height: WaxSpace.s16),
-                Text(
+                // Each line holds a link's room whether or not it is one,
+                // so nothing moves as the item resolves.
+                NowPlayingLine(
                   entry?.title ?? l10n.devicesPlaying,
+                  link: links?.title,
                   textAlign: TextAlign.center,
                   style: WaxType.titleEntity.copyWith(
                     color: colors.textPrimary,
                   ),
+                  room: const EdgeInsets.only(
+                    top: WaxSpace.s16,
+                    bottom: WaxSpace.s4,
+                  ),
                 ),
                 if (entry?.artist != null)
-                  Text(
+                  NowPlayingLine(
                     entry!.artist!,
+                    link: links?.subtitle,
                     textAlign: TextAlign.center,
                     style: WaxType.body.copyWith(color: colors.textSecondary),
+                    room: const EdgeInsets.only(
+                      top: WaxSpace.s8,
+                      bottom: WaxSpace.s16,
+                    ),
                   ),
                 Text(
                   <String?>[

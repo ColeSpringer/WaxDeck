@@ -16,6 +16,7 @@ class WaxFocusRing extends StatelessWidget {
     required this.child,
     this.borderRadius = WaxRadius.thumb,
     this.surface,
+    this.inset = EdgeInsets.zero,
     super.key,
   });
 
@@ -25,6 +26,10 @@ class WaxFocusRing extends StatelessWidget {
 
   /// The colour immediately under the ring. Defaults to the card surface.
   final Color? surface;
+
+  /// How far inside [child] the ring's box is, for a target larger than
+  /// what it draws whose ring would cross a neighbour.
+  final EdgeInsets inset;
 
   @override
   Widget build(BuildContext context) {
@@ -45,6 +50,7 @@ class WaxFocusRing extends StatelessWidget {
               innerWidth: layout.focusRingInnerWidth,
               outerWidth: layout.focusRingWidth,
               offset: layout.focusRingOffset,
+              inset: inset,
             )
           : null,
       child: child,
@@ -60,6 +66,7 @@ class _FocusRingPainter extends CustomPainter {
     required this.innerWidth,
     required this.outerWidth,
     required this.offset,
+    required this.inset,
   });
 
   final BorderRadius radius;
@@ -68,10 +75,11 @@ class _FocusRingPainter extends CustomPainter {
   final double innerWidth;
   final double outerWidth;
   final double offset;
+  final EdgeInsets inset;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
+    final rect = inset.deflateRect(Offset.zero & size);
     final innerRect = radius.toRRect(rect.inflate(offset));
     final outerRect = radius.toRRect(rect.inflate(offset + innerWidth));
     canvas.drawRRect(
@@ -92,5 +100,5 @@ class _FocusRingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_FocusRingPainter old) =>
-      old.inner != inner || old.outer != outer;
+      old.inner != inner || old.outer != outer || old.inset != inset;
 }

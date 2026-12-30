@@ -166,6 +166,51 @@ Future<List<String>> _pumpButton(
 }
 
 void main() {
+  testWidgets(
+    'a rail with less room than it takes scrolls to its foot',
+    (tester) async {
+      tester.view
+        ..physicalSize = const Size(740, 296)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var opened = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildWaxTheme(),
+          home: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              WaxNavRail(
+                destinations: _primary,
+                selected: _primary.first.name,
+                onSelect: (_) {},
+                secondary: _secondary,
+                account: WaxIconButton(
+                  glyph: WaxIcons.artists,
+                  label: 'Account',
+                  onPressed: () => opened++,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final account = find.bySemanticsLabel('Account');
+      await tester.drag(find.byType(WaxNavRail), const Offset(0, -200));
+      await tester.pumpAndSettle();
+      await tester.tap(account.hitTestable());
+      expect(opened, 1);
+      // No thumb over the glyphs.
+      expect(find.byType(Scrollbar), findsNothing);
+    },
+    variant: const TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }),
+  );
+
   group('shell frame', () {
     // The four size classes, and the one piece of chrome each is
     // supposed to show. A window that shows two of them (or none) is the

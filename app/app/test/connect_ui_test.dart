@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 // Override lives here rather than in the root library.
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/connect/connect_bus.dart';
@@ -13,10 +14,15 @@ import 'package:waxdeck/src/connect/device_picker.dart';
 import 'package:waxdeck/src/connect/remote_screen.dart';
 import 'package:waxdeck/src/connect/remote_session.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
+import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
+import 'package:waxdeck/src/queue/queue_item.dart';
+import 'package:waxdeck/src/shell/adaptive_shell.dart';
+import 'package:waxdeck/src/shell/router.dart';
+import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
@@ -53,6 +59,8 @@ const _offline = PlayerEndpoint(
 PlaybackSessionInfo _session({
   bool playing = true,
   String? endpointName = 'Kitchen speaker',
+  String? artist,
+  String pid = 'tr-x',
 }) => PlaybackSessionInfo(
   id: 'ps-remote',
   endpointId: 'pe-speaker',
@@ -66,8 +74,13 @@ PlaybackSessionInfo _session({
   rate: 1,
   volume: 0.8,
   queueVersion: 1,
-  entries: const [
-    PlaybackSessionEntry(pid: 'tr-x', title: 'Alpha', durationMs: 30000),
+  entries: [
+    PlaybackSessionEntry(
+      pid: pid,
+      title: 'Alpha',
+      artist: artist,
+      durationMs: 30000,
+    ),
   ],
 );
 
@@ -873,6 +886,198 @@ void main() {
       endpointId: 'pe-me',
     ));
     expect(container.read(remoteSessionProvider), isNull);
+  });
+
+  group('what the remote screen names', () {
+    const album = 'al-01JZX5N8QW3F4V9T2B7KDALBUM1';
+    const artist = 'ar-01JZX5N8QW3F4V9T2B7KDARTIST';
+
+    // The whole app: the screen is an overlay beside its shell.
+    Future<GoRouter> pumpOver(
+      WidgetTester tester,
+      List<ItemSummary> items, {
+      Future<ItemSummary>? read,
+      String pid = 'tr-x',
+      void Function(FakeRepository repo)? seed,
+    }) async {
+      final repo = FakeRepository(
+        sessionState: const SessionState(
+          authenticated: true,
+          user: WaxDeckUser(
+            id: 'us-1',
+            username: 'reader',
+            roles: <String>['member'],
+          ),
+        ),
+        items: items,
+      )..playerEndpoints = [_endpoint];
+      seed?.call(repo);
+      final container = _container(
+        repo: repo,
+        extra: [
+          connectBusProvider.overrideWith((ref) {
+            final bus = ConnectBus(send: (_) => true);
+            ref.onDispose(bus.dispose);
+            return bus;
+          }),
+          if (read != null) queueItemProvider.overrideWith((ref, pid) => read),
+        ],
+      );
+      await pumpWholeApp(tester, container: container, disableAnimations: true);
+      container
+          .read(remoteSessionProvider.notifier)
+          .adopt(_session(artist: 'Nightjar', pid: pid));
+      final router = container.read(routerProvider);
+      unawaited(router.push<void>(WaxRoute.remote));
+      await tester.pumpAndSettle();
+      return router;
+    }
+
+    void leftTheScreen() {
+      expect(
+        find.byType(RemoteControlScreen, skipOffstage: false),
+        findsNothing,
+      );
+      expect(find.byType(AdaptiveShell, skipOffstage: false), findsOneWidget);
+    }
+
+    const alpha = ItemSummary(
+      pid: 'tr-x',
+      mediaType: MediaType.music,
+      title: 'Alpha',
+      artist: 'Nightjar',
+      artistPid: artist,
+      albumPid: album,
+      durationMs: 30000,
+    );
+
+    testWidgets('the remote screen opens the album', (tester) async {
+      final router = await pumpOver(tester, [alpha]);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.remoteArtistLink),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.remoteTitleLink),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        router.topLocation,
+        WaxRoute.musicBucket(MusicDimension.albums, album),
+      );
+      leftTheScreen();
+    });
+
+    testWidgets('More opens the item\'s menu', (tester) async {
+      final router = await pumpOver(tester, [alpha]);
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.remoteMore));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.itemMenuGoArtist),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        router.topLocation,
+        WaxRoute.musicBucket(MusicDimension.artists, artist),
+      );
+      leftTheScreen();
+    });
+
+    testWidgets("More has the deck's own rows too", (tester) async {
+      await pumpOver(tester, [alpha]);
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.remoteMore));
+      await tester.pumpAndSettle();
+      expect(find.text('Add to playlist'), findsOneWidget);
+      expect(find.text('Share link'), findsOneWidget);
+    });
+
+    testWidgets('an episode leads to its show, and shares from where it '
+        'stands', (tester) async {
+      const show = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
+      const episode = 'ep-01JZX5N8QW3F4V9T2B7KDEP0001';
+      final router = await pumpOver(
+        tester,
+        // As the item read answers: with no show.
+        const [
+          ItemSummary(
+            pid: episode,
+            mediaType: MediaType.podcast,
+            title: 'Alpha',
+            artist: 'Nightjar',
+            durationMs: 30000,
+          ),
+        ],
+        pid: episode,
+        seed: (repo) => repo
+          ..addSubscription(testShow(show))
+          ..episodesByShow[show] = [testEpisode(episode)],
+      );
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.remoteMore));
+      await tester.pumpAndSettle();
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.itemMenuGoShow),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.itemMenuShareItem),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.shareStartAt),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.remoteArtistLink),
+      );
+      await tester.pumpAndSettle();
+      expect(router.topLocation, WaxRoute.show(show));
+      leftTheScreen();
+    });
+
+    testWidgets('More keeps its place while a song is read', (tester) async {
+      final read = Completer<ItemSummary>();
+      await pumpOver(tester, [alpha], read: read.future);
+      final more = find.bySemanticsIdentifier(SemanticsIds.remoteMore);
+      final cast = find.bySemanticsIdentifier(SemanticsIds.deckCast);
+      final before = (tester.getRect(more), tester.getRect(cast));
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.itemMenuDetails),
+        findsNothing,
+      );
+
+      read.complete(alpha);
+      await tester.pumpAndSettle();
+      expect((tester.getRect(more), tester.getRect(cast)), before);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.itemMenuDetails),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an entry the library refuses stays text', (tester) async {
+      await pumpOver(tester, const <ItemSummary>[]);
+      for (final line in const <String>['Alpha', 'Nightjar']) {
+        expect(
+          find.descendant(
+            of: find.byType(RemoteControlScreen),
+            matching: find.text(line),
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.remoteTitleLink),
+        findsNothing,
+      );
+      expect(find.bySemanticsIdentifier(SemanticsIds.remoteMore), findsNothing);
+    });
   });
 
   group('the remote screen in the listener\'s language', () {

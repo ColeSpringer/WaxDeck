@@ -1064,6 +1064,27 @@ void main() {
       expect(now.loading, isFalse);
     });
 
+    test('an episode a queue row read first is held with its show', () async {
+      const episode = 'ep-01JZX5N8QW3F4V9T2B7KDEP0001';
+      final h = _harness();
+      h.repo.libraryItems.add(
+        const ItemSummary(
+          pid: episode,
+          mediaType: MediaType.podcast,
+          title: 'Pipeweed Economics',
+          durationMs: 214000,
+        ),
+      );
+      h.repo.episodesByShow['pc-1'] = [testEpisode(episode, showPid: 'pc-1')];
+      final row = h.container.listen(queueItemProvider(episode), (_, _) {});
+      addTearDown(row.close);
+      await h.container.read(queueItemProvider(episode).future);
+      expect(
+        h.container.playback.summaryFor(episode),
+        isA<EpisodeSummary>().having((e) => e.showPid, 'show', 'pc-1'),
+      );
+    });
+
     test('a summary a queue row fetched names its entry at once', () async {
       final h = _harness();
       final row = h.container.listen(queueItemProvider(_b), (_, _) {});

@@ -20,6 +20,7 @@ import 'admin_backups_support.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'wax_finders.dart';
+import 'scroll_lane.dart';
 
 WaxSwitch _switch(WidgetTester tester, String library) =>
     tester.widget<WaxSwitch>(
@@ -1952,4 +1953,29 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('the delete confirmation keeps clear of its scrollbar', (
+    tester,
+  ) async {
+    final repo = _repo();
+    repo.backupsById['ba-1'] = backupOf(
+      'ba-1',
+      parts: [
+        databasesPart(),
+        for (var i = 0; i < 12; i++)
+          audioPart('Library $i', holdsLost: true, damaged: true),
+      ],
+    );
+    await pumpBackups(tester, repo);
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.backupMenu('ba-1')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete...'));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(1280, 600);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('backup-delete-confirm')), findsOneWidget);
+    expectScrollLanesClear(tester, 'what goes with it');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

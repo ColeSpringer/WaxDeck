@@ -25,6 +25,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'bundled_type.dart';
 import 'fakes.dart';
+import 'scroll_lane.dart';
 import 'wax_finders.dart';
 
 const _admin = SessionState(
@@ -1320,6 +1321,34 @@ void main() {
       expect(_id(SemanticsIds.requestRow('jr-FAKE0')), findsOneWidget);
     });
 
+    testWidgets('a link or an account leaves the choice where it is', (
+      tester,
+    ) async {
+      await _mount(tester, FakeRepository());
+      await _press(tester, SemanticsIds.personAdd);
+      final choice = find.descendant(
+        of: find.byType(PeopleSheet),
+        matching: find.ancestor(
+          of: _id(SemanticsIds.personWay('invite')),
+          matching: find.byType(WaxSegmented),
+        ),
+      );
+      final at = tester.getRect(choice);
+      for (final way in ['account', 'invite']) {
+        await _press(tester, SemanticsIds.personWay(way));
+        expect(tester.getRect(choice), at, reason: way);
+      }
+    });
+
+    testWidgets('adding somebody keeps clear of the scrollbar', (tester) async {
+      await _mount(tester, FakeRepository(), size: const Size(1280, 600));
+      await _press(tester, SemanticsIds.personAdd);
+      for (final way in ['account', 'invite']) {
+        await _press(tester, SemanticsIds.personWay(way));
+        expectScrollLanesClear(tester, way);
+      }
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
     testWidgets('a change of mind keeps what was typed and what they may do', (
       tester,
     ) async {
@@ -1668,6 +1697,26 @@ void main() {
       expect(tester.getRect(error).bottom, lessThanOrEqualTo(600));
     });
   });
+
+  testWidgets('the password editor keeps clear of its scrollbar', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 600);
+    addTearDown(tester.view.reset);
+    final repo = FakeRepository();
+    repo.usersById['us-3'] = _account('us-3', username: 'merry');
+    await _mount(tester, repo);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.userRow('us-3')));
+    await tester.pumpAndSettle();
+    final set = find.bySemanticsIdentifier(SemanticsIds.userSetPassword);
+    await tester.ensureVisible(set);
+    await tester.pumpAndSettle();
+    await tester.tap(set);
+    await tester.pumpAndSettle();
+    expectScrollLanesClear(tester, 'the field');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }
 
 /// A server on which one list cannot be read: it fails at once the first

@@ -19,9 +19,12 @@ import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
+import 'bundled_type.dart';
+import 'dialog_surface.dart';
 import 'disclosure_glyph.dart';
 import 'fakes.dart';
 import 'player_host.dart';
+import 'scroll_lane.dart';
 import 'secondary_click.dart';
 import 'wax_finders.dart';
 
@@ -1255,5 +1258,72 @@ void main() {
       ),
     ]);
     expect(groups.keys, containsAll(<String>['News/Daily', 'News/Weekly']));
+  });
+
+  group('the add dialog, filled in,', () {
+    FakeRepository found() => FakeRepository()
+      ..podcastDirectoryEntries = <PodcastDirectoryEntry>[
+        for (var i = 0; i < 15; i++)
+          PodcastDirectoryEntry(
+            name: 'Pipeweed Economics $i',
+            feedUrl: 'https://pony$i.example/feed.xml',
+            author: 'Barliman Butterbur',
+          ),
+      ]
+      ..subscribeError = const WaxDeckApiException(
+        code: 'feed-unreachable',
+        message: 'feed unreachable: connection refused',
+        statusCode: 502,
+      );
+    Finder id(String id) => find.bySemanticsIdentifier(id);
+
+    Future<void> search(WidgetTester tester) async {
+      await tester.tap(id(SemanticsIds.podcastAdd));
+      await tester.pumpAndSettle();
+      await tester.enterText(id(SemanticsIds.podcastSearchField), 'pipeweed');
+      await tester.tap(id(SemanticsIds.podcastSearchRun));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('results leave the search field still', (tester) async {
+      await _pump(tester, found(), size: const Size(1280, 900));
+      await tester.tap(id(SemanticsIds.podcastAdd));
+      await tester.pumpAndSettle();
+      final field = tester.getTopLeft(id(SemanticsIds.podcastSearchField));
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      await search(tester);
+      expect(tester.getTopLeft(id(SemanticsIds.podcastSearchField)), field);
+      final byUrl = tester.getRect(id(SemanticsIds.podcastAddByUrl));
+      expect(byUrl.top, greaterThan(field.dy));
+
+      await _openUrlPath(tester);
+      expect(tester.getTopLeft(id(SemanticsIds.podcastSearchField)), field);
+      expect(tester.getRect(id(SemanticsIds.podcastAddByUrl)), byUrl);
+    });
+
+    testWidgets('keeps out of the scrollbars', (tester) async {
+      await tester.runAsync(loadBundledType);
+      await _pump(tester, found(), size: const Size(1280, 600));
+      await search(tester);
+      expectScrollLanesClear(tester, 'the results');
+
+      await tester.ensureVisible(id(SemanticsIds.podcastAddByUrl));
+      await tester.pumpAndSettle();
+      await _openUrlPath(tester);
+      await tester.enterText(
+        find.byKey(const Key('podcast-url-field')),
+        'https://dead.example/feed.xml',
+      );
+      await tester.tap(id(SemanticsIds.podcastSubscribeConfirm));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('own server did not answer').hitTestable(),
+        findsOneWidget,
+      );
+      expectScrollLanesClear(tester, 'the address form');
+      await expectTallest(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });
 }

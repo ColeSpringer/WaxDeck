@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
+import '../player/item_read.dart';
 import '../player/now_playing_controller.dart';
 import '../providers.dart';
 
@@ -22,7 +23,7 @@ final queueItemProvider = FutureProvider.autoDispose
       final playback = ref.read(nowPlayingProvider.notifier);
       final known = playback.summaryFor(pid);
       if (known != null) return known;
-      final item = await ref.watch(repositoryProvider).getItem(pid);
+      final item = await readItemWithShow(ref.watch(repositoryProvider), pid);
       // So the entry starts named when it plays.
       if (ref.mounted) playback.noteSummary(item);
       return item;

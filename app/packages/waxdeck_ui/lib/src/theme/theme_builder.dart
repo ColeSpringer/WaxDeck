@@ -10,6 +10,7 @@ import '../tokens/density.dart';
 import '../tokens/radii.dart';
 import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
+import 'scroll_lane.dart';
 import 'wax_layout.dart';
 
 /// Which of the three themes to build.
@@ -298,7 +299,8 @@ ThemeData buildWaxTheme({
         colors.textTertiary.withValues(alpha: 0.5),
       ),
       radius: const Radius.circular(WaxRadius.r6),
-      thickness: const WidgetStatePropertyAll<double>(8),
+      thickness: const WidgetStatePropertyAll<double>(WaxScrollLane.thickness),
+      crossAxisMargin: WaxScrollLane.margin,
     ),
     textSelectionTheme: TextSelectionThemeData(
       cursorColor: colors.accent,

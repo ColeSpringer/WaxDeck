@@ -56,6 +56,11 @@ class FastScrollRail extends StatefulWidget {
   /// Below this, a slice cannot carry a legible glyph and the rail hides.
   static const double minSlice = 9;
 
+  /// Whether a rail of [letters] in [height] draws at all: a caller that
+  /// makes room for one asks first.
+  static bool fits(double height, {List<String> letters = fastScrollLetters}) =>
+      letters.isNotEmpty && height / letters.length >= minSlice;
+
   @override
   State<FastScrollRail> createState() => _FastScrollRailState();
 }
@@ -96,10 +101,10 @@ class _FastScrollRailState extends State<FastScrollRail> {
             'bounded one (an Expanded, a SizedBox)',
           );
           final height = constraints.maxHeight;
-          final slice = widget.letters.isEmpty
-              ? 0.0
-              : height / widget.letters.length;
-          if (slice < FastScrollRail.minSlice) return const SizedBox.shrink();
+          if (!FastScrollRail.fits(height, letters: widget.letters)) {
+            return const SizedBox.shrink();
+          }
+          final slice = height / widget.letters.length;
 
           // How many slices one legible glyph needs. Everything in between
           // draws a dot, so the alphabet still reads as a ruler.

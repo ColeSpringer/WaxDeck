@@ -18,9 +18,11 @@ import 'package:waxdeck_data/waxdeck_data.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
+import 'bundled_type.dart';
 import 'fakes.dart';
 import 'row_nodes.dart';
 import 'wax_finders.dart';
+import 'scroll_lane.dart';
 
 const _user = WaxDeckUser(
   id: 'us-01JZX5N8QW3F4V9T2B7KDEXAMPLE',
@@ -1760,4 +1762,110 @@ void main() {
       expect(find.byType(SkeletonShapes), findsNothing);
     });
   });
+
+  group('a dialog keeps clear of its scrollbar', () {
+    Future<void> open(
+      WidgetTester tester,
+      String id, {
+      Size size = const Size(1280, 600),
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      await _pumpSection(
+        tester,
+        _signedInRepo(sessions: [testSession('se-2', deviceName: 'Pixel 9')]),
+        SettingsSection.account,
+      );
+      await _show(tester, find.bySemanticsIdentifier(id));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(id));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('change password', (tester) async {
+      await open(tester, SemanticsIds.setting('password'));
+      await tester.enterText(find.byType(TextField).first, 'password123');
+      await tester.enterText(find.byType(TextField).last, 'short');
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.setting('password-save')),
+      );
+      await tester.pumpAndSettle();
+      expectScrollLanesClear(tester, 'both fields and the refusal');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('rename a device', (tester) async {
+      await open(tester, SemanticsIds.deviceRename('se-2'));
+      expectScrollLanesClear(tester, 'the name');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  });
+
+  testWidgets('change password scrolls over a phone keyboard', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(844, 390);
+    addTearDown(tester.view.reset);
+    // The app's theme and type: how tall the buttons stand decides what is
+    // left for the fields.
+    await tester.runAsync(loadBundledType);
+    await pumpApp(
+      tester,
+      const SettingsSectionScreen(section: SettingsSection.account),
+      container: appContainer(repo: _signedInRepo()),
+      routed: false,
+      theme: buildWaxTheme(),
+    );
+    final row = find.bySemanticsIdentifier(SemanticsIds.setting('password'));
+    await _show(tester, row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'password123');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final typed = find.byType(TextField).first;
+    expect(typed.hitTestable(), findsOneWidget);
+    expect(
+      find
+          .bySemanticsIdentifier(SemanticsIds.setting('password-save'))
+          .hitTestable(),
+      findsOneWidget,
+    );
+    final next = find.byType(TextField).last;
+    await tester.ensureVisible(next);
+    await tester.pumpAndSettle();
+    expect(next.hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('change password keeps its buttons on one row in Spanish', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.reset);
+    await tester.runAsync(loadBundledType);
+    await pumpApp(
+      tester,
+      const SettingsSectionScreen(section: SettingsSection.account),
+      container: appContainer(repo: _signedInRepo()),
+      routed: false,
+      theme: buildWaxTheme(),
+      locale: const Locale('es'),
+    );
+    final row = find.bySemanticsIdentifier(SemanticsIds.setting('password'));
+    await _show(tester, row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect({
+      for (final button in tester.widgetList(
+        find.descendant(
+          of: find.byType(WaxFormDialog),
+          matching: find.byType(WaxButton),
+        ),
+      ))
+        tester.getRect(find.byWidget(button)).top,
+    }, hasLength(1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

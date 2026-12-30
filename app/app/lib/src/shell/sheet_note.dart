@@ -3,13 +3,28 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 /// A [SheetNote] a surface holds until its next attempt starts.
 typedef SheetLine = ({String text, bool failed});
 
+/// Why a form was refused, one for each try: the same words after another
+/// try are another refusal, and are brought into view again.
+class FormRefusal {
+  FormRefusal(this.text);
+
+  final String text;
+}
+
 /// What a sheet has to say, said in the sheet: the shell's bar lies on the
 /// page under it, where nobody reads it. Read out as it appears, and
 /// brought into view where the sheet scrolls, with the button under it.
 class SheetNote extends StatefulWidget {
-  const SheetNote(this.text, {this.failed = true, super.key});
+  const SheetNote(this.text, {this.failed = true, super.key}) : _refusal = null;
+
+  /// A form dialog's refusal: smaller, and selectable to copy.
+  SheetNote.refusal(FormRefusal refusal, {super.key})
+    : _refusal = refusal,
+      text = refusal.text,
+      failed = true;
 
   final String text;
+  final FormRefusal? _refusal;
 
   /// Whether it is a refusal or a failure, drawn in the error colour.
   final bool failed;
@@ -28,7 +43,7 @@ class _SheetNoteState extends State<SheetNote> {
   @override
   void didUpdateWidget(SheetNote old) {
     super.didUpdateWidget(old);
-    if (old.text != widget.text) _reveal();
+    if (old.text != widget.text || old._refusal != widget._refusal) _reveal();
   }
 
   /// Room for the button a line stands over, and the gap between them.
@@ -50,12 +65,17 @@ class _SheetNoteState extends State<SheetNote> {
     return Semantics(
       container: true,
       liveRegion: true,
-      child: Text(
-        widget.text,
-        style: WaxType.bodySmall.copyWith(
-          color: widget.failed ? colors.error : colors.textSecondary,
-        ),
-      ),
+      child: widget._refusal != null
+          ? WaxProse(
+              widget.text,
+              style: WaxType.caption.copyWith(color: colors.error),
+            )
+          : Text(
+              widget.text,
+              style: WaxType.bodySmall.copyWith(
+                color: widget.failed ? colors.error : colors.textSecondary,
+              ),
+            ),
     );
   }
 }

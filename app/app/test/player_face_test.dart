@@ -11,6 +11,7 @@ import 'package:waxdeck/src/artwork/artwork_palette.dart';
 import 'package:waxdeck/src/desktop/desktop_ports.dart';
 import 'package:waxdeck/src/desktop/tray_binder.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
+import 'package:waxdeck/src/library/item_facts_sheet.dart';
 import 'package:waxdeck/src/player/player_screen.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
@@ -732,6 +733,159 @@ void main() {
         find.bySemanticsIdentifier(SemanticsIds.playerChapters),
         findsOneWidget,
       );
+    });
+  });
+
+  group('what it names', () {
+    const artist = 'ar-01JZX5N8QW3F4V9T2B7KDARTIST';
+
+    Future<void> open(
+      WidgetTester tester,
+      ItemSummary item, {
+      FakeRepository? repo,
+    }) => pumpPlayer(
+      tester,
+      repo: repo ?? FakeRepository(items: [item]),
+      engine: FakeEngine(mediaDuration: const Duration(minutes: 4)),
+      item: item,
+    );
+
+    Matcher leads(String label, String hint) =>
+        isSemantics(label: label, hint: hint, isButton: true);
+
+    Future<void> openMenu(WidgetTester tester) async {
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.playerMore));
+      await tester.pumpAndSettle();
+    }
+
+    void offers(WidgetTester tester, Set<String> doors) {
+      for (final id in const <String>[
+        SemanticsIds.playerDetails,
+        SemanticsIds.playerGoToAlbum,
+        SemanticsIds.playerGoToArtist,
+        SemanticsIds.playerGoToBook,
+        SemanticsIds.playerGoToAuthor,
+        SemanticsIds.playerGoToEpisode,
+        SemanticsIds.playerGoToShow,
+      ]) {
+        expect(
+          find.bySemanticsIdentifier(id),
+          doors.contains(id) ? findsOneWidget : findsNothing,
+          reason: id,
+        );
+      }
+    }
+
+    testWidgets('the player links title and artist, and its menu offers '
+        'Details', (tester) async {
+      await open(
+        tester,
+        const ItemSummary(
+          pid: _first,
+          mediaType: MediaType.music,
+          title: 'Salt Harbour',
+          artist: 'Nightjar',
+          artistPid: artist,
+          albumPid: _albumPid,
+          durationMs: 214000,
+        ),
+      );
+      expect(
+        tester.getSemantics(
+          find.bySemanticsIdentifier(SemanticsIds.playerTitle),
+        ),
+        leads('Salt Harbour', 'Go to album'),
+      );
+      expect(
+        tester.getSemantics(
+          find.bySemanticsIdentifier(SemanticsIds.playerArtist),
+        ),
+        leads('Nightjar', 'Go to artist'),
+      );
+      await openMenu(tester);
+      offers(tester, {
+        SemanticsIds.playerDetails,
+        SemanticsIds.playerGoToAlbum,
+        SemanticsIds.playerGoToArtist,
+      });
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.playerDetails));
+      await tester.pumpAndSettle();
+      expect(find.byType(ItemFactsSheet), findsOneWidget);
+    });
+
+    testWidgets('a track with no album or artist page keeps both as text', (
+      tester,
+    ) async {
+      await open(tester, _track(_first, 'Salt Harbour'));
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.playerTitle),
+        findsNothing,
+      );
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.playerArtist),
+        findsNothing,
+      );
+      await openMenu(tester);
+      offers(tester, {SemanticsIds.playerDetails});
+    });
+
+    testWidgets('a book links itself and its author', (tester) async {
+      await open(
+        tester,
+        const ItemSummary(
+          pid: _bookPid,
+          mediaType: MediaType.audiobook,
+          title: 'There And Back Again',
+          artist: 'B. Baggins',
+          artistPid: artist,
+          durationMs: 120000,
+        ),
+        repo: FakeRepository()
+          ..books[_bookPid] = testBook(_bookPid, durationMs: 120000),
+      );
+      expect(
+        tester.getSemantics(
+          find.bySemanticsIdentifier(SemanticsIds.playerTitle),
+        ),
+        leads('There And Back Again', 'Open book'),
+      );
+      expect(
+        tester.getSemantics(
+          find.bySemanticsIdentifier(SemanticsIds.playerArtist),
+        ),
+        leads('B. Baggins', 'Go to author'),
+      );
+      await openMenu(tester);
+      offers(tester, {
+        SemanticsIds.playerDetails,
+        SemanticsIds.playerGoToBook,
+        SemanticsIds.playerGoToAuthor,
+      });
+    });
+
+    testWidgets('an episode links itself, under its show', (tester) async {
+      const show = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
+      await open(
+        tester,
+        testEpisode('tr-01JZX5N8QW3F4V9T2B7KDEP0001', showPid: show),
+        repo: FakeRepository()..addSubscription(testShow(show)),
+      );
+      expect(
+        tester.getSemantics(
+          find.bySemanticsIdentifier(SemanticsIds.playerTitle),
+        ),
+        leads('Pipeweed Economics', 'Open episode'),
+      );
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.playerShow),
+        findsOneWidget,
+      );
+      await openMenu(tester);
+      offers(tester, {
+        SemanticsIds.playerDetails,
+        SemanticsIds.playerGoToEpisode,
+        SemanticsIds.playerGoToShow,
+      });
     });
   });
 

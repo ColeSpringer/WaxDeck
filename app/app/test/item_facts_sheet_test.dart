@@ -8,6 +8,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'scroll_lane.dart';
 
 ItemSummary _item(String pid, MediaType mediaType) => ItemSummary(
   pid: pid,
@@ -73,6 +74,50 @@ void main() {
     expect(_value(tester, 'mbid'), 'b9b3d3f9-1e2b-4a1e-9a4a-1a2b3c4d5e6f');
     expect(_value(tester, 'isrc'), 'USRC17607839');
   });
+
+  testWidgets(
+    'no value lies under the scrollbar in a short window',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showItemFactsSheet(
+                context,
+                pid: 'tr-1',
+                mediaType: MediaType.music,
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+        container: appContainer(
+          repo: FakeRepository(items: [_item('tr-1', MediaType.music)])
+            ..itemDetailCopies['tr-1'] = 1
+            ..itemFilesByPid['tr-1'] = [
+              ItemFile(
+                filePid: 'f-own',
+                role: 'primary',
+                name: '${'01 - Harbour Lights (live at the pier) ' * 4}.flac',
+              ),
+            ],
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.textContaining('live at the pier'));
+      await tester.pumpAndSettle();
+      expectScrollLanesClear(tester, 'the details sheet');
+    },
+    variant: const TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets('a track says where it sits on its release', (tester) async {
     final repository =

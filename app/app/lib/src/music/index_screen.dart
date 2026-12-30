@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -288,87 +290,103 @@ class _MusicIndexScreenState extends ConsumerState<MusicIndexScreen> {
     // jumped to the first S-shaped bucket in count order would be lying
     // about what it does.
     final buckets = state.value?.buckets ?? const <FacetBucket>[];
-    final railed = sort == FacetSort.label && buckets.isNotEmpty;
-    final railWidth = railed ? WaxSpace.s24 : 0.0;
+    final alphabetical = sort == FacetSort.label && buckets.isNotEmpty;
     // The scaffold holds the rows inside the window's insets; the rail,
     // laid over it, stands inside them as well.
     final insets = MediaQuery.paddingOf(context);
+    final endInset = Directionality.of(context) == TextDirection.rtl
+        ? insets.left
+        : insets.right;
+    // Clear of the app bar, so the rail's first letter is not under the
+    // title. Asked of the scaffold rather than added up here: the height is
+    // the bar's own plus the window's top inset, and this arithmetic has
+    // already been wrong once in exactly that second term.
+    final railTop =
+        WaxScaffold.barHeight(context, largeTitle: false) + WaxSpace.s8;
+    final railBottom = WaxSpace.s8 + insets.bottom;
+    // The list's scrollbar has the very edge.
+    final lane = WaxScrollLane.of(context);
 
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         _onScroll(notification);
         return false;
       },
-      child: Stack(
-        children: <Widget>[
-          ShellMessageMargin(
-            end: railWidth + insets.right,
-            child: WaxScaffold(
-              title: copy.title,
-              onBack: () => context.back(
-                fallback: copy.book == null ? WaxRoute.music : WaxRoute.books,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final fits = FastScrollRail.fits(
+            constraints.maxHeight - railTop - railBottom,
+          );
+          final railed = alphabetical && fits;
+          final railWidth = railed ? WaxSpace.s24 + lane : 0.0;
+          return Stack(
+            children: <Widget>[
+              ShellMessageMargin(
+                end: railWidth + endInset,
+                child: WaxScaffold(
+                  title: copy.title,
+                  onBack: () => context.back(
+                    fallback: copy.book == null
+                        ? WaxRoute.music
+                        : WaxRoute.books,
+                  ),
+                  backSemanticsId: SemanticsIds.navBack,
+                  largeTitle: false,
+                  controller: _scroll,
+                  actions: const <Widget>[SearchAction()],
+                  slivers: <Widget>[
+                    SliverToBoxAdapter(
+                      child: _Toolbar(
+                        dimension: dimension,
+                        domain: widget.domain,
+                        sort: sort,
+                        count: state.value?.buckets.length,
+                        hasMore: state.value?.hasMore ?? false,
+                        railWidth: fits ? WaxSpace.s24 + lane : 0,
+                        onSort: (value) => ref
+                            .read(musicIndexSortProvider(sortKey).notifier)
+                            .select(value),
+                      ),
+                    ),
+                    SliverPadding(
+                      // Room for the rail, which floats over the list's
+                      // trailing edge rather than taking a column of its own:
+                      // a column would narrow every row on a phone to buy a
+                      // strip that is only useful while a finger is on it.
+                      padding: EdgeInsetsDirectional.only(end: railWidth),
+                      sliver: AsyncSliverFace<MusicIndexState>(
+                        state: state,
+                        // The whole body of this screen, so the wait is the
+                        // page rather than six rows above empty space.
+                        skeletonFills: true,
+                        errorTitle: copy.loadError,
+                        onRetry: () => ref.invalidate(musicIndexProvider(key)),
+                        builder: (context, value) => _list(value),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              backSemanticsId: SemanticsIds.navBack,
-              largeTitle: false,
-              controller: _scroll,
-              actions: const <Widget>[SearchAction()],
-              slivers: <Widget>[
-                SliverToBoxAdapter(
-                  child: _Toolbar(
-                    dimension: dimension,
-                    domain: widget.domain,
-                    sort: sort,
-                    count: state.value?.buckets.length,
-                    hasMore: state.value?.hasMore ?? false,
-                    onSort: (value) => ref
-                        .read(musicIndexSortProvider(sortKey).notifier)
-                        .select(value),
+              if (railed)
+                PositionedDirectional(
+                  top: railTop,
+                  bottom: railBottom,
+                  end: endInset + lane,
+                  child: FastScrollRail(
+                    letters: fastScrollLetters,
+                    selected: _letter,
+                    available: <String>{
+                      for (final bucket in buckets)
+                        if (!bucket.unknown) _railLetter(bucket),
+                    },
+                    semanticsId: SemanticsIds.indexRail,
+                    letterSemanticsId: SemanticsIds.indexRailLetter,
+                    onLetter: _jumpTo,
                   ),
                 ),
-                SliverPadding(
-                  // Room for the rail, which floats over the list's
-                  // trailing edge rather than taking a column of its own:
-                  // a column would narrow every row on a phone to buy a
-                  // strip that is only useful while a finger is on it.
-                  padding: EdgeInsets.only(right: railWidth),
-                  sliver: AsyncSliverFace<MusicIndexState>(
-                    state: state,
-                    // The whole body of this screen, so the wait is the
-                    // page rather than six rows above empty space.
-                    skeletonFills: true,
-                    errorTitle: copy.loadError,
-                    onRetry: () => ref.invalidate(musicIndexProvider(key)),
-                    builder: (context, value) => _list(value),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (railed)
-            Positioned(
-              // Clear of the app bar, so the rail's first letter is not
-              // under the title. Asked of the scaffold rather than added
-              // up here: the height is the bar's own plus the window's
-              // top inset, and this arithmetic has already been wrong
-              // once in exactly that second term.
-              top:
-                  WaxScaffold.barHeight(context, largeTitle: false) +
-                  WaxSpace.s8,
-              bottom: WaxSpace.s8 + insets.bottom,
-              right: insets.right,
-              child: FastScrollRail(
-                letters: fastScrollLetters,
-                selected: _letter,
-                available: <String>{
-                  for (final bucket in buckets)
-                    if (!bucket.unknown) _railLetter(bucket),
-                },
-                semanticsId: SemanticsIds.indexRail,
-                letterSemanticsId: SemanticsIds.indexRailLetter,
-                onLetter: _jumpTo,
-              ),
-            ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -466,6 +484,7 @@ class _Toolbar extends StatelessWidget {
     required this.sort,
     required this.count,
     required this.hasMore,
+    required this.railWidth,
     required this.onSort,
   });
 
@@ -474,15 +493,24 @@ class _Toolbar extends StatelessWidget {
   final FacetSort sort;
   final int? count;
   final bool hasMore;
+
+  /// The room the letter rail takes at the end, over the gutter there. In
+  /// every order, or the chips would move under the pointer that changes it.
+  final double railWidth;
   final ValueChanged<FacetSort> onSort;
 
   @override
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final loaded = count;
+    final gutter = WaxSizeClass.of(context).gutter.horizontal / 2;
     return Padding(
-      padding: WaxSizeClass.of(context).gutter
-          .copyWith(top: WaxSpace.s4, bottom: WaxSpace.s8),
+      padding: EdgeInsetsDirectional.only(
+        start: gutter,
+        end: math.max(gutter, railWidth),
+        top: WaxSpace.s4,
+        bottom: WaxSpace.s8,
+      ),
       child: Row(
         children: <Widget>[
           if (loaded != null)

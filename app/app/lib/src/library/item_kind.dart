@@ -509,47 +509,10 @@ class _SetKindDialogState extends ConsumerState<_SetKindDialog> {
   }
 
   Widget _dialog(AppLocalizations l10n) {
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(
         _toBook ? l10n.libraryKindToBookTitle : l10n.libraryKindToMusicTitle,
       ),
-      content: _tooMany
-          ? WaxProse(l10n.libraryKindAlbumTooLarge(kindChangeMaxItems))
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                WaxProse(
-                  _toBook
-                      ? l10n.libraryKindToBookBody(widget.pids.length)
-                      : l10n.libraryKindToMusicBody,
-                ),
-                const SizedBox(height: WaxSpace.s12),
-                WaxSettingRow(
-                  title: l10n.metadataWriteBackTitle,
-                  info: l10n.libraryKindWriteBackHelp,
-                  control: WaxSwitch(
-                    label: l10n.metadataWriteBackTitle,
-                    value: _writeBack,
-                    semanticsId: SemanticsIds.kindWriteBack,
-                    onChanged: _running
-                        ? null
-                        : (v) => setState(() => _writeBack = v),
-                  ),
-                ),
-                // The body stays while the change runs, with what it is
-                // doing under it; the confirm button carries the wait.
-                if (_running) ...<Widget>[
-                  const SizedBox(height: WaxSpace.s12),
-                  Text(
-                    l10n.libraryKindWorking,
-                    style: WaxType.bodySmall.copyWith(
-                      color: WaxColors.of(context).textSecondary,
-                    ),
-                  ),
-                ],
-              ],
-            ),
       actions: _tooMany
           ? <Widget>[
               WaxButton(
@@ -572,6 +535,41 @@ class _SetKindDialogState extends ConsumerState<_SetKindDialog> {
                 busy: _running,
                 onPressed: _run,
               ),
+            ],
+      children: _tooMany
+          ? <Widget>[
+              WaxProse(l10n.libraryKindAlbumTooLarge(kindChangeMaxItems)),
+            ]
+          : <Widget>[
+              WaxProse(
+                _toBook
+                    ? l10n.libraryKindToBookBody(widget.pids.length)
+                    : l10n.libraryKindToMusicBody,
+              ),
+              const SizedBox(height: WaxSpace.s12),
+              WaxSettingRow(
+                title: l10n.metadataWriteBackTitle,
+                info: l10n.libraryKindWriteBackHelp,
+                control: WaxSwitch(
+                  label: l10n.metadataWriteBackTitle,
+                  value: _writeBack,
+                  semanticsId: SemanticsIds.kindWriteBack,
+                  onChanged: _running
+                      ? null
+                      : (v) => setState(() => _writeBack = v),
+                ),
+              ),
+              // The body stays while the change runs, with what it is
+              // doing under it; the confirm button carries the wait.
+              if (_running) ...<Widget>[
+                const SizedBox(height: WaxSpace.s12),
+                Text(
+                  l10n.libraryKindWorking,
+                  style: WaxType.bodySmall.copyWith(
+                    color: WaxColors.of(context).textSecondary,
+                  ),
+                ),
+              ],
             ],
     );
   }

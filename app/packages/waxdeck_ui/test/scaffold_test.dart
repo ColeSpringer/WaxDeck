@@ -199,8 +199,7 @@ void main() {
       await pump(
         tester,
         slivers: <Widget>[
-          SliverFillRemaining(
-            hasScrollBody: true,
+          WaxSliverFill(
             child: ListView(
               children: const <Widget>[SizedBox(key: Key('row'), height: 40)],
             ),
@@ -276,6 +275,38 @@ void main() {
       );
       await tester.pumpAndSettle();
     }
+
+    testWidgets('it has nothing to scroll of its own, and ends at the foot', (
+      tester,
+    ) async {
+      await pump(tester, fill: footed);
+      final page = tester.state<ScrollableState>(find.byType(Scrollable));
+      expect(page.position.maxScrollExtent, 0);
+      expect(tester.getRect(find.byType(WaxFootedPane)).bottom, size.height);
+    });
+
+    testWidgets('in a window with next to no room, a keyboard up, it keeps '
+        'some and the page scrolls to its foot', (tester) async {
+      await pump(tester, fill: footed);
+      final foot = tester.getSize(bar).height;
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+      await tester.pumpAndSettle();
+      final page = tester.state<ScrollableState>(find.byType(Scrollable));
+      final above = tester.getRect(body);
+      expect(above.height, 390 - 210 - foot);
+      expect(page.position.maxScrollExtent, above.top);
+    });
+
+    testWidgets('on a phone on its side with the deck up and no keyboard, its '
+        'foot stays in sight', (tester) async {
+      await pump(tester, fill: footed);
+      // 360, less the status bar, the deck bar and the gesture bar under it.
+      const left = 360.0 - 24 - 88 - 24;
+      tester.view.physicalSize = const Size(800, left);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(bar).bottom, left);
+    });
 
     testWidgets("the bar's surface runs to the window's edges and its "
         'controls keep inside the insets', (tester) async {

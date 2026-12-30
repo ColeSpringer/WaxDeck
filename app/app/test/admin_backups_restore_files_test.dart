@@ -8,8 +8,10 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'admin_backups_support.dart';
 import 'app_host.dart';
+import 'dialog_surface.dart';
 import 'fakes.dart';
 import 'wax_finders.dart';
+import 'scroll_lane.dart';
 
 /// A backup whose archives hold the databases and [libraries].
 Backup _holding(List<String> libraries, {List<BackupPart>? parts}) => backupOf(
@@ -221,10 +223,7 @@ void main() {
     await tester.tap(find.text('Tracks').last);
     await tester.pumpAndSettle();
     expect(_row(tester, 'Music').value, isTrue);
-    expect(
-      find.text('1200 files, 8.0 MB. Goes to /srv/tracks'),
-      findsOneWidget,
-    );
+    expect(find.text('Goes to /srv/tracks'), findsOneWidget);
 
     await _send(tester);
     expect(_targets(repo), [('Music', 'Tracks')]);
@@ -974,4 +973,112 @@ void main() {
     // Queued detail only: no report to open.
     expect(find.bySemanticsLabel('Open report'), findsNothing);
   });
+
+  /// Three archives: one with a library of its name, standing empty, one
+  /// with none, and the podcast downloads, each short of some files.
+  Backup lacking() => _holding(
+    const [],
+    parts: [
+      databasesPart(),
+      for (final name in const ['Music', 'Audiobooks'])
+        audioPart(name, unreadFiles: 3),
+      audioPart('Podcasts'),
+    ],
+  );
+
+  testWidgets('restore files keeps clear of its scrollbar', (tester) async {
+    await _pumpRestore(
+      tester,
+      libraries: [
+        libraryOf('Music', unreachable: true, unreachableReason: 'empty'),
+        libraryOf('Books', media: 'audiobook', readOnly: true),
+        libraryOf('Podcasts', media: 'podcast'),
+      ],
+      backup: lacking(),
+    );
+    tester.view.physicalSize = const Size(1280, 600);
+    await tester.pumpAndSettle();
+    expectScrollLanesClear(tester, 'the rows');
+    await tester.ensureVisible(
+      find.bySemanticsIdentifier(SemanticsIds.restoreFilesTarget('Audiobooks')),
+    );
+    await tester.pumpAndSettle();
+    expectScrollLanesClear(tester, 'the chooser');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets("choosing where a library's files go leaves the chooser where "
+      'it is', (tester) async {
+    await _pumpRestore(
+      tester,
+      libraries: [
+        libraryOf('Tracks', unreachable: true, unreachableReason: 'empty'),
+      ],
+      backup: _holding(['Music']),
+      size: const Size(1280, 900),
+    );
+    final chooser = find.bySemanticsIdentifier(
+      SemanticsIds.restoreFilesTarget('Music'),
+    );
+    final before = tester.getTopLeft(chooser);
+    await tester.tap(chooser);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tracks').last);
+    await tester.pumpAndSettle();
+
+    final where = find.textContaining('Goes to /srv/tracks');
+    expect(tester.getTopLeft(chooser), before);
+    expect(
+      tester.getTopLeft(where).dy,
+      greaterThan(tester.getBottomLeft(chooser).dy),
+    );
+  });
+
+  testWidgets('with nowhere to choose, the dialog stands in the middle', (
+    tester,
+  ) async {
+    await _pumpRestore(
+      tester,
+      libraries: [libraryOf('Music')],
+      backup: _holding(['Music']),
+      size: const Size(1280, 900),
+    );
+    expect(dialogSurface(tester).center.dy, 450);
+  });
+
+  testWidgets('the restore plan keeps clear of its scrollbar', (tester) async {
+    final repo = FakeRepository()
+      ..backupComponents = componentsOf([libraryOf('Music')]);
+    repo.backupsById['ba-1'] = _holding(['Music']);
+    repo.restorePlans['ba-1'] = RestorePlan(
+      backupId: 'ba-1',
+      stagedAt: DateTime.utc(2026, 7, 20, 13),
+      keyfilePresent: true,
+      keyfileMatches: false,
+      sealedCasualties: [
+        for (var i = 0; i < 6; i++)
+          SealedCasualty(kind: 'notification target', name: 'phone $i'),
+      ],
+      warnings: const [
+        'the archive was written by an older server version than this one',
+      ],
+      parts: [
+        databasesPart(),
+        audioPart('Music', writtenAt: DateTime.utc(2026, 7, 1, 12)),
+      ],
+      leftOut: const ['Books', 'Podcasts'],
+    );
+    await pumpBackups(tester, repo);
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.backupMenu('ba-1')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restore databases...'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('backup-restore-confirm')));
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(1280, 600);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('restore-plan-dialog')), findsOneWidget);
+    expectScrollLanesClear(tester, 'the plan');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

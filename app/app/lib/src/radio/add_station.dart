@@ -12,6 +12,7 @@ import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import 'radio_controller.dart';
 
@@ -191,7 +192,7 @@ class _StationDialogState extends ConsumerState<_StationDialog>
   List<RadioDirectoryEntry>? _results;
 
   /// The message the dialog is showing, from a search or from a save.
-  String? _error;
+  FormRefusal? _error;
 
   bool get _editing => widget.editing != null;
 
@@ -222,7 +223,9 @@ class _StationDialogState extends ConsumerState<_StationDialog>
           // that implies it rather than beside every message this slot
           // shows.
           setState(
-            () => _error = l10n.radioSearchFailedHint(explainError(l10n, e)),
+            () => _error = FormRefusal(
+              l10n.radioSearchFailedHint(explainError(l10n, e)),
+            ),
           );
         }
       }
@@ -234,7 +237,7 @@ class _StationDialogState extends ConsumerState<_StationDialog>
     final url = _url.text.trim();
     final l10n = context.l10n;
     if (url.isEmpty) {
-      setState(() => _error = l10n.radioNeedsUrl);
+      setState(() => _error = FormRefusal(l10n.radioNeedsUrl));
       return;
     }
     // The one required answer is the URL; a blank name takes the stream's
@@ -249,7 +252,7 @@ class _StationDialogState extends ConsumerState<_StationDialog>
     final typed = _name.text.trim();
     if (_editing && typed.isEmpty) {
       setState(() {
-        _error = l10n.radioNeedsName;
+        _error = FormRefusal(l10n.radioNeedsName);
         _details = true;
       });
       return;
@@ -316,7 +319,7 @@ class _StationDialogState extends ConsumerState<_StationDialog>
   void _refused(AskedFrom from, String subject, String name, String refusal) =>
       from.refused(
         refusal,
-        inline: (refusal) => setState(() => _error = refusal),
+        inline: (refusal) => setState(() => _error = FormRefusal(refusal)),
         about: NotificationKind.radio,
         channel: ShellChannel.radio,
         subject: subject,
@@ -325,38 +328,11 @@ class _StationDialogState extends ConsumerState<_StationDialog>
 
   @override
   Widget build(BuildContext context) {
-    final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(_editing ? l10n.radioEditStation : l10n.radioAddStation),
-      content: SizedBox(
-        width: 460,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              // Only where there is a choice: editing a station that
-              // already exists has nothing to look up.
-              if (!_editing)
-                WaxSegmented(
-                  label: l10n.radioHowToAdd,
-                  segments: <WaxSegment>[
-                    WaxSegment(name: 'search', label: l10n.radioAddSearch),
-                    WaxSegment(name: 'url', label: l10n.radioAddByUrl),
-                  ],
-                  selected: _manual ? 'url' : 'search',
-                  onSelect: (name) => setState(() => _manual = name == 'url'),
-                ),
-              const SizedBox(height: WaxSpace.s12),
-              if (!_manual)
-                ..._directory(l10n, colors)
-              else
-                ..._form(l10n, colors),
-            ],
-          ),
-        ),
-      ),
+      width: 460,
+      tallest: _editing ? 510 : 610,
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -372,11 +348,32 @@ class _StationDialogState extends ConsumerState<_StationDialog>
             onPressed: busy ? null : () => unawaited(_save()),
           ),
       ],
+      children: <Widget>[
+        // Only where there is a choice: editing a station that
+        // already exists has nothing to look up.
+        if (!_editing)
+          WaxSegmented(
+            label: l10n.radioHowToAdd,
+            segments: <WaxSegment>[
+              WaxSegment(name: 'search', label: l10n.radioAddSearch),
+              WaxSegment(name: 'url', label: l10n.radioAddByUrl),
+            ],
+            selected: _manual ? 'url' : 'search',
+            onSelect: (name) => setState(() => _manual = name == 'url'),
+          ),
+        const SizedBox(height: WaxSpace.s12),
+        if (!_manual) ..._directory(l10n) else ..._form(l10n),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: WaxSpace.s8),
+            child: SheetNote.refusal(_error!),
+          ),
+      ],
     );
   }
 
   /// Directory search with its results.
-  List<Widget> _directory(AppLocalizations l10n, WaxColors colors) => <Widget>[
+  List<Widget> _directory(AppLocalizations l10n) => <Widget>[
     // The house search field rather than a labelled one: this asks what
     // to look for, and captioned "Station name" over a magnifier it
     // reads as the box that names the station being added - which is
@@ -398,14 +395,6 @@ class _StationDialogState extends ConsumerState<_StationDialog>
       busy: busyBy(_StationWork.search),
       onPressed: busy ? null : () => unawaited(_runSearch()),
     ),
-    if (_error != null)
-      Padding(
-        padding: const EdgeInsets.only(top: WaxSpace.s8),
-        child: WaxProse(
-          _error!,
-          style: WaxType.caption.copyWith(color: colors.error),
-        ),
-      ),
     if (_results != null)
       ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 280),
@@ -416,6 +405,9 @@ class _StationDialogState extends ConsumerState<_StationDialog>
               )
             : ListView.builder(
                 shrinkWrap: true,
+                padding: EdgeInsetsDirectional.only(
+                  end: WaxScrollLane.of(context),
+                ),
                 itemCount: _results!.length,
                 itemBuilder: (context, index) {
                   final entry = _results![index];
@@ -444,7 +436,7 @@ class _StationDialogState extends ConsumerState<_StationDialog>
   /// The disclosure opens by default when editing, because then those
   /// fields hold a station's existing values and collapsing them would
   /// be hiding data rather than deferring a question.
-  List<Widget> _form(AppLocalizations l10n, WaxColors colors) => <Widget>[
+  List<Widget> _form(AppLocalizations l10n) => <Widget>[
     WaxTextField(
       label: l10n.radioStreamUrl,
       controller: _url,
@@ -488,14 +480,6 @@ class _StationDialogState extends ConsumerState<_StationDialog>
         semanticsId: SemanticsIds.radioLogoField,
       ),
     ],
-    if (_error != null)
-      Padding(
-        padding: const EdgeInsets.only(top: WaxSpace.s8),
-        child: WaxProse(
-          _error!,
-          style: WaxType.caption.copyWith(color: colors.error),
-        ),
-      ),
   ];
 }
 

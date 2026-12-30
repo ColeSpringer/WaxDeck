@@ -199,6 +199,26 @@ void main() {
     ]);
   });
 
+  testWidgets('the order\'s own chips stay where they are as it changes', (
+    tester,
+  ) async {
+    final repository = FakeRepository()
+      ..facets['artist'] = <FacetBucket>[_artist('Mogwai'), _artist('Zebra')];
+    await _pump(
+      tester,
+      const MusicIndexScreen(dimension: MusicDimension.artists),
+      repository,
+      size: const Size(700, 900),
+    );
+    final chips = find.byType(FilterChipRow);
+    final before = tester.getRect(chips);
+    expect(find.byType(FastScrollRail), findsOneWidget);
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.indexSortCount));
+    await tester.pumpAndSettle();
+    expect(find.byType(FastScrollRail), findsNothing);
+    expect(tester.getRect(chips), before);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('the rail stands inside the insets of the edge it is on, '
       'and the rows clear it there', (tester) async {
     const insets = FakeViewPadding(right: 40, bottom: 30);
@@ -225,6 +245,81 @@ void main() {
       tester.widget<ShellMessageMargin>(find.byType(ShellMessageMargin)).end,
       900 - rail.left,
       reason: "the page's messages keep clear of the rail where it stands",
+    );
+  });
+
+  testWidgets(
+    'on a desktop the rail stands inside the scrollbar',
+    (tester) async {
+      final repository = FakeRepository()
+        ..facets['artist'] = <FacetBucket>[
+          for (var i = 0; i < 60; i++) _artist('Artist $i'),
+        ];
+      await _pump(
+        tester,
+        const MusicIndexScreen(dimension: MusicDimension.artists),
+        repository,
+        size: const Size(900, 700),
+      );
+
+      final rail = tester.getRect(find.byType(FastScrollRail));
+      expect(rail.right, 900 - WaxScrollLane.width);
+      expect(tester.getRect(find.byType(MediaListRow).first).right, rail.left);
+      expect(
+        tester.getRect(find.byType(FilterChipRow)).right,
+        lessThanOrEqualTo(rail.left),
+      );
+      expect(
+        tester.widget<ShellMessageMargin>(find.byType(ShellMessageMargin)).end,
+        900 - rail.left,
+      );
+
+      // The thumb, dragged beside the letters: the list moves further than
+      // the pointer, which a drag of the list itself does not.
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      position.jumpTo(300);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final before = position.pixels;
+      final thumb = Offset(
+        900 - 6,
+        700 * (before + 350) / (position.maxScrollExtent + 700),
+      );
+      final drag = await tester.startGesture(
+        thumb,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      for (var i = 0; i < 6; i++) {
+        await drag.moveBy(const Offset(0, 10));
+        await tester.pump();
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(before + 60));
+    },
+    variant: const TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets('a rail too short to draw takes no room', (tester) async {
+    final repository = FakeRepository()
+      ..facets['artist'] = <FacetBucket>[_artist('Mogwai'), _artist('Zebra')];
+    await _pump(
+      tester,
+      const MusicIndexScreen(dimension: MusicDimension.artists),
+      repository,
+      size: const Size(844, 302),
+    );
+
+    expect(find.byType(FastScrollRail), findsNothing);
+    expect(tester.getRect(find.byType(MediaListRow).first).right, 844);
+    expect(
+      tester.widget<ShellMessageMargin>(find.byType(ShellMessageMargin)).end,
+      0,
     );
   });
 

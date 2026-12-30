@@ -20,6 +20,7 @@ import 'app_host.dart';
 import 'fakes.dart';
 import 'player_host.dart';
 import 'sheet_notes.dart';
+import 'scroll_lane.dart';
 
 const showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
 
@@ -301,5 +302,39 @@ void main() {
       isFalse,
       reason: 'a cancelled run still invalidates what it wrote past',
     );
+  });
+
+  testWidgets('mark older played keeps clear of its scrollbar', (tester) async {
+    final repo = _repo();
+    await _open(tester, repo);
+    tester.view.physicalSize = const Size(1280, 600);
+    repo.putPlayStateError = const WaxDeckApiException(
+      code: 'internal',
+      message: 'boom',
+    );
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.markOlderConfirm));
+    await tester.pumpAndSettle();
+    expectScrollLanesClear(tester, 'the choices and why it stopped');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('the progress of a run comes at the foot and moves nothing', (
+    tester,
+  ) async {
+    final repo = _repo();
+    final gate = Completer<void>();
+    repo.putPlayStateGate = gate;
+    await _open(tester, repo);
+    final choice = find.bySemanticsIdentifier(
+      SemanticsIds.markOlderPreset('month'),
+    );
+    final before = tester.getTopLeft(choice);
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.markOlderConfirm));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(WaxProgressBar), findsOneWidget);
+    expect(tester.getTopLeft(choice), before);
+    gate.complete();
+    await tester.pumpAndSettle();
   });
 }

@@ -35,6 +35,7 @@ class WaxTappable extends StatefulWidget {
     this.expanded,
     this.borderRadius = WaxRadius.thumb,
     this.surface,
+    this.ringInset = EdgeInsets.zero,
     this.busy = false,
     this.value,
     this.hint,
@@ -72,6 +73,9 @@ class WaxTappable extends StatefulWidget {
 
   /// The colour immediately under the ring, for its inner stroke.
   final Color? surface;
+
+  /// See [WaxFocusRing.inset].
+  final EdgeInsets ringInset;
 
   /// Reported disabled and deaf to presses, its child's included, but it
   /// keeps the focus a keyboard press gave it.
@@ -204,6 +208,7 @@ class _WaxTappableState extends State<WaxTappable> {
             focused: _focused,
             borderRadius: widget.borderRadius,
             surface: widget.surface ?? colors.canvas,
+            inset: widget.ringInset,
             // Busy or disabled, the press is spent here rather than
             // falling through to whatever holds the control; busy, the
             // child's ink hears nothing either.

@@ -52,26 +52,8 @@ Future<void> confirmDetachItem(
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
-      builder: (dialogContext, setDialogState) => AlertDialog(
+      builder: (dialogContext, setDialogState) => WaxFormDialog(
         title: Text(l10n.libraryMenuDetachConfirmTitle),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            WaxProse(l10n.libraryMenuDetachConfirmBody),
-            const SizedBox(height: WaxSpace.s12),
-            WaxSettingRow(
-              title: l10n.metadataWriteBackTitle,
-              info: l10n.libraryMenuDetachWriteBackHelp,
-              control: WaxSwitch(
-                label: l10n.metadataWriteBackTitle,
-                value: writeBack,
-                semanticsId: SemanticsIds.itemMenuDetachWriteBack,
-                onChanged: (v) => setDialogState(() => writeBack = v),
-              ),
-            ),
-          ],
-        ),
         actions: <Widget>[
           WaxButton(
             label: l10n.commonCancel,
@@ -82,6 +64,20 @@ Future<void> confirmDetachItem(
             label: l10n.libraryMenuDetach,
             semanticsId: SemanticsIds.itemMenuDetachConfirm,
             onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
+        ],
+        children: <Widget>[
+          WaxProse(l10n.libraryMenuDetachConfirmBody),
+          const SizedBox(height: WaxSpace.s12),
+          WaxSettingRow(
+            title: l10n.metadataWriteBackTitle,
+            info: l10n.libraryMenuDetachWriteBackHelp,
+            control: WaxSwitch(
+              label: l10n.metadataWriteBackTitle,
+              value: writeBack,
+              semanticsId: SemanticsIds.itemMenuDetachWriteBack,
+              onChanged: (v) => setDialogState(() => writeBack = v),
+            ),
           ),
         ],
       ),

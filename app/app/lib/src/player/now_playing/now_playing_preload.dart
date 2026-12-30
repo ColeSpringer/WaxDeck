@@ -499,28 +499,9 @@ mixin _NowPlayingPreload on _NowPlayingCore, _NowPlayingPark {
   Future<ItemSummary> _resolve(String pid) async {
     final known = _known[pid];
     if (known != null) return known;
-    final repository = ref.read(repositoryProvider);
-    final item = await repository.getItem(pid);
-    if (item.mediaType != MediaType.podcast) {
-      _remember(pid, item);
-      return item;
-    }
-    // An episode reached by pid alone (a queue handed over by another
-    // device, a browse leaf on a head unit, a restored queue the mirror
-    // could not name) arrives from `GET /items/{pid}` as a plain item
-    // detail, which carries no show pid, and the per-show speed, trim,
-    // and skip settings all hang off that. The episode endpoint carries
-    // one, so it is worth the second round trip on the rare path that
-    // has no summary in hand.
-    try {
-      final episode = await repository.getEpisode(pid);
-      _remember(pid, episode);
-      return episode;
-    } on WaxDeckApiException {
-      // The show's settings are a refinement; the episode still plays.
-      _remember(pid, item);
-      return item;
-    }
+    final item = await readItemWithShow(ref.read(repositoryProvider), pid);
+    _remember(pid, item);
+    return item;
   }
 
   /// Holds [item] for [pid] from a read, which a start overtaken meanwhile

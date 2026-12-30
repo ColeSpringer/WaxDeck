@@ -688,44 +688,70 @@ class WaxNavRail extends StatelessWidget {
         child: _StartSafeArea(
           child: SizedBox(
             width: WaxShellMetrics.railWidth,
-            child: Column(
-              children: <Widget>[
-                const SizedBox(height: WaxSpace.s12),
-                for (final destination in destinations)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: WaxSpace.s4),
-                    child: _NavItem(
-                      label: destination.label,
-                      glyph: destination.glyph,
-                      badge: destination.badge,
-                      badgeLabel: destination.badgeLabel,
-                      semanticsId: destination.semanticsId,
-                      // A domain hub lights for its own indexes here: this form draws
-                      // the hub and not them.
-                      selected: _holdsSelection(
-                        destination,
-                        selected,
-                        childrenDrawn: false,
-                      ),
-                      form: _NavForm.rail,
-                      onTap: () => onSelect(destination.name),
+            // The entries at its head and what is under them at its foot, and
+            // scrolling where a phone on its side has no room for both.
+            child: LayoutBuilder(
+              builder: (context, constraints) => ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context)
+                    .copyWith(scrollbars: false),
+                child: SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: <Widget>[
+                        Column(
+                          children: <Widget>[
+                            const SizedBox(height: WaxSpace.s12),
+                            for (final destination in destinations)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: WaxSpace.s4,
+                                ),
+                                child: _NavItem(
+                                  label: destination.label,
+                                  glyph: destination.glyph,
+                                  badge: destination.badge,
+                                  badgeLabel: destination.badgeLabel,
+                                  semanticsId: destination.semanticsId,
+                                  // A domain hub lights for its own indexes here: this form draws
+                                  // the hub and not them.
+                                  selected: _holdsSelection(
+                                    destination,
+                                    selected,
+                                    childrenDrawn: false,
+                                  ),
+                                  form: _NavForm.rail,
+                                  onTap: () => onSelect(destination.name),
+                                ),
+                              ),
+                          ],
+                        ),
+                        Column(
+                          children: <Widget>[
+                            if (secondary.isNotEmpty)
+                              WaxNavOverflowButton(
+                                entries: secondary,
+                                selected: selected,
+                                onSelect: onSelect,
+                                label:
+                                    overflowLabel ?? context.waxL10n.commonMore,
+                                semanticsId: overflowSemanticsId,
+                              ),
+                            if (account != null) ...<Widget>[
+                              const SizedBox(height: WaxSpace.s8),
+                              account!,
+                            ],
+                            const SizedBox(height: WaxSpace.s12),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                const Spacer(),
-                if (secondary.isNotEmpty)
-                  WaxNavOverflowButton(
-                    entries: secondary,
-                    selected: selected,
-                    onSelect: onSelect,
-                    label: overflowLabel ?? context.waxL10n.commonMore,
-                    semanticsId: overflowSemanticsId,
-                  ),
-                if (account != null) ...<Widget>[
-                  const SizedBox(height: WaxSpace.s8),
-                  account!,
-                ],
-                const SizedBox(height: WaxSpace.s12),
-              ],
+                ),
+              ),
             ),
           ),
         ),
@@ -1559,7 +1585,12 @@ class _WaxShellFrameState extends State<WaxShellFrame> {
 
     // Traversal order is shell, then content, then deck bar, which is the
     // order the children are listed in below.
-    Widget middle = FocusScope(node: _content, child: region(widget.content));
+    final overlaid =
+        panel != null && !sizeClass.docksPanel && sizeClass.hasSidebar;
+    Widget middle = WaxPanelCover(
+      end: overlaid ? WaxShellMetrics.rightPanelWidth + endInset : 0,
+      child: FocusScope(node: _content, child: region(widget.content)),
+    );
     // The panel stands against the end edge and takes that inset itself,
     // as [WaxSidePanel] does, on top of its own width.
     if (panel != null) {
@@ -1575,7 +1606,7 @@ class _WaxShellFrameState extends State<WaxShellFrame> {
             ),
           ],
         );
-      } else if (sizeClass.hasSidebar) {
+      } else if (overlaid) {
         // One step narrower there is not room for both at full width, so
         // the panel lies over the content's trailing edge. No scrim: the
         // page underneath stays readable and usable, which is the whole
@@ -1728,6 +1759,21 @@ class _WaxShellFrameState extends State<WaxShellFrame> {
       ),
     );
   }
+}
+
+/// How much of the end of a [WaxShellFrame]'s content its panel lies over:
+/// what a page keeps in sight there stands clear of it.
+class WaxPanelCover extends InheritedWidget {
+  const WaxPanelCover({required this.end, required super.child, super.key});
+
+  final double end;
+
+  /// 0 with no panel over the content, and outside a frame's content.
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<WaxPanelCover>()?.end ?? 0;
+
+  @override
+  bool updateShouldNotify(WaxPanelCover oldWidget) => end != oldWidget.end;
 }
 
 /// The first thing in the reading order: a link past the navigation to

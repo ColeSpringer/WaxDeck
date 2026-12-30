@@ -2,7 +2,8 @@ import 'dart:math' as math;
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show RenderBox, RenderParagraph;
+import 'package:flutter/rendering.dart'
+    show RenderBox, RendererBinding, RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -918,6 +919,217 @@ void main() {
   });
 
   group('player scaffold', () {
+    group('the lines that lead somewhere', () {
+      Widget face({
+        NowPlayingLink? title,
+        NowPlayingLink? artist,
+        Size size = const Size(420, 880),
+        Widget? overline,
+        VoidCallback? onCollapse,
+      }) => SizedBox.fromSize(
+        size: size,
+        child: PlayerScaffold(
+          now: overline == null ? _music : _podcast,
+          titleOverline: overline,
+          titleLink: title,
+          subtitleLink: artist,
+          onCollapse: onCollapse,
+          titleTrailing: const SizedBox(width: 272, height: 44),
+          transport: TransportCluster(playing: true, onPlayPause: () {}),
+          seek: SeekCluster(now: _music, onSeek: (_) {}),
+        ),
+      );
+
+      NowPlayingLink link(String id, VoidCallback onPressed) => NowPlayingLink(
+        hint: 'Go to $id',
+        semanticsId: id,
+        onPressed: onPressed,
+      );
+
+      testWidgets('the title is a button that keys reach and press', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        var opened = 0;
+        var collapsed = 0;
+        await _pumpAt(
+          tester,
+          face(
+            title: link('album', () => opened++),
+            onCollapse: () => collapsed++,
+          ),
+          size: const Size(420, 880),
+        );
+        final node = find.bySemanticsIdentifier('album');
+        expect(
+          tester.getSemantics(node),
+          isSemantics(
+            label: 'Salt Harbour',
+            hint: 'Go to album',
+            isButton: true,
+            isFocusable: true,
+            hasTapAction: true,
+          ),
+        );
+        expect(tester.getSize(node).height, greaterThanOrEqualTo(44));
+
+        // The whole of the target presses, the room over the words too.
+        await tester.tapAt(tester.getRect(node).topCenter + const Offset(0, 2));
+        await tester.tap(find.text('Salt Harbour'));
+        expect(opened, 2);
+
+        // The collapse control is the first stop, the title the next.
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        expect(tester.getSemantics(node), isSemantics(isFocused: true));
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        expect(opened, 3);
+        expect(collapsed, 0);
+
+        // A pull on it still brings the player down.
+        await tester.drag(find.text('Salt Harbour'), const Offset(0, 400));
+        await tester.pumpAndSettle();
+        expect(collapsed, 1);
+        expect(opened, 3);
+        semantics.dispose();
+      });
+
+      testWidgets('a pointer over one underlines it', (tester) async {
+        await _pumpAt(
+          tester,
+          face(title: link('album', () {})),
+          size: const Size(420, 880),
+        );
+        TextDecoration? line() =>
+            tester.widget<Text>(find.text('Salt Harbour')).style?.decoration;
+        expect(line(), TextDecoration.none);
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(tester.getCenter(find.text('Salt Harbour')));
+        await tester.pump();
+        expect(line(), TextDecoration.underline);
+        expect(
+          RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+          SystemMouseCursors.click,
+        );
+        await mouse.moveTo(Offset.zero);
+        await tester.pump();
+        expect(line(), TextDecoration.none);
+      });
+
+      // Phone portrait, a desktop window, and side by side.
+      for (final size in const <Size>[
+        Size(420, 880),
+        Size(1280, 900),
+        Size(900, 440),
+      ]) {
+        testWidgets('neither moves the face at ${size.width.toInt()} px', (
+          tester,
+        ) async {
+          List<Rect> placed() => <Rect>[
+            for (final part in <Finder>[
+              find.byType(ArtworkImage),
+              find.text('Salt Harbour'),
+              find.text('Nightjar'),
+              find.byType(SeekCluster),
+              find.byType(TransportCluster),
+            ])
+              tester.getRect(part),
+          ];
+          await _pumpAt(tester, face(size: size), size: size);
+          expect(find.bySemanticsIdentifier('album'), findsNothing);
+          final plain = placed();
+          await _pumpAt(
+            tester,
+            face(
+              title: link('album', () {}),
+              artist: link('artist', () {}),
+              size: size,
+            ),
+            size: size,
+          );
+          expect(placed(), plain);
+          final title = tester.getRect(find.bySemanticsIdentifier('album'));
+          final artist = tester.getRect(find.bySemanticsIdentifier('artist'));
+          expect(title.height, greaterThanOrEqualTo(44));
+          expect(artist.top, greaterThanOrEqualTo(title.bottom));
+        });
+      }
+
+      // Windows with no room for the artwork, or for all of the controls: a
+      // small phone on its side, a small desktop window with a book's
+      // chapters along its foot.
+      for (final (width, height, row) in <(double, double, double)>[
+        (800, 360, 92),
+        (844, 390, 92),
+        (640, 360, 92),
+        (800, 600, 300),
+        (420, 600, 300),
+      ]) {
+        testWidgets('a linked title takes no height from a player short of it, '
+            '${width.toInt()}x${height.toInt()}', (tester) async {
+          final size = Size(width, height);
+          Widget player({NowPlayingLink? title}) => SizedBox.fromSize(
+            size: size,
+            child: PlayerScaffold(
+              now: _music,
+              titleLink: title,
+              titleTrailing: const SizedBox(width: 272, height: 44),
+              transport: TransportCluster(playing: true, onPlayPause: () {}),
+              seek: SeekCluster(now: _music, onSeek: (_) {}),
+              actionRow: SizedBox(
+                key: const Key('row'),
+                width: 200,
+                height: row,
+              ),
+            ),
+          );
+          ({Rect title, Rect row, double extent}) placed() => (
+            title: tester.getRect(find.text('Salt Harbour')),
+            row: tester.getRect(find.byKey(const Key('row'))),
+            extent: tester
+                .stateList<ScrollableState>(find.byType(Scrollable))
+                .map((s) => s.position.maxScrollExtent)
+                .reduce((a, b) => a > b ? a : b),
+          );
+          await _pumpAt(tester, player(), size: size);
+          final plain = placed();
+          await _pumpAt(
+            tester,
+            player(title: link('album', () {})),
+            size: size,
+          );
+          expect(placed(), plain);
+        });
+      }
+
+      testWidgets('an episode\'s title is a full target under its show', (
+        tester,
+      ) async {
+        const size = Size(420, 880);
+        await _pumpAt(
+          tester,
+          face(
+            title: link('episode', () {}),
+            overline: WaxButton(
+              label: 'The Harbour Hour',
+              kind: WaxButtonKind.inline,
+              semanticsId: 'show',
+              onPressed: () {},
+            ),
+          ),
+          size: size,
+        );
+        final title = tester.getRect(find.bySemanticsIdentifier('episode'));
+        final show = tester.getRect(find.bySemanticsIdentifier('show'));
+        expect(title.height, greaterThanOrEqualTo(44));
+        expect(show.height, greaterThanOrEqualTo(44));
+        expect(title.top, greaterThanOrEqualTo(show.bottom));
+      });
+    });
+
     testWidgets('a wrapped overline link lines up with the centred title', (
       tester,
     ) async {

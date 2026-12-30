@@ -752,13 +752,15 @@ double _keptAbove(_Insets insets) =>
     math.max(insets.keyboard, insets.viewPadding.bottom);
 
 /// [bar] where a floating snack bar rests in a Scaffold under [insets]:
-/// along its foot, inside the padding at its sides and clear of [margin]
-/// in [direction], [lift] higher.
+/// along its foot, inside the padding at its sides, clear of [margin] and
+/// of the panel [covered] of the page's end lies under, in [direction],
+/// [lift] higher.
 Widget _resting(
   Widget bar,
   _Insets insets,
   double lift, {
   required ShellMessageMargin? margin,
+  required double covered,
   required TextDirection direction,
 }) {
   final padding = insets.padding;
@@ -766,7 +768,10 @@ Widget _resting(
   return Positioned.directional(
     textDirection: direction,
     start: math.max(rtl ? padding.right : padding.left, margin?.start ?? 0),
-    end: math.max(rtl ? padding.left : padding.right, margin?.end ?? 0),
+    end: math.max(
+      rtl ? padding.left : padding.right,
+      math.max(margin?.end ?? 0, covered),
+    ),
     bottom: _keptAbove(insets) + lift,
     child: bar,
   );
@@ -785,6 +790,9 @@ class ShellMessageMargin extends InheritedWidget {
     required super.child,
     super.key,
   });
+
+  /// The least room a message is drawn in.
+  static const double least = 256;
 
   /// How far in from the page's start and end edges, in the ambient text
   /// direction, its messages keep.
@@ -1912,6 +1920,7 @@ class _ShellMessageAreaState extends _DeclaredState<ShellMessageArea> {
           _resting(
             _AboveFloating(
               page: this,
+              direction: Directionality.of(context),
               // A hero, as Material's snack bar was: between two pages it
               // flies as one copy above both rather than fading out with
               // one and in with the other.
@@ -1931,6 +1940,7 @@ class _ShellMessageAreaState extends _DeclaredState<ShellMessageArea> {
             drawn!.lift,
             margin: context
                 .dependOnInheritedWidgetOfExactType<ShellMessageMargin>(),
+            covered: WaxPanelCover.of(context),
             direction: Directionality.of(context),
           ),
       ],
@@ -2189,22 +2199,40 @@ class _CopyState extends State<_Copy> {
 /// they are laid out, so it moves on the frame one comes or goes, as a
 /// floating snack bar did in Material's Scaffold, rather than through the
 /// button's entrance.
+///
+/// Where a panel over the page leaves less than [ShellMessageMargin.least]
+/// for it, the copy is laid out that wide all the same and runs on under
+/// the panel: with its end hidden it can be read, and in what is left it
+/// could not.
 class _AboveFloating extends SingleChildRenderObjectWidget {
-  const _AboveFloating({required this.page, required super.child});
+  const _AboveFloating({
+    required this.page,
+    required this.direction,
+    required super.child,
+  });
 
   final _ShellMessageAreaState page;
+  final TextDirection direction;
 
   @override
   _AboveFloatingBox createRenderObject(BuildContext context) =>
-      _AboveFloatingBox(page);
+      _AboveFloatingBox(page, direction);
 
   @override
-  void updateRenderObject(BuildContext context, _AboveFloatingBox box) =>
-      box.page = page;
+  void updateRenderObject(BuildContext context, _AboveFloatingBox box) => box
+    ..page = page
+    ..direction = direction;
 }
 
 class _AboveFloatingBox extends RenderProxyBox {
-  _AboveFloatingBox(this._page);
+  _AboveFloatingBox(this._page, this._direction);
+
+  TextDirection _direction;
+  set direction(TextDirection direction) {
+    if (direction == _direction) return;
+    _direction = direction;
+    markNeedsPaint();
+  }
 
   _ShellMessageAreaState _page;
   set page(_ShellMessageAreaState page) {
@@ -2216,6 +2244,25 @@ class _AboveFloatingBox extends RenderProxyBox {
     _page = page;
     markNeedsPaint();
   }
+
+  @override
+  void performLayout() {
+    child!.layout(
+      constraints.copyWith(
+        minWidth: math.max(constraints.minWidth, ShellMessageMargin.least),
+        maxWidth: math.max(constraints.maxWidth, ShellMessageMargin.least),
+      ),
+      parentUsesSize: true,
+    );
+    size = constraints.constrain(child!.size);
+  }
+
+  /// Where the copy is drawn from where it is laid out: up by [_rise], and
+  /// from the end back where it is wider than this box and read from there.
+  Offset get _shift => Offset(switch (_direction) {
+    TextDirection.ltr => 0,
+    TextDirection.rtl => size.width - child!.size.width,
+  }, -_rise);
 
   /// How far above where it is laid out the copy is drawn.
   double _rise = 0;
@@ -2255,7 +2302,7 @@ class _AboveFloatingBox extends RenderProxyBox {
       _rise = rise;
       markNeedsSemanticsUpdate();
     }
-    super.paint(context, offset.translate(0, -_rise));
+    super.paint(context, offset + _shift);
   }
 
   // Where the copy is drawn, which is above this box once it rises.
@@ -2270,7 +2317,7 @@ class _AboveFloatingBox extends RenderProxyBox {
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       result.addWithPaintOffset(
-        offset: Offset(0, -_rise),
+        offset: _shift,
         position: position,
         hitTest: (result, position) =>
             super.hitTestChildren(result, position: position),
@@ -2278,7 +2325,7 @@ class _AboveFloatingBox extends RenderProxyBox {
 
   @override
   void applyPaintTransform(RenderObject child, Matrix4 transform) =>
-      transform.multiply(Matrix4.translationValues(0, -_rise, 0));
+      transform.multiply(Matrix4.translationValues(_shift.dx, _shift.dy, 0));
 }
 
 /// [box]'s top in [frame] as laid out, apart from any transform painted

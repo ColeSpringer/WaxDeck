@@ -14,7 +14,9 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
+import 'bundled_type.dart';
 import 'fakes.dart';
+import 'scroll_lane.dart';
 import 'wax_finders.dart';
 
 /// A history whose first page is refused while [firstPageError] is set.
@@ -186,6 +188,37 @@ void main() {
       reason: 'the listing is read again',
     );
   });
+
+  testWidgets('a sample arriving keeps the name field still', (tester) async {
+    await tester.runAsync(loadBundledType);
+    await _pump(tester, FakeRepository());
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.organizeProfileNew),
+    );
+    await tester.pumpAndSettle();
+    final name = find.bySemanticsIdentifier(SemanticsIds.organizeProfileName);
+    await tester.enterText(name, 'flat');
+    await tester.pump();
+    expect(find.textContaining('Track: '), findsNothing);
+    final at = tester.getTopLeft(name);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Track: '), findsOneWidget);
+    expect(tester.getTopLeft(name), at);
+  });
+
+  testWidgets('the profile editor keeps clear of the scrollbar', (
+    tester,
+  ) async {
+    await _pump(tester, FakeRepository());
+    tester.view.physicalSize = const Size(1280, 600);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.organizeProfileNew),
+    );
+    await tester.pumpAndSettle();
+    expectScrollLanesClear(tester, 'the profile editor');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a save still lands once its sheet is dismissed', (tester) async {
     final gate = Completer<void>();

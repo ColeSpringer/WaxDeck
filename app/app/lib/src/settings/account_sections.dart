@@ -242,28 +242,9 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.settingsPasswordTitle),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          WaxTextField(
-            label: l10n.settingsPasswordCurrentLabel,
-            controller: _current,
-            obscureText: true,
-            autofocus: true,
-            errorText: _currentError,
-          ),
-          const SizedBox(height: WaxSpace.s12),
-          WaxTextField(
-            label: l10n.settingsPasswordNewLabel,
-            controller: _next,
-            obscureText: true,
-            errorText: _nextError,
-            onSubmitted: (_) => _save(),
-          ),
-        ],
-      ),
+      width: WaxFormDialog.narrow,
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -275,6 +256,23 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
           busy: _busy,
           onPressed: _save,
           semanticsId: SemanticsIds.setting('password-save'),
+        ),
+      ],
+      children: <Widget>[
+        WaxTextField(
+          label: l10n.settingsPasswordCurrentLabel,
+          controller: _current,
+          obscureText: true,
+          autofocus: true,
+          errorText: _currentError,
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        WaxTextField(
+          label: l10n.settingsPasswordNewLabel,
+          controller: _next,
+          obscureText: true,
+          errorText: _nextError,
+          onSubmitted: (_) => _save(),
         ),
       ],
     );
@@ -497,21 +495,9 @@ class _DeviceRenameDialogState extends ConsumerState<_DeviceRenameDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final empty = _controller.text.trim().isEmpty;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.settingsDeviceRename),
-      content: WaxTextField(
-        label: l10n.settingsDeviceNameLabel,
-        hint: l10n.settingsDeviceNameHint,
-        controller: _controller,
-        autofocus: true,
-        errorText: _error,
-        // Clears the refusal as well as re-running the save gate: the
-        // message is about the name that was submitted, and leaving it
-        // under a name that has since changed would show "invalid" beside
-        // an enabled Save.
-        onChanged: (_) => setState(() => _error = null),
-        onSubmitted: (_) => _save(),
-      ),
+      width: WaxFormDialog.narrow,
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -523,6 +509,21 @@ class _DeviceRenameDialogState extends ConsumerState<_DeviceRenameDialog> {
           label: l10n.commonSave,
           busy: _busy,
           onPressed: _busy || empty ? null : _save,
+        ),
+      ],
+      children: <Widget>[
+        WaxTextField(
+          label: l10n.settingsDeviceNameLabel,
+          hint: l10n.settingsDeviceNameHint,
+          controller: _controller,
+          autofocus: true,
+          errorText: _error,
+          // Clears the refusal as well as re-running the save gate: the
+          // message is about the name that was submitted, and leaving it
+          // under a name that has since changed would show "invalid"
+          // beside an enabled Save.
+          onChanged: (_) => setState(() => _error = null),
+          onSubmitted: (_) => _save(),
         ),
       ],
     );

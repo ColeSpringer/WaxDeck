@@ -758,29 +758,9 @@ class _RescanDialogState extends State<_RescanDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    return AlertDialog(
-      backgroundColor: colors.surface2,
+    return WaxFormDialog(
       title: Text(l10n.adminLibraryRescan),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          WaxProse(l10n.adminLibraryRescanBody),
-          const SizedBox(height: WaxSpace.s12),
-          WaxSettingRow(
-            title: l10n.adminLibraryRescanForce,
-            help: l10n.adminLibraryRescanForceHelp,
-            control: WaxSwitch(
-              value: _force,
-              label: l10n.adminLibraryRescanForce,
-              semanticsId: SemanticsIds.libraryRescanForce,
-              onChanged: (value) => setState(() => _force = value),
-            ),
-          ),
-        ],
-      ),
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -791,6 +771,20 @@ class _RescanDialogState extends State<_RescanDialog> {
           label: l10n.adminLibraryRescanStart,
           semanticsId: SemanticsIds.libraryRescanConfirm,
           onPressed: () => Navigator.of(context).pop(_force),
+        ),
+      ],
+      children: <Widget>[
+        WaxProse(l10n.adminLibraryRescanBody),
+        const SizedBox(height: WaxSpace.s12),
+        WaxSettingRow(
+          title: l10n.adminLibraryRescanForce,
+          help: l10n.adminLibraryRescanForceHelp,
+          control: WaxSwitch(
+            value: _force,
+            label: l10n.adminLibraryRescanForce,
+            semanticsId: SemanticsIds.libraryRescanForce,
+            onChanged: (value) => setState(() => _force = value),
+          ),
         ),
       ],
     );

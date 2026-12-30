@@ -26,6 +26,8 @@
     "deckSpanToggle": "deck-span-toggle",
     "deckSaveSong": "deck-save-song",
     "deckStar": "deck-star",
+    "deckSubtitle": "deck-subtitle",
+    "deckTitle": "deck-title",
     "deckVolume": "deck-volume",
     "panel": "panel",
     "panelClose": "panel-close",

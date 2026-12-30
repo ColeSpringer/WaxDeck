@@ -14,7 +14,10 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
+import 'bundled_type.dart';
+import 'dialog_surface.dart';
 import 'fakes.dart';
+import 'scroll_lane.dart';
 import 'wax_finders.dart';
 
 const _track = ItemSummary(
@@ -1332,5 +1335,118 @@ void main() {
         throwsA(isA<FormatException>()),
       );
     });
+  });
+
+  group('in a short desktop window', () {
+    const linux = TargetPlatformVariant({TargetPlatform.linux});
+
+    testWidgets('a refused export and its refusal keep out of the scrollbar', (
+      tester,
+    ) async {
+      await tester.runAsync(loadBundledType);
+      setWindow(tester, const Size(1280, 600));
+      await _pump(
+        tester,
+        FakeRepository(items: const [_track]),
+        const PlaylistsScreen(),
+      );
+      await _openImport(tester, PlaylistImportSource.portable);
+      await tester.enterText(
+        find.bySemanticsIdentifier(SemanticsIds.playlistImportPayload),
+        'not json',
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistImportRun),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(AppLocalizationsEn().playlistImportNotJson).hitTestable(),
+        findsOneWidget,
+      );
+      expectScrollLanesClear(tester, 'the export form');
+      await expectTallest(tester);
+    }, variant: linux);
+
+    testWidgets('a checked NSP document keeps out of the scrollbar', (
+      tester,
+    ) async {
+      setWindow(tester, const Size(1280, 600));
+      final repo = FakeRepository(items: const [_track])
+        ..nspImportReport = NspReport(
+          direction: 'import',
+          gaps: [
+            for (var i = 0; i < 12; i++)
+              NspGap(
+                kind: 'field',
+                code: 'unsupported_field',
+                path: '/all/$i',
+                reason: 'nsp: unsupported field: starred',
+                field: 'starred',
+              ),
+          ],
+          rule: const SmartRule(
+            root: RuleNode.all([
+              RuleNode.condition(field: 'genre', op: 'contains', value: 'Rock'),
+            ]),
+          ),
+        );
+      await _pump(tester, repo, const PlaylistsScreen());
+      await _openImport(tester, PlaylistImportSource.nsp);
+      await tester.enterText(
+        find.bySemanticsIdentifier(SemanticsIds.playlistImportPayload),
+        '{"name": "Loved"}',
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistImportRun),
+      );
+      await tester.pumpAndSettle();
+      expectScrollLanesClear(tester, 'the top of the form');
+      await tester.ensureVisible(
+        find.bySemanticsIdentifier(SemanticsIds.nspImportShared),
+      );
+      await tester.pumpAndSettle();
+      expectScrollLanesClear(tester, 'the end of the form');
+    }, variant: linux);
+
+    testWidgets('the report keeps its missing entries out of the scrollbar', (
+      tester,
+    ) async {
+      setWindow(tester, const Size(1280, 600));
+      final repo = FakeRepository(items: const [_track])
+        ..playlistImportResult = PlaylistImportResult(
+          playlistPid: 'pl-01JZX5N8QW3F4V9T2B7KDNEW01',
+          name: 'Roadtrip',
+          requested: 42,
+          resolved: 2,
+          missing: [
+            for (var i = 0; i < 40; i++)
+              PlaylistImportMiss(
+                artist: 'The Cardinal Waves',
+                title: 'Neon and the many other lights of the city, part $i',
+              ),
+          ],
+          rungs: const ResolveRungCounts(
+            essence: 0,
+            strongId: 1,
+            fingerprint: 0,
+            descriptive: 1,
+          ),
+        );
+      await _pump(tester, repo, const PlaylistsScreen());
+      await _openImport(tester, PlaylistImportSource.spotify);
+      await tester.enterText(
+        find.bySemanticsIdentifier(SemanticsIds.playlistImportPayload),
+        'Track Name,Artist Name\nNeon,The Cardinal Waves\n',
+      );
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.playlistImportRun),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.playlistImportReport),
+        findsOneWidget,
+      );
+      expectScrollLanesClear(tester, 'the report');
+    }, variant: linux);
   });
 }

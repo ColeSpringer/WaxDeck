@@ -400,15 +400,9 @@ class _SetPasswordDialogState extends State<_SetPasswordDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.adminUserSetPassword),
-      content: WaxTextField(
-        key: const Key('user-new-password'),
-        controller: _controller,
-        obscureText: true,
-        autofocus: true,
-        label: l10n.adminUserNewPasswordLabel,
-      ),
+      width: WaxFormDialog.narrow,
       actions: [
         WaxButton(
           label: l10n.commonCancel,
@@ -419,6 +413,15 @@ class _SetPasswordDialogState extends State<_SetPasswordDialog> {
           key: const Key('user-set-password-confirm'),
           label: l10n.adminUserSetPassword,
           onPressed: () => Navigator.of(context).pop(_controller.text),
+        ),
+      ],
+      children: [
+        WaxTextField(
+          key: const Key('user-new-password'),
+          controller: _controller,
+          obscureText: true,
+          autofocus: true,
+          label: l10n.adminUserNewPasswordLabel,
         ),
       ],
     );

@@ -16,6 +16,7 @@ import '../connect/device_picker.dart';
 import '../discovery/discovery_actions.dart';
 import '../l10n/l10n.dart';
 import '../library/item_delete.dart';
+import '../library/item_facts_sheet.dart';
 import '../media_view.dart';
 import '../metadata/metadata_controller.dart';
 import '../player/play_progress.dart';
@@ -39,6 +40,7 @@ import 'download_action.dart';
 import 'item_star_rating_row.dart';
 import 'lyrics.dart';
 import 'now_playing_controller.dart';
+import 'now_playing_links.dart';
 import 'now_playing_slot.dart';
 import 'output_volume.dart';
 import 'playback_session.dart';
@@ -52,6 +54,9 @@ import 'waveform.dart';
 enum _PlayerMenuAction {
   addToPlaylist,
   share,
+  details,
+  openTitle,
+  openMaker,
   delete,
   goToShow,
   markPlayed,
@@ -670,6 +675,12 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
     final caption = _artCaption(artworks[artIndex], source);
     final playback = ref.read(nowPlayingProvider.notifier);
     final queue = ref.read(queueControllerProvider.notifier);
+    final links = nowPlayingLinks(
+      context,
+      _item,
+      titleId: SemanticsIds.playerTitle,
+      subtitleId: SemanticsIds.playerArtist,
+    );
 
     return StreamBuilder<bool>(
       // Playback's word rather than the session's, which is what keeps the
@@ -696,6 +707,7 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
             carMode: carMode,
             mayCurate: mayCurate,
             hasShape: hasShape,
+            links: links,
           ),
           // A cover fetched from a third party says so here too, at the
           // one size in the app where the picture is the whole screen.
@@ -723,6 +735,8 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
           titleOverline: _episode == null
               ? null
               : ShowOverline(episode: _episode!),
+          titleLink: links.title,
+          subtitleLink: links.subtitle,
           subtitleOverride:
               _book && (_session?.book?.chapters.isNotEmpty ?? false)
               ? BookSubtitle(
@@ -771,7 +785,9 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
             skipBackSeconds: skips.back.inSeconds,
             skipForwardSeconds: skips.forward.inSeconds,
           ),
-          volume: const _VolumeRow(),
+          volume: ref.watch(localVolumeAvailableProvider)
+              ? const _VolumeRow()
+              : null,
           actionRow: _actionRow(context, carMode: carMode),
           bottomRegion: _music
               ? const _UpNextPeek()
@@ -799,6 +815,7 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
     required bool carMode,
     required bool mayCurate,
     required bool hasShape,
+    required ({NowPlayingLink? title, NowPlayingLink? subtitle}) links,
   }) {
     // Captured while the surface is still standing: a delete finishes
     // when the server answers, and what it leaves behind is a player
@@ -808,6 +825,9 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
     final router = GoRouter.maybeOf(context);
     final l10n = context.l10n;
     return <Widget>[
+      // Up here with the artwork beside the controls: the bar has the width
+      // to spare then, and the action row one line.
+      if (carMode && PlayerScaffold.sideBySide(context)) _carMode(context),
       WaxIconButton(
         glyph: WaxIcons.cast,
         label: context.l10n.devicesPlayOn,
@@ -868,6 +888,39 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
             glyph: WaxIcons.share,
             semanticsId: SemanticsIds.shareLink,
           ),
+          WaxMenuItem(
+            value: _PlayerMenuAction.details,
+            label: l10n.libraryMenuDetails,
+            glyph: WaxIcons.info,
+            semanticsId: SemanticsIds.playerDetails,
+          ),
+          // The face's own links, for a reader of the menu.
+          if (links.title case final link?)
+            WaxMenuItem(
+              value: _PlayerMenuAction.openTitle,
+              label: link.hint,
+              glyph: switch (_item.mediaType) {
+                MediaType.music => WaxIcons.albums,
+                MediaType.audiobook => WaxIcons.audiobooks,
+                MediaType.podcast => WaxIcons.podcasts,
+              },
+              semanticsId: switch (_item.mediaType) {
+                MediaType.music => SemanticsIds.playerGoToAlbum,
+                MediaType.audiobook => SemanticsIds.playerGoToBook,
+                MediaType.podcast => SemanticsIds.playerGoToEpisode,
+              },
+            ),
+          // An episode's is its show, which has its row above.
+          if (_episode == null)
+            if (links.subtitle case final link?)
+              WaxMenuItem(
+                value: _PlayerMenuAction.openMaker,
+                label: link.hint,
+                glyph: WaxIcons.artists,
+                semanticsId: _book
+                    ? SemanticsIds.playerGoToAuthor
+                    : SemanticsIds.playerGoToArtist,
+              ),
           // Music only: what it draws is the peak envelope, and the
           // three populations that never have one are the three other
           // faces. A row that opened an empty state would be a menu
@@ -938,6 +991,17 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
             positionMs: _item.mediaType == MediaType.podcast
                 ? _positionMs
                 : null,
+          ),
+          _PlayerMenuAction.details => showItemFactsSheet(
+            context,
+            pid: _item.pid,
+            mediaType: _item.mediaType,
+          ),
+          _PlayerMenuAction.openTitle => Future<void>.sync(
+            () => links.title?.onPressed(),
+          ),
+          _PlayerMenuAction.openMaker => Future<void>.sync(
+            () => links.subtitle?.onPressed(),
           ),
           _PlayerMenuAction.delete => confirmDeleteItem(
             context,
@@ -1061,16 +1125,17 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
         // Only where somebody asked for it. The verb is in the
         // overflow for everybody; this is the row for the listener who
         // takes the same phone to the same car every morning.
-        if (carMode)
-          WaxIconButton(
-            glyph: WaxIcons.car,
-            label: l10n.playerCarMode,
-            semanticsId: SemanticsIds.playerCarMode,
-            onPressed: () => context.push(WaxRoute.carMode),
-          ),
+        if (carMode && !PlayerScaffold.sideBySide(context)) _carMode(context),
       ],
     );
   }
+
+  Widget _carMode(BuildContext context) => WaxIconButton(
+    glyph: WaxIcons.car,
+    label: context.l10n.playerCarMode,
+    semanticsId: SemanticsIds.playerCarMode,
+    onPressed: () => context.push(WaxRoute.carMode),
+  );
 }
 
 /// The seek cluster and nothing else, rebuilt as the item plays.
@@ -1326,9 +1391,6 @@ class _VolumeRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!ref.watch(localVolumeAvailableProvider)) {
-      return const SizedBox.shrink();
-    }
     final level = ref.watch(outputVolumeProvider).clamp(0.0, 1.0);
     final volume = ref.read(outputVolumeProvider.notifier);
     return WaxSlider(

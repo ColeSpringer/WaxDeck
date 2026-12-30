@@ -14,6 +14,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'fakes.dart';
 import 'wax_finders.dart';
+import 'scroll_lane.dart';
 
 const _user = WaxDeckUser(
   id: 'us-01JZX5N8QW3F4V9T2B7KDEXAMPLE',
@@ -402,4 +403,30 @@ void main() {
     expect(repo.prefs.timezone, isNull);
     expect(find.text('Server default'), findsOneWidget);
   });
+
+  testWidgets('the timezone editor keeps clear of its scrollbar', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 600);
+    addTearDown(tester.view.reset);
+    final repo = _signedInRepo()
+      ..putPrefsError = const WaxDeckApiException(
+        code: 'invalid-request',
+        message: 'unknown timezone',
+        statusCode: 400,
+      );
+    await _mount(tester, repo);
+    await tester.pumpAndSettle();
+    await _show(tester, const Key(SemanticsIds.timezoneEdit));
+    await tester.tap(find.byKey(const Key(SemanticsIds.timezoneEdit)));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('timezone-field')),
+      'Middle/Earth',
+    );
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.timezoneSave));
+    await tester.pumpAndSettle();
+    expectScrollLanesClear(tester, 'the zone and the refusal');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

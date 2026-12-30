@@ -32,10 +32,13 @@ import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
+import 'bundled_type.dart';
+import 'dialog_surface.dart';
 import 'entity_header_bar.dart';
 import 'fakes.dart';
 import 'left_page.dart';
 import 'player_host.dart';
+import 'scroll_lane.dart';
 import 'secondary_click.dart';
 import 'wax_finders.dart';
 
@@ -3594,6 +3597,162 @@ void main() {
       expect(describeCondition(l10n, node), 'Playlist is not pl-archive');
     });
   });
+
+  group('the create dialog', () {
+    Finder id(String id) => find.bySemanticsIdentifier(id);
+
+    Future<void> open(WidgetTester tester, Size size) async {
+      setWindow(tester, size);
+      final repo = FakeRepository(items: const [_track])
+        ..createPlaylistError = const WaxDeckApiException(
+          code: 'invalid-request',
+          message: 'a playlist with that name already exists',
+          statusCode: 400,
+        );
+      await _pump(tester, repo, const PlaylistsScreen());
+      await tester.tap(id(SemanticsIds.playlistAdd));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('choosing smart does not move the chips', (tester) async {
+      await open(tester, const Size(1280, 900));
+      final chip = id(SemanticsIds.playlistCreateKind('smart'));
+      final before = tester.getRect(chip);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(AppLocalizationsEn().playlistKindSmartHelp),
+        findsOneWidget,
+      );
+      expect(tester.getRect(chip), before);
+    });
+
+    testWidgets('scrolls over a keyboard', (tester) async {
+      await open(tester, const Size(375, 667));
+      await tester.tap(id(SemanticsIds.playlistCreateKind('smart')));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final shared = id(SemanticsIds.playlistCreateShared);
+      await tester.ensureVisible(shared);
+      await tester.pumpAndSettle();
+      expect(shared.hitTestable(), findsOneWidget);
+      expect(
+        id(SemanticsIds.playlistCreateConfirm).hitTestable(),
+        findsOneWidget,
+      );
+
+      // Nameless, so refused: the line shows over the keyboard.
+      await tester.tap(id(SemanticsIds.playlistCreateConfirm));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(AppLocalizationsEn().playlistNameRequired).hitTestable(),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('keeps out of its scrollbar', (tester) async {
+      await tester.runAsync(loadBundledType);
+      await open(tester, const Size(1280, 600));
+      await tester.tap(id(SemanticsIds.playlistCreateKind('smart')));
+      await tester.pumpAndSettle();
+      await tester.tap(id(SemanticsIds.playlistCreateConfirm));
+      await tester.pumpAndSettle();
+      expectScrollLanesClear(tester, 'the create form');
+      await expectTallest(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  });
+
+  testWidgets('the details and name dialogs keep out of their scrollbar', (
+    tester,
+  ) async {
+    setWindow(tester, const Size(1280, 600));
+    final repo = FakeRepository(items: const [_track]);
+    final mine = await repo.createPlaylist(name: 'Road Trip', kind: 'static');
+    await _pump(
+      tester,
+      repo,
+      Builder(
+        builder: (context) => Column(
+          children: <Widget>[
+            WaxButton(
+              label: 'Details',
+              onPressed: () => unawaited(promptPlaylistDetails(context, mine)),
+            ),
+            WaxButton(
+              label: 'Name',
+              onPressed: () => unawaited(
+                promptPlaylistName(
+                  context,
+                  title: 'New playlist',
+                  confirmLabel: 'Create',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    for (final dialog in const <String>['Details', 'Name']) {
+      await tester.tap(find.text(dialog));
+      await tester.pumpAndSettle();
+      expect(find.byType(WaxFormDialog), findsOneWidget);
+      expectScrollLanesClear(tester, dialog);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('the NSP loss report keeps clear of its scrollbar', (
+    tester,
+  ) async {
+    final repo = FakeRepository()
+      ..nspReport = NspReport(
+        direction: 'export',
+        ruleHash: 'h1',
+        gaps: [
+          for (var i = 0; i < 12; i++)
+            NspGap(
+              kind: 'field',
+              code: 'unsupported_field',
+              path: '/root/nodes/$i',
+              reason: 'nsp: unsupported field: mediaType',
+              field: 'mediaType',
+            ),
+        ],
+        rule: const SmartRule(
+          root: RuleNode.all([
+            RuleNode.condition(field: 'genre', op: 'is', value: 'Rock'),
+          ]),
+        ),
+      );
+    final created = await repo.createPlaylist(
+      name: 'Mostly exportable',
+      kind: 'smart',
+      rule: const SmartRule(
+        root: RuleNode.all([
+          RuleNode.condition(field: 'genre', op: 'is', value: 'Rock'),
+        ]),
+      ),
+    );
+    await _pump(tester, repo, PlaylistScreen(pid: created.pid));
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 600);
+    addTearDown(tester.view.reset);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.playlistOverflow));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.playlistExportNsp),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.playlistExportNspLoss),
+      findsOneWidget,
+    );
+    expectScrollLanesClear(tester, 'the gaps');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }
 
 /// Drags the row at [index] onto the row above it by its handle.

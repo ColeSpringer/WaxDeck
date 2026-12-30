@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart' show SemanticsAction;
@@ -1292,6 +1294,43 @@ void main() {
         closeTo(padding + (WaxStatGrid.tileWidth - padding) * 2, 0.01),
       );
     });
+  });
+
+  testWidgets('typed confirmation keeps its field over a phone keyboard', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      Builder(
+        builder: (context) => WaxButton(
+          label: 'Empty trash',
+          onPressed: () => unawaited(
+            showTypedConfirm(
+              context,
+              title: 'Empty the trash?',
+              message: 'Every file in it is deleted for good. ' * 3,
+              confirmWord: 'EMPTY',
+              confirmLabel: 'Empty trash',
+              fieldSemanticsId: 'confirm-field',
+              confirmSemanticsId: 'confirm-go',
+            ),
+          ),
+        ),
+      ),
+      width: 844,
+    );
+    tester.view.physicalSize = const Size(844, 390);
+    await tester.tap(find.text('Empty trash'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'EMPTY');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier('confirm-go').hitTestable(),
+      findsOneWidget,
+    );
   });
 
   testWidgets('typed confirmation stays disabled until the word matches', (

@@ -7,6 +7,42 @@ WaxColors _colorsOf(ThemeData theme) => theme.extension<WaxColors>()!;
 
 void main() {
   _pageTransitionTests();
+  testWidgets('the scroll lane is where Flutter draws a scrollbar', (
+    tester,
+  ) async {
+    late double lane;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildWaxTheme(),
+        home: Builder(
+          builder: (context) {
+            lane = WaxScrollLane.of(context);
+            return ListView(children: const <Widget>[SizedBox(height: 4000)]);
+          },
+        ),
+      ),
+    );
+    final bar = find.byType(Scrollbar);
+    if (lane == 0) {
+      expect(bar, findsNothing);
+      return;
+    }
+    await tester.drag(find.byType(ListView), const Offset(0, -40));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    late RRect thumb;
+    expect(
+      bar,
+      paints..something((method, arguments) {
+        if (method != #drawRRect) return false;
+        thumb = arguments.first as RRect;
+        return true;
+      }),
+    );
+    final edge = tester.getSize(find.byType(ListView)).width;
+    expect(thumb.left, edge - lane + WaxScrollLane.margin);
+    expect(thumb.right, edge - WaxScrollLane.margin);
+  }, variant: TargetPlatformVariant.all());
   group('the system bars', () {
     test('every theme says what the platform should draw them in', () {
       // Android forces edge-to-edge, so an app that says nothing gets

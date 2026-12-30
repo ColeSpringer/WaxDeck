@@ -197,7 +197,7 @@ canceled sync does not start again by itself before then either, unless
 a download the playlist waits for lands.
 
 A playlist can also start from **Add from URL**: with a link to a
-YouTube playlist, **Make a playlist from it** creates one beside the
+YouTube playlist, **Also make a playlist** creates one beside the
 download, named by **Playlist name** or, left blank, by the source's
 title. With **Keep it in sync** on, it is an ordinary synced playlist, a
 mirror every six hours, whose first sync runs once the download

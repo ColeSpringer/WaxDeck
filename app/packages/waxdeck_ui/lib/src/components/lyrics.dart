@@ -251,7 +251,12 @@ class _LyricsViewState extends State<LyricsView> {
             child: ListView.builder(
               controller: _scroll,
               itemExtent: _rowExtent(context),
-              padding: const EdgeInsets.symmetric(vertical: WaxSpace.s8),
+              // The last line scrolls clear of the button, which is there
+              // or not: the room always is, so its coming moves nothing.
+              padding: const EdgeInsets.only(
+                top: WaxSpace.s8,
+                bottom: WaxSpace.touchTarget + WaxSpace.s12 * 2,
+              ),
               itemCount: widget.lines.length,
               itemBuilder: (context, index) => _line(colors, index),
             ),

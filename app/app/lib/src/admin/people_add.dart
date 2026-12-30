@@ -229,6 +229,7 @@ class _AddPersonSheetState extends State<_AddPersonSheet>
     final inviting = _way == _Way.invite;
     return PeopleSheet(
       title: l10n.adminPeopleAdd,
+      fills: true,
       refusal: _refusal,
       wayOut: _askedFor
           ? Align(

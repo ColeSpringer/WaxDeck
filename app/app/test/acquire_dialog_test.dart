@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderCustomPaint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
@@ -13,7 +14,9 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
+import 'bundled_type.dart';
 import 'fakes.dart';
+import 'scroll_lane.dart';
 
 /// The add-from-URL dialog while the server checks the link: it stays
 /// open and says so, a refusal is worded inline, and what was queued is
@@ -73,6 +76,56 @@ Future<void> _tapShown(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle();
 }
 
+Rect _surface(WidgetTester tester) => tester.getRect(
+  find
+      .descendant(of: find.byType(Dialog), matching: find.byType(Material))
+      .first,
+);
+
+void _window(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+}
+
+/// Two libraries for music, so that the dialog asks which.
+final _libraries = <UploadTarget>[
+  for (final name in ['Tapes', 'Records'])
+    UploadTarget(
+      pid: 'lb-$name',
+      name: name,
+      mediaTypes: const [MediaType.music],
+      managed: true,
+    ),
+];
+
+/// What the dialog's own bar draws, its thumb when there is more to see.
+void Function(Canvas) _bar(WidgetTester tester) {
+  final bar = tester.renderObject<RenderCustomPaint>(
+    find
+        .descendant(
+          of: find.descendant(
+            of: find.byType(Dialog),
+            matching: find.byType(Scrollbar),
+          ),
+          matching: find.byWidgetPredicate(
+            (w) => w is CustomPaint && w.foregroundPainter is ScrollbarPainter,
+          ),
+        )
+        .first,
+  );
+  return (canvas) => bar.foregroundPainter!.paint(canvas, bar.size);
+}
+
+/// Everything the dialog can show for a link: its [_libraries], and what a
+/// link that names a video and a playlist offers, all of it on.
+Future<void> _showAll(WidgetTester tester) async {
+  await _type(tester, _both);
+  await _tapShown(tester, _playlistSwitch());
+  await _tapShown(tester, _copySwitch());
+  await _tapShown(tester, _syncSwitch());
+}
+
 Finder _submit() => find.ancestor(
   of: find.bySemanticsIdentifier(SemanticsIds.acquireSubmit),
   matching: find.byType(WaxButton),
@@ -86,21 +139,26 @@ Future<void> _open(
   MediaType initial = MediaType.music,
   bool kindFixed = false,
 }) async {
+  // The heights a person sees come from the app's own faces and theme.
+  await tester.runAsync(loadBundledType);
   // The bell keeps a report only for an account signed in.
   await container.read(authControllerProvider.future);
   await mountApp(
     tester,
-    Consumer(
-      builder: (context, ref, _) => Scaffold(
-        body: Center(
-          child: WaxButton(
-            label: 'Open',
-            onPressed: () => acquireFromUrl(
-              context,
-              ref,
-              initial: initial,
-              kindFixed: kindFixed,
-              initialUrl: initialUrl,
+    Theme(
+      data: buildWaxTheme(),
+      child: Consumer(
+        builder: (context, ref, _) => Scaffold(
+          body: Center(
+            child: WaxButton(
+              label: 'Open',
+              onPressed: () => acquireFromUrl(
+                context,
+                ref,
+                initial: initial,
+                kindFixed: kindFixed,
+                initialUrl: initialUrl,
+              ),
             ),
           ),
         ),
@@ -242,7 +300,7 @@ void main() {
       String? fieldError(WidgetTester tester) =>
           tester.widget<WaxTextField>(find.byType(WaxTextField)).errorText;
 
-      testWidgets('says a failure that is not about the link above the form, '
+      testWidgets('says a failure that is not about the link under the form, '
           'not under the field', (tester) async {
         final repo = _repo();
         await _open(tester, appContainer(repo: repo), locale);
@@ -261,6 +319,13 @@ void main() {
           await _send(tester);
           expect(find.text(sentence), findsOne, reason: code);
           expect(fieldError(tester), isNull, reason: code);
+          expect(
+            tester.getTopLeft(find.text(sentence)).dy,
+            greaterThan(
+              tester.getBottomLeft(_switch(SemanticsIds.acquireAcceptBest)).dy,
+            ),
+            reason: code,
+          );
           // Open, editable, and ready to try again.
           expect(_url(), findsOne);
           expect(tester.widget<WaxButton>(_submit()).busy, isFalse);
@@ -299,7 +364,7 @@ void main() {
         }
       });
 
-      testWidgets('says an invalid request about anything else above the '
+      testWidgets('says an invalid request about anything else under the '
           'form, in the server words', (tester) async {
         final repo = _repo();
         await _open(tester, appContainer(repo: repo), locale);
@@ -329,7 +394,7 @@ void main() {
         }
       });
 
-      testWidgets('says a bridge that is not running above the form: it is '
+      testWidgets('says a bridge that is not running under the form: it is '
           'not about the link', (tester) async {
         final repo = _repo()
           ..uploadError = const WaxDeckApiException(
@@ -346,7 +411,7 @@ void main() {
         expect(_url(), findsOne);
       });
 
-      testWidgets('clears the line above the form when the link is edited', (
+      testWidgets('clears the line under the form when the link is edited', (
         tester,
       ) async {
         final repo = _repo()
@@ -672,8 +737,7 @@ void main() {
 
         await _open(tester, appContainer(repo: repo), locale);
         await _type(tester, _both);
-        await tester.tap(_playlistSwitch());
-        await tester.pumpAndSettle();
+        await _tapShown(tester, _playlistSwitch());
         expect(tester.widget<WaxSwitch>(_playlistSwitch()).value, isTrue);
         await _send(tester);
         expect(repo.acquisitionCalls.last.playlist, isTrue);
@@ -681,8 +745,7 @@ void main() {
         // On, then the link stops naming both: off, and not sent.
         await _open(tester, appContainer(repo: repo), locale);
         await _type(tester, _both);
-        await tester.tap(_playlistSwitch());
-        await tester.pumpAndSettle();
+        await _tapShown(tester, _playlistSwitch());
         await _type(tester, _video);
         expect(_playlistSwitch(), findsNothing);
         await _send(tester);
@@ -691,8 +754,7 @@ void main() {
         // And back to naming both: it opens off again.
         await _open(tester, appContainer(repo: repo), locale);
         await _type(tester, _both);
-        await tester.tap(_playlistSwitch());
-        await tester.pumpAndSettle();
+        await _tapShown(tester, _playlistSwitch());
         await _type(tester, _video);
         await _type(tester, _both);
         expect(tester.widget<WaxSwitch>(_playlistSwitch()).value, isFalse);
@@ -726,15 +788,11 @@ void main() {
         expect(tester.widget<WaxSwitch>(_copySwitch()).value, isFalse);
         expect(_name(), findsNothing);
         expect(_syncSwitch(), findsNothing);
-        // Under the link, ahead of the rest of the form.
+        // Under the rest of the form.
         expect(
           tester.getTopLeft(_copySwitch()).dy,
-          lessThan(
-            tester
-                .getTopLeft(
-                  find.bySemanticsIdentifier(SemanticsIds.acquireFormat),
-                )
-                .dy,
+          greaterThan(
+            tester.getBottomLeft(_switch(SemanticsIds.acquireAcceptBest)).dy,
           ),
         );
 
@@ -1288,6 +1346,215 @@ void main() {
         expect(said.actionLabel, l10n.uploadsAcquireTasks);
         expect(said.actionSemanticsId, SemanticsIds.acquireTasks);
       });
+
+      testWidgets('puts what a link offers under the rest of the form', (
+        tester,
+      ) async {
+        _window(tester, const Size(1280, 900));
+        final repo = _repo()
+          ..uploadTargets.addAll(_libraries)
+          ..acquireProbe = _names('Night Drive');
+        await _open(tester, appContainer(repo: repo), locale);
+        await _showAll(tester);
+        final tops = <String, double>{
+          for (final id in [
+            SemanticsIds.acquireUrl,
+            SemanticsIds.uploadMediaType,
+            SemanticsIds.uploadLibrary,
+            SemanticsIds.acquireFormat,
+            SemanticsIds.acquireIdentify,
+            SemanticsIds.acquireAcceptBest,
+            SemanticsIds.acquirePlaylist,
+            SemanticsIds.acquirePlaylistCopy,
+            SemanticsIds.acquirePlaylistName,
+            SemanticsIds.acquirePlaylistSync,
+          ])
+            id: tester.getTopLeft(find.bySemanticsIdentifier(id)).dy,
+        };
+        final order = tops.keys.toList()
+          ..sort((a, b) => tops[a]!.compareTo(tops[b]!));
+        expect(order, tops.keys);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+      testWidgets('stays put while the link is looked up', (tester) async {
+        _window(tester, const Size(1280, 900));
+        final gate = Completer<void>();
+        final repo = _repo()
+          ..acquireProbe = _names('Night Drive')
+          ..probeGate = gate;
+        await _open(tester, appContainer(repo: repo), locale);
+        List<Rect> held() => [
+          tester.getRect(find.text(l10n.uploadsFromUrl)),
+          tester.getRect(_url()),
+          tester.getRect(_switch(SemanticsIds.acquireIdentify)),
+        ];
+        await _type(tester, _list);
+        expect(repo.probeCalls, isEmpty);
+        final before = held();
+        await _rest(tester);
+        expect(repo.probeCalls, hasLength(1));
+        expect(held(), before, reason: 'asked, and not yet answered');
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(_copySwitch(), findsOne);
+        expect(held(), before, reason: 'answered');
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+      testWidgets('does not move what is above a switch it turns on', (
+        tester,
+      ) async {
+        _window(tester, const Size(1280, 900));
+        final repo = _repo()..acquireProbe = _names('Night Drive');
+        await _open(tester, appContainer(repo: repo), locale);
+        await _type(tester, _both);
+        for (final (pressed, appears) in [
+          (_playlistSwitch(), _copySwitch()),
+          (_copySwitch(), _syncSwitch()),
+        ]) {
+          List<Rect> held() => [
+            tester.getRect(find.text(l10n.uploadsFromUrl)),
+            tester.getRect(_url()),
+            tester.getRect(pressed),
+          ];
+          final before = held();
+          await tester.tap(pressed);
+          await tester.pumpAndSettle();
+          expect(appears, findsOne);
+          expect(held(), before);
+        }
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+      testWidgets('keeps one width whatever is pasted', (tester) async {
+        _window(tester, const Size(1280, 900));
+        final repo = _repo()..acquireProbe = _names('Night Drive ' * 12);
+        await _open(tester, appContainer(repo: repo), locale);
+        final width = _surface(tester).width;
+        await _type(tester, '$_list&index=${'1' * 200}');
+        expect(_surface(tester).width, width, reason: 'a long link');
+        await _rest(tester);
+        await _tapShown(tester, _copySwitch());
+        expect(_surface(tester).width, width, reason: 'a long name');
+        repo.uploadError = const WaxDeckApiException(
+          code: 'storage-full',
+          statusCode: 507,
+          message: 'the server says no, in English',
+        );
+        await _send(tester);
+        expect(_surface(tester).width, width, reason: 'a failure');
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+      testWidgets('over a phone keyboard the thumb shows once a link offers '
+          'something', (tester) async {
+        _window(tester, const Size(412, 915));
+        final repo = _repo()..acquireProbe = _names('Night Drive');
+        // As from the Music screen, which names the kind itself.
+        await _open(tester, appContainer(repo: repo), locale, kindFixed: true);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        await tester.pumpAndSettle();
+        expect(_bar(tester), isNot(paints..rrect()));
+
+        await _type(tester, _both);
+        await _rest(tester);
+        expect(_bar(tester), paints..rrect());
+        expect(_submit().hitTestable(), findsOne);
+        await _tapShown(tester, _playlistSwitch());
+        await _tapShown(tester, _copySwitch());
+        await _tapShown(tester, _syncSwitch());
+        expect(tester.widget<WaxSwitch>(_syncSwitch()).value, isTrue);
+        expect(_submit().hitTestable(), findsOne);
+        expect(find.text(l10n.commonCancel).hitTestable(), findsOne);
+      });
+
+      testWidgets('a failure is brought into view', (tester) async {
+        _window(tester, const Size(1280, 600));
+        final repo = _repo()
+          ..uploadTargets.addAll(_libraries)
+          ..acquireProbe = _names('Night Drive')
+          ..uploadError = const WaxDeckApiException(
+            code: 'storage-full',
+            statusCode: 507,
+            message: 'the server says no, in English',
+          );
+        await _open(tester, appContainer(repo: repo), locale);
+        await _showAll(tester);
+        await tester.ensureVisible(_url());
+        await tester.pumpAndSettle();
+        expect(_syncSwitch().hitTestable(), findsNothing);
+        await _send(tester);
+        final failure = find.text(l10n.errorStorageFull);
+        expect(failure.hitTestable(), findsOne);
+        expect(
+          tester.getTopLeft(failure).dy,
+          greaterThan(tester.getBottomLeft(_syncSwitch()).dy),
+        );
+        expect(
+          tester.getSemantics(failure).flagsCollection.isLiveRegion,
+          isTrue,
+        );
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+      testWidgets('a refusal of the link is brought into view', (tester) async {
+        _window(tester, const Size(1280, 600));
+        final repo = _repo()
+          ..uploadTargets.addAll(_libraries)
+          ..acquireProbe = _names('Night Drive')
+          ..uploadError = _refused('rate-limited');
+        await _open(tester, appContainer(repo: repo), locale);
+        await _showAll(tester);
+        expect(_url().hitTestable(), findsNothing);
+        await _send(tester);
+        expect(_url().hitTestable(), findsOne);
+        expect(find.text(l10n.errorSourceRateLimited).hitTestable(), findsOne);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+      testWidgets('what is no link is said at the field, from the foot of the '
+          'form too', (tester) async {
+        _window(tester, const Size(844, 390));
+        final repo = _repo()..uploadTargets.addAll(_libraries);
+        await _open(tester, appContainer(repo: repo), locale);
+        await _type(tester, 'youtu.be/abc');
+        await tester.ensureVisible(
+          find.bySemanticsIdentifier(SemanticsIds.acquireAcceptBest),
+        );
+        await tester.pumpAndSettle();
+        expect(_url().hitTestable(), findsNothing);
+        for (var i = 0; i < 2; i++) {
+          await _send(tester);
+          expect(_url().hitTestable(), findsOne);
+          await tester.ensureVisible(
+            find.bySemanticsIdentifier(SemanticsIds.acquireAcceptBest),
+          );
+          await tester.pumpAndSettle();
+        }
+        expect(repo.acquisitionCalls, isEmpty);
+      });
+
+      testWidgets('is held where its tallest form is centred', (tester) async {
+        _window(tester, const Size(1280, 900));
+        final repo = _repo()
+          ..uploadTargets.addAll(_libraries)
+          ..acquireProbe = _names('Night Drive');
+        await _open(tester, appContainer(repo: repo), locale);
+        await _showAll(tester);
+        final tallest = tester
+            .widget<WaxFormDialog>(find.byType(WaxFormDialog))
+            .tallest!;
+        expect(
+          _surface(tester).height,
+          inExclusiveRange(tallest - 10, tallest + 1),
+        );
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+      testWidgets('keeps its fields clear of the scrollbar', (tester) async {
+        _window(tester, const Size(1280, 600));
+        final repo = _repo()
+          ..uploadTargets.addAll(_libraries)
+          ..acquireProbe = _names('Night Drive');
+        await _open(tester, appContainer(repo: repo), locale);
+        await _showAll(tester);
+        expect(_bar(tester), paints..rrect());
+        expectScrollLanesClear(tester, 'the add-from-URL dialog');
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
       testWidgets('scrolls a narrow window at twice the text size', (
         tester,

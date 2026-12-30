@@ -28,6 +28,7 @@ void main() {
   Future<_PopWatch> open(
     WidgetTester tester, {
     required VoidCallback onCopied,
+    String text = document,
   }) async {
     final pops = _PopWatch();
     await tester.pumpWidget(
@@ -41,7 +42,7 @@ void main() {
               onPressed: () => showDocumentDialog(
                 context,
                 title: 'Export M3U',
-                document: document,
+                document: text,
                 closeLabel: 'Close',
                 copyLabel: 'Copy',
                 copySemanticsId: 'export-copy',
@@ -97,6 +98,22 @@ void main() {
     );
     expect(find.byType(AlertDialog), findsNothing);
   });
+
+  testWidgets('the scrollbar stands beside a long document', (tester) async {
+    await open(tester, onCopied: () {}, text: '$document\n' * 80);
+    final bar = tester.getRect(
+      find
+          .descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(Scrollbar),
+          )
+          .first,
+    );
+    expect(
+      tester.getRect(find.byType(WaxProse)).right,
+      lessThanOrEqualTo(bar.right - WaxScrollLane.width),
+    );
+  }, variant: TargetPlatformVariant.desktop());
 
   testWidgets('closing reports nothing and copies nothing', (tester) async {
     final copies = <String>[];

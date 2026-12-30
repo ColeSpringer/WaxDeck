@@ -12,6 +12,7 @@ import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import 'nsp_gap_copy.dart';
 import 'playlist_create.dart';
@@ -202,7 +203,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
 
   /// Inside the dialog, not a snackbar: this stays open on a refusal and
   /// a snackbar renders on the scaffold behind the modal.
-  String? _error;
+  FormRefusal? _error;
 
   /// What checking an NSP document found and the document it read; an
   /// edit to the paste drops both, and what was said about it.
@@ -257,7 +258,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
     final payload = _payload.text;
     final l10n = context.l10n;
     if (payload.trim().isEmpty) {
-      setState(() => _error = l10n.playlistImportPasteFirst);
+      setState(() => _error = FormRefusal(l10n.playlistImportPasteFirst));
       return;
     }
     if (_source == PlaylistImportSource.nsp) return _checkNsp(payload);
@@ -289,7 +290,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
           );
         } on FormatException catch (e) {
           setState(() {
-            _error = e.message;
+            _error = FormRefusal(e.message);
             _busy = false;
           });
           return;
@@ -397,7 +398,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
   void _refused(AskedFrom from, String subject, String? name, String refusal) =>
       from.refused(
         refusal,
-        inline: (refusal) => setState(() => _error = refusal),
+        inline: (refusal) => setState(() => _error = FormRefusal(refusal)),
         about: NotificationKind.playlists,
         channel: ShellChannel.playlists,
         subject: subject,
@@ -419,7 +420,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
       decoded = null;
     }
     if (decoded is! Map<String, Object?>) {
-      setState(() => _error = l10n.playlistImportNotNsp);
+      setState(() => _error = FormRefusal(l10n.playlistImportNotNsp));
       return;
     }
     final document = decoded;
@@ -439,7 +440,9 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
         _nspShared = document['public'] == true;
       });
     } on WaxDeckApiException catch (e) {
-      if (mounted) setState(() => _error = explainRefusal(l10n, e));
+      if (mounted) {
+        setState(() => _error = FormRefusal(explainRefusal(l10n, e)));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -454,7 +457,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
     final name = _name.text.trim();
     final named = document['name'];
     if (name.isEmpty && (named is! String || named.trim().isEmpty)) {
-      setState(() => _error = l10n.playlistImportNspNeedsName);
+      setState(() => _error = FormRefusal(l10n.playlistImportNspNeedsName));
       return;
     }
     setState(() {
@@ -505,7 +508,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
       setState(() => _m3uPreview = preview);
     } on WaxDeckApiException catch (e) {
       if (mounted && _payload.text == payload) {
-        setState(() => _error = explainRefusal(l10n, e));
+        setState(() => _error = FormRefusal(explainRefusal(l10n, e)));
       }
     } finally {
       if (mounted) {
@@ -524,7 +527,7 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
     final l10n = context.l10n;
     final name = _name.text.trim();
     if (name.isEmpty) {
-      setState(() => _error = l10n.playlistImportNeedsName);
+      setState(() => _error = FormRefusal(l10n.playlistImportNeedsName));
       return;
     }
     // Claimed for the whole import, past this dialog's dismissal, so the
@@ -635,98 +638,10 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
         preview != null &&
         _step != _M3uStep.importing &&
         runningImports.contains(_payload.text);
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.playlistImportTitle(source)),
-      content: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              WaxTextField(
-                label: _source.needsName
-                    ? l10n.playlistNameLabel
-                    : l10n.playlistNameOptional,
-                controller: _name,
-                maxCharacters: playlistNameMaxLength,
-                autofocus: _source.needsName,
-                semanticsId: SemanticsIds.playlistImportName,
-              ),
-              const SizedBox(height: WaxSpace.s12),
-              WaxTextField(
-                label: l10n.playlistImportPayloadLabel(source),
-                hint: _source.hintOf(l10n),
-                controller: _payload,
-                autofocus: !_source.needsName,
-                maxLines: 8,
-                semanticsId: SemanticsIds.playlistImportPayload,
-              ),
-              if (_source.canBind)
-                WaxSettingRow(
-                  title: l10n.playlistImportKeepMatched,
-                  // Printed, not a tip: a re-match drops hand-added tracks.
-                  help: l10n.playlistImportKeepMatchedHelp,
-                  control: WaxSwitch(
-                    value: _keepMatched,
-                    label: l10n.playlistImportKeepMatched,
-                    semanticsId: SemanticsIds.playlistImportKeepMatched,
-                    onChanged: _busy
-                        ? null
-                        : (value) => setState(() => _keepMatched = value),
-                  ),
-                ),
-              if (report != null) _NspCheck(report: report),
-              if (preview != null) _M3uCheck(preview: preview),
-              if (_step == _M3uStep.checking)
-                _M3uWorking(label: l10n.playlistM3uPreviewChecking)
-              else if (_step == _M3uStep.importing)
-                // The check's lines are already on screen; the button
-                // carries the wait.
-                Padding(
-                  padding: const EdgeInsets.only(top: WaxSpace.s12),
-                  child: Text(
-                    l10n.playlistM3uPreviewImporting,
-                    style: WaxType.bodySmall.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                )
-              else if (importedElsewhere)
-                Padding(
-                  padding: const EdgeInsets.only(top: WaxSpace.s12),
-                  child: Text(
-                    l10n.playlistM3uPreviewStillImporting,
-                    style: WaxType.bodySmall.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                ),
-              if (report != null &&
-                  (report.gaps.isEmpty || report.rule != null))
-                WaxSettingRow(
-                  title: l10n.playlistSharedWithEveryone,
-                  control: WaxSwitch(
-                    value: _nspShared,
-                    label: l10n.playlistSharedWithEveryone,
-                    semanticsId: SemanticsIds.nspImportShared,
-                    onChanged: _busy
-                        ? null
-                        : (value) => setState(() => _nspShared = value),
-                  ),
-                ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: WaxSpace.s8),
-                  child: WaxProse(
-                    _error!,
-                    style: WaxType.caption.copyWith(color: colors.error),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+      width: 480,
+      tallest: _source.checksFirst ? 740 : 570,
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -766,6 +681,79 @@ class _ImportDialogState extends ConsumerState<_ImportDialog> {
             semanticsId: SemanticsIds.nspImportPartial,
             busy: _busy,
             onPressed: () => unawaited(_importNsp(partial: true)),
+          ),
+      ],
+      children: <Widget>[
+        WaxTextField(
+          label: _source.needsName
+              ? l10n.playlistNameLabel
+              : l10n.playlistNameOptional,
+          controller: _name,
+          maxCharacters: playlistNameMaxLength,
+          autofocus: _source.needsName,
+          semanticsId: SemanticsIds.playlistImportName,
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        WaxTextField(
+          label: l10n.playlistImportPayloadLabel(source),
+          hint: _source.hintOf(l10n),
+          controller: _payload,
+          autofocus: !_source.needsName,
+          maxLines: 8,
+          semanticsId: SemanticsIds.playlistImportPayload,
+        ),
+        if (_source.canBind)
+          WaxSettingRow(
+            title: l10n.playlistImportKeepMatched,
+            // Printed, not a tip: a re-match drops hand-added tracks.
+            help: l10n.playlistImportKeepMatchedHelp,
+            control: WaxSwitch(
+              value: _keepMatched,
+              label: l10n.playlistImportKeepMatched,
+              semanticsId: SemanticsIds.playlistImportKeepMatched,
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() => _keepMatched = value),
+            ),
+          ),
+        if (report != null) _NspCheck(report: report),
+        if (preview != null) _M3uCheck(preview: preview),
+        if (_step == _M3uStep.checking)
+          _M3uWorking(label: l10n.playlistM3uPreviewChecking)
+        else if (_step == _M3uStep.importing)
+          // The check's lines are already on screen; the button
+          // carries the wait.
+          Padding(
+            padding: const EdgeInsets.only(top: WaxSpace.s12),
+            child: Text(
+              l10n.playlistM3uPreviewImporting,
+              style: WaxType.bodySmall.copyWith(color: colors.textSecondary),
+            ),
+          )
+        else if (importedElsewhere)
+          Padding(
+            padding: const EdgeInsets.only(top: WaxSpace.s12),
+            child: Text(
+              l10n.playlistM3uPreviewStillImporting,
+              style: WaxType.bodySmall.copyWith(color: colors.textSecondary),
+            ),
+          ),
+        if (report != null && (report.gaps.isEmpty || report.rule != null))
+          WaxSettingRow(
+            title: l10n.playlistSharedWithEveryone,
+            control: WaxSwitch(
+              value: _nspShared,
+              label: l10n.playlistSharedWithEveryone,
+              semanticsId: SemanticsIds.nspImportShared,
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() => _nspShared = value),
+            ),
+          ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: WaxSpace.s8),
+            child: SheetNote.refusal(_error!),
           ),
       ],
     );
@@ -923,6 +911,9 @@ class _M3uCheck extends StatelessWidget {
               constraints: const BoxConstraints(maxHeight: 240),
               child: ListView.builder(
                 shrinkWrap: true,
+                padding: EdgeInsetsDirectional.only(
+                  end: WaxScrollLane.of(context),
+                ),
                 itemCount: preview.lines.length,
                 itemBuilder: (context, index) => _M3uLineRow(
                   key: ValueKey<int>(index),
@@ -1032,16 +1023,22 @@ class _ImportReportDialog extends StatelessWidget {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final made = result.playlistPid != null;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Semantics(
         identifier: SemanticsIds.playlistImportReport,
         child: Text(
           made ? l10n.playlistImportComplete : l10n.playlistImportNothing,
         ),
       ),
-      content: SizedBox(
-        width: 480,
-        child: WaxProse.block(
+      width: 480,
+      actions: <Widget>[
+        WaxButton(
+          label: l10n.commonClose,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+      children: <Widget>[
+        WaxProse.block(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1077,6 +1074,9 @@ class _ImportReportDialog extends StatelessWidget {
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 240),
                   child: SingleChildScrollView(
+                    padding: EdgeInsetsDirectional.only(
+                      end: WaxScrollLane.of(context),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
@@ -1099,12 +1099,6 @@ class _ImportReportDialog extends StatelessWidget {
               ],
             ],
           ),
-        ),
-      ),
-      actions: <Widget>[
-        WaxButton(
-          label: l10n.commonClose,
-          onPressed: () => Navigator.of(context).pop(),
         ),
       ],
     );

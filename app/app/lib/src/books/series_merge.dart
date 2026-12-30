@@ -111,13 +111,19 @@ Future<void> showSeriesMergeSheet(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              SectionHeader(
-                title: l10n.bookSeriesMergeTitle(book.series ?? loser),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
+                child: SectionHeader(
+                  title: l10n.bookSeriesMergeTitle(book.series ?? loser),
+                ),
               ),
-              Text(
-                l10n.bookSeriesMergeHelp,
-                style: WaxType.bodySmall.copyWith(
-                  color: WaxColors.of(sheetContext).textSecondary,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
+                child: Text(
+                  l10n.bookSeriesMergeHelp,
+                  style: WaxType.bodySmall.copyWith(
+                    color: WaxColors.of(sheetContext).textSecondary,
+                  ),
                 ),
               ),
               const SizedBox(height: WaxSpace.s12),
@@ -127,6 +133,7 @@ Future<void> showSeriesMergeSheet(
               // taller than the screen.
               Flexible(
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,

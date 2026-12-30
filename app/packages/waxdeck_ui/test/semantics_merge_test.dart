@@ -264,6 +264,9 @@ const _spanned = NowPlayingData(
 );
 
 DeckBarActions _deckActions({VoidCallback? onSpanToggle}) => DeckBarActions(
+  titleLink: const NowPlayingLink(hint: 'Go to album', onPressed: _noop),
+  subtitleLink: const NowPlayingLink(hint: 'Go to artist', onPressed: _noop),
+  onLongPress: () {},
   onPlayPause: () {},
   onNext: () {},
   onPrevious: () {},
@@ -503,6 +506,23 @@ final List<_Scenario> _scenarios = <_Scenario>[
             mode: WaxVisualizerMode.waveform,
             onSeek: (_) {},
           ),
+        ),
+      ],
+    ),
+  ),
+  _scenario(
+    'a form in a dialog',
+    () => WaxFormDialog(
+      title: const Text('Add a station'),
+      actions: <Widget>[
+        WaxButton(label: 'Cancel', kind: WaxButtonKind.text, onPressed: () {}),
+        WaxButton(label: 'Add', onPressed: () {}),
+      ],
+      children: <Widget>[
+        const WaxTextField(label: 'Stream URL'),
+        WaxSettingRow(
+          title: 'Shared',
+          control: WaxSwitch(value: true, label: 'Shared', onChanged: (_) {}),
         ),
       ],
     ),
@@ -1089,6 +1109,11 @@ final List<_Scenario> _scenarios = <_Scenario>[
       child: PlayerScaffold(
         now: _music,
         onCollapse: () {},
+        titleLink: const NowPlayingLink(hint: 'Go to album', onPressed: _noop),
+        subtitleLink: const NowPlayingLink(
+          hint: 'Go to artist',
+          onPressed: _noop,
+        ),
         onArtworkTap: () {},
         artworkLabel: 'Show the visualizer',
         artworkCaption: 'FLAC 24/96',
@@ -1141,6 +1166,7 @@ const _nonInteractive = <String>{
   'WaxHairline',
   'WaxInsetsTaken',
   'WaxPageMessages',
+  'WaxSliverFill',
   'WaxQrCode',
   'WaxSpinner',
   'WaxWordmark',

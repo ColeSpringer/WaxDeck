@@ -11,6 +11,7 @@ class PeopleSheet extends StatelessWidget {
     required this.action,
     this.refusal,
     this.wayOut,
+    this.fills = false,
     super.key,
   });
 
@@ -26,6 +27,10 @@ class PeopleSheet extends StatelessWidget {
   /// A way on from [refusal].
   final Widget? wayOut;
 
+  /// Whether the sheet takes the window's height whatever the form holds,
+  /// so that a form that changes as it is filled in keeps its top still.
+  final bool fills;
+
   @override
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
@@ -39,6 +44,7 @@ class PeopleSheet extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Flexible(
+              fit: fills ? FlexFit.tight : FlexFit.loose,
               child: SingleChildScrollView(
                 padding: sides.copyWith(top: WaxSpace.s8, bottom: WaxSpace.s12),
                 child: Column(

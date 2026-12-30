@@ -95,9 +95,16 @@ class _WaxSheetRoute<T> extends ModalBottomSheetRoute<T> {
           padding: reaching(media.padding),
           viewPadding: reaching(media.viewPadding),
         ),
-        child: Builder(
-          builder: (context) =>
-              super.buildPage(context, animation, secondaryAnimation),
+        // One as tall as it likes stops short of the status bar, or its
+        // handle would be under the clock.
+        child: Padding(
+          padding: EdgeInsets.only(
+            top: isScrollControlled ? media.padding.top : 0,
+          ),
+          child: Builder(
+            builder: (context) =>
+                super.buildPage(context, animation, secondaryAnimation),
+          ),
         ),
       );
     },

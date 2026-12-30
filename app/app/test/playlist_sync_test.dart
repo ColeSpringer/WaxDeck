@@ -16,6 +16,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'left_page.dart';
 import 'app_host.dart';
 import 'fakes.dart';
+import 'scroll_lane.dart';
 import 'sheet_notes.dart';
 
 const _admin = WaxDeckUser(
@@ -681,6 +682,117 @@ void main() {
     expect(call.url, isNull);
     expect(call.intervalHours, isNull);
   });
+
+  /// An unbound playlist's sheet, opened in a window of [size].
+  Future<FakeRepository> openUnbound(
+    WidgetTester tester, {
+    required Size size,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = FakeRepository(
+      sessionState: const SessionState(authenticated: true, user: _admin),
+    );
+    final pl = await _manualPlaylist(repo);
+    await _pump(tester, pl.pid, _container(repo));
+    await _openSheet(tester);
+    return repo;
+  }
+
+  Finder arm(String name) =>
+      find.bySemanticsIdentifier(SemanticsIds.playlistSyncArmOption(name));
+
+  testWidgets('changing arm does not move the toggle', (tester) async {
+    await openUnbound(tester, size: const Size(1280, 900));
+    final toggle = find.byType(WaxSegmented);
+    final at = tester.getRect(toggle);
+    for (final name in ['matched', 'live']) {
+      await tester.tap(arm(name));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(toggle), at, reason: name);
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('matched fits over a keyboard', (tester) async {
+    await openUnbound(tester, size: const Size(390, 700));
+    await tester.tap(arm('matched'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.playlistSyncSource),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(
+        SemanticsIds.playlistSyncSourceOption('portable'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final payload = find.bySemanticsIdentifier(
+      SemanticsIds.playlistSyncPayload,
+    );
+    await tester.ensureVisible(payload);
+    await tester.pumpAndSettle();
+    expect(payload.hitTestable(), findsOneWidget);
+    expect(tester.getRect(payload).bottom, lessThanOrEqualTo(700 - 336));
+    await tester.enterText(payload, 'not a playlist');
+
+    // What was refused is said at the top, and read there.
+    final save = find.bySemanticsIdentifier(SemanticsIds.playlistSyncSave);
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(AppLocalizationsEn().playlistImportNotJson).hitTestable(),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the sheet and its preview keep clear of the scrollbar', (
+    tester,
+  ) async {
+    final repo = await openUnbound(tester, size: const Size(1280, 600));
+    expectScrollLanesClear(tester, 'live');
+    await tester.tap(arm('matched'));
+    await tester.pumpAndSettle();
+    expectScrollLanesClear(tester, 'matched');
+
+    repo.playlistSyncPreview = PlaylistSyncPreview(
+      entries: 30,
+      wouldAdd: 2,
+      wouldDownload: 3,
+      wouldRemove: 1,
+      wouldTrash: 1,
+      pending: 1,
+      unavailable: 1,
+      missing: 8,
+      misses: [
+        for (var i = 0; i < 8; i++)
+          PlaylistImportMiss(title: 'Lost Song $i', artist: 'The Bree Trio'),
+      ],
+    );
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.playlistSyncPreview),
+    );
+    await tester.pumpAndSettle();
+    expectScrollLanesClear(tester, 'the preview');
+
+    // As many lines as it has, on a phone on its side.
+    tester.view.physicalSize = const Size(844, 390);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('The Bree Trio - Lost Song 7'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('The Bree Trio - Lost Song 7').hitTestable(),
+      findsOneWidget,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a matched binding offers no mirror-trash and no interval', (
     tester,

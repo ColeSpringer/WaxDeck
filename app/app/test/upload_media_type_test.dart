@@ -10,7 +10,9 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
+import 'bundled_type.dart';
 import 'fakes.dart';
+import 'scroll_lane.dart';
 
 // What the add flows offer as a medium. A podcast is a feed's show, so
 // neither the file dialog nor the link dialog lists it, and a caller that
@@ -90,10 +92,16 @@ Future<void> _openDialog(
 }) async {
   await mountApp(
     tester,
-    Consumer(
-      builder: (context, ref, _) => Scaffold(
-        body: Center(
-          child: WaxButton(label: 'Open', onPressed: () => open(context, ref)),
+    Theme(
+      data: buildWaxTheme(),
+      child: Consumer(
+        builder: (context, ref, _) => Scaffold(
+          body: Center(
+            child: WaxButton(
+              label: 'Open',
+              onPressed: () => open(context, ref),
+            ),
+          ),
         ),
       ),
     ),
@@ -215,6 +223,74 @@ void main() {
       expect(find.bySemanticsIdentifier(id), findsOneWidget, reason: id);
     }
   });
+
+  /// The dialog for [files] files with nothing chosen, and two libraries for
+  /// either medium, in a window of [size].
+  Future<void> openUnchosen(
+    WidgetTester tester, {
+    int files = 3,
+    required Size size,
+  }) async {
+    await tester.runAsync(loadBundledType);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _openDialog(
+      tester,
+      _repo(),
+      (context, ref) => showDialog<void>(
+        context: context,
+        builder: (_) => MediaTypeDialog(
+          initial: null,
+          fileCount: files,
+          initialIdentify: false,
+          initialAcceptBest: false,
+          targets: [
+            for (final name in ['Tapes', 'Records'])
+              UploadTarget(
+                pid: 'lb-$name',
+                name: name,
+                mediaTypes: const [MediaType.music, MediaType.audiobook],
+                managed: true,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Rect surface(WidgetTester tester) => tester.getRect(
+    find
+        .descendant(of: find.byType(Dialog), matching: find.byType(Material))
+        .first,
+  );
+
+  testWidgets('choosing the medium leaves the selector still', (tester) async {
+    await openUnchosen(tester, size: const Size(1280, 900));
+    final selector = find.bySemanticsIdentifier(SemanticsIds.uploadMediaType);
+    final title = tester.getRect(find.text('What are these 3 files?'));
+    final at = tester.getTopLeft(selector);
+    final width = surface(tester).width;
+    for (final medium in [MediaType.audiobook, MediaType.music]) {
+      await _expectTwoMedia(tester, medium);
+      expect(tester.getTopLeft(selector), at, reason: medium.wireName);
+      expect(tester.getRect(find.text('What are these 3 files?')), title);
+      expect(surface(tester).width, width, reason: medium.wireName);
+    }
+    // Music asks the most: the top edge is held where that is centred.
+    final tallest = tester
+        .widget<WaxFormDialog>(find.byType(WaxFormDialog))
+        .tallest!;
+    expect(surface(tester).height, inExclusiveRange(tallest - 10, tallest + 1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('the file dialog keeps its rows clear of the scrollbar', (
+    tester,
+  ) async {
+    await openUnchosen(tester, size: const Size(1280, 600));
+    await _expectTwoMedia(tester, MediaType.music);
+    expectScrollLanesClear(tester, 'the upload dialog');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a folder of several files asks the medium with nothing chosen', (
     tester,

@@ -458,6 +458,45 @@ MirrorDatabase _upgradedFromV8() {
   );
 }
 
+/// The schema as v9 shipped it: v7's, with the server a download came
+/// from. The path v10 runs on.
+final _v9Schema = [
+  for (final statement in _v7Schema)
+    statement.replaceFirst(
+      '"duration_ms" INTEGER NULL, PRIMARY KEY ("pid", "file_index"));',
+      '"duration_ms" INTEGER NULL, "server" TEXT NULL, '
+          'PRIMARY KEY ("pid", "file_index"));',
+    ),
+];
+
+/// The same, for a v9 install that was up to date, with a track the
+/// mirror knows by name alone and a queue standing on it.
+MirrorDatabase _upgradedFromV9() {
+  return MirrorDatabase(
+    NativeDatabase.memory(
+      setup: (raw) {
+        for (final statement in _v9Schema) {
+          raw.execute(statement);
+        }
+        raw.execute(
+          'INSERT INTO mirror_items (pid, ulid, media_type, title, artist, '
+          "album, duration_ms, sort_key) VALUES ('tr-Z', 'Z', 'music', "
+          "'The Zebra Song', 'Alice', 'Night Trains', 1000, 'zebra song');",
+        );
+        raw.execute(
+          'INSERT INTO queue_entries (queue_id, pid, position, source_rank) '
+          "VALUES ('q1', 'tr-Z', 0, 0);",
+        );
+        raw.execute(
+          'INSERT INTO sync_cursors (id, catalog_since, server_since, '
+          "server_account) VALUES (1, 'cur-9', 'scur-9', 'us-1');",
+        );
+        raw.userVersion = 9;
+      },
+    ),
+  );
+}
+
 /// Every table's columns, as sqlite reports them: name, type, and
 /// whether it is required. What a migration has to end up matching.
 Future<Map<String, List<String>>> _columns(MirrorDatabase db) async {
@@ -525,6 +564,7 @@ void main() {
       ('v6', _upgradedFromV6),
       ('v7', _upgradedFromV7),
       ('v8', _upgradedFromV8),
+      ('v9', _upgradedFromV9),
     ]) {
       final upgraded = open();
       try {
@@ -662,25 +702,63 @@ void main() {
     },
   );
 
-  test(
-    'v8 upgrades: a download stands, naming no server, and the mirror stays',
-    () async {
-      final db = _upgradedFromV8();
-      addTearDown(db.close);
+  test('v8 upgrades: a download stands, naming no server', () async {
+    final db = _upgradedFromV8();
+    addTearDown(db.close);
 
-      final row = await db.select(db.downloadRecords).getSingle();
-      expect(
-        (row.pid, row.localPath, row.server),
-        ('tr-Z', '/tmp/media/ess.flac', null),
-      );
-      expect(
-        (await db.select(db.syncCursors).getSingle()).catalogSince,
-        'cur-8',
-      );
-      final version = await db.customSelect('pragma user_version').getSingle();
-      expect(version.data.values.first, db.schemaVersion);
-    },
-  );
+    final row = await db.select(db.downloadRecords).getSingle();
+    expect(
+      (row.pid, row.localPath, row.server),
+      ('tr-Z', '/tmp/media/ess.flac', null),
+    );
+    final version = await db.customSelect('pragma user_version').getSingle();
+    expect(version.data.values.first, db.schemaVersion);
+  });
+
+  test('v9 upgrades and resnapshots, so what is mirrored gains its artist '
+      'and album ids', () async {
+    final db = _upgradedFromV9();
+    final repo = _CatalogByKind();
+    final engine = SyncEngine(
+      db: db,
+      repository: repo,
+      channelFactory: neverConnects(),
+    );
+    addTearDown(() async {
+      engine.dispose();
+      await db.close();
+    });
+    final before = await db.select(db.mirrorItems).getSingle();
+    expect((before.artistPid, before.albumPid), (null, null));
+    repo.snapshot = const CatalogSyncPage(
+      entries: [
+        CatalogSyncEntry(
+          op: 'upsert',
+          pid: 'tr-Z',
+          item: ItemSummary(
+            pid: 'tr-Z',
+            mediaType: MediaType.music,
+            title: 'The Zebra Song',
+            artist: 'Alice',
+            artistPid: 'ar-A',
+            album: 'Night Trains',
+            albumPid: 'al-N',
+            durationMs: 1000,
+          ),
+        ),
+      ],
+      nextSince: 'cur-10',
+    );
+
+    await engine.pullCatalog();
+
+    expect(repo.deltaCalls, isEmpty);
+    final item = await mirrorItemByPid(db, 'tr-Z');
+    expect((item!.artistPid, item.albumPid), ('ar-A', 'al-N'));
+    final cursors = await db.select(db.syncCursors).getSingle();
+    expect((cursors.catalogSince, cursors.serverSince), ('cur-10', 'scur-9'));
+    expect(await db.select(db.queueEntries).get(), hasLength(1));
+  });
 
   test(
     'the first sync after an upgrade keeps the downloads it cannot place',

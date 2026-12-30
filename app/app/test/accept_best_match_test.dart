@@ -171,6 +171,8 @@ void main() {
     testWidgets('a batch and its members carry it', (tester) async {
       final repo = _repo();
       await _openUpload(tester, repo, files: 2);
+      await tester.ensureVisible(_switchWithId(SemanticsIds.uploadAcceptBest));
+      await tester.pumpAndSettle();
       await tester.tap(_switchWithId(SemanticsIds.uploadAcceptBest));
       await tester.pumpAndSettle();
       await _confirmUpload(tester);

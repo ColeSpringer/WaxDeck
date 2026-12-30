@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show clampDouble;
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../icons/wax_icon.dart';
@@ -14,6 +16,7 @@ import '../tokens/typography.dart';
 import 'artwork.dart';
 import 'backdrop.dart';
 import 'controls.dart';
+import 'now_playing_line.dart';
 import 'semantics_slots.dart';
 import 'swipe_devices.dart';
 import 'view_data.dart';
@@ -39,7 +42,7 @@ class TransportCluster extends StatelessWidget {
     this.live = false,
     this.skipBackSeconds = 15,
     this.skipForwardSeconds = 30,
-    this.size = 64,
+    this.size,
     this.ids = const PlayerIds(),
     super.key,
   });
@@ -66,8 +69,9 @@ class TransportCluster extends StatelessWidget {
   final int skipBackSeconds;
   final int skipForwardSeconds;
 
-  /// Diameter of the play button. Car mode uses a much larger one.
-  final double size;
+  /// Diameter of the play button: by default 64, or 56 beside the artwork,
+  /// where height is short. Car mode uses a much larger one.
+  final double? size;
 
   /// The e2e handles, supplied by the caller (see [PlayerIds]).
   final PlayerIds ids;
@@ -77,6 +81,8 @@ class TransportCluster extends StatelessWidget {
     final colors = WaxColors.of(context);
     final l10n = context.waxL10n;
     final spoken = onSkipBack != null || onSkipForward != null;
+    final size =
+        this.size ?? (PlayerScaffold.sideBySide(context) ? 56.0 : 64.0);
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -178,6 +184,8 @@ class SeekCluster extends StatelessWidget {
     this.peaks,
     this.marks,
     this.remainingLabel,
+    this.remainingBetween = false,
+    this.spans,
     this.semanticsId,
     super.key,
   });
@@ -196,12 +204,28 @@ class SeekCluster extends StatelessWidget {
   /// Books add "42 percent, 6 hr 12 min left" under the bar.
   final String? remainingLabel;
 
+  /// Draws [remainingLabel] between the timecodes rather than on a line of
+  /// its own, for a face short of height.
+  final bool remainingBetween;
+
+  /// What picks the span the bar draws, between the timecodes too.
+  final Widget? spans;
+
   /// The e2e handle for the seek bar, supplied by the caller.
   final String? semanticsId;
 
   @override
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
+    final remaining = switch (remainingLabel) {
+      final label? => Text(
+        label,
+        maxLines: remainingBetween ? 1 : null,
+        overflow: remainingBetween ? TextOverflow.ellipsis : null,
+        style: WaxType.caption.copyWith(color: colors.textTertiary),
+      ),
+      null => null,
+    };
     return Column(
       children: <Widget>[
         WaxSeekBar(
@@ -220,19 +244,24 @@ class SeekCluster extends StatelessWidget {
               formatTimecode(now.position),
               style: WaxType.monoTime.copyWith(color: colors.textSecondary),
             ),
+            ?spans,
+            if (remainingBetween && remaining != null)
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s8),
+                  child: remaining,
+                ),
+              ),
             Text(
               formatTimecode(now.duration),
               style: WaxType.monoTime.copyWith(color: colors.textSecondary),
             ),
           ],
         ),
-        if (remainingLabel != null)
+        if (!remainingBetween && remaining != null)
           Padding(
             padding: const EdgeInsets.only(top: WaxSpace.s4),
-            child: Text(
-              remainingLabel!,
-              style: WaxType.caption.copyWith(color: colors.textTertiary),
-            ),
+            child: remaining,
           ),
       ],
     );
@@ -260,6 +289,8 @@ class PlayerScaffold extends StatefulWidget {
     this.artworkLabel,
     this.heroOverlay,
     this.titleOverline,
+    this.titleLink,
+    this.subtitleLink,
     this.subtitleOverride,
     this.titleTrailing,
     this.volume,
@@ -322,6 +353,13 @@ class PlayerScaffold extends StatefulWidget {
   /// artist, a chapter).
   final Widget? titleOverline;
 
+  /// Where the title leads; null draws it as text, in the same place.
+  final NowPlayingLink? titleLink;
+
+  /// Where [NowPlayingData.subtitle] leads. A [subtitleOverride] is not
+  /// that line, so it takes no link from here.
+  final NowPlayingLink? subtitleLink;
+
   /// The line under the title, when it is live rather than fixed: a
   /// book's chapter changes while the title does not, and the face that
   /// draws it must be able to tick without rebuilding the hero. Takes
@@ -330,7 +368,8 @@ class PlayerScaffold extends StatefulWidget {
 
   /// Star and rating: they grade what is playing rather than driving it,
   /// so they sit with the title block rather than in the row of verbs -
-  /// on a line of their own under the subtitle.
+  /// on a line of their own under the subtitle, or beside the title where
+  /// the artwork is beside the controls.
   final Widget? titleTrailing;
 
   /// This surface's own output level, where the platform gives it one.
@@ -338,7 +377,8 @@ class PlayerScaffold extends StatefulWidget {
   /// with a track, not a button, and the row is a row of buttons.
   final Widget? volume;
 
-  /// Up-next peek, chapters, notes, transcript.
+  /// Up-next peek, chapters, notes, transcript. Not drawn beside the
+  /// artwork in a window too short for it and the controls both.
   final Widget? bottomRegion;
 
   /// The controls at the right of the header bar.
@@ -352,6 +392,22 @@ class PlayerScaffold extends StatefulWidget {
 
   /// The e2e handles for the scaffold's own controls.
   final PlayerIds ids;
+
+  /// Under this height a stacked face does not fit its own clusters, so
+  /// the arrangement goes side by side whatever the width class says.
+  static const double _shortWindow = 480;
+
+  /// Whether the face is drawn with its artwork beside its controls: a
+  /// window wider than it is tall with not much tall. Compact-landscape is
+  /// the obvious case, and the reason - a stack of clusters under a hero
+  /// does not fit - is about height rather than about width class: a
+  /// 740x360 desktop window is not compact and has the same problem, and
+  /// stacking there overflows by the last few pixels of the action row.
+  static bool sideBySide(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return size.width > size.height &&
+        (WaxSizeClass.of(context).isCompact || size.height < _shortWindow);
+  }
 
   @override
   State<PlayerScaffold> createState() => _PlayerScaffoldState();
@@ -476,17 +532,16 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
   @override
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
-    final sizeClass = WaxSizeClass.of(context);
     final size = MediaQuery.sizeOf(context);
-    // Side by side when the window is wider than it is tall and there is
-    // not much tall. Compact-landscape is the obvious case, and the reason
-    // - a stack of clusters under a hero does not fit - is about height
-    // rather than about width class: a 740x360 desktop window is not
-    // compact and has the same problem, and stacking there overflows by
-    // the last few pixels of the action row.
-    final landscape =
-        size.width > size.height &&
-        (sizeClass.isCompact || size.height < _shortWindow);
+    final landscape = PlayerScaffold.sideBySide(context);
+    // The transport comes before what is under it: a phone on its side
+    // small enough that the bottom region would push controls off the
+    // screen draws none.
+    final inside = MediaQuery.paddingOf(context).deflateSize(size);
+    final regionFits =
+        !landscape ||
+        inside.height >=
+            _landscapeNeeds(context, _landscapeRegionMin, inside.width);
     final now = widget.now;
 
     Widget surface = SafeArea(
@@ -498,8 +553,15 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
                 ? _landscape(context, colors)
                 : _portrait(context, colors),
           ),
+          // Kept where it is not drawn: a face reads through it.
           if (widget.bottomRegion != null)
-            _ContentIsland(child: widget.bottomRegion!),
+            Offstage(
+              offstage: !regionFits,
+              child: ExcludeFocus(
+                excluding: !regionFits,
+                child: _ContentIsland(child: widget.bottomRegion!),
+              ),
+            ),
         ],
       ),
     );
@@ -695,7 +757,7 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s24),
             child: CustomMultiChildLayout(
-              delegate: _HeroAndControlsLayout(),
+              delegate: _HeroAndControlsLayout(headroom: _titleHeadroom),
               children: <Widget>[
                 // The hero takes what the clusters below do not want,
                 // rather than a fraction of the window: what sits under
@@ -726,7 +788,7 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
-                        _titleBlock(colors),
+                        _titleBlock(colors, trailing: widget.titleTrailing),
                         const SizedBox(height: WaxSpace.s20),
                         if (widget.seek != null) ...<Widget>[
                           widget.seek!,
@@ -874,18 +936,55 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
     );
   }
 
-  /// Under this height a stacked face does not fit its own clusters, so
-  /// the arrangement goes side by side whatever the width class says.
-  static const double _shortWindow = 480;
-
   /// The narrowest the landscape control column is allowed to get.
   ///
   /// The transport is the widest thing in it and does not wrap: five
   /// controls around a 64 px play button measure 272, so a column given
   /// less than that overflows however small the artwork beside it is.
   /// The hero yields first, and disappears rather than squeezing the
-  /// controls off the edge.
-  static const double _landscapeControlsMin = 288;
+  /// controls off the edge. A level is wider still, at 308.
+  double get _landscapeControlsMin => widget.volume == null ? 288 : 312;
+
+  /// The same with the stars beside the title: their 272, a gap, and the
+  /// least of a title worth reading. A book's action row takes 438 of it on
+  /// one line in Spanish, its smaller artwork leaving the difference.
+  static const double _landscapeTitledMin = 424;
+
+  /// The least artwork that column is widened at the cost of.
+  static const double _landscapeArtMin = 120;
+
+  /// The slot height under which a title has one line rather than two: a
+  /// second would be the last row of controls off the screen.
+  static const double _landscapeOneLine = 300;
+
+  /// The height inside the insets a landscape face needs to draw a bottom
+  /// region too: the header, the controls with a little between them, and
+  /// the up-next peek.
+  static const double _landscapeRegionMin = 348;
+
+  /// What a level, or the stars under the title, take of the height: one
+  /// row of controls and the gap over it.
+  static const double _landscapeLine = WaxSpace.touchTarget + WaxSpace.s8;
+
+  /// [height] at the reader's type size, and with the lines a face [width]
+  /// wide may have over the ones it is measured with.
+  double _landscapeNeeds(BuildContext context, double height, double width) =>
+      MediaQuery.textScalerOf(context).extentOf(WaxType.caption, height) +
+      (widget.volume == null ? 0 : _landscapeLine) +
+      (widget.titleTrailing == null || _starsBeside(width)
+          ? 0
+          : _landscapeLine);
+
+  /// What [width] leaves the artwork beside a column of [controls].
+  double _artworkWidth(double width, double controls) =>
+      width - WaxSpace.s24 * 2 - WaxSpace.s24 - controls;
+
+  /// Whether a face [width] wide has its stars beside the title rather than
+  /// under it, where the height they take is the play button's. The artwork
+  /// gives up width for that, but not to less than is worth drawing.
+  bool _starsBeside(double width) =>
+      widget.titleTrailing != null &&
+      _artworkWidth(width, _landscapeTitledMin) >= _landscapeArtMin;
 
   /// Landscape is a side-by-side arrangement of the same slots, owned
   /// here so the four faces inherit it rather than each inventing a
@@ -914,9 +1013,20 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
     // and it was the only one here, which is how a 568x320 window ended
     // up drawing 256 px of artwork beside a column with 240 px for
     // controls that need 272.
-    final room =
-        width - WaxSpace.s24 * 2 - WaxSpace.s24 - _landscapeControlsMin;
-    final extent = math.min(height - WaxSpace.s64, room);
+    final beside = _starsBeside(width);
+    final extent = math.min(
+      height - WaxSpace.s64,
+      _artworkWidth(
+        width,
+        beside ? _landscapeTitledMin : _landscapeControlsMin,
+      ),
+    );
+    final title = _titleBlock(
+      colors,
+      alignStart: true,
+      trailing: beside ? null : widget.titleTrailing,
+      oneLine: height < _landscapeNeeds(context, _landscapeOneLine, width),
+    );
     return Padding(
       // Inside the padding rather than around it, so the gutters this
       // leaves are still surface: landscape puts the content edge to
@@ -932,31 +1042,56 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
               const SizedBox(width: WaxSpace.s24),
             ],
             Expanded(
-              // The controls need what they need, and a short window or
-              // a large text scale can leave them more than the height
-              // there is. Scrolling is what gives; a drag started in
-              // here belongs to the scroll rather than to the dismissal,
-              // which is why the artwork side stays the drag handle.
+              // The controls need what they need, and a large text scale
+              // can leave them more than the height there is. Scrolling is
+              // what gives; a drag started in here belongs to the scroll
+              // rather than to the dismissal, which is why the artwork
+              // side stays the drag handle.
               child: SingleChildScrollView(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: _ControlStack(
+                  room: height,
+                  headroom: widget.titleOverline == null
+                      ? _titleHeadroom
+                      : _overlineHeadroom(context),
                   children: <Widget>[
-                    _titleBlock(colors, alignStart: true),
-                    const SizedBox(height: WaxSpace.s16),
-                    if (widget.seek != null) ...<Widget>[
-                      widget.seek!,
-                      const SizedBox(height: WaxSpace.s12),
-                    ],
-                    widget.transport,
-                    if (widget.volume != null) ...<Widget>[
-                      const SizedBox(height: WaxSpace.s8),
-                      widget.volume!,
-                    ],
-                    if (widget.actionRow != null) ...<Widget>[
-                      const SizedBox(height: WaxSpace.s12),
-                      widget.actionRow!,
-                    ],
+                    if (beside)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: <Widget>[
+                          // One stop on a reader's way, or the line under
+                          // the title, level with the stars, is read first.
+                          Expanded(
+                            child: Semantics(
+                              container: true,
+                              explicitChildNodes: true,
+                              child: title,
+                            ),
+                          ),
+                          const SizedBox(width: WaxSpace.s16),
+                          widget.titleTrailing!,
+                        ],
+                      )
+                    else
+                      title,
+                    if (widget.seek case final seek?)
+                      _Gap(WaxSpace.s16, child: seek),
+                    _Gap(
+                      widget.seek == null ? WaxSpace.s16 : WaxSpace.s12,
+                      child: widget.transport,
+                    ),
+                    // On one line where the column is wide enough: a phone's
+                    // browser draws a level too, in the least height.
+                    if (widget.volume != null || widget.actionRow != null)
+                      _Gap(
+                        WaxSpace.s12,
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: WaxSpace.s16,
+                          runSpacing: WaxSpace.s8,
+                          children: <Widget>[?widget.volume, ?widget.actionRow],
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -967,56 +1102,218 @@ class _PlayerScaffoldState extends State<PlayerScaffold>
     );
   }
 
+  /// The space a linked title's target takes over the title block, which
+  /// with the gaps around the words brings one line of it to a full touch
+  /// target. The layouts take it out of the space already there: the
+  /// least gap under the hero is [WaxSpace.s16]. Where there is none the
+  /// target is shorter, and the player no taller.
+  double get _titleHeadroom => widget.titleLink == null
+      ? 0
+      : widget.titleOverline == null
+      ? WaxSpace.s16
+      // The gaps under the show and over the rating row are the rest.
+      : 5;
+
+  /// The same over a show's link, whose target is a full one around a line
+  /// of [WaxType.label].
+  double _overlineHeadroom(BuildContext context) => math.max(
+    0,
+    (WaxSpace.touchTarget -
+            MediaQuery.textScalerOf(context).lineOf(WaxType.label)) /
+        2,
+  );
+
   /// Each line on its own, centred on its own width. Sharing a row with
   /// the rating centred the pair, not the title, and it was never
   /// tunable: the rating row is 272 of the box's 472.
-  Widget _titleBlock(WaxColors colors, {bool alignStart = false}) => Column(
-    crossAxisAlignment: alignStart
-        ? CrossAxisAlignment.start
-        : CrossAxisAlignment.center,
-    children: <Widget>[
-      if (widget.titleOverline != null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: WaxSpace.s4),
-          // An inline link here takes the block's alignment, so a long
-          // show name wraps in line with the title under it.
-          child: DefaultTextStyle.merge(
-            textAlign: alignStart ? TextAlign.start : TextAlign.center,
-            child: widget.titleOverline!,
+  ///
+  /// A linked line's target takes in the gaps around it, so the words
+  /// stand where they do as text.
+  ///
+  /// [trailing] is what is under it, where that is not beside it.
+  Widget _titleBlock(
+    WaxColors colors, {
+    bool alignStart = false,
+    required Widget? trailing,
+    bool oneLine = false,
+  }) {
+    final align = alignStart ? TextAlign.start : TextAlign.center;
+    final titled = widget.titleLink != null;
+    final overline = widget.titleOverline;
+    final override = widget.subtitleOverride;
+    final subtitle = override == null ? widget.now.subtitle : null;
+    final second = override != null || subtitle != null;
+    // Under the title: a pixel of the gap where a line follows it, all of
+    // the rating row's where none does.
+    final double below = !titled
+        ? 0
+        : second
+        ? 1
+        : trailing != null
+        ? WaxSpace.s8
+        : 0;
+    final linked = subtitle != null && widget.subtitleLink != null;
+    final double beside = linked && trailing != null ? WaxSpace.s8 : 0;
+    return Column(
+      crossAxisAlignment: alignStart
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
+      children: <Widget>[
+        if (overline != null)
+          Padding(
+            padding: EdgeInsets.only(bottom: titled ? 0 : WaxSpace.s4),
+            // An inline link here takes the block's alignment, so a long
+            // show name wraps in line with the title under it.
+            child: DefaultTextStyle.merge(textAlign: align, child: overline),
+          ),
+        NowPlayingLine(
+          widget.now.title,
+          link: widget.titleLink,
+          textAlign: align,
+          maxLines: 2,
+          travels: oneLine,
+          style: WaxType.titleEntity.copyWith(color: colors.textPrimary),
+          room: EdgeInsets.only(
+            top:
+                _titleHeadroom + (titled && overline != null ? WaxSpace.s4 : 0),
+            bottom: below,
           ),
         ),
-      Text(
-        widget.now.title,
-        textAlign: alignStart ? TextAlign.start : TextAlign.center,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: WaxType.titleEntity.copyWith(color: colors.textPrimary),
-      ),
-      if (widget.subtitleOverride != null)
-        Padding(
-          padding: const EdgeInsets.only(top: WaxSpace.s4),
-          child: widget.subtitleOverride!,
-        )
-      else if (widget.now.subtitle != null)
-        Padding(
-          padding: const EdgeInsets.only(top: WaxSpace.s4),
-          child: Text(
-            widget.now.subtitle!,
-            textAlign: alignStart ? TextAlign.start : TextAlign.center,
+        if (override != null)
+          Padding(
+            padding: EdgeInsets.only(top: WaxSpace.s4 - below),
+            child: override,
+          )
+        else if (subtitle != null)
+          NowPlayingLine(
+            subtitle,
+            link: widget.subtitleLink,
+            textAlign: align,
             maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: WaxType.body.copyWith(color: colors.textSecondary),
+            room: EdgeInsets.only(top: WaxSpace.s4 - below, bottom: beside),
           ),
-        ),
-      // A control row's gap; its buttons shrink-wrap, so the column's
-      // alignment places them. Radio's song verbs sit in the action row.
-      if (widget.titleTrailing != null)
-        Padding(
-          padding: const EdgeInsets.only(top: WaxSpace.s8),
-          child: widget.titleTrailing!,
-        ),
-    ],
-  );
+        // A control row's gap; its buttons shrink-wrap, so the column's
+        // alignment places them. Radio's song verbs sit in the action row.
+        if (trailing != null)
+          Padding(
+            padding: EdgeInsets.only(
+              top: WaxSpace.s8 - (second ? beside : below),
+            ),
+            child: trailing,
+          ),
+      ],
+    );
+  }
+}
+
+/// The space over a child of a [_ControlStack]: as much of [most] as there is
+/// room for. None is needed, since a bar and a button hold space of their own.
+class _Gap extends ParentDataWidget<_StackSlot> {
+  const _Gap(this.most, {required super.child});
+
+  final double most;
+
+  @override
+  void applyParentData(RenderObject renderObject) {
+    final slot = renderObject.parentData! as _StackSlot;
+    if (slot.most == most) return;
+    slot.most = most;
+    renderObject.parent?.markNeedsLayout();
+  }
+
+  @override
+  Type get debugTypicalAncestorWidgetClass => _ControlStack;
+}
+
+class _StackSlot extends ContainerBoxParentData<RenderBox> {
+  double most = 0;
+}
+
+/// The controls beside the artwork, one under another and as wide as the
+/// column. What [room] has over their own heights goes to the gaps between
+/// them, so the gaps close before anything is out of sight.
+///
+/// The top [headroom] of the first is empty and lies in what is over the
+/// stack rather than adding to it, with as much again below, so that the
+/// rest stays centred. In a short room it is cut.
+class _ControlStack extends MultiChildRenderObjectWidget {
+  const _ControlStack({
+    required this.room,
+    required this.headroom,
+    required super.children,
+  });
+
+  final double room;
+  final double headroom;
+
+  @override
+  _RenderControlStack createRenderObject(BuildContext context) =>
+      _RenderControlStack(room, headroom);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderControlStack box) => box
+    ..room = room
+    ..headroom = headroom;
+}
+
+class _RenderControlStack extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _StackSlot>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _StackSlot> {
+  _RenderControlStack(this._room, this._headroom);
+
+  double _room;
+  set room(double value) {
+    if (value == _room) return;
+    _room = value;
+    markNeedsLayout();
+  }
+
+  double _headroom;
+  set headroom(double value) {
+    if (value == _headroom) return;
+    _headroom = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _StackSlot) child.parentData = _StackSlot();
+  }
+
+  @override
+  void performLayout() {
+    final width = constraints.maxWidth;
+    final parts = getChildrenAsList();
+    var own = -_headroom;
+    var gaps = 0.0;
+    for (final part in parts) {
+      part.layout(BoxConstraints.tightFor(width: width), parentUsesSize: true);
+      own += part.size.height;
+      gaps += (part.parentData! as _StackSlot).most;
+    }
+    final open = gaps == 0 ? 0.0 : clampDouble((_room - own) / gaps, 0, 1);
+    final content = own + gaps * open;
+    final spare = clampDouble(_room - content, 0, 2 * _headroom);
+    size = constraints.constrain(Size(width, content + spare));
+
+    var y = spare / 2 - _headroom;
+    for (final part in parts) {
+      final slot = part.parentData! as _StackSlot;
+      y += slot.most * open;
+      slot.offset = Offset(0, y);
+      y += part.size.height;
+    }
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
 }
 
 enum _Portrait { hero, controls }
@@ -1025,21 +1322,28 @@ enum _Portrait { hero, controls }
 /// in what they leave, and the controls pulled up to at most [_gap] under
 /// it, so a face with little under its art leaves no dead band between.
 class _HeroAndControlsLayout extends MultiChildLayoutDelegate {
+  _HeroAndControlsLayout({required this.headroom});
+
+  /// How much of the top of the controls is empty, and lies in the gap
+  /// over them rather than adding to it.
+  final double headroom;
+
   static const double _gap = WaxSpace.s48;
 
   @override
   void performLayout(Size size) {
+    // The headroom beside the size, or controls taller than that would have
+    // it taken out of what they show.
     final controls = layoutChild(
       _Portrait.controls,
-      BoxConstraints.loose(size),
+      BoxConstraints.loose(Size(size.width, size.height + headroom)),
     );
+    final body = controls.height - headroom;
     final hero = layoutChild(
       _Portrait.hero,
-      BoxConstraints.loose(
-        Size(size.width, math.max(0, size.height - controls.height)),
-      ),
+      BoxConstraints.loose(Size(size.width, math.max(0, size.height - body))),
     );
-    final slack = math.max(0.0, size.height - controls.height - hero.height);
+    final slack = math.max(0.0, size.height - body - hero.height);
     positionChild(
       _Portrait.hero,
       Offset((size.width - hero.width) / 2, slack / 2),
@@ -1048,15 +1352,17 @@ class _HeroAndControlsLayout extends MultiChildLayoutDelegate {
       _Portrait.controls,
       Offset(
         (size.width - controls.width) / 2,
-        hero.height == 0
-            ? slack
-            : slack / 2 + hero.height + math.min(slack / 2, _gap),
+        (hero.height == 0
+                ? slack
+                : slack / 2 + hero.height + math.min(slack / 2, _gap)) -
+            headroom,
       ),
     );
   }
 
   @override
-  bool shouldRelayout(_HeroAndControlsLayout oldDelegate) => false;
+  bool shouldRelayout(_HeroAndControlsLayout oldDelegate) =>
+      oldDelegate.headroom != headroom;
 }
 
 /// A region of the player a tap must not dismiss.

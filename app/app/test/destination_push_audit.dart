@@ -4,8 +4,8 @@
 /// screen, so a destination of its own pushed from a domain is filed
 /// inside that domain's tab: tapping the tab later restores the wrong
 /// page. Nothing in the compiler says so. This reads every library of
-/// `lib/` that calls `push`, `pushInShell` or `pushOnce` on a `GoRouter`
-/// or a `BuildContext`, and fails one whose location can evaluate to what
+/// `lib/` that calls `push`, `pushInShell`, `pushOnce` or `openDoor` on a
+/// `GoRouter` or a `BuildContext`, and fails one whose location can evaluate to what
 /// the chrome owns: a `WaxRoute` member `WaxNavTarget` is declared from,
 /// the uploads list, or a review entry; or a `WaxNavTarget`'s `location`.
 ///
@@ -130,9 +130,11 @@ void doors(GoRouter router, BuildContext context, String id) {
   context.pushOnce(WaxRoute.tasks);
   context.push(WaxNavTarget.settings.location);
   router.push(WaxRoute.musicIndex(MusicDimension.genres));
+  router.openDoor(WaxRoute.tasks, from: WaxRoute.home);
 }
 ''');
-      expect(found, hasLength(7));
+      expect(found, hasLength(8));
+      expect(found[7], contains('openDoor is given WaxRoute.tasks'));
       expect(found[0], contains('push is given WaxRoute.tasks'));
       expect(found[1], contains('push is given WaxRoute.uploads'));
       expect(found[2], contains('pushInShell is given WaxRoute.tasks'));
@@ -587,7 +589,7 @@ Future<List<String>> _pushesIn(
   return [...errors, ...found];
 }
 
-const _pushes = {'push', 'pushInShell', 'pushOnce'};
+const _pushes = {'push', 'pushInShell', 'pushOnce', 'openDoor'};
 
 class _Calls extends RecursiveAstVisitor<void> {
   final found = <MethodInvocation>[];
@@ -600,7 +602,7 @@ class _Calls extends RecursiveAstVisitor<void> {
 }
 
 /// Whether [call] is go_router's `push` on a router or a context, or the
-/// app's `pushInShell` and `pushOnce`, which push the same way.
+/// app's `pushInShell`, `pushOnce` and `openDoor`, which push the same way.
 bool _isPush(MethodInvocation call) {
   final element = call.methodName.element?.baseElement;
   if (element is! MethodElement) return false;
@@ -611,7 +613,7 @@ bool _isPush(MethodInvocation call) {
       uri.startsWith('package:go_router/') &&
           (owner is ClassElement && owner.name == 'GoRouter' ||
               owner is ExtensionElement && owner.name == 'GoRouterHelper'),
-    'pushInShell' || 'pushOnce' => uri == _routes,
+    'pushInShell' || 'pushOnce' || 'openDoor' => uri == _routes,
     _ => false,
   };
 }

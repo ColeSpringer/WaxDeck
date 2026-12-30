@@ -298,12 +298,11 @@ class _SubscriptionSettingsSheetState
     final l10n = context.l10n;
     return Padding(
       padding: EdgeInsets.only(
-        left: WaxSpace.s16,
-        right: WaxSpace.s16,
         top: WaxSpace.s16,
         bottom: WaxSpace.s16 + MediaQuery.of(context).viewInsets.bottom,
       ),
       child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

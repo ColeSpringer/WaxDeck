@@ -429,8 +429,7 @@ extension WaxPushOnce on GoRouter {
   /// a push merges into the signed-in shell's match, which keeps the
   /// location the shell was first opened at.
   void pushOnce(String location) {
-    final top = routerDelegate.currentConfiguration.lastOrNull;
-    if (top?.matchedLocation == location) return;
+    if (topLocation == location) return;
     unawaited(push<void>(location));
   }
 }
@@ -598,14 +597,40 @@ extension WaxPushInShell on GoRouter {
   /// so a caller that awaited something first clears whatever is up by
   /// then rather than what was up when it asked. Each overlay's pop lands
   /// before the push, so on web the browser keeps no entry for it.
-  Future<T?> pushInShell<T extends Object?>(String location, {Object? extra}) {
+  ///
+  /// With [once], a page that is then on top already is left as it is, as
+  /// [WaxPushOnce.pushOnce] leaves one.
+  Future<T?> pushInShell<T extends Object?>(
+    String location, {
+    Object? extra,
+    bool once = false,
+  }) {
     if (_overlayOnTop && canPop()) {
-      return popPage().then((_) => pushInShell<T>(location, extra: extra));
+      return popPage().then(
+        (_) => pushInShell<T>(location, extra: extra, once: once),
+      );
     }
     // An overlay opened by its own link has nothing under it to pop to.
     if (_overlayOnTop) goUnasked(WaxRoute.home);
+    if (once && topLocation == location) return Future<T?>.value();
     return push<T>(location, extra: extra);
   }
+
+  /// Opens [location] as a door on the page [from] does. Where the table
+  /// declares it directly beneath that page it is gone to, as the page's
+  /// own taps go: the address bar follows and back is the page. Anything
+  /// else is pushed, leaving the page beneath for the way back.
+  void openDoor(String location, {String? from, bool once = false}) {
+    if (from != null && from == declaredParentOf(location)) {
+      go(location);
+    } else {
+      unawaited(pushInShell<void>(location, once: once));
+    }
+  }
+
+  /// The location of the page on top, pushed or gone to.
+  String? get topLocation =>
+      routerDelegate.currentConfiguration.lastOrNull?.matchedLocation;
 
   /// The signed-in scope is a shell route whose children are the shell
   /// and the overlays beside it, so its last child says which is on top.

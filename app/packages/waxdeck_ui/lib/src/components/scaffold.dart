@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../icons/wax_icon.dart';
@@ -336,10 +338,7 @@ class WaxScaffold extends StatelessWidget {
                                   ),
                                 ...?slivers,
                                 if (fill case final fill?)
-                                  SliverFillRemaining(
-                                    hasScrollBody: true,
-                                    child: fill,
-                                  ),
+                                  WaxSliverFill(child: fill),
                               ],
                             ),
                           ),
@@ -372,6 +371,44 @@ class WaxScaffold extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What is left of a page under the slivers above it, for a [child] that
+/// scrolls itself.
+///
+/// The page around it then has nothing to scroll. Flutter's
+/// `SliverFillRemaining` is as long as the whole viewport, so a page under
+/// it scrolls by the height of its pinned bar, with a scrollbar of its own
+/// where the list's is, and takes the top of [child] under that bar.
+///
+/// With next to no room over a keyboard (a phone on its side) that is what
+/// it does all the same: a bar along the foot of [child] would leave the
+/// form over it less than a field.
+class WaxSliverFill extends StatelessWidget {
+  const WaxSliverFill({required this.child, super.key});
+
+  final Widget child;
+
+  /// The height it keeps over a keyboard, where the window has it.
+  static const double _least = 240;
+
+  @override
+  Widget build(BuildContext context) => SliverLayoutBuilder(
+    builder: (context, constraints) {
+      final window = constraints.viewportMainAxisExtent;
+      // Of the view itself: the page around has taken the keyboard's inset.
+      final typing = View.of(context).viewInsets.bottom > 0;
+      return SliverToBoxAdapter(
+        child: SizedBox(
+          height: math.max(
+            typing ? math.min(_least, window) : 0,
+            window - constraints.precedingScrollExtent,
+          ),
+          child: child,
+        ),
+      );
+    },
+  );
 }
 
 /// A bar along the foot of a page or a pane: a save bar, a decision bar.

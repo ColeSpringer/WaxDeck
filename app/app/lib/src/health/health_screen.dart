@@ -866,36 +866,9 @@ class HealthIssuesScreen extends ConsumerWidget {
     // A book moves as all its parts, so each is named.
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => WaxFormDialog(
         title: Text(l10n.healthIssueFixTitle),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              for (final move in plan.actions) ...<Widget>[
-                Text(
-                  l10n.organizeColumnFrom,
-                  style: WaxType.caption.copyWith(color: colors.textTertiary),
-                ),
-                Text(
-                  move.from,
-                  style: WaxType.monoData.copyWith(color: colors.textSecondary),
-                ),
-                const SizedBox(height: WaxSpace.s8),
-                Text(
-                  l10n.organizeColumnTo,
-                  style: WaxType.caption.copyWith(color: colors.textTertiary),
-                ),
-                Text(
-                  move.to,
-                  style: WaxType.monoData.copyWith(color: colors.accent),
-                ),
-                const SizedBox(height: WaxSpace.s12),
-              ],
-            ],
-          ),
-        ),
+        width: WaxFormDialog.wide,
         actions: <Widget>[
           WaxButton(
             label: l10n.commonCancel,
@@ -908,6 +881,28 @@ class HealthIssuesScreen extends ConsumerWidget {
             semanticsId: SemanticsIds.healthIssueFixConfirm,
             onPressed: () => Navigator.of(context).pop(true),
           ),
+        ],
+        children: <Widget>[
+          for (final move in plan.actions) ...<Widget>[
+            Text(
+              l10n.organizeColumnFrom,
+              style: WaxType.caption.copyWith(color: colors.textTertiary),
+            ),
+            Text(
+              move.from,
+              style: WaxType.monoData.copyWith(color: colors.textSecondary),
+            ),
+            const SizedBox(height: WaxSpace.s8),
+            Text(
+              l10n.organizeColumnTo,
+              style: WaxType.caption.copyWith(color: colors.textTertiary),
+            ),
+            Text(
+              move.to,
+              style: WaxType.monoData.copyWith(color: colors.accent),
+            ),
+            const SizedBox(height: WaxSpace.s12),
+          ],
         ],
       ),
     );

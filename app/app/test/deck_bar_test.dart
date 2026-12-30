@@ -8,6 +8,9 @@ import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/connect/connect_bus.dart';
 import 'package:waxdeck/src/connect/connect_providers.dart';
 import 'package:waxdeck/src/connect/remote_session.dart';
+import 'package:waxdeck/src/books/book_dimension.dart';
+import 'package:waxdeck/src/books/book_summary.dart';
+import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/player/autoplay_gate.dart';
 import 'package:waxdeck/src/player/deck_bar_host.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
@@ -34,6 +37,7 @@ import 'debug_prints.dart';
 import 'fakes.dart';
 import 'player_host.dart';
 import 'queue_persistence_test.dart' show RecordingQueueStore;
+import 'secondary_click.dart';
 
 /// The widget carrying one semantics handle. By widget rather than by
 /// semantics node, because these tests do not enable the semantics tree.
@@ -62,6 +66,7 @@ Widget _reducedMotion(Widget child) => Builder(
 ///
 /// [size] picks which bar is drawn: the three-zone one needs a
 /// sidebar's worth of width, and the compact one is everything below it.
+/// [at] is `routedHost`'s: the page the bar stands over.
 Future<PlayerHarness> _pumpDeck(
   WidgetTester tester, {
   required FakeRepository repo,
@@ -69,6 +74,7 @@ Future<PlayerHarness> _pumpDeck(
   Size size = const Size(1400, 900),
   ProviderContainer? container,
   bool routed = false,
+  String? at,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -90,6 +96,7 @@ Future<PlayerHarness> _pumpDeck(
     _reducedMotion(slot),
     container: harness.container,
     routed: routed,
+    at: at,
     theme: routed ? null : buildWaxTheme(),
   );
   return harness;
@@ -110,6 +117,37 @@ List<Rect> _layoutOf(WidgetTester tester) => <Rect>[
       .map((w) => tester.getRect(find.byWidget(w))),
 ];
 
+const _onAlbum = ItemSummary(
+  pid: 'tr-A',
+  mediaType: MediaType.music,
+  title: 'So What',
+  artist: 'Miles Davis',
+  artistPid: 'ar-1',
+  album: 'Kind of Blue',
+  albumPid: 'al-1',
+  durationMs: 545000,
+);
+
+final _albumPage = WaxRoute.musicBucket(MusicDimension.albums, 'al-1');
+final _artistPage = WaxRoute.musicBucket(MusicDimension.artists, 'ar-1');
+
+/// A session on the kitchen speaker, playing [entry].
+PlaybackSessionInfo _onKitchen(PlaybackSessionEntry entry) =>
+    PlaybackSessionInfo(
+      id: 'ps-kitchen',
+      endpointId: 'pe-kitchen',
+      endpointName: 'Kitchen speaker',
+      mine: true,
+      authority: 'remote',
+      playing: false,
+      index: 0,
+      positionMs: 0,
+      positionAt: DateTime.now().toUtc(),
+      rate: 1,
+      queueVersion: 1,
+      entries: [entry],
+    );
+
 StoredQueue _storedAlbum() => StoredQueue(
   entries: const <StoredQueueEntry>[
     StoredQueueEntry(queueId: 'q0', pid: 'tr-A', sourceRank: 0),
@@ -124,6 +162,19 @@ StoredQueue _storedAlbum() => StoredQueue(
   nextQueueId: 2,
   updatedAt: DateTime.utc(2026, 7, 26),
 );
+
+/// Clicks [text] on the bar, and answers the page then on top.
+Future<String?> _press(
+  WidgetTester tester,
+  GoRouter router,
+  String text,
+) async {
+  await tester.tap(
+    find.descendant(of: find.byType(DeckBar), matching: find.text(text)),
+  );
+  await tester.pumpAndSettle();
+  return router.topLocation;
+}
 
 void main() {
   group('the bar', () {
@@ -2118,6 +2169,400 @@ void main() {
       expect(find.byType(AddToPlaylistSheet), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
     });
+
+    testWidgets('the overflow offers Details and Go to album', (tester) async {
+      final repo = FakeRepository(items: [_onAlbum]);
+      final harness = await _pumpDeck(
+        tester,
+        repo: repo,
+        engine: FakeEngine(),
+        routed: true,
+      );
+      harness.play([_onAlbum]);
+      await tester.pumpAndSettle();
+      final router = GoRouter.of(tester.element(find.byType(DeckBar)));
+      await tester.tap(_byId(SemanticsIds.deckMore));
+      await tester.pumpAndSettle();
+
+      expect(_byId(SemanticsIds.itemMenuDetails), findsOneWidget);
+      expect(_byId(SemanticsIds.itemMenuGoArtist), findsOneWidget);
+      // The bar's own rows beside them, a track's share link among them:
+      // the album's is another row.
+      for (final row in <String>[
+        'Add to playlist',
+        'Share link',
+        'Open the player',
+      ]) {
+        expect(find.text(row), findsOneWidget, reason: row);
+      }
+      await tester.tap(_byId(SemanticsIds.itemMenuGoAlbum));
+      await tester.pumpAndSettle();
+      expect(router.topLocation, _albumPage);
+    });
+
+    testWidgets("an episode's offers its own page and its show, and shares "
+        'from where it stands', (tester) async {
+      final episode = testEpisode('ep-A', showPid: 'pc-1');
+      final repo = FakeRepository(items: [episode]);
+      final engine = FakeEngine();
+      final harness = await _pumpDeck(
+        tester,
+        repo: repo,
+        engine: engine,
+        routed: true,
+      );
+      harness.play([episode]);
+      await tester.pumpAndSettle();
+      engine.advance(const Duration(seconds: 90));
+      await tester.pump();
+      final router = GoRouter.of(tester.element(find.byType(DeckBar)));
+      await tester.tap(_byId(SemanticsIds.deckMore));
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.itemMenuOpenEpisode), findsOneWidget);
+      expect(find.text('Share link'), findsOneWidget);
+      await tester.tap(find.text('Share link'));
+      await tester.pumpAndSettle();
+      expect(find.text('Start at 1:30'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Start at 1:30'))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(_byId(SemanticsIds.deckMore));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.itemMenuGoShow));
+      await tester.pumpAndSettle();
+      expect(router.topLocation, WaxRoute.show('pc-1'));
+    });
+
+    testWidgets('a compact bar raises the item menu on right-click and hold', (
+      tester,
+    ) async {
+      final repo = FakeRepository(items: [_onAlbum]);
+      final harness = await _pumpDeck(
+        tester,
+        repo: repo,
+        engine: FakeEngine(),
+        size: const Size(500, 900),
+        routed: true,
+      );
+      harness.play([_onAlbum]);
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.deckTitle), findsNothing);
+      expect(_byId(SemanticsIds.deckSubtitle), findsNothing);
+
+      final sheet = _byId(SemanticsIds.itemMenuSheet('tr-A'));
+      await tester.longPress(find.text('So What'));
+      await tester.pumpAndSettle();
+      expect(sheet, findsOneWidget);
+      Navigator.of(tester.element(sheet)).pop();
+      await tester.pumpAndSettle();
+      await rightClick(tester, find.text('So What'));
+      expect(sheet, findsOneWidget);
+    });
+  });
+
+  group('what is playing leads', () {
+    /// Plays [item] on a routed wide bar, and answers the router.
+    Future<GoRouter> playing(
+      WidgetTester tester,
+      ItemSummary item, {
+      Size size = const Size(1400, 900),
+      FakeRepository? repo,
+      String? at,
+    }) async {
+      final harness = await _pumpDeck(
+        tester,
+        repo: repo ?? FakeRepository(items: [item]),
+        engine: FakeEngine(),
+        size: size,
+        routed: true,
+        at: at,
+      );
+      harness.play([item]);
+      await tester.pumpAndSettle();
+      return GoRouter.of(tester.element(find.byType(DeckBar)));
+    }
+
+    testWidgets("a wide bar's title opens the album", (tester) async {
+      final router = await playing(tester, _onAlbum);
+      final page = router.topLocation;
+      expect(await _press(tester, router, 'So What'), _albumPage);
+
+      // Pushed over the page that was there, which back returns to.
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(router.topLocation, page);
+    });
+
+    testWidgets('the artist line opens the artist', (tester) async {
+      final router = await playing(tester, _onAlbum);
+      expect(await _press(tester, router, 'Miles Davis'), _artistPage);
+    });
+
+    testWidgets('a track with no album keeps the title as a way into the '
+        'player', (tester) async {
+      const single = ItemSummary(
+        pid: 'tr-V',
+        mediaType: MediaType.music,
+        title: 'Live at the Quay',
+        artist: 'Miles Davis',
+        artistPid: 'ar-1',
+        durationMs: 200000,
+      );
+      final router = await playing(tester, single);
+      expect(_byId(SemanticsIds.deckTitle), findsNothing);
+      expect(
+        await _press(tester, router, 'Live at the Quay'),
+        WaxRoute.nowPlaying,
+      );
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(await _press(tester, router, 'Miles Davis'), _artistPage);
+    });
+
+    final book = bookItemSummary(testBook('bk-A', authorPid: 'ar-2'));
+    final bare = ItemSummary(
+      pid: 'ep-B',
+      mediaType: MediaType.podcast,
+      title: 'Pipeweed Economics',
+      artist: 'Barliman Butterbur',
+      durationMs: 214000,
+    );
+    for (final (kind, item, title, line)
+        in <(String, ItemSummary, String, String)>[
+          (
+            'an episode',
+            testEpisode('ep-A', showPid: 'pc-1'),
+            WaxRoute.showEpisode('pc-1', 'ep-A'),
+            WaxRoute.show('pc-1'),
+          ),
+          (
+            'an episode whose show nobody named',
+            bare,
+            WaxRoute.episode('ep-B'),
+            WaxRoute.nowPlaying,
+          ),
+          (
+            'a book',
+            book,
+            WaxRoute.book('bk-A'),
+            WaxRoute.bookBucket(BookDimension.authors, 'ar-2'),
+          ),
+        ]) {
+      testWidgets('each kind links where it should: $kind', (tester) async {
+        final repo = FakeRepository(items: [item])
+          ..books['bk-A'] = testBook('bk-A', authorPid: 'ar-2');
+        final router = await playing(tester, item, repo: repo);
+        expect(await _press(tester, router, item.title), title);
+        router.pop();
+        await tester.pumpAndSettle();
+        expect(await _press(tester, router, item.artist!), line);
+      });
+    }
+
+    testWidgets('each kind links where it should: a station nowhere', (
+      tester,
+    ) async {
+      final station = RadioStation(
+        pid: 'ra-1',
+        name: 'Coastal FM',
+        streamUrl: 'https://radio.example/stream',
+        createdAt: DateTime.utc(2026, 7, 1),
+      );
+      final repo = FakeRepository()..radioStationsByPid['ra-1'] = station;
+      final harness = await _pumpDeck(
+        tester,
+        repo: repo,
+        engine: FakeEngine(),
+        routed: true,
+      );
+      await harness.container
+          .read(radioPlaybackProvider.notifier)
+          .play(station);
+      await tester.pumpAndSettle();
+      final router = GoRouter.of(tester.element(find.byType(DeckBar)));
+      expect(_byId(SemanticsIds.deckTitle), findsNothing);
+      expect(_byId(SemanticsIds.deckSubtitle), findsNothing);
+      // A station's face never settles.
+      await tester.tap(find.text('Coastal FM'));
+      await tester.pump();
+      expect(router.topLocation, WaxRoute.nowPlaying);
+    });
+
+    testWidgets('a link to the page on screen pushes nothing', (tester) async {
+      final router = await playing(tester, _onAlbum, at: _albumPage);
+      final depth = router.routerDelegate.currentConfiguration.matches.length;
+      expect(await _press(tester, router, 'So What'), _albumPage);
+      expect(
+        router.routerDelegate.currentConfiguration.matches,
+        hasLength(depth),
+      );
+
+      // And the menu draws no door to it.
+      await tester.tap(_byId(SemanticsIds.deckMore));
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.itemMenuGoArtist), findsOneWidget);
+      expect(_byId(SemanticsIds.itemMenuGoAlbum), findsNothing);
+    });
+
+    testWidgets('a door from the queue to the page beneath it only closes the '
+        'queue', (tester) async {
+      final router = await playing(
+        tester,
+        _onAlbum,
+        size: const Size(500, 900),
+        at: _albumPage,
+      );
+      final depth = router.routerDelegate.currentConfiguration.matches.length;
+      unawaited(router.push<void>(WaxRoute.queue));
+      await tester.pumpAndSettle();
+      expect(router.topLocation, WaxRoute.queue);
+
+      await rightClick(tester, find.text('So What').last);
+      await tester.tap(_byId(SemanticsIds.itemMenuGoAlbum));
+      await tester.pumpAndSettle();
+      expect(router.topLocation, _albumPage);
+      expect(
+        router.routerDelegate.currentConfiguration.matches,
+        hasLength(depth),
+      );
+    });
+
+    testWidgets('a remote bar links the resolved entry', (tester) async {
+      final harness = await _pumpDeck(
+        tester,
+        repo: FakeRepository(items: [_onAlbum]),
+        engine: FakeEngine(),
+        routed: true,
+      );
+      final remote = harness.container.read(remoteSessionProvider.notifier);
+      remote.adopt(
+        _onKitchen(
+          const PlaybackSessionEntry(
+            pid: 'tr-A',
+            title: 'So What',
+            artist: 'Miles Davis',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final router = GoRouter.of(tester.element(find.byType(DeckBar)));
+      await tester.tap(_byId(SemanticsIds.deckMore));
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.itemMenuDetails), findsOneWidget);
+      expect(find.text('Add to playlist'), findsOneWidget);
+      await tester.tap(_byId(SemanticsIds.itemMenuGoArtist));
+      await tester.pumpAndSettle();
+      expect(router.topLocation, _artistPage);
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(await _press(tester, router, 'So What'), _albumPage);
+    });
+
+    testWidgets('a remote entry this account cannot read stays text', (
+      tester,
+    ) async {
+      final harness = await _pumpDeck(
+        tester,
+        repo: FakeRepository(),
+        engine: FakeEngine(),
+        routed: true,
+      );
+      harness.container
+          .read(remoteSessionProvider.notifier)
+          .adopt(
+            _onKitchen(
+              const PlaybackSessionEntry(pid: 'tr-gone', title: 'So What'),
+            ),
+          );
+      await tester.pumpAndSettle();
+      expect(find.text('So What'), findsOneWidget);
+      expect(_byId(SemanticsIds.deckTitle), findsNothing);
+      expect(_byId(SemanticsIds.deckMore), findsNothing);
+    });
+
+    for (final (pid, kind, title, line) in <(String, String, String, String)>[
+      ('tr-A', 'music', _albumPage, _artistPage),
+      (
+        'bk-A',
+        'audiobook',
+        WaxRoute.book('bk-A'),
+        WaxRoute.bookBucket(BookDimension.authors, 'ar-1'),
+      ),
+    ]) {
+      testWidgets('a queue restored from disk keeps its '
+          '${kind == 'music' ? 'album' : 'author'} link', (tester) async {
+        final db = inMemoryMirrorDatabase();
+        addTearDown(db.close);
+        await db
+            .into(db.mirrorItems)
+            .insert(
+              MirrorItemsCompanion.insert(
+                pid: pid,
+                ulid: 'A',
+                mediaType: kind,
+                title: 'So What',
+                artist: const Value('Miles Davis'),
+                artistPid: const Value('ar-1'),
+                albumPid: Value(kind == 'music' ? 'al-1' : null),
+                durationMs: 545000,
+                sortKey: 'so what',
+              ),
+            );
+        // The server is away: the item's own read fails, and so does the
+        // start.
+        final repo = FakeRepository()
+          ..playInfoError = const WaxDeckApiException(
+            code: 'transport',
+            message: 'network unreachable',
+          );
+        final engine = FakeEngine();
+        final downloads = FakeDownloads();
+        addTearDown(downloads.dispose);
+        final printed = await captureDebugPrints(() async {
+          await _pumpDeck(
+            tester,
+            repo: repo,
+            engine: engine,
+            routed: true,
+            container: appContainer(
+              repo: repo,
+              engine: engine,
+              mirror: db,
+              downloads: downloads,
+              extra: [
+                queueStoreProvider.overrideWithValue(
+                  RecordingQueueStore()
+                    ..saved = StoredQueue(
+                      entries: [
+                        StoredQueueEntry(
+                          queueId: 'q0',
+                          pid: pid,
+                          sourceRank: 0,
+                        ),
+                      ],
+                      currentIndex: 0,
+                      shuffled: false,
+                      repeat: 'off',
+                      sourceKind: 'album',
+                      sourceLabel: 'Kind of Blue',
+                      nextQueueId: 1,
+                      updatedAt: DateTime.utc(2026, 7, 26),
+                    ),
+                ),
+              ],
+            ),
+          );
+          await tester.tap(find.bySemanticsLabel('Resume'));
+          await tester.pumpAndSettle();
+        });
+        expect(printed, isNotEmpty);
+        final over = GoRouter.of(tester.element(find.byType(DeckBar)));
+        expect(await _press(tester, over, 'So What'), title);
+        over.pop();
+        await tester.pumpAndSettle();
+        expect(await _press(tester, over, 'Miles Davis'), line);
+      });
+    }
   });
 
   group('the launch offer', () {

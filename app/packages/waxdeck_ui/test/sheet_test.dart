@@ -102,6 +102,37 @@ void main() {
     },
   );
 
+  testWidgets("a sheet that takes the window's height starts under the "
+      'status bar', (tester) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844)
+      ..padding = const FakeViewPadding(top: 47, bottom: 34)
+      ..viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildWaxTheme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => WaxButton(
+              label: 'Open',
+              onPressed: () => showWaxSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                builder: (_) => const SizedBox(height: 2000),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    final sheet = tester.getRect(find.byType(BottomSheet));
+    expect((sheet.top, sheet.bottom), (47, 844));
+  });
+
   testWidgets('a finger pulls it closed from anywhere', (tester) async {
     await _open(tester);
     await tester.fling(find.text(_help), const Offset(0, 400), 1500);

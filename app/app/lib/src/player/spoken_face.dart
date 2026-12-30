@@ -187,83 +187,109 @@ class _BookSeekState extends ConsumerState<BookSeek> {
     // has not been analyzed, or one part of which cannot be, answers
     // null and the bar is the plain one it has always been.
     final book = ref.watch(bookWaveformProvider(widget.session.item.pid)).value;
-    return ValueListenableBuilder<Duration>(
-      valueListenable: widget.position,
-      builder: (context, at, _) {
-        final window = bookWindow(
-          chapters: widget.chapters,
-          at: at,
-          total: total,
-          scope: scope,
-        );
-        final chapter = window.chapter;
-        final start = window.start;
-        final span = window.span;
-        return Column(
-          children: <Widget>[
-            if (widget.chapters.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: WaxSpace.s8),
-                child: WaxSegmented(
-                  label: l10n.playerSeekSpans,
-                  selected: scope.name,
-                  segments: <WaxSegment>[
-                    WaxSegment(
-                      name: BookTimelineScope.chapter.name,
-                      label: l10n.playerSpanChapter,
-                      semanticsId: SemanticsIds.playerTimeline(
-                        BookTimelineScope.chapter.name,
-                      ),
-                    ),
-                    WaxSegment(
-                      name: BookTimelineScope.book.name,
-                      label: l10n.playerSpanBook,
-                      semanticsId: SemanticsIds.playerTimeline(
-                        BookTimelineScope.book.name,
-                      ),
-                    ),
-                  ],
-                  onSelect: (name) => ref
-                      .read(bookTimelineScopeProvider.notifier)
-                      .set(BookTimelineScope.values.byName(name)),
+    final spans = widget.chapters.isEmpty
+        ? null
+        : WaxSegmented(
+            label: l10n.playerSeekSpans,
+            selected: scope.name,
+            segments: <WaxSegment>[
+              WaxSegment(
+                name: BookTimelineScope.chapter.name,
+                label: l10n.playerSpanChapter,
+                semanticsId: SemanticsIds.playerTimeline(
+                  BookTimelineScope.chapter.name,
                 ),
               ),
-            SeekCluster(
-              now: NowPlayingData(
-                title: widget.session.item.title,
-                // Chapter-relative, so both timecodes read as the
-                // chapter's own rather than as book positions the bar
-                // is not drawing.
-                position: withinWindow(at, window),
-                duration: span,
-                playing: true,
+              WaxSegment(
+                name: BookTimelineScope.book.name,
+                label: l10n.playerSpanBook,
+                semanticsId: SemanticsIds.playerTimeline(
+                  BookTimelineScope.book.name,
+                ),
               ),
-              // The chapter view is a window on the same envelope, kept
-              // on the book's own scale: a quiet chapter has to stay
-              // quiet, or the toggle would change how the audio looks.
-              peaks: chapter == null
-                  ? book
-                  : _chapterPeaks(book, start, span, total),
-              // Chapter starts, on the whole-book bar only: inside one
-              // chapter the only division is the edge of the bar.
-              marks: chapter == null ? _chapterStarts() : null,
-              // Always the whole book, whichever bar is drawn: it is the
-              // answer the chapter view cannot give, and the reason the
-              // toggle is not needed most of the time.
-              remainingLabel: _bookProgress(
-                context.l10n,
-                context.waxL10n,
-                total,
-                at,
-              ),
-              onSeek: (to) => unawaited(widget.session.seek(start + to)),
-              semanticsId: SemanticsIds.playerSeek,
-            ),
-          ],
+            ],
+            onSelect: (name) => ref
+                .read(bookTimelineScopeProvider.notifier)
+                .set(BookTimelineScope.values.byName(name)),
+          );
+    Widget cluster({required bool beside, bool spansBetween = false}) =>
+        ValueListenableBuilder<Duration>(
+          valueListenable: widget.position,
+          builder: (context, at, _) {
+            final window = bookWindow(
+              chapters: widget.chapters,
+              at: at,
+              total: total,
+              scope: scope,
+            );
+            final chapter = window.chapter;
+            final start = window.start;
+            final span = window.span;
+            return Column(
+              children: <Widget>[
+                if (spans != null && !spansBetween)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: WaxSpace.s8),
+                    child: spans,
+                  ),
+                SeekCluster(
+                  now: NowPlayingData(
+                    title: widget.session.item.title,
+                    // Chapter-relative, so both timecodes read as the
+                    // chapter's own rather than as book positions the bar
+                    // is not drawing.
+                    position: withinWindow(at, window),
+                    duration: span,
+                    playing: true,
+                  ),
+                  // The chapter view is a window on the same envelope, kept
+                  // on the book's own scale: a quiet chapter has to stay
+                  // quiet, or the toggle would change how the audio looks.
+                  peaks: chapter == null
+                      ? book
+                      : _chapterPeaks(book, start, span, total),
+                  // Chapter starts, on the whole-book bar only: inside one
+                  // chapter the only division is the edge of the bar.
+                  marks: chapter == null ? _chapterStarts() : null,
+                  // Always the whole book, whichever bar is drawn: it is the
+                  // answer the chapter view cannot give, and the reason the
+                  // toggle is not needed most of the time.
+                  remainingLabel: _bookProgress(
+                    context.l10n,
+                    context.waxL10n,
+                    total,
+                    at,
+                  ),
+                  remainingBetween: beside,
+                  spans: spansBetween ? spans : null,
+                  onSeek: (to) => unawaited(widget.session.seek(start + to)),
+                  semanticsId: SemanticsIds.playerSeek,
+                ),
+              ],
+            );
+          },
         );
-      },
+    if (!PlayerScaffold.sideBySide(context)) return cluster(beside: false);
+    // Beside the artwork height is what is short, so the switch and the
+    // book's progress go on the timecodes' line where it is wide enough.
+    return LayoutBuilder(
+      builder: (context, box) => cluster(
+        beside: true,
+        spansBetween:
+            box.maxWidth >=
+            MediaQuery.textScalerOf(context)
+                    .extentOf(WaxType.caption, _oneLineText) +
+                _oneLineRest,
+      ),
     );
   }
+
+  /// The words of two timecodes with hours, the switch in Spanish and the
+  /// longest progress.
+  static const double _oneLineText = 380;
+
+  /// What is around them: the switch's own padding and the gaps.
+  static const double _oneLineRest = 90;
 
   /// Where [at] falls in [total], as a fraction.
   static double _fractionOf(Duration at, Duration total) {
@@ -480,10 +506,14 @@ class TrimChip extends StatelessWidget {
             // A chip with its readout drawn rather than an icon with the
             // readout only spoken: what the session has saved is the
             // reason to leave the toggle on, and a glyph says none of it.
+            // Beside the artwork the row has one line and no room for the
+            // readout, which is spoken still.
             return WaxPill(
               semanticsId: SemanticsIds.playerTrim,
               label: label,
-              text: label,
+              text: PlayerScaffold.sideBySide(context)
+                  ? l10n.playerTrimSilence
+                  : label,
               selected: enabled,
               onPressed: () => session.setTrimEnabled(!enabled),
             );

@@ -36,6 +36,12 @@ export class Player extends Surface {
     return this.ctx.page.locator(sem(SemanticsIds.deckPlay));
   }
 
+  /// The deck bar's title, where it leads somewhere: a track's to its
+  /// album.
+  deckTitle(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.deckTitle));
+  }
+
   /// The deck bar's skip to the next entry.
   deckNext(): Locator {
     return this.ctx.page.locator(sem(SemanticsIds.deckNext));

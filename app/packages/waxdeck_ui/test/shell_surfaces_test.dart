@@ -1,5 +1,5 @@
-import 'dart:ui' show PointerDeviceKind;
-
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter/rendering.dart' show RendererBinding;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +27,15 @@ Future<void> _pump(
       home: Scaffold(body: child),
     ),
   );
+}
+
+Future<void> _secondaryTap(WidgetTester tester, Finder finder) async {
+  await tester.tapAt(
+    tester.getCenter(finder),
+    kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryMouseButton,
+  );
+  await tester.pump();
 }
 
 void main() {
@@ -398,6 +407,256 @@ void main() {
       await tester.longPress(find.text('Salt Harbour'));
       await tester.pump();
       expect(held, 1);
+      await _secondaryTap(tester, find.text('Salt Harbour'));
+      expect(held, 2);
+    });
+
+    group('with links', () {
+      final pressed = <String>[];
+      Future<void> pumpLinks(
+        WidgetTester tester, {
+        bool title = true,
+        bool artist = true,
+        WaxSizeClass sizeClass = WaxSizeClass.wide,
+        NowPlayingData now = _music,
+      }) async {
+        pressed.clear();
+        await _pump(
+          tester,
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: DeckBar(
+              now: now,
+              sizeClass: sizeClass,
+              actions: DeckBarActions(
+                onPlayPause: () {},
+                onExpand: () => pressed.add('player'),
+                onLongPress: () => pressed.add('menu'),
+                onStar: (_) => pressed.add('star'),
+                titleLink: title
+                    ? NowPlayingLink(
+                        hint: 'Go to album',
+                        semanticsId: 'title',
+                        onPressed: () => pressed.add('album'),
+                      )
+                    : null,
+                subtitleLink: artist
+                    ? NowPlayingLink(
+                        hint: 'Go to artist',
+                        semanticsId: 'subtitle',
+                        onPressed: () => pressed.add('artist'),
+                      )
+                    : null,
+              ),
+            ),
+          ),
+        );
+      }
+
+      testWidgets('each line is a button of its text, a touch target tall, '
+          'in its half of the bar', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await pumpLinks(tester);
+        final bar = tester.getRect(find.byType(DeckBar));
+        for (final (name, hint, id, top) in <(String, String, String, double)>[
+          ('Salt Harbour', 'Go to album', 'title', bar.top),
+          ('Nightjar', 'Go to artist', 'subtitle', bar.top + 44),
+        ]) {
+          final link = find.bySemanticsIdentifier(id);
+          expect(
+            tester.getSemantics(link),
+            isSemantics(
+              label: name,
+              hint: hint,
+              isButton: true,
+              isEnabled: true,
+              hasTapAction: true,
+              isFocusable: true,
+            ),
+          );
+          final node = tester.getSemantics(link);
+          expect(node.rect.height, 44);
+          expect(node.rect.width, tester.getSize(find.text(name)).width);
+          final box = tester.getRect(
+            find.ancestor(
+              of: find.text(name),
+              matching: find.byType(WaxTappable),
+            ),
+          );
+          expect(box.top, top);
+          await tester.tap(find.text(name));
+        }
+        expect(pressed, <String>['album', 'artist']);
+        semantics.dispose();
+      });
+
+      testWidgets('its text stands where loose text does', (tester) async {
+        List<Rect> lines() => <Rect>[
+          for (final text in <String>['Salt Harbour', 'Nightjar'])
+            tester.getRect(find.text(text)),
+          tester.getRect(find.byType(StarButton)),
+        ];
+        await pumpLinks(tester, title: false, artist: false);
+        final loose = lines();
+        for (final (title, artist) in <(bool, bool)>[
+          (true, true),
+          (true, false),
+          (false, true),
+        ]) {
+          await pumpLinks(tester, title: title, artist: artist);
+          expect(lines(), loose);
+        }
+      });
+
+      testWidgets('the keyboard goes cover, title, second line, star, and '
+          'Enter follows a link', (tester) async {
+        await pumpLinks(tester);
+        for (final expected in <String>['player', 'album', 'artist', 'star']) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          if (expected == 'album' || expected == 'artist') {
+            expect(
+              tester
+                  .widgetList<WaxFocusRing>(find.byType(WaxFocusRing))
+                  .where((ring) => ring.focused),
+              hasLength(1),
+            );
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pump();
+          expect(pressed.last, expected);
+        }
+        expect(pressed, hasLength(4));
+      });
+
+      testWidgets('a line whose link went from under a resting pointer '
+          'comes back without an underline', (tester) async {
+        await pumpLinks(tester);
+        final mouse = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+          pointer: 1,
+        );
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(tester.getCenter(find.text('Salt Harbour')));
+        await tester.pump();
+        await pumpLinks(tester, title: false);
+        await mouse.moveTo(Offset.zero);
+        await tester.pump();
+        await pumpLinks(tester);
+        expect(
+          tester.widget<Text>(find.text('Salt Harbour')).style!.decoration,
+          isNot(TextDecoration.underline),
+        );
+      });
+
+      testWidgets('a screen reader reads the title first, however short the '
+          'second line', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await pumpLinks(
+          tester,
+          now: const NowPlayingData(
+            title: 'Smells Like Teen Spirit',
+            subtitle: 'Air',
+            position: Duration.zero,
+            duration: Duration(minutes: 5),
+            playing: true,
+          ),
+        );
+        final read = [
+          for (final node in tester.semantics.simulatedAccessibilityTraversal())
+            node.identifier,
+        ];
+        expect(
+          read.indexOf('subtitle'),
+          read.indexOf('title') + 1,
+          reason: '$read',
+        );
+        semantics.dispose();
+      });
+
+      testWidgets('a focus ring stands around its own line and inside the '
+          'bar', (tester) async {
+        await pumpLinks(tester);
+        final bar = tester.getRect(find.byType(DeckBar));
+        final title = tester.getRect(find.text('Salt Harbour'));
+        final artist = tester.getRect(find.text('Nightjar'));
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        for (final (line, other) in <(Rect, Rect)>[
+          (title, artist),
+          (artist, title),
+        ]) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          final focused = find.byWidgetPredicate(
+            (widget) => widget is WaxFocusRing && widget.focused,
+          );
+          final rings = <Rect>[];
+          expect(
+            find
+                .descendant(of: focused, matching: find.byType(CustomPaint))
+                .first,
+            paints..everything((method, arguments) {
+              if (method == #drawRRect) {
+                rings.add((arguments.first as RRect).outerRect);
+              }
+              return true;
+            }),
+          );
+          final ring = rings.last.shift(tester.getTopLeft(focused));
+          expect(ring.top, lessThanOrEqualTo(line.top));
+          expect(ring.bottom, greaterThanOrEqualTo(line.bottom));
+          expect(ring.bottom, lessThan(bar.bottom));
+          expect(
+            ring.deflate(1).overlaps(other),
+            isFalse,
+            reason: '$ring over $other',
+          );
+        }
+      });
+
+      testWidgets('a hover underlines the one under the pointer', (
+        tester,
+      ) async {
+        await pumpLinks(tester);
+        TextDecoration? lineOf(String text) =>
+            tester.widget<Text>(find.text(text)).style!.decoration;
+        final mouse = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+          pointer: 1,
+        );
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(tester.getCenter(find.text('Salt Harbour')));
+        await tester.pump();
+        expect(lineOf('Salt Harbour'), TextDecoration.underline);
+        expect(lineOf('Nightjar'), isNot(TextDecoration.underline));
+        expect(
+          RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+          SystemMouseCursors.click,
+        );
+        await mouse.moveTo(Offset.zero);
+        await tester.pump();
+        expect(lineOf('Salt Harbour'), isNot(TextDecoration.underline));
+      });
+
+      testWidgets('the space right of the text opens the player, and the menu '
+          'opens over a link', (tester) async {
+        await pumpLinks(tester);
+        final artist = tester.getRect(find.text('Nightjar'));
+        await tester.tapAt(artist.centerRight + const Offset(8, 0));
+        expect(pressed, <String>['player']);
+        await tester.longPress(find.text('Salt Harbour'));
+        await _secondaryTap(tester, find.text('Nightjar'));
+        expect(pressed, <String>['player', 'menu', 'menu']);
+      });
+
+      testWidgets('a compact bar draws neither', (tester) async {
+        await pumpLinks(tester, sizeClass: WaxSizeClass.compact);
+        await tester.tap(find.text('Salt Harbour'));
+        await tester.tap(find.text('Nightjar'));
+        expect(pressed, <String>['player', 'player']);
+      });
     });
 
     group('the wide bar', () {
@@ -547,14 +806,37 @@ void main() {
         expect(expanded, 0, reason: 'a greyed track is not a way in');
       });
 
-      testWidgets('a hold on what is playing opens the item menu', (
-        tester,
-      ) async {
+      testWidgets('a hold or a right click on what is playing opens the item '
+          'menu', (tester) async {
         await pumpWide(tester);
         await tester.longPress(find.text('Salt Harbour').first);
         await tester.pump();
         expect(held, 1);
+        await _secondaryTap(tester, find.text('Salt Harbour').first);
+        expect(held, 2);
         expect(expanded, 0);
+      });
+
+      testWidgets('a menu that comes and goes leaves the focus where it was', (
+        tester,
+      ) async {
+        // A skip to an entry nobody has named yet has no menu until it
+        // resolves.
+        Future<void> draw(VoidCallback? menu) => _pump(
+          tester,
+          DeckBar(
+            now: _music,
+            sizeClass: WaxSizeClass.wide,
+            actions: DeckBarActions(onExpand: () {}, onLongPress: menu),
+          ),
+        );
+        await draw(() {});
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        final focused = FocusManager.instance.primaryFocus;
+        expect(focused!.debugLabel, 'wax-tappable');
+        await draw(null);
+        expect(FocusManager.instance.primaryFocus, same(focused));
       });
 
       // Where a swipe up is a scroll or a scrub and not a way in: the

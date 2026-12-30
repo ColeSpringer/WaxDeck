@@ -1365,20 +1365,21 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     // With an entry beside the list, messages rest over the entry, whose
     // decisions they mostly confirm, clear of its decision bar: drawn
     // across both they would lie over the queue's rows. The list's width
-    // is the one the panes are drawn at, so this follows the seam.
+    // is the one the panes are drawn at, so this follows the seam. A panel
+    // over the entry can leave too little of it to read one in.
     return LayoutBuilder(
       builder: (context, constraints) {
         final insets = MediaQuery.paddingOf(context);
         final rtl = Directionality.of(context) == TextDirection.rtl;
+        final entry =
+            (rtl ? insets.right : insets.left) +
+            _listWidth(constraints.maxWidth - insets.horizontal, seamAt) +
+            WaxSplitter.hitWidth;
+        final left = constraints.maxWidth - entry - WaxPanelCover.of(context);
         return ShellMessageMargin(
-          start: widget.openEntryId == null
+          start: widget.openEntryId == null || left < ShellMessageMargin.least
               ? 0
-              : (rtl ? insets.right : insets.left) +
-                    _listWidth(
-                      constraints.maxWidth - insets.horizontal,
-                      seamAt,
-                    ) +
-                    WaxSplitter.hitWidth,
+              : entry,
           child: page,
         );
       },

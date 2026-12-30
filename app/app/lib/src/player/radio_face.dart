@@ -126,7 +126,9 @@ class RadioFace extends ConsumerWidget {
             live: true,
             onPlayPause: () => unawaited(controller.toggle()),
           ),
-          volume: const RadioVolumeRow(),
+          volume: ref.watch(localVolumeAvailableProvider)
+              ? const RadioVolumeRow()
+              : null,
           // A station nobody has named has no song to keep or look up;
           // their slots stay, blank, so the timer does not move.
           actionRow: Wrap(
@@ -465,9 +467,6 @@ class RadioVolumeRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!ref.watch(localVolumeAvailableProvider)) {
-      return const SizedBox.shrink();
-    }
     final level = ref.watch(outputVolumeProvider).clamp(0.0, 1.0);
     final volume = ref.read(outputVolumeProvider.notifier);
     return WaxSlider(

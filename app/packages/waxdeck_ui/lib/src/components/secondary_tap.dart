@@ -34,9 +34,10 @@ class WaxSecondaryTapRegion extends StatefulWidget {
 
   final Widget child;
 
-  /// Whether this surface actually answers a secondary tap. False draws
-  /// the child untouched, so a row without a menu leaves the browser's
-  /// alone even while the pointer is over it.
+  /// Whether this surface actually answers a secondary tap. False leaves
+  /// the child's own hit test and the browser's menu alone, even while the
+  /// pointer is over it. It can change without costing what is under it
+  /// its state: the tree keeps its shape.
   final bool enabled;
 
   @override
@@ -44,6 +45,7 @@ class WaxSecondaryTapRegion extends StatefulWidget {
 }
 
 class _WaxSecondaryTapRegionState extends State<WaxSecondaryTapRegion> {
+  bool _over = false;
   bool _inside = false;
 
   @override
@@ -51,8 +53,12 @@ class _WaxSecondaryTapRegionState extends State<WaxSecondaryTapRegion> {
     super.didUpdateWidget(old);
     // A row that loses its menu while the pointer is resting on it has
     // to let go, or the browser menu stays off under a surface with
-    // nothing to offer.
-    if (!widget.enabled) _exit();
+    // nothing to offer. One that gains it there takes hold.
+    if (!widget.enabled) {
+      _exit();
+    } else if (_over) {
+      _enter();
+    }
   }
 
   @override
@@ -77,15 +83,21 @@ class _WaxSecondaryTapRegionState extends State<WaxSecondaryTapRegion> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enabled) return widget.child;
     // The web check is one layer down, on the platform call rather than
     // here: the counting is what the behaviour is, and gating the
     // annotation would leave it untestable anywhere a browser suite
     // cannot run. The region itself costs nothing off the web - both
     // widgets already annotate for hover.
     return MouseRegion(
-      onEnter: (_) => _enter(),
-      onExit: (_) => _exit(),
+      hitTestBehavior: widget.enabled ? null : HitTestBehavior.deferToChild,
+      onEnter: (_) {
+        _over = true;
+        if (widget.enabled) _enter();
+      },
+      onExit: (_) {
+        _over = false;
+        _exit();
+      },
       child: widget.child,
     );
   }

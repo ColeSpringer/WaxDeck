@@ -24,6 +24,7 @@ import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/player_screen.dart';
 import 'package:waxdeck/src/player/visualizer_screen.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
+import 'package:waxdeck/src/queue/queue_panel.dart';
 import 'package:waxdeck/src/queue/queue_screen.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/shell/adaptive_shell.dart';
@@ -31,6 +32,7 @@ import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
+import 'package:waxdeck/src/shell/side_panel.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
@@ -1149,6 +1151,53 @@ void main() {
       );
       expect(bar.bottom, dock.top - 10);
       await stop(tester, container);
+    });
+
+    testWidgets('a message stays clear of the panel over the page, at 1024 '
+        'wide', (tester) async {
+      final container = await pumpPlaying(tester, const Size(1024, 800));
+      final panels = container.read(sidePanelProvider.notifier);
+      await show(tester, container);
+      Rect bar() => tester.getRect(
+        find
+            .ancestor(
+              of: find.text('Scan started'),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      final whole = bar();
+      expect(whole.right, 1024 - 15);
+
+      // Up as the panel opens, and still up as it closes.
+      panels.toggle(WaxPanel.queue);
+      await tester.pump();
+      final panel = tester.getRect(find.byType(QueuePanel));
+      expect(panel.left, 1024 - WaxShellMetrics.rightPanelWidth);
+      expect(bar().right, panel.left - 15);
+      expect(bar().left, whole.left);
+      panels.close();
+      await tester.pump();
+      expect(bar(), whole);
+      await stop(tester, container);
+    });
+
+    testWidgets("on the console's page with a panel over most of it, it keeps "
+        'room to be read', (tester) async {
+      for (final width in <double>[840, 900]) {
+        final container = await pumpPlaying(tester, Size(width, 800));
+        container.read(routerProvider).go(WaxRoute.admin);
+        await tester.pumpAndSettle();
+        final before = await show(tester, container);
+        final line = tester.getSize(find.text('Scan started')).height;
+        container.read(sidePanelProvider.notifier).toggle(WaxPanel.queue);
+        await tester.pump();
+        final text = tester.getRect(find.text('Scan started'));
+        expect(text.left, before.left + 16);
+        expect(text.height, line, reason: 'one line at $width');
+        await stop(tester, container);
+        await tester.pumpWidget(const SizedBox());
+      }
     });
 
     testWidgets("on the console's page beside its section list", (

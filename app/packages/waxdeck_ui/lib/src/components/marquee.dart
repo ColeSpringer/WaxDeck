@@ -124,8 +124,17 @@ class _WaxMarqueeTextState extends State<WaxMarqueeText>
     super.didUpdateWidget(old);
     // A new title starts at the beginning of itself rather than
     // wherever the last one had got to.
-    if (old.text != widget.text || old.style != widget.style) _disarm();
+    if (old.text != widget.text || _travelsAnew(old.style, widget.style)) {
+      _disarm();
+    }
   }
+
+  /// Whether the line can be another width in [to] than in [from]. A colour
+  /// or an underline alone leaves the travel where it had got to.
+  static bool _travelsAnew(TextStyle? from, TextStyle? to) =>
+      from == null || to == null
+      ? from != to
+      : from.compareTo(to) == RenderComparison.layout;
 
   /// Back to a still line, and back to a state that will arm again.
   ///

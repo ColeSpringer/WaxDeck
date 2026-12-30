@@ -163,7 +163,7 @@ class _BackupsPage extends ConsumerWidget {
       // page to be a target at all, and the scaffold's body is an
       // adapter with no height of its own.
       slivers: <Widget>[
-        SliverFillRemaining(
+        WaxSliverFill(
           child: AudioDropArea(
             formats: () async => const UploadFormatSets.only({'zip'}),
             hint: l10n.adminBackupDropHint,
@@ -460,20 +460,9 @@ class _BackupRow extends ConsumerWidget {
     final container = ProviderScope.containerOf(context, listen: false);
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => WaxFormDialog(
         title: Text(title),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final (index, line) in body.indexed) ...[
-                if (index > 0) const SizedBox(height: WaxSpace.s8),
-                WaxProse(line),
-              ],
-            ],
-          ),
-        ),
+        width: WaxFormDialog.wide,
         actions: [
           WaxButton(
             label: l10n.commonCancel,
@@ -486,6 +475,12 @@ class _BackupRow extends ConsumerWidget {
             kind: WaxButtonKind.destructive,
             onPressed: () => Navigator.of(dialogContext).pop(true),
           ),
+        ],
+        children: [
+          for (final (index, line) in body.indexed) ...[
+            if (index > 0) const SizedBox(height: WaxSpace.s8),
+            WaxProse(line),
+          ],
         ],
       ),
     );
@@ -917,11 +912,19 @@ class _RestorePlanDialog extends ConsumerWidget {
         : plan.keyfileMatches
         ? l10n.adminRestoreKeyfileMatches
         : l10n.adminRestoreKeyfileMismatch;
-    return AlertDialog(
+    return WaxFormDialog(
       key: const Key('restore-plan-dialog'),
       title: Text(l10n.adminRestoreStagedTitle),
-      content: SingleChildScrollView(
-        child: WaxProse.block(
+      width: WaxFormDialog.wide,
+      actions: [
+        WaxButton(
+          key: const Key('restore-plan-done'),
+          label: l10n.commonDone,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+      children: [
+        WaxProse.block(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -978,13 +981,6 @@ class _RestorePlanDialog extends ConsumerWidget {
               ],
             ],
           ),
-        ),
-      ),
-      actions: [
-        WaxButton(
-          key: const Key('restore-plan-done'),
-          label: l10n.commonDone,
-          onPressed: () => Navigator.of(context).pop(),
         ),
       ],
     );

@@ -539,4 +539,50 @@ void main() {
     handle.dispose();
     await _pump(tester, const SizedBox.shrink());
   });
+
+  testWidgets('a change of paint alone keeps the line where it had got to', (
+    tester,
+  ) async {
+    const style = TextStyle(fontSize: 14);
+    Future<void> draw(TextStyle style) =>
+        _pump(tester, WaxMarqueeText(_long, velocity: 100, style: style));
+    await draw(style);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1500));
+    final travelled = _offsetOf(tester);
+    expect(travelled, lessThan(0), reason: 'it was mid-travel');
+
+    await draw(style.copyWith(decoration: TextDecoration.underline));
+    expect(_offsetOf(tester), travelled);
+    expect(
+      tester.widget<Text>(find.text(_long)).style!.decoration,
+      TextDecoration.underline,
+    );
+
+    await draw(style.copyWith(fontSize: 18));
+    expect(_offsetOf(tester), 0, reason: 'another size is another travel');
+
+    await _pump(tester, const SizedBox.shrink());
+  });
+
+  testWidgets('a tap on a travelling line reaches what holds it', (
+    tester,
+  ) async {
+    var taps = 0;
+    await _pump(
+      tester,
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => taps++,
+        child: const WaxMarqueeText(_long, velocity: 100),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(_offsetOf(tester), lessThan(0), reason: 'it was mid-travel');
+    await tester.tapAt(tester.getCenter(find.byType(WaxMarqueeText)));
+    expect(taps, 1);
+
+    await _pump(tester, const SizedBox.shrink());
+  });
 }

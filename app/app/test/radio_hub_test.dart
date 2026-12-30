@@ -26,6 +26,9 @@ import 'disclosure_glyph.dart';
 import 'fakes.dart';
 import 'secondary_click.dart';
 import 'wax_finders.dart';
+import 'bundled_type.dart';
+import 'dialog_surface.dart';
+import 'scroll_lane.dart';
 
 RadioStation _station(
   String pid, {
@@ -1467,5 +1470,78 @@ void main() {
       expect(repo.searchCalls, isEmpty);
       expect(repo.directoryQueries, ['jazz']);
     });
+  });
+
+  group('the add dialog, filled in,', () {
+    FakeRepository found() => _repo()
+      ..directoryEntries = <RadioDirectoryEntry>[
+        for (var i = 0; i < 15; i++)
+          RadioDirectoryEntry(
+            name: 'Jazz $i',
+            streamUrl: 'https://jazz$i.example/stream',
+            country: 'United States',
+            codec: 'MP3',
+            bitrateKbps: 192,
+            tags: 'jazz,smooth',
+          ),
+      ]
+      ..createStationError = const WaxDeckApiException(
+        code: 'conflict',
+        message: 'a station with this stream URL already exists',
+      );
+    final refusal = find.text('a station with this stream URL already exists');
+
+    Future<void> search(WidgetTester tester) async {
+      await tester.enterText(_byId(SemanticsIds.radioSearchField), 'jazz');
+      await tester.tap(_byId(SemanticsIds.radioSearchRun));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('results leave the search field still', (tester) async {
+      await _pumpHub(tester, _container(found()), size: const Size(1280, 900));
+      await tester.tap(_byId(SemanticsIds.radioAdd));
+      await tester.pumpAndSettle();
+      final ways = tester.getRect(find.byType(WaxSegmented).last);
+      final field = tester.getTopLeft(_byId(SemanticsIds.radioSearchField));
+
+      await search(tester);
+      final first = tester.getRect(_byId(SemanticsIds.radioAddDirectory(0)));
+      expect(tester.getTopLeft(_byId(SemanticsIds.radioSearchField)), field);
+      expect(first.top, greaterThan(field.dy));
+
+      // A refused row stays under the pointer that pressed it.
+      await tester.tap(_byId(SemanticsIds.radioAddDirectory(0)));
+      await tester.pumpAndSettle();
+      expect(refusal, findsOneWidget);
+      expect(tester.getRect(_byId(SemanticsIds.radioAddDirectory(0))), first);
+
+      await tester.tap(find.text('By URL'));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.radioMoreOptions));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(WaxSegmented).last), ways);
+    });
+
+    testWidgets('keeps out of the scrollbars', (tester) async {
+      await tester.runAsync(loadBundledType);
+      await _pumpHub(tester, _container(found()), size: const Size(1280, 600));
+      await tester.tap(_byId(SemanticsIds.radioAdd));
+      await tester.pumpAndSettle();
+      await search(tester);
+      await tester.tap(_byId(SemanticsIds.radioAddDirectory(0)));
+      await tester.pumpAndSettle();
+      expect(refusal.hitTestable(), findsOneWidget);
+      expectScrollLanesClear(tester, 'the directory');
+      await expectTallest(tester);
+
+      setWindow(tester, const Size(1280, 600));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('By URL'));
+      await tester.tap(find.text('By URL'));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.radioMoreOptions));
+      await tester.pumpAndSettle();
+      expectScrollLanesClear(tester, 'the URL form');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });
 }

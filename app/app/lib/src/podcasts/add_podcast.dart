@@ -11,6 +11,7 @@ import '../shell/asked_from.dart';
 import '../shell/in_flight.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import 'podcasts_controller.dart';
 
@@ -152,7 +153,7 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
   List<PodcastDirectoryEntry>? _matches;
 
   /// What the dialog is reporting, from a search or from a subscribe.
-  String? _error;
+  FormRefusal? _error;
 
   @override
   void dispose() {
@@ -194,7 +195,9 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
             // The way out, said with the failure that implies it - and
             // opened, because a directory that will not answer leaves the
             // feed URL as the only way through.
-            _error = l10n.podcastSearchFailedHint(explainError(l10n, e));
+            _error = FormRefusal(
+              l10n.podcastSearchFailedHint(explainError(l10n, e)),
+            );
             _byUrl = true;
             // The rows an earlier search found are not an answer to this
             // one, and left above "could not search" they read as one.
@@ -229,7 +232,7 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
   void _refused(AskedFrom from, String url, String refusal, {String? name}) =>
       from.refused(
         refusal,
-        inline: (refusal) => setState(() => _error = refusal),
+        inline: (refusal) => setState(() => _error = FormRefusal(refusal)),
         about: NotificationKind.podcasts,
         channel: ShellChannel.podcasts,
         subject: url,
@@ -261,63 +264,10 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final colors = WaxColors.of(context);
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.podcastAddSubscription),
-      content: SizedBox(
-        width: 460,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              // The house search field rather than a labelled one: this
-              // asks what to look for, and the rows under it are what it
-              // found.
-              SearchField(
-                label: l10n.podcastSearchDirectory,
-                hint: l10n.podcastShowName,
-                controller: _searchController,
-                autofocus: true,
-                onSubmitted: (_) => unawaited(_runSearch()),
-                semanticsId: SemanticsIds.podcastSearchField,
-              ),
-              const SizedBox(height: WaxSpace.s8),
-              WaxButton(
-                label: l10n.podcastSearchDirectory,
-                kind: WaxButtonKind.tonal,
-                icon: WaxIcons.search,
-                semanticsId: SemanticsIds.podcastSearchRun,
-                busy: busyBy(_Wait.search),
-                onPressed: busy ? null : () => unawaited(_runSearch()),
-              ),
-              ..._resultList(l10n),
-              const SizedBox(height: WaxSpace.s8),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: WaxButton(
-                  label: l10n.podcastAddByUrl,
-                  kind: WaxButtonKind.inline,
-                  // The sidebar's groups open the same way: right while
-                  // closed, down while open.
-                  icon: _byUrl ? WaxIcons.collapse : WaxIcons.forward,
-                  semanticsId: SemanticsIds.podcastAddByUrl,
-                  onPressed: _toggleByUrl,
-                ),
-              ),
-              if (_byUrl) ..._urlForm(l10n),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: WaxSpace.s8),
-                  child: WaxProse(
-                    _error!,
-                    style: WaxType.caption.copyWith(color: colors.error),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+      width: 460,
+      tallest: 800,
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -332,6 +282,48 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
             semanticsId: SemanticsIds.podcastSubscribeConfirm,
             busy: busyBy(_Wait.url),
             onPressed: busy ? null : () => unawaited(_subscribeToUrl()),
+          ),
+      ],
+      children: <Widget>[
+        // The house search field rather than a labelled one: this
+        // asks what to look for, and the rows under it are what it
+        // found.
+        SearchField(
+          label: l10n.podcastSearchDirectory,
+          hint: l10n.podcastShowName,
+          controller: _searchController,
+          autofocus: true,
+          onSubmitted: (_) => unawaited(_runSearch()),
+          semanticsId: SemanticsIds.podcastSearchField,
+        ),
+        const SizedBox(height: WaxSpace.s8),
+        WaxButton(
+          label: l10n.podcastSearchDirectory,
+          kind: WaxButtonKind.tonal,
+          icon: WaxIcons.search,
+          semanticsId: SemanticsIds.podcastSearchRun,
+          busy: busyBy(_Wait.search),
+          onPressed: busy ? null : () => unawaited(_runSearch()),
+        ),
+        ..._resultList(l10n),
+        const SizedBox(height: WaxSpace.s8),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: WaxButton(
+            label: l10n.podcastAddByUrl,
+            kind: WaxButtonKind.inline,
+            // The sidebar's groups open the same way: right while
+            // closed, down while open.
+            icon: _byUrl ? WaxIcons.collapse : WaxIcons.forward,
+            semanticsId: SemanticsIds.podcastAddByUrl,
+            onPressed: _toggleByUrl,
+          ),
+        ),
+        if (_byUrl) ..._urlForm(l10n),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: WaxSpace.s8),
+            child: SheetNote.refusal(_error!),
           ),
       ],
     );
@@ -360,6 +352,7 @@ class _SubscribeDialogState extends ConsumerState<SubscribeDialog>
         constraints: const BoxConstraints(maxHeight: 280),
         child: ListView.builder(
           shrinkWrap: true,
+          padding: EdgeInsetsDirectional.only(end: WaxScrollLane.of(context)),
           itemCount: matches.length,
           itemBuilder: (context, index) => PodcastDirectoryRow(
             entry: matches[index],

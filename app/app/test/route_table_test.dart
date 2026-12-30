@@ -80,6 +80,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'scroll_lane.dart';
 import 'wax_finders.dart';
 
 const _user = WaxDeckUser(id: 'us-1', username: 'admin', roles: ['admin']);
@@ -601,6 +602,55 @@ Set<GlobalKey<NavigatorState>> _navigatorKeysOf(List<RouteMatchBase> matches) =>
         },
     };
 
+/// A signed-in server with buckets for every index, so an index in A-to-Z
+/// order shows its rail.
+FakeRepository _withIndexes() {
+  final repository = FakeRepository(
+    sessionState: const SessionState(authenticated: true, user: _user),
+  );
+  for (final dimension in <IndexDimension>[
+    ...MusicDimension.values,
+    ...BookDimension.values,
+  ]) {
+    repository.facets[dimension.wireName] = [
+      for (final name in ['Abba', 'Mogwai', 'Zebra'])
+        FacetBucket(
+          key: 'k$name',
+          label: name,
+          count: 3,
+          entityPid: switch (dimension.entityPrefix) {
+            final prefix? => '$prefix$name',
+            null => null,
+          },
+        ),
+    ];
+  }
+  return repository;
+}
+
+/// [_withIndexes] with a few things in the lists, named so long that each
+/// row fills its width.
+FakeRepository _withLongNames() {
+  final long = 'A long night on the harbour wall, live at the pier, ' * 6;
+  final repository = _withIndexes()
+    ..libraryItems = [
+      testItem('tr-1', title: long, artist: long),
+      testItem('tr-2', title: long, artist: long),
+      testItem('bk-1', title: long, mediaType: MediaType.audiobook),
+    ]
+    ..books['bk-1'] = testBook('bk-1', title: long, authors: [long])
+    ..addSubscription(testShow('pc-1', title: long, author: long))
+    ..episodesByShow['pc-1'] = [
+      testEpisode('ep-1', showPid: 'pc-1', title: long, artist: long),
+      testEpisode('ep-2', showPid: 'pc-1', title: long, artist: long),
+    ]
+    ..reviewEntries = [testReviewEntry('re-1', title: long, artist: long)];
+  for (final buckets in repository.facets.values) {
+    buckets.add(FacetBucket(key: 'kLong', label: long, count: 3));
+  }
+  return repository;
+}
+
 void main() {
   testWidgets('every declared location resolves to its screen', (tester) async {
     final router = await _pumpApp(tester);
@@ -628,27 +678,7 @@ void main() {
 
   testWidgets('every location draws a message a screen reader reaches, an '
       'index beside its letter rail too', (tester) async {
-    final repository = FakeRepository(
-      sessionState: const SessionState(authenticated: true, user: _user),
-    );
-    // Buckets for every index, so an index in A-to-Z order shows its rail.
-    for (final dimension in <IndexDimension>[
-      ...MusicDimension.values,
-      ...BookDimension.values,
-    ]) {
-      repository.facets[dimension.wireName] = [
-        for (final name in ['Abba', 'Mogwai', 'Zebra'])
-          FacetBucket(
-            key: 'k$name',
-            label: name,
-            count: 3,
-            entityPid: switch (dimension.entityPrefix) {
-              final prefix? => '$prefix$name',
-              null => null,
-            },
-          ),
-      ];
-    }
+    final repository = _withIndexes();
     final container = appContainer(repo: repository);
     await pumpWholeApp(tester, container: container);
     final router = container.read(routerProvider);
@@ -672,6 +702,45 @@ void main() {
       ]),
     );
   });
+
+  for (final size in const <Size>[Size(1280, 720), Size(500, 800)]) {
+    testWidgets(
+      'nothing shares a scrollbar\'s lane on any page, '
+      '${size.width.toInt()} wide',
+      (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = size;
+        addTearDown(tester.view.reset);
+        final container = appContainer(repo: _withLongNames());
+        await pumpWholeApp(tester, container: container);
+        final router = container.read(routerProvider);
+        container.read(remoteSessionProvider.notifier).adopt(_remoteSession);
+
+        final faults = <String>[];
+        for (final location in _locations.keys) {
+          router.go(location);
+          await tester.pumpAndSettle();
+          faults.addAll([
+            for (final fault in scrollLaneFaults(tester)) '$location: $fault',
+          ]);
+        }
+        for (final (location, under, extra, _) in _pushedScreens) {
+          router.go(under);
+          await tester.pumpAndSettle();
+          unawaited(router.push<void>(location, extra: extra));
+          await tester.pumpAndSettle();
+          faults.addAll([
+            for (final fault in scrollLaneFaults(tester)) '$location: $fault',
+          ]);
+        }
+        expect(faults, isEmpty);
+      },
+      variant: const TargetPlatformVariant(<TargetPlatform>{
+        TargetPlatform.linux,
+      }),
+    );
+  }
 
   testWidgets('every pushed route, with its payload, and the not-found page '
       'open a screen with a place for messages a screen reader reaches', (

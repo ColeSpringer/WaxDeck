@@ -23,6 +23,13 @@ class MirrorItems extends Table {
   /// browsing; the lowercase title where the server sent none.
   TextColumn get sortKey => text()();
 
+  /// Where the artist and the album lead, so that an item read from here
+  /// links as the server's own row does. Null where the item has none.
+  ///
+  /// Last on purpose, for the reason [DownloadRecords.durationMs] gives.
+  TextColumn get artistPid => text().nullable()();
+  TextColumn get albumPid => text().nullable()();
+
   @override
   Set<Column> get primaryKey => {pid};
 
@@ -349,7 +356,7 @@ class MirrorDatabase extends _$MirrorDatabase {
   });
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -410,6 +417,14 @@ class MirrorDatabase extends _$MirrorDatabase {
         // download_records is a v1 table. A row from before names no
         // server, so no re-mirror asks after it until a snapshot lists it.
         await m.addColumn(downloadRecords, downloadRecords.server);
+      }
+      if (from < 10) {
+        // mirror_items is a v1 table. The rows know no ids until the
+        // server is asked for them again, so the catalog cursor goes, as
+        // in the v8 step.
+        await m.addColumn(mirrorItems, mirrorItems.artistPid);
+        await m.addColumn(mirrorItems, mirrorItems.albumPid);
+        await customStatement('UPDATE sync_cursors SET catalog_since = NULL');
       }
     },
   );

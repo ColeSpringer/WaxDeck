@@ -21040,9 +21040,9 @@
   "@uploadsAcquirePlaylist": {
     "description": "The switch in the add-from-URL dialog, shown when the link names both a video and a playlist."
   },
-  "uploadsAcquirePlaylistCopy": "Make a playlist from it",
+  "uploadsAcquirePlaylistCopy": "Also make a playlist",
   "@uploadsAcquirePlaylistCopy": {
-    "description": "Switch in the add-from-URL dialog, shown for a music playlist link: also makes a playlist of the caller's own from it."
+    "description": "Switch at the foot of the add-from-URL dialog, shown for a music playlist link: makes a playlist of the caller's own besides downloading."
   },
   "uploadsAcquirePlaylistHelp": "Off downloads only the linked video",
   "@uploadsAcquirePlaylistHelp": {

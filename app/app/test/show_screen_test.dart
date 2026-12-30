@@ -39,6 +39,7 @@ import 'fakes.dart';
 import 'left_page.dart';
 import 'player_host.dart';
 import 'router_stack.dart';
+import 'scroll_lane.dart';
 import 'secondary_click.dart';
 import 'sheet_notes.dart';
 import 'wax_finders.dart';
@@ -1735,6 +1736,36 @@ void main() {
       findsNothing,
     );
   });
+
+  for (final (name, doors) in <(String, List<String>)>[
+    ('settings', <String>[SemanticsIds.podcastSettingsOpen]),
+    ('cover', <String>[SemanticsIds.showOverflow, SemanticsIds.showSetCover]),
+  ]) {
+    testWidgets(
+      "nothing on the $name sheet lies under its scrollbar in a short window",
+      (tester) async {
+        await _pump(
+          tester,
+          _curatorRepo(managePodcasts: true),
+          size: const Size(1280, 500),
+        );
+        for (final door in doors) {
+          await tester.tap(find.bySemanticsIdentifier(door));
+          await tester.pumpAndSettle();
+        }
+        expect(
+          find.byType(
+            name == 'cover' ? ShowCoverSheet : SubscriptionSettingsSheet,
+          ),
+          findsOneWidget,
+        );
+        expectScrollLanesClear(tester, name);
+      },
+      variant: const TargetPlatformVariant(<TargetPlatform>{
+        TargetPlatform.linux,
+      }),
+    );
+  }
 
   testWidgets('a cover cleared as its sheet is closed reads the show again, '
       'and throws nothing', (tester) async {

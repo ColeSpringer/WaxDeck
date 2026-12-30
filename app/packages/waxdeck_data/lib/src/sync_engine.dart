@@ -1985,6 +1985,8 @@ class SyncEngine {
       album: Value(item.album),
       durationMs: item.durationMs,
       sortKey: item.titleOrderKey,
+      artistPid: Value(item.artistPid),
+      albumPid: Value(item.albumPid),
     );
   }
 

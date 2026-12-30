@@ -53,6 +53,15 @@ Every entry carries a gate tag saying what actually blocks it:
   registration off the UI thread. Meanwhile: none; a missing watcher
   answers at once and a slow one is rare.
 
+- `[in-repo]` **A line crediting several artists leads to the first
+  alone.** For "A & B" the deck bar, the player, the remote screen and
+  every row's "Go to artist" open A: `ItemSummary` carries the credit as
+  one string and the id of its primary artist. The catalog holds them all
+  (`Library.Credits`, role `artist`, in the order credited). It needs
+  the artists with their ids on the item summary, read for a page of
+  items at once, and a line that draws each name as a link of its own.
+  Meanwhile B is reached from the Artists index or by search.
+
 - `[in-repo]` **A touch never holds the browser menu off before a
   sheet appears.** `WaxSecondaryTapRegion` is pointer-driven, and
   Flutter's mouse tracker raises enter and exit for mouse and stylus

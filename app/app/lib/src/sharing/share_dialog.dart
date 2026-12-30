@@ -162,59 +162,8 @@ class _ShareLinkDialogState extends ConsumerState<ShareLinkDialog> {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final positionMs = widget.positionMs;
-    return AlertDialog(
-      backgroundColor: colors.surface1,
-      title: Text(
-        l10n.sharingDialogTitle,
-        style: WaxType.headline.copyWith(color: colors.textPrimary),
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          WaxProse(
-            l10n.sharingDialogBody,
-            style: WaxType.body.copyWith(color: colors.textSecondary),
-          ),
-          const SizedBox(height: WaxSpace.s16),
-          WaxSettingRow(
-            title: l10n.sharingExpires,
-            control: WaxChoice<ShareExpiry>(
-              value: _expiry,
-              options: ShareExpiry.values,
-              labelFor: (choice) => choice.labelOf(l10n),
-              label: l10n.sharingExpires,
-              semanticsId: SemanticsIds.shareExpiry,
-              onChanged: (choice) => setState(() => _expiry = choice),
-            ),
-          ),
-          WaxSettingRow(
-            title: l10n.sharingAllowDownload,
-            control: WaxSwitch(
-              value: _allowDownload,
-              label: l10n.sharingAllowDownload,
-              semanticsId: SemanticsIds.shareAllowDownload,
-              onChanged: (value) => setState(() => _allowDownload = value),
-            ),
-          ),
-          if (positionMs != null && positionMs > 0)
-            WaxSettingRow(
-              title: l10n.sharingStartAt(
-                formatTimecode(Duration(milliseconds: positionMs)),
-              ),
-              control: WaxSwitch(
-                value: _startAtPosition,
-                label: l10n.sharingStartAtLabel,
-                semanticsId: SemanticsIds.shareStartAt,
-                onChanged: (value) => setState(() => _startAtPosition = value),
-              ),
-            ),
-          if (_refusal case final refusal?) ...[
-            const SizedBox(height: WaxSpace.s8),
-            SheetNote(refusal),
-          ],
-        ],
-      ),
+    return WaxFormDialog(
+      title: Text(l10n.sharingDialogTitle),
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -227,6 +176,49 @@ class _ShareLinkDialogState extends ConsumerState<ShareLinkDialog> {
           busy: _busy,
           onPressed: _create,
         ),
+      ],
+      children: <Widget>[
+        WaxProse(
+          l10n.sharingDialogBody,
+          style: WaxType.body.copyWith(color: colors.textSecondary),
+        ),
+        const SizedBox(height: WaxSpace.s16),
+        WaxSettingRow(
+          title: l10n.sharingExpires,
+          control: WaxChoice<ShareExpiry>(
+            value: _expiry,
+            options: ShareExpiry.values,
+            labelFor: (choice) => choice.labelOf(l10n),
+            label: l10n.sharingExpires,
+            semanticsId: SemanticsIds.shareExpiry,
+            onChanged: (choice) => setState(() => _expiry = choice),
+          ),
+        ),
+        WaxSettingRow(
+          title: l10n.sharingAllowDownload,
+          control: WaxSwitch(
+            value: _allowDownload,
+            label: l10n.sharingAllowDownload,
+            semanticsId: SemanticsIds.shareAllowDownload,
+            onChanged: (value) => setState(() => _allowDownload = value),
+          ),
+        ),
+        if (positionMs != null && positionMs > 0)
+          WaxSettingRow(
+            title: l10n.sharingStartAt(
+              formatTimecode(Duration(milliseconds: positionMs)),
+            ),
+            control: WaxSwitch(
+              value: _startAtPosition,
+              label: l10n.sharingStartAtLabel,
+              semanticsId: SemanticsIds.shareStartAt,
+              onChanged: (value) => setState(() => _startAtPosition = value),
+            ),
+          ),
+        if (_refusal case final refusal?) ...[
+          const SizedBox(height: WaxSpace.s8),
+          SheetNote(refusal),
+        ],
       ],
     );
   }

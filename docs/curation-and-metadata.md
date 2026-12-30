@@ -705,8 +705,8 @@ of the list goes on. The download's row in Tasks says how many were in
 your library already and which were not available, and a notification
 names the skipped ones once it has finished. An audiobook's
 playlist is one book and stops at the first part it cannot get. With
-**Make a playlist from it**, a playlist's download also makes a playlist
-here, as a one-time copy or, with **Keep it in sync**, one that follows
+**Also make a playlist** on, a playlist's download makes a playlist
+here too, as a one-time copy or, with **Keep it in sync**, one that follows
 its source. See "Synced from a source" in the playlists guide.
 
 The download runs as a background task through the acquisition bridge,

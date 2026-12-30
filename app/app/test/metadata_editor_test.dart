@@ -32,6 +32,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
 import 'fakes.dart';
+import 'scroll_lane.dart';
 import 'wax_finders.dart';
 
 /// Hands back one in-memory image whatever is asked for.
@@ -911,6 +912,26 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'nothing on the origin sheet lies under its scrollbar in a '
+    'short window',
+    (tester) async {
+      final repo = _repo()
+        ..itemAcquisition['tr-1'] = ItemAcquisition(sourceType: 'manual');
+      await _pump(tester, _container(repo));
+      await tester.tap(find.textContaining('Origin: '));
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(1280, 400);
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsIdentifier(SemanticsIds.originSheet), findsOne);
+      expectScrollLanesClear(tester, 'the origin sheet');
+    },
+    variant: const TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets('correcting the origin sends every column as it stands', (
     tester,
@@ -3807,6 +3828,71 @@ void main() {
     expect(call.proposal?.cover?.provider, 'coverartarchive');
     expect(call.proposal?.cover?.data, _onePixelPng);
   });
+
+  testWidgets(
+    'nothing on the preview lies under its scrollbar in a short '
+    'window',
+    (tester) async {
+      final repo = _repo()
+        ..enrichPreview = EnrichPreview(
+          fields: [
+            for (final name in const ['genre', 'album', 'title', 'artist'])
+              EnrichFieldProposal(
+                name: name,
+                proposed: 'A long night on the harbour wall, ' * 6,
+                provider: 'listenbrainz',
+              ),
+          ],
+        );
+      await _pump(tester, _container(repo));
+      final enrich = find.bySemanticsIdentifier(SemanticsIds.metadataEnrich);
+      await tester.ensureVisible(enrich);
+      await tester.pumpAndSettle();
+      await tester.tap(enrich);
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(1280, 500);
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsIdentifier(SemanticsIds.enrichPreview), findsOne);
+      expectScrollLanesClear(tester, 'the preview');
+    },
+    variant: const TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    'the files a write-back missed end before their scrollbar',
+    (tester) async {
+      tester.view.physicalSize = const Size(700, 500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: MetadataSaveBar(
+            count: 1,
+            busy: false,
+            onSave: () {},
+            writeBackFailures: [
+              for (var i = 0; i < 20; i++)
+                WriteBackFailure(
+                  filePid: 'fl-$i',
+                  path: 'The Bree Trio/Prancing Pony Blues/' * 4,
+                  reason: 'denied',
+                ),
+            ],
+          ),
+        ),
+        container: _container(_repo()),
+      );
+
+      expectScrollLanesClear(tester, 'the files a write-back missed');
+    },
+    variant: const TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets('cancelling the preview fetches nothing', (tester) async {
     final repo = _repo();

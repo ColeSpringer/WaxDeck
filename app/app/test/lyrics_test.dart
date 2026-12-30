@@ -366,6 +366,39 @@ void main() {
     expect(find.text('No lyrics for this track'), findsOneWidget);
   });
 
+  testWidgets('the last line scrolls clear of Follow along', (tester) async {
+    _phone(tester);
+    final position = ValueNotifier(Duration.zero);
+    addTearDown(position.dispose);
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: LyricsView(
+          position: position,
+          lines: <LyricLine>[
+            for (var i = 0; i < 40; i++)
+              LyricLine(
+                at: Duration(seconds: i * 10),
+                text: 'Line $i',
+              ),
+          ],
+          lineSemanticsId: (index) => 'line-$index',
+          followSemanticsId: SemanticsIds.lyricsFollow,
+        ),
+      ),
+      container: appContainer(repo: FakeRepository()),
+    );
+    expect(tester.getTopLeft(find.bySemanticsIdentifier('line-0')).dy, 8);
+    await tester.drag(find.byType(ListView), const Offset(0, -9000));
+    await tester.pumpAndSettle();
+
+    final follow = tester.getRect(
+      find.bySemanticsIdentifier(SemanticsIds.lyricsFollow),
+    );
+    final last = tester.getRect(find.bySemanticsIdentifier('line-39'));
+    expect(last.bottom, lessThanOrEqualTo(follow.top));
+  });
+
   testWidgets('the sheet follows the queue rather than the track it was '
       'opened over', (tester) async {
     _phone(tester);

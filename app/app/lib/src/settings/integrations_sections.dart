@@ -12,6 +12,7 @@ import '../shell/async_box_face.dart';
 import '../shell/in_flight.dart';
 import '../shell/pending_actions.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import 'client_prefs.dart';
 import 'integrations_controller.dart';
@@ -249,7 +250,7 @@ class _ListenBrainzDialogState extends ConsumerState<_ListenBrainzDialog> {
   final _tokenController = TextEditingController();
   final _apiUrlController = TextEditingController();
   var _busy = false;
-  String? _refusal;
+  FormRefusal? _refusal;
 
   @override
   void dispose() {
@@ -286,7 +287,7 @@ class _ListenBrainzDialogState extends ConsumerState<_ListenBrainzDialog> {
       // once it was dismissed.
       from.refused(
         explainRefusal(l10n, e),
-        inline: (refusal) => setState(() => _refusal = refusal),
+        inline: (refusal) => setState(() => _refusal = FormRefusal(refusal)),
         about: NotificationKind.settings,
         location: from.location,
         channel: _scrobbling,
@@ -301,30 +302,9 @@ class _ListenBrainzDialogState extends ConsumerState<_ListenBrainzDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.settingsListenBrainzTitle),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          WaxTextField(
-            key: const Key('listenbrainz-token-field'),
-            controller: _tokenController,
-            label: l10n.settingsListenBrainzToken,
-            helperText: l10n.settingsListenBrainzTokenHelp,
-            autofocus: true,
-          ),
-          const SizedBox(height: WaxSpace.s12),
-          WaxTextField(
-            key: const Key('listenbrainz-api-field'),
-            controller: _apiUrlController,
-            label: l10n.settingsListenBrainzApi,
-            helperText: l10n.settingsListenBrainzApiHelp,
-            keyboardType: TextInputType.url,
-          ),
-          if (_refusal case final refusal?)
-            _FormRefusal(refusal, key: const Key('listenbrainz-refusal')),
-        ],
-      ),
+      width: WaxFormDialog.narrow,
       actions: [
         WaxButton(
           label: l10n.commonCancel,
@@ -337,6 +317,31 @@ class _ListenBrainzDialogState extends ConsumerState<_ListenBrainzDialog> {
           busy: _busy,
           onPressed: _connect,
         ),
+      ],
+      children: [
+        WaxTextField(
+          key: const Key('listenbrainz-token-field'),
+          controller: _tokenController,
+          label: l10n.settingsListenBrainzToken,
+          helperText: l10n.settingsListenBrainzTokenHelp,
+          autofocus: true,
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        WaxTextField(
+          key: const Key('listenbrainz-api-field'),
+          controller: _apiUrlController,
+          label: l10n.settingsListenBrainzApi,
+          helperText: l10n.settingsListenBrainzApiHelp,
+          keyboardType: TextInputType.url,
+        ),
+        if (_refusal case final refusal?)
+          Padding(
+            padding: const EdgeInsets.only(top: WaxSpace.s12),
+            child: SheetNote.refusal(
+              refusal,
+              key: const Key('listenbrainz-refusal'),
+            ),
+          ),
       ],
     );
   }
@@ -363,7 +368,7 @@ class _LastfmCredentialsDialogState
   final _apiKeyController = TextEditingController();
   final _secretController = TextEditingController();
   var _seeded = false;
-  String? _refusal;
+  FormRefusal? _refusal;
 
   @override
   void dispose() {
@@ -403,7 +408,8 @@ class _LastfmCredentialsDialogState
           // says which half is missing. Under the pair, not either field.
           from.refused(
             explainRefusal(l10n, e),
-            inline: (refusal) => setState(() => _refusal = refusal),
+            inline: (refusal) =>
+                setState(() => _refusal = FormRefusal(refusal)),
             about: NotificationKind.settings,
             location: from.location,
             channel: _scrobbling,
@@ -419,52 +425,9 @@ class _LastfmCredentialsDialogState
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final config = ref.watch(scrobblingAdminConfigProvider);
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.settingsLastfmCredentialsTitle),
-      content: SingleChildScrollView(
-        child: switch (config) {
-          AsyncData(:final value) => Builder(
-            builder: (context) {
-              _seed(value);
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  WaxTextField(
-                    key: const Key('lastfm-api-key-field'),
-                    controller: _apiKeyController,
-                    label: l10n.settingsLastfmApiKey,
-                    helperText: l10n.settingsLastfmApiKeyHelp,
-                    autofocus: true,
-                  ),
-                  const SizedBox(height: WaxSpace.s12),
-                  WaxTextField(
-                    key: const Key('lastfm-secret-field'),
-                    controller: _secretController,
-                    label: l10n.settingsLastfmSecret,
-                    helperText: value.lastfmSecretSet
-                        ? l10n.settingsLastfmSecretHelp
-                        : null,
-                    obscureText: true,
-                  ),
-                  if (_refusal case final refusal?)
-                    _FormRefusal(refusal, key: const Key('lastfm-refusal')),
-                ],
-              );
-            },
-          ),
-          // Any state that carries it: while a retry runs the read is
-          // loading with the last error still on it. A line rather than
-          // the card, which a dialog has no room for.
-          AsyncValue(:final error?) => WaxBanner(
-            message: context.explain(error),
-            tone: WaxBannerTone.caution,
-            actionLabel: l10n.commonRetry,
-            actionBusy: config.isLoading,
-            onAction: () => ref.invalidate(scrobblingAdminConfigProvider),
-          ),
-          _ => SkeletonShapes(shape: SkeletonShape.list, count: 2),
-        },
-      ),
+      width: WaxFormDialog.narrow,
       actions: [
         // Only stored credentials can be cleared; the environment pair
         // is the fallback, not something this surface removes.
@@ -490,24 +453,58 @@ class _LastfmCredentialsDialogState
               : () => _save(clear: false),
         ),
       ],
+      children: [
+        switch (config) {
+          AsyncData(:final value) => Builder(
+            builder: (context) {
+              _seed(value);
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  WaxTextField(
+                    key: const Key('lastfm-api-key-field'),
+                    controller: _apiKeyController,
+                    label: l10n.settingsLastfmApiKey,
+                    helperText: l10n.settingsLastfmApiKeyHelp,
+                    autofocus: true,
+                  ),
+                  const SizedBox(height: WaxSpace.s12),
+                  WaxTextField(
+                    key: const Key('lastfm-secret-field'),
+                    controller: _secretController,
+                    label: l10n.settingsLastfmSecret,
+                    helperText: value.lastfmSecretSet
+                        ? l10n.settingsLastfmSecretHelp
+                        : null,
+                    obscureText: true,
+                  ),
+                  if (_refusal case final refusal?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: WaxSpace.s12),
+                      child: SheetNote.refusal(
+                        refusal,
+                        key: const Key('lastfm-refusal'),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          // Any state that carries it: while a retry runs the read is
+          // loading with the last error still on it. A line rather than
+          // the card, which a dialog has no room for.
+          AsyncValue(:final error?) => WaxBanner(
+            message: context.explain(error),
+            tone: WaxBannerTone.caution,
+            actionLabel: l10n.commonRetry,
+            actionBusy: config.isLoading,
+            onAction: () => ref.invalidate(scrobblingAdminConfigProvider),
+          ),
+          _ => SkeletonShapes(shape: SkeletonShape.list, count: 2),
+        },
+      ],
     );
   }
-}
-
-/// A dialog form's refusal, one line at its foot above the buttons.
-class _FormRefusal extends StatelessWidget {
-  const _FormRefusal(this.refusal, {super.key});
-
-  final String refusal;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: WaxSpace.s12),
-    child: WaxProse(
-      refusal,
-      style: WaxType.caption.copyWith(color: WaxColors.of(context).error),
-    ),
-  );
 }
 
 /// Discord rich presence: whether this desktop tells a Discord client
@@ -827,15 +824,9 @@ class _AppPasswordLabelDialogState extends State<_AppPasswordLabelDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.settingsAppPasswordNewSpoken),
-      content: WaxTextField(
-        key: const Key('app-password-label-field'),
-        controller: _controller,
-        label: l10n.settingsAppPasswordLabel,
-        hint: l10n.settingsAppPasswordLabelHint,
-        autofocus: true,
-      ),
+      width: WaxFormDialog.narrow,
       actions: [
         WaxButton(
           label: l10n.commonCancel,
@@ -846,6 +837,15 @@ class _AppPasswordLabelDialogState extends State<_AppPasswordLabelDialog> {
           key: const Key('app-password-create-confirm'),
           label: l10n.settingsAppPasswordCreate,
           onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+        ),
+      ],
+      children: [
+        WaxTextField(
+          key: const Key('app-password-label-field'),
+          controller: _controller,
+          label: l10n.settingsAppPasswordLabel,
+          hint: l10n.settingsAppPasswordLabelHint,
+          autofocus: true,
         ),
       ],
     );
@@ -1136,7 +1136,7 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
   late final _intervalController = TextEditingController(
     text: '${widget.existing?.minIntervalSeconds ?? 0}',
   );
-  String? _error;
+  FormRefusal? _error;
   var _busy = false;
 
   @override
@@ -1198,7 +1198,9 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
       if (text.isEmpty) {
         if (!field.optional) {
           setState(
-            () => _error = l10n.settingsNotifyFieldRequired(field.label),
+            () => _error = FormRefusal(
+              l10n.settingsNotifyFieldRequired(field.label),
+            ),
           );
           return null;
         }
@@ -1208,7 +1210,9 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
         final parsed = int.tryParse(text);
         if (parsed == null) {
           setState(
-            () => _error = l10n.settingsNotifyFieldWholeNumber(field.label),
+            () => _error = FormRefusal(
+              l10n.settingsNotifyFieldWholeNumber(field.label),
+            ),
           );
           return null;
         }
@@ -1216,7 +1220,9 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
       } else if (field.headers) {
         final parsed = _parseHeaders(text);
         if (parsed == null) {
-          setState(() => _error = l10n.settingsNotifyHeadersMalformed);
+          setState(
+            () => _error = FormRefusal(l10n.settingsNotifyHeadersMalformed),
+          );
           return null;
         }
         if (parsed.isNotEmpty) config[field.key] = parsed;
@@ -1242,8 +1248,8 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
     if (interval == null) {
       setState(() {
         _busy = false;
-        _error = l10n.settingsNotifyFieldWholeNumber(
-          l10n.settingsNotifyMinInterval,
+        _error = FormRefusal(
+          l10n.settingsNotifyFieldWholeNumber(l10n.settingsNotifyMinInterval),
         );
       });
       return;
@@ -1272,7 +1278,7 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
       if (mounted) setState(() => _busy = false);
       from.refused(
         explainRefusal(l10n, e),
-        inline: (refusal) => setState(() => _error = refusal),
+        inline: (refusal) => setState(() => _error = FormRefusal(refusal)),
         about: NotificationKind.settings,
         location: from.location,
         channel: ShellChannel.notifyTargets,
@@ -1290,99 +1296,15 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
     final l10n = context.l10n;
     final kinds = _kindFields(l10n);
     final creating = widget.existing == null;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(
         creating
             ? l10n.settingsNotifyTargetNewTitle
             : l10n.settingsNotifyTargetEditTitle(_kindLabel(_kind)),
       ),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (creating)
-                WaxSettingRow(
-                  title: l10n.settingsNotifyDeliverVia,
-                  control: WaxChoice<String>(
-                    key: const Key('notify-target-kind'),
-                    label: l10n.settingsNotifyDeliverVia,
-                    value: _kind,
-                    options: kinds.keys.toList(growable: false),
-                    labelFor: _kindLabel,
-                    onChanged: (kind) => setState(() {
-                      _kind = kind;
-                      _error = null;
-                    }),
-                  ),
-                ),
-              WaxTextField(
-                key: const Key('notify-target-label'),
-                controller: _labelController,
-                label: l10n.settingsNotifyTargetLabel,
-              ),
-              const SizedBox(height: WaxSpace.s12),
-              for (final field in kinds[_kind] ?? const <_ConfigField>[]) ...[
-                WaxTextField(
-                  key: ValueKey('notify-config-${field.key}'),
-                  controller: _controllerFor(field),
-                  label: field.optional
-                      ? l10n.settingsNotifyFieldOptional(field.label)
-                      : field.label,
-                  hint: field.hint,
-                  helperText: field.help,
-                  obscureText: field.secret,
-                  maxLines: field.multiline ? 4 : 1,
-                ),
-                const SizedBox(height: WaxSpace.s12),
-              ],
-              Text(
-                l10n.settingsNotifyAbout,
-                style: WaxType.label.copyWith(
-                  color: WaxColors.of(context).textPrimary,
-                ),
-              ),
-              _EventChecklist(
-                serverScope: widget.serverScope,
-                ownerIsAdmin: widget.ownerIsAdmin,
-                selected: _events,
-                onChanged: (next) => setState(() => _events = next),
-              ),
-              // After the selection, because these are what happens to
-              // what was selected: two ways to turn a destination down
-              // without losing it, off entirely or held to one delivery
-              // per interval.
-              WaxSettingRow(
-                key: const Key('notify-target-muted'),
-                title: l10n.settingsNotifyMuted,
-                control: WaxSwitch(
-                  value: _muted,
-                  label: l10n.settingsNotifyMuted,
-                  onChanged: (next) => setState(() => _muted = next),
-                ),
-              ),
-              WaxTextField(
-                key: const Key('notify-target-interval'),
-                controller: _intervalController,
-                label: l10n.settingsNotifyMinInterval,
-                helperText: l10n.settingsNotifyMinIntervalHelp,
-                keyboardType: TextInputType.number,
-              ),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: WaxSpace.s8),
-                  child: WaxProse(
-                    _error!,
-                    key: const Key('notify-target-error'),
-                    style: TextStyle(color: WaxColors.of(context).error),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+      width: 420,
+      // A kind chosen changes the fields. One being edited keeps its own.
+      tallest: creating ? 2330 : null,
       actions: [
         WaxButton(
           label: l10n.commonCancel,
@@ -1395,6 +1317,83 @@ class _TargetEditorDialogState extends ConsumerState<_TargetEditorDialog> {
           busy: _busy,
           onPressed: _save,
         ),
+      ],
+      children: [
+        if (creating)
+          WaxSettingRow(
+            title: l10n.settingsNotifyDeliverVia,
+            control: WaxChoice<String>(
+              key: const Key('notify-target-kind'),
+              label: l10n.settingsNotifyDeliverVia,
+              value: _kind,
+              options: kinds.keys.toList(growable: false),
+              labelFor: _kindLabel,
+              onChanged: (kind) => setState(() {
+                _kind = kind;
+                _error = null;
+              }),
+            ),
+          ),
+        WaxTextField(
+          key: const Key('notify-target-label'),
+          controller: _labelController,
+          label: l10n.settingsNotifyTargetLabel,
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        for (final field in kinds[_kind] ?? const <_ConfigField>[]) ...[
+          WaxTextField(
+            key: ValueKey('notify-config-${field.key}'),
+            controller: _controllerFor(field),
+            label: field.optional
+                ? l10n.settingsNotifyFieldOptional(field.label)
+                : field.label,
+            hint: field.hint,
+            helperText: field.help,
+            obscureText: field.secret,
+            maxLines: field.multiline ? 4 : 1,
+          ),
+          const SizedBox(height: WaxSpace.s12),
+        ],
+        Text(
+          l10n.settingsNotifyAbout,
+          style: WaxType.label.copyWith(
+            color: WaxColors.of(context).textPrimary,
+          ),
+        ),
+        _EventChecklist(
+          serverScope: widget.serverScope,
+          ownerIsAdmin: widget.ownerIsAdmin,
+          selected: _events,
+          onChanged: (next) => setState(() => _events = next),
+        ),
+        // After the selection, because these are what happens to
+        // what was selected: two ways to turn a destination down
+        // without losing it, off entirely or held to one delivery
+        // per interval.
+        WaxSettingRow(
+          key: const Key('notify-target-muted'),
+          title: l10n.settingsNotifyMuted,
+          control: WaxSwitch(
+            value: _muted,
+            label: l10n.settingsNotifyMuted,
+            onChanged: (next) => setState(() => _muted = next),
+          ),
+        ),
+        WaxTextField(
+          key: const Key('notify-target-interval'),
+          controller: _intervalController,
+          label: l10n.settingsNotifyMinInterval,
+          helperText: l10n.settingsNotifyMinIntervalHelp,
+          keyboardType: TextInputType.number,
+        ),
+        if (_error case final error?)
+          Padding(
+            padding: const EdgeInsets.only(top: WaxSpace.s8),
+            child: SheetNote.refusal(
+              error,
+              key: const Key('notify-target-error'),
+            ),
+          ),
       ],
     );
   }

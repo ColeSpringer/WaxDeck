@@ -10,6 +10,7 @@ import '../notifications/notifications_controller.dart';
 import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import 'playlists_controller.dart';
 
@@ -84,27 +85,8 @@ class _DetailsDialogState extends State<_DetailsDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.playlistEditDetailsTitle),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            WaxTextField(
-              label: l10n.playlistNameLabel,
-              controller: _name,
-              maxCharacters: playlistNameMaxLength,
-              autofocus: true,
-              textInputAction: TextInputAction.next,
-              semanticsId: SemanticsIds.playlistNameField,
-            ),
-            const SizedBox(height: WaxSpace.s12),
-            _DescriptionField(controller: _description),
-          ],
-        ),
-      ),
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -116,6 +98,18 @@ class _DetailsDialogState extends State<_DetailsDialog> {
           semanticsId: SemanticsIds.playlistCreateConfirm,
           onPressed: _confirm,
         ),
+      ],
+      children: <Widget>[
+        WaxTextField(
+          label: l10n.playlistNameLabel,
+          controller: _name,
+          maxCharacters: playlistNameMaxLength,
+          autofocus: true,
+          textInputAction: TextInputAction.next,
+          semanticsId: SemanticsIds.playlistNameField,
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        _DescriptionField(controller: _description),
       ],
     );
   }
@@ -167,20 +161,9 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
   void _confirm() => Navigator.of(context).pop(_controller.text.trim());
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => WaxFormDialog(
     title: Text(widget.title),
-    content: SizedBox(
-      width: 360,
-      child: WaxTextField(
-        label: context.l10n.playlistNameLabel,
-        controller: _controller,
-        maxCharacters: playlistNameMaxLength,
-        autofocus: true,
-        textInputAction: TextInputAction.done,
-        onSubmitted: (_) => _confirm(),
-        semanticsId: SemanticsIds.playlistNameField,
-      ),
-    ),
+    width: 360,
     actions: <Widget>[
       WaxButton(
         label: context.l10n.commonCancel,
@@ -191,6 +174,17 @@ class _NamePromptDialogState extends State<_NamePromptDialog> {
         label: widget.confirmLabel,
         semanticsId: SemanticsIds.playlistCreateConfirm,
         onPressed: _confirm,
+      ),
+    ],
+    children: <Widget>[
+      WaxTextField(
+        label: context.l10n.playlistNameLabel,
+        controller: _controller,
+        maxCharacters: playlistNameMaxLength,
+        autofocus: true,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _confirm(),
+        semanticsId: SemanticsIds.playlistNameField,
       ),
     ],
   );
@@ -210,7 +204,7 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
   var _kind = 'static';
   var _shared = false;
   var _busy = false;
-  String? _error;
+  FormRefusal? _error;
 
   @override
   void dispose() {
@@ -225,7 +219,7 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
     final description = _description.text.trim();
     final l10n = context.l10n;
     if (name.isEmpty) {
-      setState(() => _error = l10n.playlistNameRequired);
+      setState(() => _error = FormRefusal(l10n.playlistNameRequired));
       return;
     }
     final navigator = Navigator.of(context);
@@ -269,7 +263,7 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
       // once the dialog was dismissed while the create was out.
       from.refused(
         explainRefusal(l10n, e),
-        inline: (refusal) => setState(() => _error = refusal),
+        inline: (refusal) => setState(() => _error = FormRefusal(refusal)),
         about: NotificationKind.playlists,
         channel: ShellChannel.playlists,
         subject: playlistCreateSubject(name),
@@ -284,68 +278,9 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.playlistsNew),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            WaxTextField(
-              label: l10n.playlistNameLabel,
-              controller: _name,
-              maxCharacters: playlistNameMaxLength,
-              autofocus: true,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => unawaited(_create()),
-              semanticsId: SemanticsIds.playlistNameField,
-            ),
-            const SizedBox(height: WaxSpace.s12),
-            _DescriptionField(controller: _description),
-            const SizedBox(height: WaxSpace.s12),
-            FilterChipRow(
-              padding: EdgeInsets.zero,
-              selected: _kind,
-              chips: <WaxFilterChip>[
-                WaxFilterChip(
-                  name: 'static',
-                  label: l10n.playlistKindManual,
-                  semanticsId: SemanticsIds.playlistCreateKind('static'),
-                ),
-                WaxFilterChip(
-                  name: 'smart',
-                  label: l10n.playlistSmart,
-                  semanticsId: SemanticsIds.playlistCreateKind('smart'),
-                ),
-              ],
-              onSelect: (kind) => setState(() => _kind = kind),
-            ),
-            if (_kind == 'smart') ...<Widget>[
-              const SizedBox(height: WaxSpace.s4),
-              WaxProse(
-                l10n.playlistKindSmartHelp,
-                style: WaxType.caption.copyWith(color: colors.textTertiary),
-              ),
-            ],
-            WaxSettingRow(
-              key: const Key(SemanticsIds.playlistCreateShared),
-              title: l10n.playlistSharedWithEveryone,
-              control: WaxSwitch(
-                value: _shared,
-                label: l10n.playlistSharedWithEveryone,
-                semanticsId: SemanticsIds.playlistCreateShared,
-                onChanged: (v) => setState(() => _shared = v),
-              ),
-            ),
-            if (_error != null)
-              WaxProse(
-                _error!,
-                style: WaxType.caption.copyWith(color: colors.error),
-              ),
-          ],
-        ),
-      ),
+      tallest: 500,
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -360,6 +295,55 @@ class _CreatePlaylistDialogState extends ConsumerState<_CreatePlaylistDialog> {
           busy: _busy,
           onPressed: () => unawaited(_create()),
         ),
+      ],
+      children: <Widget>[
+        WaxTextField(
+          label: l10n.playlistNameLabel,
+          controller: _name,
+          maxCharacters: playlistNameMaxLength,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (_) => unawaited(_create()),
+          semanticsId: SemanticsIds.playlistNameField,
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        _DescriptionField(controller: _description),
+        const SizedBox(height: WaxSpace.s12),
+        FilterChipRow(
+          padding: EdgeInsets.zero,
+          selected: _kind,
+          chips: <WaxFilterChip>[
+            WaxFilterChip(
+              name: 'static',
+              label: l10n.playlistKindManual,
+              semanticsId: SemanticsIds.playlistCreateKind('static'),
+            ),
+            WaxFilterChip(
+              name: 'smart',
+              label: l10n.playlistSmart,
+              semanticsId: SemanticsIds.playlistCreateKind('smart'),
+            ),
+          ],
+          onSelect: (kind) => setState(() => _kind = kind),
+        ),
+        if (_kind == 'smart') ...<Widget>[
+          const SizedBox(height: WaxSpace.s4),
+          WaxProse(
+            l10n.playlistKindSmartHelp,
+            style: WaxType.caption.copyWith(color: colors.textTertiary),
+          ),
+        ],
+        WaxSettingRow(
+          key: const Key(SemanticsIds.playlistCreateShared),
+          title: l10n.playlistSharedWithEveryone,
+          control: WaxSwitch(
+            value: _shared,
+            label: l10n.playlistSharedWithEveryone,
+            semanticsId: SemanticsIds.playlistCreateShared,
+            onChanged: (v) => setState(() => _shared = v),
+          ),
+        ),
+        if (_error != null) SheetNote.refusal(_error!),
       ],
     );
   }

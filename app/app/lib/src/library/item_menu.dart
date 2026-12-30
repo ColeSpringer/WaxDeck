@@ -44,6 +44,9 @@ Future<void> showItemMenuForSummary(
   void Function(WidgetRef ref)? onPlay,
   bool inProgress = false,
   bool withOpen = false,
+  int? sharePositionMs,
+  String? from,
+  List<Widget> Function(VoidCallback close)? extras,
 }) => showItemMenuSheet(
   context,
   ref,
@@ -59,6 +62,9 @@ Future<void> showItemMenuForSummary(
   inProgress: inProgress,
   withOpen: withOpen,
   showPid: item is EpisodeSummary ? item.showPid : null,
+  sharePositionMs: sharePositionMs,
+  from: from,
+  extras: extras,
 );
 
 /// The overflow sheet behind an item row, one component for every
@@ -72,14 +78,21 @@ Future<void> showItemMenuForSummary(
 /// episode's own screen where the caller passes [withOpen] (only where the
 /// row's own tap does not open it: a shelf whose tap resumes, a queue or
 /// playlist row whose tap plays), an episode beneath its show where the
-/// caller knows [showPid], an episode's fetch where the caller passes
+/// caller knows [showPid] and the show itself beside it, an episode's
+/// fetch where the caller passes
 /// [episodeFetch] (a row whose own button gave way to its title), and a
 /// book's play where the caller passes [onPlay], labelled Resume when
 /// [inProgress]; then per medium - a
 /// track's entity navigation or a book's author, pin rows where the
 /// caller had a pin affordance to keep (a book's pins itself), the
 /// instant mix, and the album share; a share link for an episode or a
-/// book, whose only handles are themselves.
+/// book, whose only handles are themselves, offering [sharePositionMs]
+/// as an episode's start; and the caller's own [extras], each closing the
+/// sheet with what it is handed.
+///
+/// [from] is the page on screen, for a caller that stands beside the
+/// shell's pages rather than on one.
+///
 /// The music-only gating on the navigation rows is load-bearing: an
 /// audiobook carries its author as `artistPid`, and routing that into
 /// the Music hub's artist bucket would be a wrong answer dressed as a
@@ -101,6 +114,9 @@ Future<void> showItemMenuSheet(
   bool withOpen = false,
   String? showPid,
   EpisodeFetchVerbs? episodeFetch,
+  int? sharePositionMs,
+  String? from,
+  List<Widget> Function(VoidCallback close)? extras,
 }) async {
   // Captured before the sheet, which outlives the row that opened it: a
   // queue entry scrolls into collapsed history, a sync delta rewrites a
@@ -115,9 +131,11 @@ Future<void> showItemMenuSheet(
   // its own route, which stays exact for a pushed one. The overlays (the
   // queue, the player) and the side panel sit beside the shell's
   // branches, not in one, so they have none.
-  final here = StatefulNavigationShell.maybeOf(context) == null
-      ? null
-      : GoRouterState.of(context).matchedLocation;
+  final here =
+      from ??
+      (StatefulNavigationShell.maybeOf(context) == null
+          ? null
+          : GoRouterState.of(context).matchedLocation);
   final music = mediaType == MediaType.music;
   final episodeLocation = showPid == null
       ? WaxRoute.episode(pid)
@@ -133,19 +151,9 @@ Future<void> showItemMenuSheet(
         // A door to the page the sheet stands on goes nowhere, so it is
         // not drawn: Go to author on that author's page, and the like.
         bool leads(String location) => here != location;
-        // A destination the route table declares directly beneath the page
-        // is gone to, as that page's own taps go: the address bar follows
-        // and back is the page. Anything else is pushed, leaving the page
-        // beneath for the way back; over an overlay the push first leaves
-        // the overlay, or it would stack a second shell beside the mounted
-        // one.
         void open(String location) {
           close();
-          if (here != null && here == router.declaredParentOf(location)) {
-            router.go(location);
-          } else {
-            unawaited(router.pushInShell<void>(location));
-          }
+          router.openDoor(location, from: here, once: true);
         }
 
         // The sheet names the item it was raised for. The rows are
@@ -277,6 +285,15 @@ Future<void> showItemMenuSheet(
                     WaxRoute.bookBucket(BookDimension.authors, artistPid),
                   ),
                 ),
+              if (mediaType == MediaType.podcast &&
+                  showPid != null &&
+                  leads(WaxRoute.show(showPid)))
+                WaxOptionRow(
+                  title: l10n.playerGoToShow,
+                  glyph: WaxIcons.podcasts,
+                  semanticsId: SemanticsIds.itemMenuGoShow,
+                  onTap: () => open(WaxRoute.show(showPid)),
+                ),
               if (withPin)
                 for (final target in <PinTarget>[
                   if (music && albumPid != null)
@@ -372,10 +389,20 @@ Future<void> showItemMenuSheet(
                   onTap: () {
                     close();
                     unawaited(
-                      showShareLinkDialog(rootContext, pid: pid, title: title),
+                      showShareLinkDialog(
+                        rootContext,
+                        pid: pid,
+                        title: title,
+                        // An episode's share can start where it stands;
+                        // other media share from the top.
+                        positionMs: mediaType == MediaType.podcast
+                            ? sharePositionMs
+                            : null,
+                      ),
                     );
                   },
                 ),
+              ...?extras?.call(close),
               // Last, as destructive verbs go. An episode's download is
               // its own verb, which the podcast screens offer: on a row's
               // button, or in this menu where the button gave way.

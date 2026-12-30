@@ -88,7 +88,9 @@ Future<List<ItemSummary>> _summaries(
         ),
         title: r.title,
         artist: r.artist,
+        artistPid: r.artistPid,
         album: r.album,
+        albumPid: r.albumPid,
         sortKey: r.sortKey,
         durationMs: r.durationMs,
         artUrl: artUrlFor != null && pinned.containsKey(r.pid)

@@ -487,8 +487,7 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
             onRetry: () => ref.invalidate(ruleFieldsProvider),
             skeletonFills: true,
             builder: (context, value) => twoPane
-                ? SliverFillRemaining(
-                    hasScrollBody: true,
+                ? WaxSliverFill(
                     child: _TwoPane(
                       tree: _tree(value, twoPane: true),
                       preview: _PreviewPane(

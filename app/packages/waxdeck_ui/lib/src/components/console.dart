@@ -9,6 +9,7 @@ import '../tokens/radii.dart';
 import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
 import 'controls.dart';
+import 'form_dialog.dart';
 import 'indicators.dart';
 import 'inputs.dart';
 import 'prose.dart';
@@ -1074,39 +1075,8 @@ class _TypedConfirmDialogState extends State<_TypedConfirmDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
-    return AlertDialog(
-      backgroundColor: colors.surface2,
+    return WaxFormDialog(
       title: Text(widget.title),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          // The message alone: the field below keeps out of the
-          // selection area, which would take its focus on a held press.
-          if (widget.message case final message?) ...<Widget>[
-            WaxProse(
-              message,
-              style: WaxType.body.copyWith(color: colors.textSecondary),
-            ),
-            const SizedBox(height: WaxSpace.s16),
-          ],
-          WaxTextField(
-            // Drawn, and this is the dialog that most needs it: the
-            // label is the only place the word to type appears. The
-            // body above, when there is one, is the caller's warning and
-            // names the thing being destroyed rather than the word - so
-            // without this the dialog is a title, a blank box, and a
-            // destructive button that can never enable.
-            label: context.waxL10n.consoleConfirmHint(widget.confirmWord),
-            controller: _controller,
-            semanticsId: widget.fieldSemanticsId,
-            onChanged: (value) {
-              final matches = value.trim() == widget.confirmWord;
-              if (matches != _matches) setState(() => _matches = matches);
-            },
-          ),
-        ],
-      ),
       actions: <Widget>[
         WaxButton(
           label: context.waxL10n.consoleCancel,
@@ -1119,6 +1089,32 @@ class _TypedConfirmDialogState extends State<_TypedConfirmDialog> {
           kind: WaxButtonKind.destructive,
           semanticsId: widget.confirmSemanticsId,
           onPressed: _matches ? () => Navigator.of(context).pop(true) : null,
+        ),
+      ],
+      children: <Widget>[
+        // The message alone: the field below keeps out of the
+        // selection area, which would take its focus on a held press.
+        if (widget.message case final message?) ...<Widget>[
+          WaxProse(
+            message,
+            style: WaxType.body.copyWith(color: colors.textSecondary),
+          ),
+          const SizedBox(height: WaxSpace.s16),
+        ],
+        WaxTextField(
+          // Drawn, and this is the dialog that most needs it: the
+          // label is the only place the word to type appears. The
+          // body above, when there is one, is the caller's warning and
+          // names the thing being destroyed rather than the word - so
+          // without this the dialog is a title, a blank box, and a
+          // destructive button that can never enable.
+          label: context.waxL10n.consoleConfirmHint(widget.confirmWord),
+          controller: _controller,
+          semanticsId: widget.fieldSemanticsId,
+          onChanged: (value) {
+            final matches = value.trim() == widget.confirmWord;
+            if (matches != _matches) setState(() => _matches = matches);
+          },
         ),
       ],
     );

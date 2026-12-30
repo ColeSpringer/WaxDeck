@@ -28,6 +28,7 @@ import 'app_host.dart';
 import 'fakes.dart';
 import 'row_nodes.dart';
 import 'wax_finders.dart';
+import 'scroll_lane.dart';
 
 /// Counts the reads of the review queue as each is asked.
 class _QueueReads extends FakeRepository {
@@ -4396,4 +4397,31 @@ void main() {
       expect(shellMessageText(raisedMessage(tester)), es.errorJobRunsToEnd);
     });
   });
+
+  testWidgets('a task summary keeps clear of its scrollbar', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 600);
+    addTearDown(tester.view.reset);
+    final repo = FakeRepository();
+    repo.toolTasksById['tt-imp'] = ToolTask(
+      id: 'tt-imp',
+      type: 'import-navidrome',
+      state: 'done',
+      createdAt: DateTime.utc(2026, 7, 20),
+      finishedAt: DateTime.utc(2026, 7, 20, 1),
+      summary: {
+        'matched': 120,
+        'unmatched': [
+          for (var i = 0; i < 40; i++)
+            'Some Band With A Long Name - A Track That Has Gone From The '
+                'Library $i',
+        ],
+      },
+    );
+    await _pump(tester, repo);
+    await tester.tap(_row('tt-imp'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('task-summary-dialog')), findsOneWidget);
+    expectScrollLanesClear(tester, 'the report');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

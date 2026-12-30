@@ -540,109 +540,13 @@ Future<bool?> _confirmNspLoss(BuildContext context, NspReport report) {
       // theme it draws under is the one below it rather than the
       // screen's.
       final colors = WaxColors.of(context);
-      return AlertDialog(
+      return WaxFormDialog(
         title: Text(
           dropsNothing
               ? l10n.playlistExportNspNotesTitle
               : l10n.playlistExportNspLossTitle,
         ),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: WaxProse.block(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  // Its own container, so the rows a spec counts under
-                  // it stay the only children it has.
-                  Semantics(
-                    identifier: SemanticsIds.playlistExportNspLoss,
-                    container: true,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        if (!dropsNothing) ...<Widget>[
-                          Text(
-                            report.truncated
-                                ? l10n.playlistExportNspLossCountMore(
-                                    gaps.length,
-                                  )
-                                : l10n.playlistExportNspLossCount(gaps.length),
-                            style: WaxType.body.copyWith(
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: WaxSpace.s12),
-                        ],
-                        for (final (index, gap) in gaps.indexed)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              bottom: WaxSpace.s12,
-                            ),
-                            child: Semantics(
-                              identifier: SemanticsIds.playlistExportNspLossRow(
-                                index,
-                              ),
-                              container: true,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  if (gap.field != null &&
-                                      gap.field!.isNotEmpty)
-                                    Text(
-                                      ruleFieldLabel(l10n, gap.field!),
-                                      style: WaxType.label.copyWith(
-                                        color: colors.textPrimary,
-                                      ),
-                                    ),
-                                  Text(
-                                    nspGapSentence(l10n, gap, export: true),
-                                    style: WaxType.body.copyWith(
-                                      color: colors.textSecondary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (kept != null)
-                    Semantics(
-                      identifier: SemanticsIds.playlistExportNspKeeps,
-                      container: true,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          const SizedBox(height: WaxSpace.s4),
-                          Text(
-                            l10n.playlistExportNspKeeps,
-                            style: WaxType.label.copyWith(
-                              color: colors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: WaxSpace.s8),
-                          // No playlist condition survives an NSP export, so
-                          // there is no playlist name to look up here.
-                          RuleChipRow(describeRule(l10n, kept)),
-                        ],
-                      ),
-                    )
-                  else if (keepsNothing)
-                    Text(
-                      l10n.playlistExportNspNothing,
-                      style: WaxType.body.copyWith(color: colors.error),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        width: WaxFormDialog.wide,
         actions: <Widget>[
           WaxButton(
             label: l10n.commonCancel,
@@ -657,6 +561,95 @@ Future<bool?> _confirmNspLoss(BuildContext context, NspReport report) {
               semanticsId: SemanticsIds.playlistExportNspProceed,
               onPressed: () => Navigator.of(context).pop(true),
             ),
+        ],
+        children: <Widget>[
+          WaxProse.block(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                // Its own container, so the rows a spec counts under
+                // it stay the only children it has.
+                Semantics(
+                  identifier: SemanticsIds.playlistExportNspLoss,
+                  container: true,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      if (!dropsNothing) ...<Widget>[
+                        Text(
+                          report.truncated
+                              ? l10n.playlistExportNspLossCountMore(gaps.length)
+                              : l10n.playlistExportNspLossCount(gaps.length),
+                          style: WaxType.body.copyWith(
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: WaxSpace.s12),
+                      ],
+                      for (final (index, gap) in gaps.indexed)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: WaxSpace.s12),
+                          child: Semantics(
+                            identifier: SemanticsIds.playlistExportNspLossRow(
+                              index,
+                            ),
+                            container: true,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                if (gap.field != null && gap.field!.isNotEmpty)
+                                  Text(
+                                    ruleFieldLabel(l10n, gap.field!),
+                                    style: WaxType.label.copyWith(
+                                      color: colors.textPrimary,
+                                    ),
+                                  ),
+                                Text(
+                                  nspGapSentence(l10n, gap, export: true),
+                                  style: WaxType.body.copyWith(
+                                    color: colors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (kept != null)
+                  Semantics(
+                    identifier: SemanticsIds.playlistExportNspKeeps,
+                    container: true,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const SizedBox(height: WaxSpace.s4),
+                        Text(
+                          l10n.playlistExportNspKeeps,
+                          style: WaxType.label.copyWith(
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: WaxSpace.s8),
+                        // No playlist condition survives an NSP export, so
+                        // there is no playlist name to look up here.
+                        RuleChipRow(describeRule(l10n, kept)),
+                      ],
+                    ),
+                  )
+                else if (keepsNothing)
+                  Text(
+                    l10n.playlistExportNspNothing,
+                    style: WaxType.body.copyWith(color: colors.error),
+                  ),
+              ],
+            ),
+          ),
         ],
       );
     },

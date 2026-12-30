@@ -204,6 +204,27 @@ test('the player closed is behind nothing back lands on, and ahead of forward', 
   await expect(app.player.toggle()).toBeHidden();
 });
 
+test("the deck's title opens the album and back returns", async ({ app }) => {
+  const { items } = await app.api.get('/library/items', {
+    query: { mediaType: 'music', limit: 50 },
+  });
+  const track = items.find((item) => item.albumPid);
+  expect(track, 'a track on an album').toBeDefined();
+  await app.music.playAlbumOf(track!.pid);
+  // Paused, so the queue does not walk to its end under the clicks.
+  await app.player.pauseDocked();
+  await app.nav.to('podcasts');
+
+  // Once: the album stands over the page left, so a second click would
+  // meet its own page.
+  await clickOnceThrough(app.player.deckTitle(), app.music.entityPlay());
+  await expect(app.player.toggle()).toBeHidden();
+
+  await app.nav.back('podcasts');
+  await app.nav.expectAt('podcasts');
+  await expect(app.music.entityPlay()).toBeHidden();
+});
+
 test('a browser back with a dialog up closes it and leaves the page where it is', async ({
   app,
 }) => {

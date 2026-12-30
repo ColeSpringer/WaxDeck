@@ -71,12 +71,16 @@ class ItemFactsSheet extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          SectionHeader(title: l10n.libraryFactsTitle),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
+            child: SectionHeader(title: l10n.libraryFactsTitle),
+          ),
           // Only as tall as the rows need, and scrolling past that: a
           // fully tagged track has thirteen rows, which on a short
           // phone is taller than a sheet may be.
           Flexible(
             child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,

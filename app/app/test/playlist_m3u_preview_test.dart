@@ -10,7 +10,10 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'app_host.dart';
+import 'bundled_type.dart';
+import 'dialog_surface.dart';
 import 'fakes.dart';
+import 'scroll_lane.dart';
 import 'wax_finders.dart';
 
 const _pony = ItemSummary(
@@ -520,4 +523,55 @@ void main() {
     expect(import().onPressed, isNotNull);
     expect(repo.importedM3uContents, [_document]);
   });
+
+  testWidgets('a check keeps the paste box still', (tester) async {
+    setWindow(tester, const Size(1280, 900));
+    final repo = FakeRepository(items: const [_pony])..m3uPreview = _preview;
+    await _paste(tester, repo);
+    await tester.pumpAndSettle();
+    final name = tester.getRect(_id(SemanticsIds.playlistImportName));
+    final paste = tester.getRect(_id(SemanticsIds.playlistImportPayload));
+
+    await _tap(tester, SemanticsIds.playlistM3uCheck);
+    expect(tester.getRect(_id(SemanticsIds.playlistImportName)), name);
+    expect(tester.getRect(_id(SemanticsIds.playlistImportPayload)), paste);
+    expect(
+      tester.getRect(_id(SemanticsIds.playlistM3uPreview)).top,
+      greaterThan(paste.bottom),
+    );
+  });
+
+  testWidgets('a checked file and its refusal keep out of the scrollbars', (
+    tester,
+  ) async {
+    await tester.runAsync(loadBundledType);
+    setWindow(tester, const Size(1280, 600));
+    const refusal = 'a playlist name may be at most 200 characters';
+    final repo = FakeRepository(items: const [_pony])
+      ..m3uPreview = M3uPreview(
+        matched: 0,
+        merged: 0,
+        unmatched: 40,
+        lines: [
+          for (var i = 0; i < 40; i++)
+            M3uPreviewLine(
+              path: '/music/${'a long folder name/' * 4}line$i.flac',
+              outcome: M3uLineOutcome.unmatched,
+            ),
+        ],
+      )
+      ..importM3uError = const WaxDeckApiException(
+        code: 'invalid-request',
+        message: refusal,
+        statusCode: 400,
+      );
+    await _paste(tester, repo);
+    await _tap(tester, SemanticsIds.playlistM3uCheck);
+    expectScrollLanesClear(tester, 'the check');
+
+    await _tap(tester, SemanticsIds.playlistM3uImport);
+    expect(find.text(refusal).hitTestable(), findsOneWidget);
+    expectScrollLanesClear(tester, 'the refusal');
+    await expectTallest(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

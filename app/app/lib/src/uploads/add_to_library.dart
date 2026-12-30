@@ -17,6 +17,7 @@ import '../settings/prefs_controller.dart';
 import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import '../sync/sync_providers.dart';
 import '../tools/tool_tasks_provider.dart';
@@ -1009,10 +1010,11 @@ class _AcquireDialogState extends State<AcquireDialog> {
   /// What the source said about [_refusalFor], worded for the field.
   String? _refusal;
   String? _refusalFor;
+  final _urlField = GlobalKey();
 
   /// What went wrong that is not about the link (a full disk, a timeout):
-  /// said above the form rather than under the field, until the next send
-  /// or an edit of the link it was said about.
+  /// said at the foot of the form rather than under the field, until the
+  /// next send or an edit of the link it was said about.
   String? _failure;
   String? _failureFor;
 
@@ -1154,6 +1156,7 @@ class _AcquireDialogState extends State<AcquireDialog> {
         _refusalFor = request.url;
         _refusal = explainRefusal(l10n, error);
       });
+      _showField();
       return;
     } catch (error, stack) {
       // Not the server's answer: a defect for the log, and the dialog is
@@ -1181,6 +1184,12 @@ class _AcquireDialogState extends State<AcquireDialog> {
     }
   }
 
+  /// Brings the link's field into view, with why it was refused under it:
+  /// whoever was at the foot of the form has scrolled past it.
+  void _showField() => WidgetsBinding.instance.addPostFrameCallback(
+    (_) => _urlField.currentContext?.findRenderObject()?.showOnScreen(),
+  );
+
   /// Whether a refusal is the source's or the server's word on the link
   /// itself, which belongs under the field: the source's refusal, and an
   /// `invalid-request` whose params name the address. The server sends
@@ -1200,7 +1209,6 @@ class _AcquireDialogState extends State<AcquireDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final url = _urlController.text.trim();
     final candidates = uploadTargetsFor(widget.targets, _mediaType);
@@ -1211,8 +1219,7 @@ class _AcquireDialogState extends State<AcquireDialog> {
         _answer?.probe.shape == 'playlist';
     final syncs = offersPlaylist && _makePlaylist && _sync;
     final failure = _failureNeedsSync && !syncs ? null : _failure;
-    return AlertDialog(
-      backgroundColor: colors.surface2,
+    return WaxFormDialog(
       title: Text(
         !widget.kindFixed
             ? l10n.uploadsFromUrl
@@ -1220,76 +1227,7 @@ class _AcquireDialogState extends State<AcquireDialog> {
             ? l10n.uploadsFromUrlBook
             : l10n.uploadsFromUrlMusic,
       ),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            if (failure != null) ...<Widget>[
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  failure,
-                  style: WaxType.caption.copyWith(color: colors.error),
-                ),
-              ),
-              const SizedBox(height: WaxSpace.s12),
-            ],
-            WaxTextField(
-              label: l10n.uploadsSourceUrl,
-              hint: l10n.uploadsSourceUrlHint,
-              controller: _urlController,
-              autofocus: true,
-              semanticsId: SemanticsIds.acquireUrl,
-              errorText: _refused != null
-                  ? l10n.uploadsSourceUrlInvalid
-                  : _refusal,
-            ),
-            if (namesVideoAndPlaylist(url))
-              AcquirePlaylistSwitch(
-                value: _playlist,
-                onChanged: (value) {
-                  setState(() {
-                    _playlist = value;
-                    _refusal = null;
-                  });
-                  _probe();
-                },
-              ),
-            if (offersPlaylist) _playlistCopyGroup(l10n),
-            const SizedBox(height: WaxSpace.s12),
-            if (!widget.kindFixed)
-              MediaTypeSelector(
-                value: _mediaType,
-                onChanged: (value) => setState(() => _mediaType = value),
-              ),
-            UploadTargetSelector(
-              candidates: candidates,
-              value: target,
-              onChanged: (value) => setState(() => _target = value),
-            ),
-            const SizedBox(height: WaxSpace.s12),
-            AcquireFormatSelector(
-              value: _format,
-              onChanged: (value) => setState(() => _format = value),
-            ),
-            const SizedBox(height: WaxSpace.s12),
-            IdentifySwitch(
-              value: _identify,
-              mediaType: _mediaType,
-              semanticsId: SemanticsIds.acquireIdentify,
-              onChanged: (value) => setState(() => _identify = value),
-            ),
-            if (_mediaType == MediaType.music)
-              AcceptBestSwitch(
-                value: _acceptBest,
-                identify: _identify ?? true,
-                semanticsId: SemanticsIds.acquireAcceptBest,
-                onChanged: (value) => setState(() => _acceptBest = value),
-              ),
-          ],
-        ),
-      ),
+      tallest: 780,
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -1303,7 +1241,10 @@ class _AcquireDialogState extends State<AcquireDialog> {
           onPressed: url.isEmpty || _busy
               ? null
               : !isWebLink(url)
-              ? () => setState(() => _refused = _urlController.text)
+              ? () {
+                  setState(() => _refused = _urlController.text);
+                  _showField();
+                }
               : () => _send(
                   (
                     url: url,
@@ -1332,6 +1273,65 @@ class _AcquireDialogState extends State<AcquireDialog> {
                 ),
         ),
       ],
+      children: <Widget>[
+        WaxTextField(
+          key: _urlField,
+          label: l10n.uploadsSourceUrl,
+          hint: l10n.uploadsSourceUrlHint,
+          controller: _urlController,
+          autofocus: true,
+          semanticsId: SemanticsIds.acquireUrl,
+          errorText: _refused != null ? l10n.uploadsSourceUrlInvalid : _refusal,
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        if (!widget.kindFixed)
+          MediaTypeSelector(
+            value: _mediaType,
+            onChanged: (value) => setState(() => _mediaType = value),
+          ),
+        UploadTargetSelector(
+          candidates: candidates,
+          value: target,
+          onChanged: (value) => setState(() => _target = value),
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        AcquireFormatSelector(
+          value: _format,
+          onChanged: (value) => setState(() => _format = value),
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        IdentifySwitch(
+          value: _identify,
+          mediaType: _mediaType,
+          semanticsId: SemanticsIds.acquireIdentify,
+          onChanged: (value) => setState(() => _identify = value),
+        ),
+        if (_mediaType == MediaType.music)
+          AcceptBestSwitch(
+            value: _acceptBest,
+            identify: _identify ?? true,
+            semanticsId: SemanticsIds.acquireAcceptBest,
+            onChanged: (value) => setState(() => _acceptBest = value),
+          ),
+        // What the link offers comes last: it arrives while the form is
+        // being filled in, and so moves none of it.
+        if (namesVideoAndPlaylist(url))
+          AcquirePlaylistSwitch(
+            value: _playlist,
+            onChanged: (value) {
+              setState(() {
+                _playlist = value;
+                _refusal = null;
+              });
+              _probe();
+            },
+          ),
+        if (offersPlaylist) ..._playlistCopyGroup(l10n),
+        if (failure != null) ...<Widget>[
+          const SizedBox(height: WaxSpace.s12),
+          SheetNote(failure),
+        ],
+      ],
     );
   }
 
@@ -1358,39 +1358,36 @@ class _AcquireDialogState extends State<AcquireDialog> {
   }
 
   /// The switch that makes a playlist from the link's, and what it takes.
-  Widget _playlistCopyGroup(AppLocalizations l10n) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: <Widget>[
+  List<Widget> _playlistCopyGroup(AppLocalizations l10n) => <Widget>[
+    WaxSettingRow(
+      title: l10n.uploadsAcquirePlaylistCopy,
+      control: WaxSwitch(
+        value: _makePlaylist,
+        label: l10n.uploadsAcquirePlaylistCopy,
+        semanticsId: SemanticsIds.acquirePlaylistCopy,
+        onChanged: (value) => setState(() => _makePlaylist = value),
+      ),
+    ),
+    if (_makePlaylist) ...<Widget>[
+      WaxTextField(
+        label: l10n.uploadsAcquirePlaylistName,
+        controller: _nameController,
+        maxCharacters: _playlistNameMax,
+        semanticsId: SemanticsIds.acquirePlaylistName,
+        onChanged: (_) => _nameEdited = true,
+      ),
       WaxSettingRow(
-        title: l10n.uploadsAcquirePlaylistCopy,
+        title: l10n.uploadsAcquirePlaylistSync,
+        info: l10n.uploadsAcquirePlaylistSyncHelp,
         control: WaxSwitch(
-          value: _makePlaylist,
-          label: l10n.uploadsAcquirePlaylistCopy,
-          semanticsId: SemanticsIds.acquirePlaylistCopy,
-          onChanged: (value) => setState(() => _makePlaylist = value),
+          value: _sync,
+          label: l10n.uploadsAcquirePlaylistSync,
+          semanticsId: SemanticsIds.acquirePlaylistSync,
+          onChanged: (value) => setState(() => _sync = value),
         ),
       ),
-      if (_makePlaylist) ...<Widget>[
-        WaxTextField(
-          label: l10n.uploadsAcquirePlaylistName,
-          controller: _nameController,
-          maxCharacters: _playlistNameMax,
-          semanticsId: SemanticsIds.acquirePlaylistName,
-          onChanged: (_) => _nameEdited = true,
-        ),
-        WaxSettingRow(
-          title: l10n.uploadsAcquirePlaylistSync,
-          info: l10n.uploadsAcquirePlaylistSyncHelp,
-          control: WaxSwitch(
-            value: _sync,
-            label: l10n.uploadsAcquirePlaylistSync,
-            semanticsId: SemanticsIds.acquirePlaylistSync,
-            onChanged: (value) => setState(() => _sync = value),
-          ),
-        ),
-      ],
     ],
-  );
+  ];
 }
 
 /// Whether [text] is an http or https address with a host: the only
@@ -1507,7 +1504,6 @@ class _MediaTypeDialogState extends State<MediaTypeDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final several = widget.fileCount > 1;
     final chosen = _mediaType;
@@ -1515,63 +1511,10 @@ class _MediaTypeDialogState extends State<MediaTypeDialog> {
         ? const <UploadTarget>[]
         : uploadTargetsFor(widget.targets, chosen);
     final target = resolveUploadTarget(candidates, _target);
-    return AlertDialog(
-      backgroundColor: colors.surface2,
+    return WaxFormDialog(
       title: Text(_title(l10n)),
-      // Scrollable: with the grouping selector the content outgrows a
-      // short viewport (a phone in landscape) and an AlertDialog does
-      // not scroll on its own.
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            if (!widget.kindFixed)
-              MediaTypeSelector(
-                value: _mediaType,
-                onChanged: (value) => setState(() {
-                  _mediaType = value;
-                  if (!_groupingTouched) _grouping = _defaultGrouping(value);
-                }),
-              ),
-            // Everything below words itself for the medium, so it waits
-            // for the choice.
-            if (chosen != null) ...<Widget>[
-              UploadTargetSelector(
-                candidates: candidates,
-                value: target,
-                onChanged: (value) => setState(() => _target = value),
-              ),
-              if (several) ...<Widget>[
-                const SizedBox(height: WaxSpace.s16),
-                UploadGroupingSelector(
-                  value: _grouping,
-                  mediaType: chosen,
-                  fileCount: widget.fileCount,
-                  onChanged: (value) => setState(() {
-                    _grouping = value;
-                    _groupingTouched = true;
-                  }),
-                ),
-              ],
-              const SizedBox(height: WaxSpace.s16),
-              IdentifySwitch(
-                value: _identify,
-                mediaType: chosen,
-                semanticsId: SemanticsIds.uploadIdentify,
-                onChanged: (value) => setState(() => _identify = value),
-              ),
-              if (chosen == MediaType.music)
-                AcceptBestSwitch(
-                  value: _acceptBest,
-                  identify: _identify ?? true,
-                  semanticsId: SemanticsIds.uploadAcceptBest,
-                  onChanged: (value) => setState(() => _acceptBest = value),
-                ),
-            ],
-          ],
-        ),
-      ),
+      width: 364,
+      tallest: several ? 630 : 400,
       actions: <Widget>[
         WaxButton(
           label: l10n.commonCancel,
@@ -1595,6 +1538,51 @@ class _MediaTypeDialogState extends State<MediaTypeDialog> {
                   libraryPid: candidates.length > 1 ? target : '',
                 )),
         ),
+      ],
+      children: <Widget>[
+        if (!widget.kindFixed)
+          MediaTypeSelector(
+            value: _mediaType,
+            onChanged: (value) => setState(() {
+              _mediaType = value;
+              if (!_groupingTouched) _grouping = _defaultGrouping(value);
+            }),
+          ),
+        // Everything below words itself for the medium, so it waits for
+        // the choice.
+        if (chosen != null) ...<Widget>[
+          UploadTargetSelector(
+            candidates: candidates,
+            value: target,
+            onChanged: (value) => setState(() => _target = value),
+          ),
+          if (several) ...<Widget>[
+            const SizedBox(height: WaxSpace.s16),
+            UploadGroupingSelector(
+              value: _grouping,
+              mediaType: chosen,
+              fileCount: widget.fileCount,
+              onChanged: (value) => setState(() {
+                _grouping = value;
+                _groupingTouched = true;
+              }),
+            ),
+          ],
+          const SizedBox(height: WaxSpace.s16),
+          IdentifySwitch(
+            value: _identify,
+            mediaType: chosen,
+            semanticsId: SemanticsIds.uploadIdentify,
+            onChanged: (value) => setState(() => _identify = value),
+          ),
+          if (chosen == MediaType.music)
+            AcceptBestSwitch(
+              value: _acceptBest,
+              identify: _identify ?? true,
+              semanticsId: SemanticsIds.uploadAcceptBest,
+              onChanged: (value) => setState(() => _acceptBest = value),
+            ),
+        ],
       ],
     );
   }
@@ -1698,18 +1686,21 @@ class MediaTypeSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return WaxChoice<MediaType?>(
-      label: l10n.uploadsWhatThisIs,
-      value: value,
-      semanticsId: SemanticsIds.uploadMediaType,
-      optionSemanticsIdFor: (type) =>
-          SemanticsIds.uploadMediaTypeOption(type?.wireName ?? ''),
-      options: uploadableMediaTypes,
-      labelFor: (type) =>
-          type == null ? l10n.uploadsChooseMedium : label(l10n, type),
-      onChanged: (type) {
-        if (type != null) onChanged(type);
-      },
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: WaxChoice<MediaType?>(
+        label: l10n.uploadsWhatThisIs,
+        value: value,
+        semanticsId: SemanticsIds.uploadMediaType,
+        optionSemanticsIdFor: (type) =>
+            SemanticsIds.uploadMediaTypeOption(type?.wireName ?? ''),
+        options: uploadableMediaTypes,
+        labelFor: (type) =>
+            type == null ? l10n.uploadsChooseMedium : label(l10n, type),
+        onChanged: (type) {
+          if (type != null) onChanged(type);
+        },
+      ),
     );
   }
 }
@@ -1922,13 +1913,16 @@ class AcquireFormatSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return WaxChoice<String>(
-      label: l10n.uploadsFormat,
-      value: value,
-      semanticsId: SemanticsIds.acquireFormat,
-      options: _formats,
-      labelFor: (format) => _label(l10n, format),
-      onChanged: onChanged,
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: WaxChoice<String>(
+        label: l10n.uploadsFormat,
+        value: value,
+        semanticsId: SemanticsIds.acquireFormat,
+        options: _formats,
+        labelFor: (format) => _label(l10n, format),
+        onChanged: onChanged,
+      ),
     );
   }
 }

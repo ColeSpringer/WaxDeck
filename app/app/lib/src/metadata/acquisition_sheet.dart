@@ -155,18 +155,24 @@ class _AcquisitionSheetState extends State<_AcquisitionSheet> {
           explicitChildNodes: true,
           identifier: SemanticsIds.originSheet,
           child: Padding(
-            padding: const EdgeInsets.all(WaxSpace.s16),
+            padding: const EdgeInsets.symmetric(vertical: WaxSpace.s16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Text(
-                  l10n.metadataOriginEditTitle,
-                  style: WaxType.headline.copyWith(color: colors.textPrimary),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
+                  child: Text(
+                    l10n.metadataOriginEditTitle,
+                    style: WaxType.headline.copyWith(color: colors.textPrimary),
+                  ),
                 ),
                 const SizedBox(height: WaxSpace.s12),
                 Flexible(
                   child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: WaxSpace.s16,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[

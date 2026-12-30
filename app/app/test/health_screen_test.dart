@@ -15,6 +15,7 @@ import 'fakes.dart';
 import 'router_stack.dart';
 import 'row_nodes.dart';
 import 'wax_finders.dart';
+import 'scroll_lane.dart';
 
 const _admin = WaxDeckUser(
   id: 'us-01JZX5N8QW3F4V9T2B7KDEXAMPLE',
@@ -1474,6 +1475,52 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets('the fix confirmation keeps clear of its scrollbar', (
+    tester,
+  ) async {
+    _reducedMotion(tester);
+    final repo = _repo()
+      ..healthSummary = _pathSummary()
+      ..healthIssues = const [
+        HealthIssue(
+          pid: 'bk-5',
+          title: 'Stray',
+          mediaType: MediaType.audiobook,
+          rules: ['path-mismatch'],
+        ),
+      ]
+      // A book moves as all its parts.
+      ..organizePlanResult = OrganizePlan(
+        profile: 'waxbin-native',
+        totalActions: 20,
+        actions: [
+          for (var i = 0; i < 20; i++)
+            OrganizeAction(
+              itemPid: 'bk-5',
+              from:
+                  '/srv/incoming/a_long_way_round_the_mountain_unabridged_'
+                  'read_by_the_author_as_ripped_from_the_discs/disc_one/'
+                  'part_${i}_of_the_recording.mp3',
+              to:
+                  '/srv/audiobooks/Some Author With A Long Name/'
+                  'A Long Way Round The Mountain/part $i.mp3',
+            ),
+        ],
+      );
+    await _pumpIssues(tester, appContainer(repo: repo));
+    tester.view.physicalSize = const Size(1280, 600);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.healthIssueFix('bk-5')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.healthIssueFixConfirm),
+      findsOneWidget,
+    );
+    expectScrollLanesClear(tester, 'the moves');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }
 
 /// A summary whose path rule fails and is fixable.

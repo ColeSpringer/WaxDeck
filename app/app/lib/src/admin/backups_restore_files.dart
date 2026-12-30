@@ -106,35 +106,13 @@ class _RestoreFilesDialogState extends ConsumerState<RestoreFilesDialog> {
                 : choice.target!.name,
           ),
     ];
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.adminRestoreFilesTitle),
-      // A width of its own: a dialog sizes to its content, and the rows
-      // here have none to give before they are laid out.
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              WaxProse(l10n.adminRestoreFilesBody),
-              const SizedBox(height: WaxSpace.s8),
-              switch (read) {
-                AsyncValue(hasError: true) => AsyncFailureCard.from(
-                  read,
-                  title: l10n.adminRestoreFilesLoadError,
-                  onRetry: () => ref.invalidate(backupComponentsProvider),
-                ),
-                AsyncValue(:final value?) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [for (final choice in choices) _row(value, choice)],
-                ),
-                _ => const SkeletonShapes(shape: SkeletonShape.list, count: 2),
-              },
-            ],
-          ),
-        ),
-      ),
+      width: 420,
+      // Only an archive that has to be told where to go adds lines.
+      tallest: choices.any((c) => c.match == null && !c.part.isPodcasts)
+          ? 640
+          : null,
       actions: [
         WaxButton(
           label: l10n.commonCancel,
@@ -148,6 +126,22 @@ class _RestoreFilesDialogState extends ConsumerState<RestoreFilesDialog> {
               ? null
               : () => Navigator.of(context).pop(targets),
         ),
+      ],
+      children: [
+        WaxProse(l10n.adminRestoreFilesBody),
+        const SizedBox(height: WaxSpace.s8),
+        switch (read) {
+          AsyncValue(hasError: true) => AsyncFailureCard.from(
+            read,
+            title: l10n.adminRestoreFilesLoadError,
+            onRetry: () => ref.invalidate(backupComponentsProvider),
+          ),
+          AsyncValue(:final value?) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [for (final choice in choices) _row(value, choice)],
+          ),
+          _ => const SkeletonShapes(shape: SkeletonShape.list, count: 2),
+        },
       ],
     );
   }
@@ -164,6 +158,17 @@ class _RestoreFilesDialogState extends ConsumerState<RestoreFilesDialog> {
       for (final l in components.libraries)
         if (l.media != podcastMedia) l.name,
     ];
+    // An archive with no library of its name is told where to go.
+    final asks = match == null && !part.isPodcasts;
+    final goes = <String>[
+      if (target != null) ...<String>[
+        l10n.adminRestoreFilesGoesTo(target.path),
+        if (target.readOnly)
+          l10n.adminRestoreFilesReadOnly
+        else if (!takes)
+          l10n.adminRestoreFilesOutOfReach,
+      ],
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -176,13 +181,7 @@ class _RestoreFilesDialogState extends ConsumerState<RestoreFilesDialog> {
             ),
             if (target == null && part.isPodcasts)
               l10n.adminRestoreFilesNoPodcasts,
-            if (target != null) ...<String>[
-              l10n.adminRestoreFilesGoesTo(target.path),
-              if (target.readOnly)
-                l10n.adminRestoreFilesReadOnly
-              else if (!takes)
-                l10n.adminRestoreFilesOutOfReach,
-            ],
+            if (!asks) ...goes,
           ]),
           control: WaxSwitch(
             label: title,
@@ -193,7 +192,7 @@ class _RestoreFilesDialogState extends ConsumerState<RestoreFilesDialog> {
                 : null,
           ),
         ),
-        if (match == null && !part.isPodcasts)
+        if (asks)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s4),
             child: Wrap(
@@ -212,6 +211,20 @@ class _RestoreFilesDialogState extends ConsumerState<RestoreFilesDialog> {
                   onChanged: (name) => setState(() => _into[library] = name),
                 ),
               ],
+            ),
+          ),
+        // Under the chooser, which a choice must not move.
+        if (asks && goes.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              WaxSpace.s4,
+              WaxSpace.s4,
+              WaxSpace.s4,
+              0,
+            ),
+            child: Text(
+              l10n.sentences(goes),
+              style: WaxType.bodySmall.copyWith(color: colors.textTertiary),
             ),
           ),
         if (empty)

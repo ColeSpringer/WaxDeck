@@ -350,26 +350,51 @@ class _ProfileEditorSheetState extends ConsumerState<_ProfileEditorSheet>
                       ),
                     ),
                     const SizedBox(height: WaxSpace.s4),
-                    if (_sampleError case final error?)
-                      Text(
-                        error,
-                        style: WaxType.bodySmall.copyWith(color: colors.error),
-                      )
-                    else if (sample != null)
-                      for (final text in <String>[
-                        l10n.organizeProfileSampleMusic(line(sample.music)),
-                        l10n.organizeProfileSampleBook(line(sample.audiobook)),
-                        l10n.organizeProfileSamplePodcast(line(sample.podcast)),
-                        l10n.organizeProfileSampleCompilation(
-                          line(sample.compilation),
-                        ),
-                      ])
-                        Text(
-                          text,
-                          style: WaxType.monoData.copyWith(
-                            color: colors.textSecondary,
-                          ),
-                        ),
+                    // The samples' room from the start: they arrive while
+                    // somebody types in the fields above.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight:
+                            4 *
+                            WaxType.monoData.height! *
+                            MediaQuery.textScalerOf(context)
+                                .scale(WaxType.monoData.fontSize!),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          if (_sampleError case final error?)
+                            Text(
+                              error,
+                              style: WaxType.bodySmall.copyWith(
+                                color: colors.error,
+                              ),
+                            )
+                          else if (sample != null)
+                            for (final text in <String>[
+                              l10n.organizeProfileSampleMusic(
+                                line(sample.music),
+                              ),
+                              l10n.organizeProfileSampleBook(
+                                line(sample.audiobook),
+                              ),
+                              l10n.organizeProfileSamplePodcast(
+                                line(sample.podcast),
+                              ),
+                              l10n.organizeProfileSampleCompilation(
+                                line(sample.compilation),
+                              ),
+                            ])
+                              Text(
+                                text,
+                                style: WaxType.monoData.copyWith(
+                                  color: colors.textSecondary,
+                                ),
+                              ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),

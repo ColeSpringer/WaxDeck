@@ -341,12 +341,15 @@ abstract final class SemanticsIds {
       'cast-preflight-device-base-$index';
   static const String preflightDevices = 'cast-preflight-devices';
   static const String preflightRetry = 'cast-preflight-retry';
+  static const String remoteArtistLink = 'remote-artist-link';
   static const String remoteLeave = 'remote-leave';
+  static const String remoteMore = 'remote-more';
   static const String remoteNext = 'remote-next';
   static const String remotePlayHere = 'remote-play-here';
   static const String remotePrevious = 'remote-previous';
   static const String remoteSeek = 'remote-seek';
   static const String remoteStopThere = 'remote-stop-there';
+  static const String remoteTitleLink = 'remote-title-link';
   static const String remoteToggle = 'remote-toggle';
   static const String remoteVolume = 'remote-volume';
   static String session(Object id) => 'session-$id';
@@ -377,6 +380,8 @@ abstract final class SemanticsIds {
   static const String deckSpanToggle = 'deck-span-toggle';
   static const String deckSaveSong = 'deck-save-song';
   static const String deckStar = 'deck-star';
+  static const String deckSubtitle = 'deck-subtitle';
+  static const String deckTitle = 'deck-title';
   static const String deckVolume = 'deck-volume';
   static const String panel = 'panel';
   static const String panelClose = 'panel-close';
@@ -527,6 +532,7 @@ abstract final class SemanticsIds {
   static const String itemMenuGoAlbum = 'item-menu-go-album';
   static const String itemMenuGoArtist = 'item-menu-go-artist';
   static const String itemMenuGoAuthor = 'item-menu-go-author';
+  static const String itemMenuGoShow = 'item-menu-go-show';
   static const String itemMenuKindAlbum = 'item-menu-kind-album';
   static const String itemMenuKindBook = 'item-menu-kind-book';
   static const String itemMenuKindMusic = 'item-menu-kind-music';
@@ -721,6 +727,7 @@ abstract final class SemanticsIds {
   static const String lyricsFollow = 'lyrics-follow';
   static String lyricsLine(Object index) => 'lyrics-line-$index';
   static const String lyricsSurface = 'lyrics-surface';
+  static const String playerArtist = 'player-artist';
   static const String playerArtwork = 'player-artwork';
   static const String playerBack = 'player-back';
   static String playerBookmark(Object index) => 'player-bookmark-$index';
@@ -735,10 +742,16 @@ abstract final class SemanticsIds {
   static const String playerCarMode = 'player-car-mode';
   static String playerChapter(Object index) => 'player-chapter-$index';
   static const String playerChapters = 'player-chapters';
+  static const String playerDetails = 'player-details';
   static const String playerDevices = 'player-devices';
   static const String playerDiscover = 'player-discover';
   static const String playerFindInLibrary = 'player-find-in-library';
   static const String playerFunding = 'player-funding';
+  static const String playerGoToAlbum = 'player-go-to-album';
+  static const String playerGoToArtist = 'player-go-to-artist';
+  static const String playerGoToAuthor = 'player-go-to-author';
+  static const String playerGoToBook = 'player-go-to-book';
+  static const String playerGoToEpisode = 'player-go-to-episode';
   static const String playerGoToShow = 'player-go-to-show';
   static const String playerLyrics = 'player-lyrics';
   static const String playerMarkPlayed = 'player-mark-played';
@@ -765,6 +778,7 @@ abstract final class SemanticsIds {
   static const String playerStationInfo = 'player-station-info';
   static const String playerSurface = 'player-surface';
   static String playerTimeline(Object name) => 'player-timeline-$name';
+  static const String playerTitle = 'player-title';
   static const String playerToggle = 'player-toggle';
   static const String playerTrim = 'player-trim';
   static const String playerUpNext = 'player-up-next';

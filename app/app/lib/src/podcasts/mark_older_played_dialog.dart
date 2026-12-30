@@ -277,55 +277,9 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    return AlertDialog(
+    return WaxFormDialog(
       title: Text(l10n.podcastMarkOlderPlayed),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          WaxProse(
-            l10n.podcastMarkOlderBody,
-            style: WaxType.bodySmall.copyWith(color: colors.textSecondary),
-          ),
-          const SizedBox(height: WaxSpace.s16),
-          WaxRadioGroup<MarkOlderPreset>(
-            value: _preset,
-            // Null while a run is in flight, which reports the whole
-            // group disabled rather than swallowing the tap.
-            onChanged: _running
-                ? null
-                : (chosen) => setState(() => _preset = chosen),
-            options: <WaxRadioOption<MarkOlderPreset>>[
-              for (final preset in MarkOlderPreset.values)
-                WaxRadioOption<MarkOlderPreset>(
-                  value: preset,
-                  label: preset.labelOf(l10n),
-                  semanticsId: SemanticsIds.markOlderPreset(preset.name),
-                ),
-            ],
-          ),
-          if (_stopped case final stopped?) ...<Widget>[
-            const SizedBox(height: WaxSpace.s16),
-            SheetNote(stopped),
-          ],
-          if (_running) ...<Widget>[
-            const SizedBox(height: WaxSpace.s16),
-            WaxProgressBar(
-              // Indeterminate while the backlog is still being counted:
-              // a bar sitting at zero over an unknown total reads as
-              // stalled, and the count is a page-walk of its own.
-              value: _total == 0 ? null : _done / _total,
-            ),
-            const SizedBox(height: WaxSpace.s8),
-            Text(
-              _total == 0
-                  ? l10n.podcastReadingBacklog
-                  : l10n.podcastMarkOlderProgress(_done, _total),
-              style: WaxType.monoData.copyWith(color: colors.textTertiary),
-            ),
-          ],
-        ],
-      ),
+      tallest: 440,
       actions: <Widget>[
         WaxButton(
           label: _running ? l10n.podcastStop : l10n.commonCancel,
@@ -341,6 +295,49 @@ class _MarkOlderPlayedDialogState extends ConsumerState<MarkOlderPlayedDialog> {
           busy: _running,
           onPressed: _run,
         ),
+      ],
+      children: <Widget>[
+        WaxProse(
+          l10n.podcastMarkOlderBody,
+          style: WaxType.bodySmall.copyWith(color: colors.textSecondary),
+        ),
+        const SizedBox(height: WaxSpace.s16),
+        WaxRadioGroup<MarkOlderPreset>(
+          value: _preset,
+          // Null while a run is in flight, which reports the whole
+          // group disabled rather than swallowing the tap.
+          onChanged: _running
+              ? null
+              : (chosen) => setState(() => _preset = chosen),
+          options: <WaxRadioOption<MarkOlderPreset>>[
+            for (final preset in MarkOlderPreset.values)
+              WaxRadioOption<MarkOlderPreset>(
+                value: preset,
+                label: preset.labelOf(l10n),
+                semanticsId: SemanticsIds.markOlderPreset(preset.name),
+              ),
+          ],
+        ),
+        if (_stopped case final stopped?) ...<Widget>[
+          const SizedBox(height: WaxSpace.s16),
+          SheetNote(stopped),
+        ],
+        if (_running) ...<Widget>[
+          const SizedBox(height: WaxSpace.s16),
+          WaxProgressBar(
+            // Indeterminate while the backlog is still being counted:
+            // a bar sitting at zero over an unknown total reads as
+            // stalled, and the count is a page-walk of its own.
+            value: _total == 0 ? null : _done / _total,
+          ),
+          const SizedBox(height: WaxSpace.s8),
+          Text(
+            _total == 0
+                ? l10n.podcastReadingBacklog
+                : l10n.podcastMarkOlderProgress(_done, _total),
+            style: WaxType.monoData.copyWith(color: colors.textTertiary),
+          ),
+        ],
       ],
     );
   }

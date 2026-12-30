@@ -25,6 +25,7 @@ import '../shell/lifecycle_banners.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import '../sync/sync_providers.dart';
+import 'item_read.dart';
 import 'listen_outbox.dart';
 import 'playback_session.dart';
 import 'seam_policy.dart';
@@ -701,9 +702,9 @@ class NowPlayingController extends _NowPlayingCore
   ItemSummary? summaryFor(String pid) => _known[pid];
 
   /// Keeps a summary a caller fetched, so its entry starts named. Not an
-  /// episode's: the show its settings hang off comes from the episode read.
+  /// episode's with no show: its settings hang off that.
   void noteSummary(ItemSummary item) {
-    if (item.mediaType == MediaType.podcast) return;
+    if (item.mediaType == MediaType.podcast && item is! EpisodeSummary) return;
     _known.putIfAbsent(item.pid, () => item);
     _parkFollowsKnown();
   }

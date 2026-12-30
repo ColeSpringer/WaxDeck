@@ -1,11 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/semantics.dart' show OrdinalSortKey;
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_ui/material_ui.dart';
 
 import '../icons/wax_icon.dart';
 import '../l10n/wax_l10n.dart';
+import '../theme/wax_layout.dart';
 import '../tokens/breakpoints.dart';
 import '../tokens/colors.dart';
 import '../tokens/radii.dart';
@@ -16,6 +18,7 @@ import 'artwork.dart';
 import 'controls.dart';
 import 'indicators.dart';
 import 'reserved_size.dart';
+import 'secondary_tap.dart';
 import 'semantics_slots.dart';
 import 'swipe_devices.dart';
 import 'view_data.dart';
@@ -37,6 +40,8 @@ class DeckBarActions {
     this.skipForwardBy = const Duration(seconds: 30),
     this.onExpand,
     this.onLongPress,
+    this.titleLink,
+    this.subtitleLink,
     this.onQueue,
     this.onLyrics,
     this.onCast,
@@ -48,6 +53,7 @@ class DeckBarActions {
     this.onSeek,
     this.onSpanToggle,
     this.pending = false,
+    this.menuPending = false,
   });
 
   final VoidCallback? onPlayPause;
@@ -73,10 +79,18 @@ class DeckBarActions {
 
   final VoidCallback? onExpand;
 
-  /// The item's context menu, reached by holding the bar. Everything in
-  /// it is also reachable from the overflow control, so a gesture is
-  /// never the only way to any of it.
+  /// The item's context menu, reached by holding or right clicking the
+  /// bar. Everything in it is also reachable from the wide bar's overflow
+  /// control, or the player's, so a gesture is never the only way to any
+  /// of it.
   final VoidCallback? onLongPress;
+
+  /// Where the title and the line under it lead, each a link as wide as
+  /// its text. Drawn on the wide bar alone: the compact one has no room
+  /// for two touch targets, and opens the player from both lines. A null
+  /// one leaves its line loose text.
+  final NowPlayingLink? titleLink;
+  final NowPlayingLink? subtitleLink;
 
   final VoidCallback? onQueue;
   final VoidCallback? onLyrics;
@@ -117,6 +131,9 @@ class DeckBarActions {
   /// The item's own controls (star, cast, more) wait for it to resolve:
   /// drawn disabled in their slots, so the bar keeps its shape mid-skip.
   final bool pending;
+
+  /// The same for the menu alone, on a bar with no star to wait for.
+  final bool menuPending;
 }
 
 /// The persistent now-playing surface, docked at the bottom of every
@@ -255,14 +272,18 @@ class DeckBar extends StatelessWidget {
     GestureLongPressCallback? onLongPress,
   }) {
     final expand = actions.onExpand;
-    return MouseRegion(
-      cursor: expand == null ? MouseCursor.defer : SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        onTap: expand,
-        onLongPress: onLongPress,
-        child: child,
+    return WaxSecondaryTapRegion(
+      enabled: onLongPress != null,
+      child: MouseRegion(
+        cursor: expand == null ? MouseCursor.defer : SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: expand,
+          onLongPress: onLongPress,
+          onSecondaryTap: onLongPress,
+          child: child,
+        ),
       ),
     );
   }
@@ -314,11 +335,7 @@ class DeckBar extends StatelessWidget {
               children: <Widget>[
                 _artwork(context, 48),
                 const SizedBox(width: WaxSpace.s12),
-                Expanded(
-                  child: ExcludeSemantics(
-                    child: _titleBlock(context, colors, compact: true),
-                  ),
-                ),
+                Expanded(child: _titleBlock(context, colors, compact: true)),
                 ..._transport(context, colors, compact: true),
               ],
             ),
@@ -425,7 +442,7 @@ class DeckBar extends StatelessWidget {
             ),
           ),
         ),
-      if (actions.onMore != null || actions.pending)
+      if (actions.onMore != null || actions.pending || actions.menuPending)
         (
           _Control.more,
           WaxSpace.s8,
@@ -455,54 +472,63 @@ class DeckBar extends StatelessWidget {
           // anything overflows.
           LayoutId(
             id: _Zone.title,
-            child: GestureDetector(
-              // The hold and the swipe up stay on this zone: across the
-              // whole bar the hold would beat a seek or a volume drag that
-              // paused before it moved, and the swipe would take a scroll
-              // or a steep scrub from a track. The tap is the bar's.
-              behavior: HitTestBehavior.opaque,
-              excludeFromSemantics: true,
-              onLongPress: actions.onLongPress,
-              child: _swipeSurface(
-                child: Row(
-                  children: <Widget>[
-                    _artwork(context, 56),
-                    const SizedBox(width: WaxSpace.s12),
-                    Flexible(
-                      child: ExcludeSemantics(
-                        child: _titleBlock(context, colors, compact: false),
-                      ),
+            child: WaxSecondaryTapRegion(
+              enabled: actions.onLongPress != null,
+              child: GestureDetector(
+                // The menu and the swipe up stay on this zone: across the
+                // whole bar a hold would beat a seek or a volume drag that
+                // paused before it moved, and the swipe would take a scroll
+                // or a steep scrub from a track. The tap is the bar's.
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                onLongPress: actions.onLongPress,
+                onSecondaryTap: actions.onLongPress,
+                child: _swipeSurface(
+                  // By widget rather than by place: the two links stand above
+                  // and below the cover's middle.
+                  child: FocusTraversalGroup(
+                    policy: WidgetOrderTraversalPolicy(),
+                    child: Row(
+                      children: <Widget>[
+                        _artwork(context, 56),
+                        const SizedBox(width: WaxSpace.s12),
+                        Flexible(
+                          child: _titleBlock(context, colors, compact: false),
+                        ),
+                        // Wired or pending only: a star that can never work, as
+                        // over a stream, reads as broken rather than absent.
+                        if (actions.onStar != null ||
+                            actions.pending) ...<Widget>[
+                          const SizedBox(width: WaxSpace.s8),
+                          StarButton(
+                            starred: now.starred,
+                            size: 16,
+                            onChanged: actions.onStar,
+                            semanticsId: ids.star,
+                          ),
+                        ],
+                        // Radio's half of the same slot, beside the star and
+                        // under the same rule: a stream has no item to star,
+                        // and what it has instead is the song it just named.
+                        // The label says song, never favourite - the face's
+                        // star already means "pin this station".
+                        if (actions.onSaveSong != null) ...<Widget>[
+                          const SizedBox(width: WaxSpace.s8),
+                          WaxIconButton(
+                            glyph: WaxIcons.heart,
+                            label: now.songSaved
+                                ? l10n.deckBarForgetSong
+                                : l10n.deckBarSaveSong,
+                            size: 16,
+                            active: now.songSaved,
+                            semanticsId: ids.saveSong,
+                            onPressed: () =>
+                                actions.onSaveSong!(!now.songSaved),
+                          ),
+                        ],
+                      ],
                     ),
-                    // Wired or pending only: a star that can never work, as
-                    // over a stream, reads as broken rather than absent.
-                    if (actions.onStar != null || actions.pending) ...<Widget>[
-                      const SizedBox(width: WaxSpace.s8),
-                      StarButton(
-                        starred: now.starred,
-                        size: 16,
-                        onChanged: actions.onStar,
-                        semanticsId: ids.star,
-                      ),
-                    ],
-                    // Radio's half of the same slot, beside the star and
-                    // under the same rule: a stream has no item to star,
-                    // and what it has instead is the song it just named.
-                    // The label says song, never favourite - the face's
-                    // star already means "pin this station".
-                    if (actions.onSaveSong != null) ...<Widget>[
-                      const SizedBox(width: WaxSpace.s8),
-                      WaxIconButton(
-                        glyph: WaxIcons.heart,
-                        label: now.songSaved
-                            ? l10n.deckBarForgetSong
-                            : l10n.deckBarSaveSong,
-                        size: 16,
-                        active: now.songSaved,
-                        semanticsId: ids.saveSong,
-                        onPressed: () => actions.onSaveSong!(!now.songSaved),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -679,43 +705,95 @@ class DeckBar extends StatelessWidget {
     // answer to the objection rather than a reversal of it: it moves
     // only on overflow, pauses at both ends, holds still under reduced
     // motion, and reads the whole string to a screen reader.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisAlignment: MainAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        WaxMarqueeText(
-          now.title,
-          style: WaxType.titleItem.copyWith(color: colors.textPrimary),
-        ),
-        Row(
-          // Sized to its content: at max this row stretches the whole
-          // title block to the zone's width, stranding the star in the
-          // middle of the bar instead of beside the text.
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (now.live) ...<Widget>[
-              const LivePill(),
-              const SizedBox(width: WaxSpace.s8),
-            ],
-            Flexible(
-              child: WaxMarqueeText(
-                // Composed from whole sentences rather than joined from
-                // fragments: where the sound comes out goes before what
-                // is playing in plenty of languages.
-                switch ((now.subtitle, now.remoteEndpoint)) {
-                  (final subtitle?, final endpoint?) =>
-                    l10n.deckBarSubtitleOnEndpoint(subtitle, endpoint),
-                  (null, final endpoint?) => l10n.deckBarOnEndpoint(endpoint),
-                  (final subtitle?, null) => subtitle,
-                  _ => '',
-                },
-                style: WaxType.caption.copyWith(color: colors.textSecondary),
+    final titleStyle = WaxType.titleItem.copyWith(color: colors.textPrimary);
+    final lineStyle = WaxType.caption.copyWith(color: colors.textSecondary);
+    // Composed from whole sentences rather than joined from fragments:
+    // where the sound comes out goes before what is playing in plenty of
+    // languages.
+    final line = switch ((now.subtitle, now.remoteEndpoint)) {
+      (final subtitle?, final endpoint?) => l10n.deckBarSubtitleOnEndpoint(
+        subtitle,
+        endpoint,
+      ),
+      (null, final endpoint?) => l10n.deckBarOnEndpoint(endpoint),
+      (final subtitle?, null) => subtitle,
+      _ => '',
+    };
+    final links = !compact && !now.live;
+    final titleLink = links ? actions.titleLink : null;
+    // A line that names the endpoint alone names nobody to go to.
+    final lineLink = links && now.subtitle != null
+        ? actions.subtitleLink
+        : null;
+    if (titleLink != null || lineLink != null) {
+      final scaler = MediaQuery.textScalerOf(context);
+      // The lines meet under the bar's middle, the title being the taller,
+      // and stay where loose text puts them.
+      final drop = (scaler.lineOf(titleStyle) - scaler.lineOf(lineStyle)) / 2;
+      // Each ring stands around its own words: around the targets, which
+      // touch, it would cross the other line and leave the window.
+      const half = WaxShellMetrics.deckBarExpandedHeight / 2;
+      final layout = WaxLayout.of(context);
+      final reach = layout.focusRingOffset + layout.focusRingInnerWidth;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          // Read in this order whatever their widths: the walk goes by the
+          // nodes' middles, and a short second line's comes first.
+          Semantics(
+            sortKey: const OrdinalSortKey(0),
+            child: _DeckLine(
+              now.title,
+              style: titleStyle,
+              link: titleLink,
+              alignment: AlignmentDirectional.bottomStart,
+              drop: drop,
+              ring: EdgeInsets.only(
+                top: half - scaler.lineOf(titleStyle) + drop,
+                bottom: reach - drop,
               ),
             ),
-          ],
-        ),
-      ],
+          ),
+          Semantics(
+            sortKey: const OrdinalSortKey(1),
+            child: _DeckLine(
+              line,
+              style: lineStyle,
+              link: lineLink,
+              alignment: AlignmentDirectional.topStart,
+              drop: drop,
+              ring: EdgeInsets.only(
+                top: reach + drop,
+                bottom: half - scaler.lineOf(lineStyle) - drop,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    return ExcludeSemantics(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          WaxMarqueeText(now.title, style: titleStyle),
+          Row(
+            // Sized to its content: at max this row stretches the whole
+            // title block to the zone's width, stranding the star in the
+            // middle of the bar instead of beside the text.
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (now.live) ...<Widget>[
+                const LivePill(),
+                const SizedBox(width: WaxSpace.s8),
+              ],
+              Flexible(child: WaxMarqueeText(line, style: lineStyle)),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -898,6 +976,92 @@ class DeckBar extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A line of the wide bar's title block where one of the two leads
+/// somewhere: half the bar tall, which is a touch target, and as wide as
+/// its text. Without a [link] it is loose text in the same place.
+class _DeckLine extends StatefulWidget {
+  const _DeckLine(
+    this.text, {
+    required this.style,
+    required this.link,
+    required this.alignment,
+    required this.drop,
+    required this.ring,
+  });
+
+  final String text;
+  final TextStyle style;
+  final NowPlayingLink? link;
+
+  /// Where in its half the text stands, against the other line.
+  final AlignmentGeometry alignment;
+
+  /// How far below that it is drawn.
+  final double drop;
+
+  /// Where in its half the focus ring's box is.
+  final EdgeInsets ring;
+
+  @override
+  State<_DeckLine> createState() => _DeckLineState();
+}
+
+class _DeckLineState extends State<_DeckLine> {
+  bool _hovered = false;
+
+  // A link that goes from under the pointer says nothing of it leaving.
+  @override
+  void didUpdateWidget(_DeckLine old) {
+    super.didUpdateWidget(old);
+    if (widget.link == null) _hovered = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final link = widget.link;
+    final text = Align(
+      alignment: widget.alignment,
+      widthFactor: 1,
+      child: Transform.translate(
+        offset: Offset(0, widget.drop),
+        child: WaxMarqueeText(
+          widget.text,
+          style: link != null && _hovered
+              ? widget.style.copyWith(
+                  decoration: TextDecoration.underline,
+                  decorationColor: widget.style.color,
+                )
+              : widget.style,
+        ),
+      ),
+    );
+    return SizedBox(
+      height: WaxShellMetrics.deckBarExpandedHeight / 2,
+      child: link == null
+          ? ExcludeSemantics(child: text)
+          : WaxTappable(
+              label: widget.text,
+              hint: link.hint,
+              semanticsId: link.semanticsId,
+              onPressed: link.onPressed,
+              borderRadius: WaxRadius.chip,
+              surface: WaxColors.of(context).surface1,
+              ringInset: widget.ring,
+              child: MouseRegion(
+                onEnter: (_) => setState(() => _hovered = true),
+                onExit: (_) => setState(() => _hovered = false),
+                // Around the line, whose travelling copy takes no press.
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: link.onPressed,
+                  child: text,
+                ),
+              ),
+            ),
     );
   }
 }
