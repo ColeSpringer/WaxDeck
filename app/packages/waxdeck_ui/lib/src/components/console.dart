@@ -1014,7 +1014,6 @@ Future<bool> showPlainConfirm(
     builder: (dialogContext) {
       final colors = WaxColors.of(dialogContext);
       return AlertDialog(
-        backgroundColor: colors.surface2,
         title: Text(title),
         content: WaxProse(
           message,

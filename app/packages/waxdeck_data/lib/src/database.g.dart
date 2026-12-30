@@ -109,6 +109,17 @@ class $MirrorItemsTable extends MirrorItems
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _showPidMeta = const VerificationMeta(
+    'showPid',
+  );
+  @override
+  late final GeneratedColumn<String> showPid = GeneratedColumn<String>(
+    'show_pid',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     pid,
@@ -121,6 +132,7 @@ class $MirrorItemsTable extends MirrorItems
     sortKey,
     artistPid,
     albumPid,
+    showPid,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -206,6 +218,12 @@ class $MirrorItemsTable extends MirrorItems
         albumPid.isAcceptableOrUnknown(data['album_pid']!, _albumPidMeta),
       );
     }
+    if (data.containsKey('show_pid')) {
+      context.handle(
+        _showPidMeta,
+        showPid.isAcceptableOrUnknown(data['show_pid']!, _showPidMeta),
+      );
+    }
     return context;
   }
 
@@ -259,6 +277,10 @@ class $MirrorItemsTable extends MirrorItems
         DriftSqlType.string,
         data['${effectivePrefix}album_pid'],
       ),
+      showPid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}show_pid'],
+      ),
     );
   }
 
@@ -285,12 +307,14 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
   /// browsing; the lowercase title where the server sent none.
   final String sortKey;
 
-  /// Where the artist and the album lead, so that an item read from here
-  /// links as the server's own row does. Null where the item has none.
+  /// Where the artist and the album lead, and an episode's show, so that
+  /// an item read from here links and plays as the server's own row does.
+  /// Null where the item has none.
   ///
   /// Last on purpose, for the reason [DownloadRecords.durationMs] gives.
   final String? artistPid;
   final String? albumPid;
+  final String? showPid;
   const MirrorItem({
     required this.pid,
     required this.ulid,
@@ -302,6 +326,7 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
     required this.sortKey,
     this.artistPid,
     this.albumPid,
+    this.showPid,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -323,6 +348,9 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
     }
     if (!nullToAbsent || albumPid != null) {
       map['album_pid'] = Variable<String>(albumPid);
+    }
+    if (!nullToAbsent || showPid != null) {
+      map['show_pid'] = Variable<String>(showPid);
     }
     return map;
   }
@@ -347,6 +375,9 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
       albumPid: albumPid == null && nullToAbsent
           ? const Value.absent()
           : Value(albumPid),
+      showPid: showPid == null && nullToAbsent
+          ? const Value.absent()
+          : Value(showPid),
     );
   }
 
@@ -366,6 +397,7 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
       sortKey: serializer.fromJson<String>(json['sortKey']),
       artistPid: serializer.fromJson<String?>(json['artistPid']),
       albumPid: serializer.fromJson<String?>(json['albumPid']),
+      showPid: serializer.fromJson<String?>(json['showPid']),
     );
   }
   @override
@@ -382,6 +414,7 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
       'sortKey': serializer.toJson<String>(sortKey),
       'artistPid': serializer.toJson<String?>(artistPid),
       'albumPid': serializer.toJson<String?>(albumPid),
+      'showPid': serializer.toJson<String?>(showPid),
     };
   }
 
@@ -396,6 +429,7 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
     String? sortKey,
     Value<String?> artistPid = const Value.absent(),
     Value<String?> albumPid = const Value.absent(),
+    Value<String?> showPid = const Value.absent(),
   }) => MirrorItem(
     pid: pid ?? this.pid,
     ulid: ulid ?? this.ulid,
@@ -407,6 +441,7 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
     sortKey: sortKey ?? this.sortKey,
     artistPid: artistPid.present ? artistPid.value : this.artistPid,
     albumPid: albumPid.present ? albumPid.value : this.albumPid,
+    showPid: showPid.present ? showPid.value : this.showPid,
   );
   MirrorItem copyWithCompanion(MirrorItemsCompanion data) {
     return MirrorItem(
@@ -422,6 +457,7 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
       sortKey: data.sortKey.present ? data.sortKey.value : this.sortKey,
       artistPid: data.artistPid.present ? data.artistPid.value : this.artistPid,
       albumPid: data.albumPid.present ? data.albumPid.value : this.albumPid,
+      showPid: data.showPid.present ? data.showPid.value : this.showPid,
     );
   }
 
@@ -437,7 +473,8 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
           ..write('durationMs: $durationMs, ')
           ..write('sortKey: $sortKey, ')
           ..write('artistPid: $artistPid, ')
-          ..write('albumPid: $albumPid')
+          ..write('albumPid: $albumPid, ')
+          ..write('showPid: $showPid')
           ..write(')'))
         .toString();
   }
@@ -454,6 +491,7 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
     sortKey,
     artistPid,
     albumPid,
+    showPid,
   );
   @override
   bool operator ==(Object other) =>
@@ -468,7 +506,8 @@ class MirrorItem extends DataClass implements Insertable<MirrorItem> {
           other.durationMs == this.durationMs &&
           other.sortKey == this.sortKey &&
           other.artistPid == this.artistPid &&
-          other.albumPid == this.albumPid);
+          other.albumPid == this.albumPid &&
+          other.showPid == this.showPid);
 }
 
 class MirrorItemsCompanion extends UpdateCompanion<MirrorItem> {
@@ -482,6 +521,7 @@ class MirrorItemsCompanion extends UpdateCompanion<MirrorItem> {
   final Value<String> sortKey;
   final Value<String?> artistPid;
   final Value<String?> albumPid;
+  final Value<String?> showPid;
   final Value<int> rowid;
   const MirrorItemsCompanion({
     this.pid = const Value.absent(),
@@ -494,6 +534,7 @@ class MirrorItemsCompanion extends UpdateCompanion<MirrorItem> {
     this.sortKey = const Value.absent(),
     this.artistPid = const Value.absent(),
     this.albumPid = const Value.absent(),
+    this.showPid = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   MirrorItemsCompanion.insert({
@@ -507,6 +548,7 @@ class MirrorItemsCompanion extends UpdateCompanion<MirrorItem> {
     required String sortKey,
     this.artistPid = const Value.absent(),
     this.albumPid = const Value.absent(),
+    this.showPid = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : pid = Value(pid),
        ulid = Value(ulid),
@@ -525,6 +567,7 @@ class MirrorItemsCompanion extends UpdateCompanion<MirrorItem> {
     Expression<String>? sortKey,
     Expression<String>? artistPid,
     Expression<String>? albumPid,
+    Expression<String>? showPid,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -538,6 +581,7 @@ class MirrorItemsCompanion extends UpdateCompanion<MirrorItem> {
       if (sortKey != null) 'sort_key': sortKey,
       if (artistPid != null) 'artist_pid': artistPid,
       if (albumPid != null) 'album_pid': albumPid,
+      if (showPid != null) 'show_pid': showPid,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -553,6 +597,7 @@ class MirrorItemsCompanion extends UpdateCompanion<MirrorItem> {
     Value<String>? sortKey,
     Value<String?>? artistPid,
     Value<String?>? albumPid,
+    Value<String?>? showPid,
     Value<int>? rowid,
   }) {
     return MirrorItemsCompanion(
@@ -566,6 +611,7 @@ class MirrorItemsCompanion extends UpdateCompanion<MirrorItem> {
       sortKey: sortKey ?? this.sortKey,
       artistPid: artistPid ?? this.artistPid,
       albumPid: albumPid ?? this.albumPid,
+      showPid: showPid ?? this.showPid,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -603,6 +649,9 @@ class MirrorItemsCompanion extends UpdateCompanion<MirrorItem> {
     if (albumPid.present) {
       map['album_pid'] = Variable<String>(albumPid.value);
     }
+    if (showPid.present) {
+      map['show_pid'] = Variable<String>(showPid.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -622,6 +671,7 @@ class MirrorItemsCompanion extends UpdateCompanion<MirrorItem> {
           ..write('sortKey: $sortKey, ')
           ..write('artistPid: $artistPid, ')
           ..write('albumPid: $albumPid, ')
+          ..write('showPid: $showPid, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -5637,6 +5687,7 @@ typedef $$MirrorItemsTableCreateCompanionBuilder =
       required String sortKey,
       Value<String?> artistPid,
       Value<String?> albumPid,
+      Value<String?> showPid,
       Value<int> rowid,
     });
 typedef $$MirrorItemsTableUpdateCompanionBuilder =
@@ -5651,6 +5702,7 @@ typedef $$MirrorItemsTableUpdateCompanionBuilder =
       Value<String> sortKey,
       Value<String?> artistPid,
       Value<String?> albumPid,
+      Value<String?> showPid,
       Value<int> rowid,
     });
 
@@ -5710,6 +5762,11 @@ class $$MirrorItemsTableFilterComposer
 
   ColumnFilters<String> get albumPid => $composableBuilder(
     column: $table.albumPid,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get showPid => $composableBuilder(
+    column: $table.showPid,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -5772,6 +5829,11 @@ class $$MirrorItemsTableOrderingComposer
     column: $table.albumPid,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get showPid => $composableBuilder(
+    column: $table.showPid,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$MirrorItemsTableAnnotationComposer
@@ -5814,6 +5876,9 @@ class $$MirrorItemsTableAnnotationComposer
 
   GeneratedColumn<String> get albumPid =>
       $composableBuilder(column: $table.albumPid, builder: (column) => column);
+
+  GeneratedColumn<String> get showPid =>
+      $composableBuilder(column: $table.showPid, builder: (column) => column);
 }
 
 class $$MirrorItemsTableTableManager
@@ -5857,6 +5922,7 @@ class $$MirrorItemsTableTableManager
                 Value<String> sortKey = const Value.absent(),
                 Value<String?> artistPid = const Value.absent(),
                 Value<String?> albumPid = const Value.absent(),
+                Value<String?> showPid = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MirrorItemsCompanion(
                 pid: pid,
@@ -5869,6 +5935,7 @@ class $$MirrorItemsTableTableManager
                 sortKey: sortKey,
                 artistPid: artistPid,
                 albumPid: albumPid,
+                showPid: showPid,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -5883,6 +5950,7 @@ class $$MirrorItemsTableTableManager
                 required String sortKey,
                 Value<String?> artistPid = const Value.absent(),
                 Value<String?> albumPid = const Value.absent(),
+                Value<String?> showPid = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MirrorItemsCompanion.insert(
                 pid: pid,
@@ -5895,6 +5963,7 @@ class $$MirrorItemsTableTableManager
                 sortKey: sortKey,
                 artistPid: artistPid,
                 albumPid: albumPid,
+                showPid: showPid,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

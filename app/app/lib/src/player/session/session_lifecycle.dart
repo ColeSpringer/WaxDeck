@@ -521,14 +521,13 @@ extension _SessionLifecycle on PlaybackSession {
 
   /// One write of [speed] and [boost] over the settings just read.
   Future<void> _writeChoices({double? speed, bool? boost}) async {
-    final it = item;
     final newSpeed = speed == null ? null : () => speed;
     final newBoost = boost == null ? null : () => boost;
-    if (it is EpisodeSummary && item.mediaType == MediaType.podcast) {
+    if (item.showPid case final show?) {
       // None stored is a show nobody here follows, which refuses the write.
       final read = _showSettings ?? const SubscriptionSettings();
       final updated = read.copyWith(speed: newSpeed, voiceBoost: newBoost);
-      await repository.putSubscriptionSettings(it.showPid, updated);
+      await repository.putSubscriptionSettings(show, updated);
       _showSettings = updated;
     } else if (_isBook) {
       final read = _bookSettings ?? const BookSettings();

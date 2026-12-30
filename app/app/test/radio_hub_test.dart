@@ -15,6 +15,7 @@ import 'package:waxdeck/src/search/search_controller.dart';
 import 'package:waxdeck/src/search/search_screen.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
+import 'package:waxdeck/src/shell/sheet_note.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart';
 import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
@@ -773,6 +774,35 @@ void main() {
       repo.radioStationsByPid.values.map((s) => s.name),
       contains('Jazz24'),
     );
+  });
+
+  testWidgets('a directory search that fails leaves no stations of the one '
+      'before', (tester) async {
+    final repo = _repo()
+      ..directoryEntries = const [
+        RadioDirectoryEntry(
+          name: 'Jazz24',
+          streamUrl: 'https://jazz24.example/stream',
+        ),
+      ];
+    await _pumpHub(tester, _container(repo));
+
+    await tester.tap(_byId(SemanticsIds.radioAdd));
+    await tester.pumpAndSettle();
+    await tester.enterText(_byId(SemanticsIds.radioSearchField), 'jazz');
+    await tester.tap(_byId(SemanticsIds.radioSearchRun));
+    await tester.pumpAndSettle();
+    expect(find.text('Jazz24'), findsOneWidget);
+
+    repo.directoryError = const WaxDeckApiException(
+      code: 'directory-unavailable',
+      message: 'The station directory could not be reached.',
+    );
+    await tester.enterText(_byId(SemanticsIds.radioSearchField), 'news');
+    await tester.tap(_byId(SemanticsIds.radioSearchRun));
+    await tester.pumpAndSettle();
+    expect(find.text('Jazz24'), findsNothing);
+    expect(find.byType(SheetNote), findsOneWidget);
   });
 
   testWidgets('a search still running does not spin the URL form\'s Add', (

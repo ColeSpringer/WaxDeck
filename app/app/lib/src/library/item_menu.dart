@@ -61,7 +61,7 @@ Future<void> showItemMenuForSummary(
   onPlay: onPlay,
   inProgress: inProgress,
   withOpen: withOpen,
-  showPid: item is EpisodeSummary ? item.showPid : null,
+  showPid: item.showPid,
   sharePositionMs: sharePositionMs,
   from: from,
   extras: extras,

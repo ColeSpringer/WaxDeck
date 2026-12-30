@@ -279,6 +279,12 @@ func classDecl(f *dartFile, c *class) string {
 		}
 		b.WriteString("  });\n")
 	}
+	for _, fl := range c.all() {
+		if fl.narrowedBy == c {
+			fmt.Fprintf(&b, "\n  @override\n  %s get %s => super.%s!;\n", fl.dart(), fl.name, fl.name)
+			f.useType(fl.typ)
+		}
+	}
 	for _, fl := range c.fields {
 		b.WriteString("\n")
 		doc := docLines(fl.doc, "  ")
@@ -302,9 +308,13 @@ func pagingDecl(c *class) string {
 }
 
 // param is p as a parameter of c's constructor: a super parameter when a
-// base declares it, keeping the base's required-ness and default. A
-// default makes even a required property's parameter optional.
+// base declares it, keeping the base's required-ness and default, or
+// taking no null where c is what requires it. A default makes even a
+// required property's parameter optional.
 func param(c *class, p *field) string {
+	if p.narrowedBy == c {
+		return "required " + p.dart() + " super." + p.name
+	}
 	if p.owner != c {
 		if p.required && p.def == "" {
 			return "required super." + p.name

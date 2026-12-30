@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
+import 'package:waxdeck/src/connect/remote_session.dart';
 import 'package:waxdeck/src/player/deck_bar_host.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
@@ -123,6 +124,22 @@ Future<void> _end(WidgetTester tester, _Session s) async {
 List<String> _queued(_Session s) => [
   for (final e in s.container.read(queueControllerProvider).entries) e.pid,
 ];
+
+/// A session on a speaker, playing [pid].
+PlaybackSessionInfo _onSpeaker(String pid) => PlaybackSessionInfo(
+  id: 'ps-speaker',
+  endpointId: 'pe-speaker',
+  endpointName: 'Kitchen speaker',
+  mine: true,
+  authority: 'remote',
+  playing: false,
+  index: 0,
+  positionMs: 0,
+  positionAt: DateTime.utc(2026, 12, 30),
+  rate: 1,
+  queueVersion: 1,
+  entries: [PlaybackSessionEntry(pid: pid, title: 'Track $pid')],
+);
 
 /// The server's row for [pid] becomes [item].
 void _rewritten(FakeRepository repo, String pid, ItemSummary item) {
@@ -390,6 +407,61 @@ void main() {
     await _end(tester, s);
   });
 
+  testWidgets('what plays on another device is read again too, the queue '
+      'it left behind empty', (tester) async {
+    ItemSummary on(String pid, String album) => ItemSummary(
+      pid: pid,
+      mediaType: MediaType.music,
+      title: 'Track $pid',
+      durationMs: 214000,
+      albumPid: album,
+    );
+    final s = _session();
+    _rewritten(s.repo, _a, on(_a, 'al-old'));
+    _rewritten(s.repo, _b, on(_b, 'al-old'));
+    // Played here, then handed to a speaker, which empties the queue.
+    s.container.read(nowPlayingProvider.notifier).play([
+      on(_a, 'al-old'),
+      on(_b, 'al-old'),
+    ], source: _album);
+    await tester.pump();
+    s.container.read(queueControllerProvider.notifier).clear();
+    final remote = s.container.read(remoteSessionProvider.notifier);
+    remote.adopt(_onSpeaker(_a));
+    final row = s.container.listen(queueItemProvider(_a), (_, _) {});
+    await tester.pump();
+    expect(row.read().value?.albumPid, 'al-old');
+
+    _rewritten(s.repo, _a, on(_a, 'al-new'));
+    _rewritten(s.repo, _b, on(_b, 'al-new'));
+    await _anotherPass(tester, s);
+    expect(row.read().value?.albumPid, 'al-new');
+
+    // The next one, which was not playing as the pass ran.
+    row.close();
+    remote.adopt(_onSpeaker(_b));
+    final next = s.container.listen(queueItemProvider(_b), (_, _) {});
+    await tester.pump();
+    expect(next.read().value?.albumPid, 'al-new');
+    next.close();
+    remote.release();
+    await _end(tester, s);
+  });
+
+  testWidgets('with nothing queued and nothing playing elsewhere, a pass '
+      'lets go of what playback held', (tester) async {
+    final s = _session();
+    final playback = s.container.read(nowPlayingProvider.notifier);
+    playback.play([testItem(_a), testItem(_b)], source: _album);
+    await tester.pump();
+    s.container.read(queueControllerProvider.notifier).clear();
+    expect(playback.summaryFor(_b), isNotNull);
+
+    await _anotherPass(tester, s);
+    expect(playback.summaryFor(_b), isNull);
+    await _end(tester, s);
+  });
+
   testWidgets('a catalog walk that lost its place still reaches the queue', (
     tester,
   ) async {
@@ -556,7 +628,8 @@ void main() {
     await tester.pump();
     final session = s.container.read(nowPlayingProvider).session;
 
-    // The item lookup answers a plain row, which names no show.
+    // The item lookup answers a plain row, without what an episode's own
+    // says.
     s.repo.libraryItems.add(
       ItemSummary(
         pid: episode,
@@ -564,6 +637,7 @@ void main() {
         title: 'The Shire, part 1',
         artist: held.artist,
         album: held.album,
+        showPid: held.showPid,
         durationMs: held.durationMs,
         artUrl: held.artUrl,
       ),
@@ -579,6 +653,28 @@ void main() {
     expect(kept?.title, 'The Shire, part 1');
     expect((kept! as EpisodeSummary).showPid, held.showPid);
     expect((kept as EpisodeSummary).publishedAt, held.publishedAt);
+    await _end(tester, s);
+  });
+
+  testWidgets('an episode held without its show is given it', (tester) async {
+    // As a mirror from before it kept shows names one.
+    const episode = 'ep-01JZX5N8QW3F4V9T2B7KDRECHE';
+    ItemSummary row({String? showPid}) => ItemSummary(
+      pid: episode,
+      mediaType: MediaType.podcast,
+      title: 'The Shire, part one',
+      durationMs: 214000,
+      showPid: showPid,
+    );
+    final s = _session();
+    final playback = s.container.read(nowPlayingProvider.notifier);
+    playback.play([row()], source: _album);
+    await tester.pump();
+
+    s.repo.libraryItems.add(row(showPid: 'pc-shire'));
+    await s.container.read(queueRecheckProvider).run();
+    await tester.pump();
+    expect(playback.summaryFor(episode)?.showPid, 'pc-shire');
     await _end(tester, s);
   });
 

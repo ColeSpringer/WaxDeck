@@ -364,7 +364,7 @@ final _rows = <_Row>[
     (c) => c.refreshEntityArtwork('artist', 'ar-1'),
     'POST',
     '/entities/artist/ar-1/artwork/refresh',
-    json: {'replace': false},
+    json: {'replace': false, 'writeBack': false},
     answer: {'outcome': 'found'},
     long: true,
   ),
@@ -373,7 +373,7 @@ final _rows = <_Row>[
     (c) => c.refreshEntityArtwork('podcast', 'pc-1', replace: true),
     'POST',
     '/entities/podcast/pc-1/artwork/refresh',
-    json: {'replace': true},
+    json: {'replace': true, 'writeBack': false},
     answer: {'outcome': 'found'},
     long: true,
   ),
@@ -608,6 +608,7 @@ final _rows = <_Row>[
     json: {
       'want': ['lyrics'],
     },
+    long: true,
   ),
   _Row(
     'previewOrganizeProfile sends its templates empty and no tag write by '

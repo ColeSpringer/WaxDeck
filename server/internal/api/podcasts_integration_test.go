@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -2313,6 +2314,7 @@ func TestAnEpisodesPageSaysAllItsRowDoes(t *testing.T) {
 			f.SetBool(true)
 		}
 	}
+	full.ShowPID = "x"
 	sum := episodeSummaryJSON(full)
 	page := reflect.ValueOf(episodeJSON(sum))
 	said := 0
@@ -2327,6 +2329,66 @@ func TestAnEpisodesPageSaysAllItsRowDoes(t *testing.T) {
 	}
 	if said == 0 {
 		t.Error("a full row says nothing of its episode")
+	}
+}
+
+// An episode names its show wherever it is listed as an item, not only on
+// its own surfaces: a queue, a playlist or a mirror has nothing else to
+// find the show's page and its playback settings by. A track names none.
+func TestAnEpisodeNamesItsShowAsAnItem(t *testing.T) {
+	t.Parallel()
+	h := newPodcastHarness(t)
+	feed := newFeedServer(t, 1)
+	show := decode[Subscription](t, h.postJSON(t, "/api/v1/podcasts", map[string]any{"url": feed.feedURL()})).Show.Pid
+	episode := decode[EpisodePage](t, get(t, h.ts, "/api/v1/podcasts/"+show+"/episodes", h.token)).Items[0].Pid
+	track := h.items(t, "?mediaType=music").Items[0].Pid
+
+	check := func(where, pid string, got *string) {
+		t.Helper()
+		switch want := map[string]string{episode: show}[pid]; {
+		case want == "" && got != nil:
+			t.Errorf("%s: a track names the show %s", where, *got)
+		case want != "" && (got == nil || *got != want):
+			t.Errorf("%s: the episode's show = %v, want %s", where, got, want)
+		}
+	}
+	for _, pid := range []string{episode, track} {
+		check("its own read", pid, decode[Item](t, get(t, h.ts, "/api/v1/items/"+pid, h.token)).ShowPid)
+	}
+	list := decode[ItemResolution](t, h.postJSON(t, "/api/v1/library/items/resolve", map[string]any{"pids": []string{episode, track}}))
+	if len(list.Items) != 2 {
+		t.Fatalf("the lookup answered %d items, want 2", len(list.Items))
+	}
+	for _, it := range list.Items {
+		check("a lookup", it.Pid, it.ShowPid)
+	}
+	pl := decode[Playlist](t, h.postJSON(t, "/api/v1/playlists", map[string]any{
+		"name": "Mixed", "kind": "static", "itemPids": []string{track, episode},
+	}))
+	entries := decode[PlaylistItemsPage](t, get(t, h.ts, "/api/v1/playlists/"+pl.Pid+"/items", h.token)).Entries
+	if len(entries) != 2 {
+		t.Fatalf("the playlist lists %d entries, want 2", len(entries))
+	}
+	for _, e := range entries {
+		check("a playlist", e.Item.Pid, e.Item.ShowPid)
+	}
+	// The snapshot's first page is its shows; the items come after.
+	mirrored, next := 0, ""
+	for {
+		page := decodeStatus[CatalogSyncPage](t, get(t, h.ts, "/api/v1/sync/catalog?limit=500"+next, h.token), 200, "a snapshot page")
+		for _, e := range page.Entries {
+			if e.Item != nil && (e.Item.Pid == episode || e.Item.Pid == track) {
+				mirrored++
+				check("the sync", e.Item.Pid, e.Item.ShowPid)
+			}
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		next = "&cursor=" + url.QueryEscape(*page.NextCursor)
+	}
+	if mirrored != 2 {
+		t.Errorf("the sync carried %d of the two items", mirrored)
 	}
 }
 

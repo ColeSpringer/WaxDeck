@@ -267,12 +267,15 @@ void openHomeItem(
     case MediaType.audiobook:
       unawaited(context.push(WaxRoute.book(item.pid)));
     case MediaType.podcast:
-      // The show-less episode location, because home has no show to name
-      // - the same position a search hit is in, and the same route it
-      // opens. The episode screen is where a listener decides whether to
-      // play it, which is the honest answer for a card that says nothing
-      // about whether its feed still holds audio.
-      unawaited(context.push(WaxRoute.episode(item.pid)));
+      // The episode screen is where a listener decides whether to play
+      // it, which is the honest answer for a card that says nothing about
+      // whether its feed still holds audio.
+      unawaited(
+        context.push(switch (item.showPid) {
+          final show? => WaxRoute.showEpisode(show, item.pid),
+          null => WaxRoute.episode(item.pid),
+        }),
+      );
     case MediaType.music:
       playHomeItem(ref, item, progress);
   }

@@ -25,7 +25,6 @@ import '../shell/lifecycle_banners.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import '../sync/sync_providers.dart';
-import 'item_read.dart';
 import 'listen_outbox.dart';
 import 'playback_session.dart';
 import 'seam_policy.dart';
@@ -252,10 +251,7 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   ProviderSubscription<int?>? _chapterEnd;
 
   /// Item summaries the callers already had in hand, so a queue built
-  /// from a list on screen does not re-fetch what it just showed. Also
-  /// the only way an episode keeps its show: `GET /items/{pid}` answers
-  /// a plain item detail, which carries no show pid, and the per-show
-  /// playback settings hang off that.
+  /// from a list on screen does not re-fetch what it just showed.
   final Map<String, ItemSummary> _known = {};
 
   /// Unplayable items skipped since the last item that loaded. Also
@@ -704,7 +700,7 @@ class NowPlayingController extends _NowPlayingCore
   /// Keeps a summary a caller fetched, so its entry starts named. Not an
   /// episode's with no show: its settings hang off that.
   void noteSummary(ItemSummary item) {
-    if (item.mediaType == MediaType.podcast && item is! EpisodeSummary) return;
+    if (item.mediaType == MediaType.podcast && item.showPid == null) return;
     _known.putIfAbsent(item.pid, () => item);
     _parkFollowsKnown();
   }
@@ -729,13 +725,13 @@ class NowPlayingController extends _NowPlayingCore
   void refreshSummary(String pid, ItemSummary item) {
     final ulid = ulidOf(pid);
     _known.removeWhere((held, _) => ulidOf(held) == ulid);
-    if (item.mediaType != MediaType.podcast) _known[pid] = item;
+    _known[pid] = item;
     _parkFollowsKnown();
   }
 
   /// Holds [item] for [pid], read again and drawn differently: the same
   /// item, renamed, credited anew or moved. An episode keeps what the
-  /// lookup's row lacks, the show its settings hang off. The entry playing
+  /// lookup's row lacks, such as whether it is downloaded. The entry playing
   /// is named anew where it stands; the session keeps the summary it
   /// started with, of which it reads only what such a change leaves alone.
   void redrawSummary(String pid, ItemSummary item) {
@@ -744,9 +740,7 @@ class NowPlayingController extends _NowPlayingCore
     final next = held is EpisodeSummary && item is! EpisodeSummary
         ? _episodeRedrawn(held, item)
         : item;
-    if (_known.containsKey(pid) || next.mediaType != MediaType.podcast) {
-      _known[pid] = next;
-    }
+    _known[pid] = next;
     _parkFollowsKnown();
     if (playing == null) return;
     state = NowPlaying(

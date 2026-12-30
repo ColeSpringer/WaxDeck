@@ -730,8 +730,10 @@ const Map<String, String> _unswept = {
 
   // Playback reads an item to play it, and keeps what it queued current
   // itself.
-  'lib/src/player/item_read.dart: readItemWithShow: getItem': _playback,
-  'lib/src/player/item_read.dart: readItemWithShow: getEpisode': _playback,
+  'lib/src/player/now_playing/now_playing_preload.dart: '
+          '_NowPlayingPreload._resolve: getItem':
+      _playback,
+  'lib/src/queue/queue_item.dart: queueItemProvider: getItem': _playback,
   'lib/src/queue/queue_recheck.dart: QueueRecheck._pass: resolveItems':
       'the lookup that keeps playback\'s summaries current: it is the '
       'read made again, by the session once a run of catalog hints goes '

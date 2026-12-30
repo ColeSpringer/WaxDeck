@@ -245,6 +245,47 @@ void main() {
       await _clearDeck(tester, container);
     });
 
+    testWidgets('Go to show, of an episode another device queued', (
+      tester,
+    ) async {
+      const show = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
+      const episode = 'ep-01JZX5N8QW3F4V9T2B7KDEP0001';
+      final container = await _pumpApp(
+        tester,
+        size: const Size(500, 1000),
+        seed: (repo) => repo
+          ..addSubscription(testShow(show))
+          ..libraryItems.add(
+            const ItemSummary(
+              pid: episode,
+              mediaType: MediaType.podcast,
+              title: 'Second Breakfast',
+              durationMs: 214000,
+              showPid: show,
+            ),
+          ),
+      );
+      // By pid alone, behind a track: it has not played.
+      unawaited(
+        container.read(nowPlayingProvider.notifier).playPids(<String>[
+          _trackSummary.pid,
+          episode,
+        ], source: QueueSource.none),
+      );
+      await tester.pumpAndSettle();
+      final entry = container.read(queueControllerProvider).entries.last;
+      container.read(routerProvider).push<void>(WaxRoute.queue);
+      await tester.pumpAndSettle();
+      await _door(
+        tester,
+        find.bySemanticsIdentifier(SemanticsIds.queueEntryMore(entry.queueId)),
+        SemanticsIds.itemMenuGoShow,
+      );
+      expect(find.byType(QueueScreen), findsNothing);
+      expect(tester.widget<ShowScreen>(find.byType(ShowScreen)).pid, show);
+      await _clearDeck(tester, container);
+    });
+
     testWidgets('Go to artist', (tester) async {
       final (container, more) = await openQueue(tester, _trackSummary);
       await _door(tester, more, SemanticsIds.itemMenuGoArtist);

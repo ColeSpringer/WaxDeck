@@ -773,6 +773,7 @@ func summary(it *model.ItemView, art artVersions) ItemSummary {
 		Album:           it.Album,
 		ArtistPID:       entityAPIPID(PrefixArtist, it.ArtistPID),
 		AlbumPID:        entityAPIPID(PrefixAlbum, it.AlbumPID),
+		ShowPID:         entityAPIPID(PrefixPodcast, it.PodcastPID),
 		TrackNo:         it.TrackNo,
 		DiscNo:          it.DiscNo,
 		SortKey:         model.SortKey(cmp.Or(it.TitleSort, it.Title)),

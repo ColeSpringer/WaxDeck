@@ -1136,10 +1136,6 @@ components:
           description: Episode fields beyond the generic summary row.
           required: [showPid, downloaded]
           properties:
-            showPid:
-              type: string
-              description: The show this episode belongs to.
-              example: pc-01JZX5N8QW3F4V9T2B7KD3M9R6
             season:
               type: integer
               description: Season number, when the feed declares one.

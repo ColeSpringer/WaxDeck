@@ -1547,6 +1547,74 @@ func TestOmitDefault(t *testing.T) {
 	})
 }
 
+// A schema may require what its base leaves optional: its class takes the
+// field without null and reads it so, as the classes below it do, and the
+// base's own stays as it was.
+func TestRequiringABasesOptionalProperty(t *testing.T) {
+	const schemas = `    A:
+      type: object
+      properties:
+        base: {$ref: "#/components/schemas/Base"}
+        mid: {$ref: "#/components/schemas/Mid"}
+        leaf: {$ref: "#/components/schemas/Leaf"}
+    Base:
+      type: object
+      properties:
+        show: {type: string}
+        other: {type: string}
+    Mid:
+      allOf:
+        - $ref: "#/components/schemas/Base"
+        - type: object
+          required: [show, got]
+          properties:
+            got: {type: boolean}
+    Leaf:
+      allOf:
+        - $ref: "#/components/schemas/Mid"
+        - type: object
+          required: [show]
+          properties:
+            notes: {type: string}
+`
+	files, err := generate(writeTemp(t, "spec.yaml", miniSpecHead+schemas),
+		writeTemp(t, "hints.yaml", "models:\n  Base:\n    fields:\n      show: {as: showPid}\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := string(files["models/a.g.dart"])
+	wantContains(t, model, "class Base {\n  const Base({\n    this.showPid,\n")
+	wantContains(t, model, "class Mid extends Base {\n  const Mid({\n    required String super.showPid,\n    super.other,\n    required this.got,\n  });\n"+
+		"\n  @override\n  String get showPid => super.showPid!;\n")
+	wantContains(t, model, "class Leaf extends Mid {\n  const Leaf({\n    required super.showPid,\n")
+	if n := strings.Count(model, "get showPid"); n != 1 {
+		t.Errorf("%d classes override the field, want the one requiring it", n)
+	}
+	codec := string(files[codecFile])
+	for class, read := range map[string]string{
+		"Base": "readOptional(json, 'show', type, wireString)",
+		"Mid":  "readRequired(json, 'show', type, wireString)",
+		"Leaf": "readRequired(json, 'show', type, wireString)",
+	} {
+		_, body, _ := strings.Cut(codec, "\n"+class+" decode"+class+"(")
+		body, _, _ = strings.Cut(body, "\n}\n")
+		if !strings.Contains(body, read) {
+			t.Errorf("decode%s does not read %s:\n%s", class, read, body)
+		}
+	}
+
+	for name, c := range map[string]struct{ schema, hints string }{
+		"a default":    {strings.Replace(schemas, "show: {type: string}", "show: {type: string, default: x}", 1), ""},
+		"null":         {strings.Replace(schemas, "show: {type: string}", "show: {type: string, nullable: true}", 1), ""},
+		"a hint":       {schemas, "models:\n  Base:\n    fields:\n      show: {emptyAsNull: true}\n"},
+		"a folded one": {schemas, "models:\n  Leaf: {skip: true}\n  Mid: {as: Base}\n"},
+	} {
+		if _, err := generateMini(t, miniSpecHead+c.schema, c.hints); err == nil || !strings.Contains(err.Error(), "Mid requires show, which its base Base leaves optional") {
+			t.Errorf("%s: got %v, want the base's optional property refused", name, err)
+		}
+	}
+}
+
 // serverDefault leaves an optional property's spec default to the
 // server: the field is nullable, and a method's null is not sent.
 func TestServerDefault(t *testing.T) {

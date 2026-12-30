@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../books/book_summary.dart';
+import '../connect/remote_session.dart';
 import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/now_playing_slot.dart';
@@ -35,8 +36,10 @@ import 'queue_item.dart';
 /// One in the trash or whose library was removed stays, since a restore or
 /// a re-added folder brings it back, and one that cannot start is skipped
 /// when reached. One merely out of sight stays too, since it can come back,
-/// and so does every item a failed lookup asked about. Summaries the queue
-/// does not hold are let go too, so none is left unchecked.
+/// and so does every item a failed lookup asked about. What this device
+/// controls on another is read with them: the bar links to it, and handing
+/// playback over leaves the queue here empty. Summaries the queue does not
+/// hold are let go too, so none is left unchecked.
 final queueRecheckProvider = Provider<QueueRecheck>(QueueRecheck.new);
 
 class QueueRecheck {
@@ -44,7 +47,7 @@ class QueueRecheck {
 
   final Ref _ref;
 
-  /// The server's last row for each queued item held as a
+  /// The server's last row for each item asked about and held as a
   /// [ComposedSummary], by ULID: what the next lookup is compared with.
   final _said = <String, ItemSummary>{};
 
@@ -99,11 +102,18 @@ class QueueRecheck {
 
   Future<void> _pass({required bool whole}) async {
     final container = _ref.container;
+    final elsewhere = container.exists(remoteSessionProvider)
+        ? container.read(remoteSessionProvider)?.currentEntry?.pid
+        : null;
     final pids = [
-      ...{...container.read(queueControllerProvider).pids},
+      ...{...container.read(queueControllerProvider).pids, ?elsewhere},
     ];
     if (pids.isEmpty) {
-      if (whole) _missed = false;
+      if (!whole) return;
+      _missed = false;
+      if (container.exists(nowPlayingProvider)) {
+        container.read(nowPlayingProvider.notifier).forgetUnqueued();
+      }
       return;
     }
     final repository = container.read(repositoryProvider);
@@ -131,8 +141,8 @@ class QueueRecheck {
       departed.addAll(resolved.departed.map(ulidOf));
     }
     if (!_ref.mounted) return;
-    final queued = {for (final pid in pids) ulidOf(pid)};
-    _said.removeWhere((ulid, _) => !queued.contains(ulid));
+    final asked = {for (final pid in pids) ulidOf(pid)};
+    _said.removeWhere((ulid, _) => !asked.contains(ulid));
     for (final pid in pids) {
       final ulid = ulidOf(pid);
       final now = answers[ulid];
@@ -222,6 +232,7 @@ bool _drawsAs(ItemSummary held, ItemSummary now) =>
     held.album == now.album &&
     held.artistPid == now.artistPid &&
     held.albumPid == now.albumPid &&
+    held.showPid == now.showPid &&
     held.trackNumber == now.trackNumber &&
     held.discNumber == now.discNumber &&
     held.durationMs == now.durationMs &&

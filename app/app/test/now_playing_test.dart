@@ -52,6 +52,15 @@ const _c = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKC';
 const _showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
 const _episode = 'tr-01JZX5N8QW3F4V9T2B7KDEP0001';
 
+/// The episode as a list of items answers it.
+const _plainEpisode = ItemSummary(
+  pid: _episode,
+  mediaType: MediaType.podcast,
+  title: 'Pipeweed Economics',
+  durationMs: _trackMs,
+  showPid: _showPid,
+);
+
 /// Every fake stream is this long, and so is every play-info the fake
 /// answers, so a checkpoint at an item's end is an exact number.
 const _trackMs = 214000;
@@ -1030,10 +1039,33 @@ void main() {
       await h.container.playback.playPids([_episode], source: QueueSource.none);
       await pumpEventQueue();
 
-      expect(h.container.read(nowPlayingProvider).item, isA<EpisodeSummary>());
+      expect(h.container.read(nowPlayingProvider).item?.showPid, _showPid);
       // The show's remembered speed is the visible half of it: without
       // the show, an item detail plays every episode at 1.0.
       expect(h.engine.speed, 1.5);
+    });
+
+    test('an episode queued from a list of items keeps its show\'s '
+        'settings', () async {
+      final h = _harness(items: [_plainEpisode]);
+      h.repo.addSubscription(
+        testShow(_showPid),
+        settings: const SubscriptionSettings(speed: 1.5, trimSilence: true),
+      );
+
+      // A playlist's row, or Home's: an item, not an episode of a show.
+      h.container.playback.play([_plainEpisode], source: _album);
+      await pumpEventQueue();
+      final session = h.container.read(nowPlayingProvider).session!;
+      expect(h.engine.speed, 1.5);
+      expect(session.trimEnabled.value, isTrue);
+
+      await session.setSpeed(1.25);
+      await pumpEventQueue();
+      final (:pid, :settings) = h.repo.putSubscriptionSettingsCalls.single;
+      expect(pid, _showPid);
+      expect(settings.speed, 1.25);
+      expect(settings.trimSilence, isTrue);
     });
   });
 
@@ -1065,24 +1097,13 @@ void main() {
     });
 
     test('an episode a queue row read first is held with its show', () async {
-      const episode = 'ep-01JZX5N8QW3F4V9T2B7KDEP0001';
-      final h = _harness();
-      h.repo.libraryItems.add(
-        const ItemSummary(
-          pid: episode,
-          mediaType: MediaType.podcast,
-          title: 'Pipeweed Economics',
-          durationMs: 214000,
-        ),
-      );
-      h.repo.episodesByShow['pc-1'] = [testEpisode(episode, showPid: 'pc-1')];
-      final row = h.container.listen(queueItemProvider(episode), (_, _) {});
+      final h = _harness(items: [_plainEpisode]);
+      final row = h.container.listen(queueItemProvider(_episode), (_, _) {});
       addTearDown(row.close);
-      await h.container.read(queueItemProvider(episode).future);
-      expect(
-        h.container.playback.summaryFor(episode),
-        isA<EpisodeSummary>().having((e) => e.showPid, 'show', 'pc-1'),
-      );
+      await h.container.read(queueItemProvider(_episode).future);
+      expect(h.container.playback.summaryFor(_episode)?.showPid, _showPid);
+      // The episode's own read can take the server seconds.
+      expect(h.repo.getEpisodeCalls, isEmpty);
     });
 
     test('a summary a queue row fetched names its entry at once', () async {

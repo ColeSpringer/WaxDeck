@@ -12,8 +12,6 @@ import '../shell/routes.dart';
 /// draws them: a track's title to its album and its artist line to the
 /// artist, an episode's to itself and its show, a book's to itself and
 /// its first author. A null one leads nowhere, and its line is text.
-///
-/// A generic row of an episode names no show, and its line is text.
 ({NowPlayingLink? title, NowPlayingLink? subtitle}) nowPlayingLinks(
   BuildContext context,
   ItemSummary item, {
@@ -50,7 +48,7 @@ import '../shell/routes.dart';
               ),
       );
     case MediaType.podcast:
-      final show = item is EpisodeSummary ? item.showPid : null;
+      final show = item.showPid;
       return (
         title: to(
           show == null

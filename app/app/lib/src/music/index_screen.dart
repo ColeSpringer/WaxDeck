@@ -292,11 +292,16 @@ class _MusicIndexScreenState extends ConsumerState<MusicIndexScreen> {
     final buckets = state.value?.buckets ?? const <FacetBucket>[];
     final alphabetical = sort == FacetSort.label && buckets.isNotEmpty;
     // The scaffold holds the rows inside the window's insets; the rail,
-    // laid over it, stands inside them as well.
-    final insets = MediaQuery.paddingOf(context);
-    final endInset = Directionality.of(context) == TextDirection.rtl
-        ? insets.left
-        : insets.right;
+    // laid over it, stands inside them as well. A panel over the page's end
+    // counts as one: the rail and the scrollbar are at that edge, and under
+    // it neither could be reached.
+    final media = MediaQuery.of(context);
+    final insets = media.padding;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final endInset = math.max(
+      rtl ? insets.left : insets.right,
+      WaxPanelCover.of(context),
+    );
     // Clear of the app bar, so the rail's first letter is not under the
     // title. Asked of the scaffold rather than added up here: the height is
     // the bar's own plus the window's top inset, and this arithmetic has
@@ -323,48 +328,56 @@ class _MusicIndexScreenState extends ConsumerState<MusicIndexScreen> {
             children: <Widget>[
               ShellMessageMargin(
                 end: railWidth + endInset,
-                child: WaxScaffold(
-                  title: copy.title,
-                  onBack: () => context.back(
-                    fallback: copy.book == null
-                        ? WaxRoute.music
-                        : WaxRoute.books,
+                child: MediaQuery(
+                  data: media.copyWith(
+                    padding: rtl
+                        ? insets.copyWith(left: endInset)
+                        : insets.copyWith(right: endInset),
                   ),
-                  backSemanticsId: SemanticsIds.navBack,
-                  largeTitle: false,
-                  controller: _scroll,
-                  actions: const <Widget>[SearchAction()],
-                  slivers: <Widget>[
-                    SliverToBoxAdapter(
-                      child: _Toolbar(
-                        dimension: dimension,
-                        domain: widget.domain,
-                        sort: sort,
-                        count: state.value?.buckets.length,
-                        hasMore: state.value?.hasMore ?? false,
-                        railWidth: fits ? WaxSpace.s24 + lane : 0,
-                        onSort: (value) => ref
-                            .read(musicIndexSortProvider(sortKey).notifier)
-                            .select(value),
-                      ),
+                  child: WaxScaffold(
+                    title: copy.title,
+                    onBack: () => context.back(
+                      fallback: copy.book == null
+                          ? WaxRoute.music
+                          : WaxRoute.books,
                     ),
-                    SliverPadding(
-                      // Room for the rail, which floats over the list's
-                      // trailing edge rather than taking a column of its own:
-                      // a column would narrow every row on a phone to buy a
-                      // strip that is only useful while a finger is on it.
-                      padding: EdgeInsetsDirectional.only(end: railWidth),
-                      sliver: AsyncSliverFace<MusicIndexState>(
-                        state: state,
-                        // The whole body of this screen, so the wait is the
-                        // page rather than six rows above empty space.
-                        skeletonFills: true,
-                        errorTitle: copy.loadError,
-                        onRetry: () => ref.invalidate(musicIndexProvider(key)),
-                        builder: (context, value) => _list(value),
+                    backSemanticsId: SemanticsIds.navBack,
+                    largeTitle: false,
+                    controller: _scroll,
+                    actions: const <Widget>[SearchAction()],
+                    slivers: <Widget>[
+                      SliverToBoxAdapter(
+                        child: _Toolbar(
+                          dimension: dimension,
+                          domain: widget.domain,
+                          sort: sort,
+                          count: state.value?.buckets.length,
+                          hasMore: state.value?.hasMore ?? false,
+                          railWidth: fits ? WaxSpace.s24 + lane : 0,
+                          onSort: (value) => ref
+                              .read(musicIndexSortProvider(sortKey).notifier)
+                              .select(value),
+                        ),
                       ),
-                    ),
-                  ],
+                      SliverPadding(
+                        // Room for the rail, which floats over the list's
+                        // trailing edge rather than taking a column of its own:
+                        // a column would narrow every row on a phone to buy a
+                        // strip that is only useful while a finger is on it.
+                        padding: EdgeInsetsDirectional.only(end: railWidth),
+                        sliver: AsyncSliverFace<MusicIndexState>(
+                          state: state,
+                          // The whole body of this screen, so the wait is the
+                          // page rather than six rows above empty space.
+                          skeletonFills: true,
+                          errorTitle: copy.loadError,
+                          onRetry: () =>
+                              ref.invalidate(musicIndexProvider(key)),
+                          builder: (context, value) => _list(value),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               if (railed)

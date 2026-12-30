@@ -497,6 +497,41 @@ MirrorDatabase _upgradedFromV9() {
   );
 }
 
+/// The schema as v10 left it: v9's, with where a mirrored track's artist
+/// and album lead. The path v11 runs on.
+final _v10Schema = [
+  for (final statement in _v9Schema)
+    statement.replaceFirst(
+      '"sort_key" TEXT NOT NULL, ',
+      '"sort_key" TEXT NOT NULL, "artist_pid" TEXT NULL, '
+          '"album_pid" TEXT NULL, ',
+    ),
+];
+
+/// The same, for a v10 install that was up to date, with an episode the
+/// mirror names no show of.
+MirrorDatabase _upgradedFromV10() {
+  return MirrorDatabase(
+    NativeDatabase.memory(
+      setup: (raw) {
+        for (final statement in _v10Schema) {
+          raw.execute(statement);
+        }
+        raw.execute(
+          'INSERT INTO mirror_items (pid, ulid, media_type, title, '
+          "duration_ms, sort_key) VALUES ('ep-Z', 'Z', 'podcast', "
+          "'Second Breakfast', 1000, 'second breakfast');",
+        );
+        raw.execute(
+          'INSERT INTO sync_cursors (id, catalog_since, server_since, '
+          "server_account) VALUES (1, 'cur-10', 'scur-10', 'us-1');",
+        );
+        raw.userVersion = 10;
+      },
+    ),
+  );
+}
+
 /// Every table's columns, as sqlite reports them: name, type, and
 /// whether it is required. What a migration has to end up matching.
 Future<Map<String, List<String>>> _columns(MirrorDatabase db) async {
@@ -565,6 +600,7 @@ void main() {
       ('v7', _upgradedFromV7),
       ('v8', _upgradedFromV8),
       ('v9', _upgradedFromV9),
+      ('v10', _upgradedFromV10),
     ]) {
       final upgraded = open();
       try {
@@ -758,6 +794,43 @@ void main() {
     final cursors = await db.select(db.syncCursors).getSingle();
     expect((cursors.catalogSince, cursors.serverSince), ('cur-10', 'scur-9'));
     expect(await db.select(db.queueEntries).get(), hasLength(1));
+  });
+
+  test('v10 upgrades and resnapshots, so a mirrored episode gains its '
+      'show', () async {
+    final db = _upgradedFromV10();
+    final repo = _CatalogByKind();
+    final engine = SyncEngine(
+      db: db,
+      repository: repo,
+      channelFactory: neverConnects(),
+    );
+    addTearDown(() async {
+      engine.dispose();
+      await db.close();
+    });
+    expect((await mirrorItemByPid(db, 'ep-Z'))!.showPid, isNull);
+    repo.snapshot = const CatalogSyncPage(
+      entries: [
+        CatalogSyncEntry(
+          op: 'upsert',
+          pid: 'ep-Z',
+          item: ItemSummary(
+            pid: 'ep-Z',
+            mediaType: MediaType.podcast,
+            title: 'Second Breakfast',
+            showPid: 'pc-S',
+            durationMs: 1000,
+          ),
+        ),
+      ],
+      nextSince: 'cur-11',
+    );
+
+    await engine.pullCatalog();
+
+    expect(repo.deltaCalls, isEmpty);
+    expect((await mirrorItemByPid(db, 'ep-Z'))!.showPid, 'pc-S');
   });
 
   test(

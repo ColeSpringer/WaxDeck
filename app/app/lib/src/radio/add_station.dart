@@ -219,14 +219,16 @@ class _StationDialogState extends ConsumerState<_StationDialog>
         if (mounted) setState(() => _results = results);
       } on WaxDeckApiException catch (e) {
         if (mounted) {
-          // The way out manual entry leaves open, said with the failure
-          // that implies it rather than beside every message this slot
-          // shows.
-          setState(
-            () => _error = FormRefusal(
+          setState(() {
+            // The last search's stations are not this one's.
+            _results = null;
+            // The way out manual entry leaves open, said with the failure
+            // that implies it rather than beside every message this slot
+            // shows.
+            _error = FormRefusal(
               l10n.radioSearchFailedHint(explainError(l10n, e)),
-            ),
-          );
+            );
+          });
         }
       }
     });

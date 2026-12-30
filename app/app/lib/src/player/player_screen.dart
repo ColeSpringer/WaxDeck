@@ -546,12 +546,9 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
   bool get _music => _item.mediaType == MediaType.music;
   bool get _book => _item.mediaType == MediaType.audiobook;
 
-  /// The episode being played, when the layer above resolved one. The
-  /// show pid hangs off it, and the per-show controls hang off that.
-  EpisodeSummary? get _episode {
-    final item = _item;
-    return item is EpisodeSummary ? item : null;
-  }
+  /// What plays, when it is an episode that names its show, which the
+  /// per-show controls hang off.
+  ItemSummary? get _episode => _item.showPid == null ? null : _item;
 
   /// Read at tap time, never at build time: this rebuilds when what is
   /// playing changes, not as it plays, so a captured position would be
@@ -1013,7 +1010,7 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
             ref: ref,
           ).markPlayed(context, _episode!, playPidsKey(<String>[_item.pid])),
           _PlayerMenuAction.goToShow => Future<void>.sync(
-            () => context.go(WaxRoute.show(_episode!.showPid)),
+            () => context.go(WaxRoute.show(_episode!.showPid!)),
           ),
           // Pushed over the player rather than replacing it: both are
           // views of the same playback, and leaving either lands back on
@@ -1042,13 +1039,9 @@ class _PlayerFaceState extends ConsumerState<PlayerFace> {
 
   /// The show's support pointer, when its feed declares one.
   PodcastFunding? get _funding {
-    final episode = _episode;
-    if (episode == null) return null;
-    return ref
-        .watch(podcastDetailProvider(episode.showPid))
-        .value
-        ?.show
-        .funding;
+    final show = _item.showPid;
+    if (show == null) return null;
+    return ref.watch(podcastDetailProvider(show)).value?.show.funding;
   }
 
   /// The per-medium verbs.

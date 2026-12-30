@@ -267,9 +267,8 @@ extension _SessionMedia on PlaybackSession {
   Future<void> _readConfig() async {
     final first = !_configAnswered;
     try {
-      final it = item;
-      if (item.mediaType == MediaType.podcast && it is EpisodeSummary) {
-        final detail = await repository.getPodcast(it.showPid);
+      if (item.showPid case final show?) {
+        final detail = await repository.getPodcast(show);
         _showSettings = detail.settings;
       } else if (_isBook) {
         final detail = await repository.getBook(item.pid);

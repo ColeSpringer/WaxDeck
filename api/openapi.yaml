@@ -16135,6 +16135,12 @@ components:
             album entity behind it. Absent when the track belongs to no
             album.
           example: al-01JZX5N8QW3F4V9T2B7KD3M9R6
+        showPid:
+          type: string
+          description: >
+            The show an episode belongs to, which `artist` and `album`
+            name. Episodes only.
+          example: pc-01JZX5N8QW3F4V9T2B7KD3M9R6
         albumArtist:
           type: string
           description: >
@@ -27588,10 +27594,6 @@ components:
           description: Episode fields beyond the generic summary row.
           required: [showPid, downloaded]
           properties:
-            showPid:
-              type: string
-              description: The show this episode belongs to.
-              example: pc-01JZX5N8QW3F4V9T2B7KD3M9R6
             season:
               type: integer
               description: Season number, when the feed declares one.

@@ -305,6 +305,58 @@ void main() {
     }),
   );
 
+  for (final direction in TextDirection.values) {
+    testWidgets('the rail, the rows and the scrollbar stand clear of a panel '
+        'over the page (${direction.name})', (tester) async {
+      const insets = FakeViewPadding(left: 20, right: 40);
+      tester.view
+        ..padding = insets
+        ..viewPadding = insets;
+      final rtl = direction == TextDirection.rtl;
+      // As the frame says it, the inset the panel stands inside included.
+      final cover = 360.0 + (rtl ? 20 : 40);
+      final repository = FakeRepository()
+        ..facets['artist'] = <FacetBucket>[
+          for (var i = 0; i < 60; i++) _artist('Artist $i'),
+        ];
+      await _pump(
+        tester,
+        Directionality(
+          textDirection: direction,
+          child: WaxPanelCover(
+            end: cover,
+            child: const MusicIndexScreen(dimension: MusicDimension.artists),
+          ),
+        ),
+        repository,
+        size: const Size(1000, 700),
+      );
+
+      // How far in from the page's end [rect] stands, and its near edge.
+      double from(Rect rect) => rtl ? rect.left : 1000 - rect.right;
+      double inner(Rect rect) => rtl ? rect.right : 1000 - rect.left;
+      final rail = tester.getRect(find.byType(FastScrollRail));
+      expect(from(rail), cover + WaxScrollLane.width);
+      expect(
+        from(tester.getRect(find.byType(MediaListRow).first)),
+        inner(rail),
+      );
+      expect(
+        from(tester.getRect(find.byType(FilterChipRow))),
+        greaterThanOrEqualTo(inner(rail)),
+      );
+      expect(
+        tester.widget<ShellMessageMargin>(find.byType(ShellMessageMargin)).end,
+        inner(rail),
+      );
+      expect(
+        from(tester.getRect(find.byType(Scrollbar).first)),
+        cover,
+        reason: 'the scrollbar',
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  }
+
   testWidgets('a rail too short to draw takes no room', (tester) async {
     final repository = FakeRepository()
       ..facets['artist'] = <FacetBucket>[_artist('Mogwai'), _artist('Zebra')];

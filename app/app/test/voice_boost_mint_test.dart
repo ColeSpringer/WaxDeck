@@ -111,7 +111,7 @@ void main() {
   });
 
   test('a toggle on an item that keeps no settings reopens with it', () async {
-    // Reached by pid alone, an episode carries no show to store against.
+    // An episode whose row names no show has none to store it against.
     final session = await started(
       testItem(_episodePid, mediaType: MediaType.podcast),
     );

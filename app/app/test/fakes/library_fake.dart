@@ -479,6 +479,7 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
       // menus the app never draws.
       artistPid: item.artistPid,
       albumPid: item.albumPid,
+      showPid: item.showPid,
       trackNumber: item.trackNumber,
       discNumber: item.discNumber,
       sortKey: item.sortKey,

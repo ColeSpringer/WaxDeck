@@ -608,6 +608,7 @@ class ItemDetail extends ItemSummary {
     super.artistPid,
     super.artistKey,
     super.albumPid,
+    super.showPid,
     super.albumArtist,
     super.albumArtistPid,
     super.albumArtistKey,

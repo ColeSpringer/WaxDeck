@@ -1378,6 +1378,7 @@ func summaryJSON(it service.ItemSummary) ItemSummary {
 	if it.AlbumPID != "" {
 		s.AlbumPid = new(it.AlbumPID)
 	}
+	setOpt(&s.ShowPid, it.ShowPID)
 	if it.AlbumArtist != "" {
 		s.AlbumArtist = new(it.AlbumArtist)
 	}
@@ -1424,6 +1425,7 @@ func (s *Server) itemJSON(d service.ItemDetail) Item {
 	if d.AlbumPID != "" {
 		it.AlbumPid = new(d.AlbumPID)
 	}
+	setOpt(&it.ShowPid, d.ShowPID)
 	if d.AlbumArtist != "" {
 		it.AlbumArtist = new(d.AlbumArtist)
 	}

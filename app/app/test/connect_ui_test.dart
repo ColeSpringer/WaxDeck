@@ -997,13 +997,13 @@ void main() {
       const episode = 'ep-01JZX5N8QW3F4V9T2B7KDEP0001';
       final router = await pumpOver(
         tester,
-        // As the item read answers: with no show.
         const [
           ItemSummary(
             pid: episode,
             mediaType: MediaType.podcast,
             title: 'Alpha',
             artist: 'Nightjar',
+            showPid: show,
             durationMs: 30000,
           ),
         ],

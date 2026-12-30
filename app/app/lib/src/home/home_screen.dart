@@ -361,9 +361,8 @@ class _NewEpisodesShelf extends ConsumerWidget {
             // affordance is what plays it. The shelf used to play on
             // tap, which made it the one shelf whose cards could not be
             // looked at first. The canonical location, with the show in
-            // the path: this shelf holds the show pid, so it does not
-            // take the show-less route the generic shelves fall back to
-            // - one card, one location, whichever way it is opened.
+            // the path - one card, one location, whichever way it is
+            // opened.
             onTapItem: (tile) {
               final at = tiles.indexOf(tile);
               if (at < 0) return;

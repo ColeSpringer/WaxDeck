@@ -14,10 +14,13 @@
 //
 // allOf takes exactly one $ref, the base the class extends, plus inline
 // object members; a generated class cannot extend a hand one, redeclare
-// a base property, declare one in two of its parts, or require one the
-// base leaves optional. A class renamed to its base's Dart name folds
-// into the base: the base gains its properties, all optional, and every
-// reference to it is the base; nothing may extend a folded class.
+// a base property, or declare one in two of its parts. One it requires
+// that the base leaves optional is a required parameter of its own and,
+// through an overriding getter, not null; the property then takes neither
+// a default nor null on the base, nor a hint but as. A class renamed to
+// its base's Dart name folds into the base: the base gains its
+// properties, all optional, and every reference to it is the base;
+// nothing may extend a folded class.
 //
 // Fields: a required property is a required parameter, nullable when the
 // spec says nullable, or with a hint default a parameter defaulting to it
@@ -59,6 +62,7 @@ import (
 	"maps"
 	"math"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -155,7 +159,9 @@ type class struct {
 	base   *class
 	subs   []*class
 	fields []*field // own, in document order
-	file   string   // the model file stem: a tag's, or shared
+	// narrow holds the wire names of the base's optional fields c requires.
+	narrow map[string]bool
+	file   string // the model file stem: a tag's, or shared
 }
 
 // all is every field of c, the base chain's first.
@@ -163,7 +169,21 @@ func (c *class) all() []*field {
 	if c.base == nil {
 		return c.fields
 	}
-	return append(slices.Clone(c.base.all()), c.fields...)
+	return append(c.narrowed(c.base.all()), c.fields...)
+}
+
+// narrowed is the base's fields as c has them: a copy of each one c
+// requires and the base does not, required and not null.
+func (c *class) narrowed(base []*field) []*field {
+	out := slices.Clone(base)
+	for i, f := range out {
+		if c.narrow[f.prop] {
+			own := *f
+			own.required, own.nullable, own.narrowedBy = true, false, c
+			out[i] = &own
+		}
+	}
+	return out
 }
 
 // params is c's constructor parameters in order: the base's, then c's own
@@ -171,7 +191,7 @@ func (c *class) all() []*field {
 func (c *class) params() []*field {
 	var out []*field
 	if c.base != nil {
-		out = c.base.params()
+		out = c.narrowed(c.base.params())
 	}
 	for _, f := range c.fields {
 		if f.required {
@@ -200,6 +220,8 @@ type field struct {
 
 	emptyAsNull, omitEmpty, omitDefault, dropNullValues bool
 	unknownAs                                           *string
+
+	narrowedBy *class // the class below the owner that requires it, if one does
 }
 
 // dart is the field's declared Dart type.
@@ -657,8 +679,11 @@ func (m *model) inherited(c *class) (map[string]string, map[string]bool) {
 		for _, name := range o.names {
 			if _, ok := from[name]; !ok {
 				from[name] = b.schema
-				required[name] = o.required[name]
 			}
+		}
+		// A base's requirement stands for one declared further up too.
+		for name := range o.required {
+			required[name] = true
 		}
 	}
 	return from, required
@@ -711,8 +736,14 @@ func (m *model) buildFields(c *class) {
 		switch {
 		case baseFrom[name] == "":
 			m.p.add("spec: %s requires %s, which it does not declare", c.schema, name)
-		case !baseRequired[name]:
+		case baseRequired[name]:
+		case c.fold || !m.narrows(baseFrom[name], name):
 			m.p.add("spec: %s requires %s, which its base %s leaves optional", c.schema, name, baseFrom[name])
+		default:
+			if c.narrow == nil {
+				c.narrow = map[string]bool{}
+			}
+			c.narrow[name] = true
 		}
 	}
 	for _, name := range o.names {
@@ -730,6 +761,17 @@ func (m *model) buildFields(c *class) {
 			c.fields = append(c.fields, f)
 		}
 	}
+}
+
+// narrows says whether a class below schema can require its optional
+// property prop: one whose absence is null, and that no hint but a name
+// changes.
+func (m *model) narrows(schema, prop string) bool {
+	ps := m.own(schema).schemas[prop]
+	hint := m.hints.Models[schema].Fields[prop]
+	hint.As = ""
+	untyped := ps.Value.Type == nil && len(ps.Value.AllOf) == 0
+	return ps.Value.Default == nil && !ps.Value.Nullable && !untyped && reflect.DeepEqual(hint, fieldHint{})
 }
 
 // checkClosed fails additionalProperties on the generated class c's

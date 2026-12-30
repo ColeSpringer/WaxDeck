@@ -499,7 +499,7 @@ mixin _NowPlayingPreload on _NowPlayingCore, _NowPlayingPark {
   Future<ItemSummary> _resolve(String pid) async {
     final known = _known[pid];
     if (known != null) return known;
-    final item = await readItemWithShow(ref.read(repositoryProvider), pid);
+    final item = await ref.read(repositoryProvider).getItem(pid);
     _remember(pid, item);
     return item;
   }

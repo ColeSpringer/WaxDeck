@@ -420,6 +420,7 @@ class ItemSummary {
     this.artistPid,
     this.artistKey,
     this.albumPid,
+    this.showPid,
     this.albumArtist,
     this.albumArtistPid,
     this.albumArtistKey,
@@ -464,6 +465,10 @@ class ItemSummary {
   /// is a series or show title with no album entity behind it. Absent when the
   /// track belongs to no album.
   final String? albumPid;
+
+  /// The show an episode belongs to, which `artist` and `album` name. Episodes
+  /// only.
+  final String? showPid;
 
   /// The album artist the track states, which its album is credited to whoever
   /// guests on the track. Tracks only, and absent when none is stated.

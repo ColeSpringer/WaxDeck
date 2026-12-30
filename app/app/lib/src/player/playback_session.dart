@@ -1284,9 +1284,7 @@ class PlaybackSession {
 
   /// Whether this item keeps settings of its own: an episode its show's,
   /// a book its own.
-  bool get _keepsSettings =>
-      _isBook ||
-      (item.mediaType == MediaType.podcast && item is EpisodeSummary);
+  bool get _keepsSettings => _isBook || item.showPid != null;
 
   /// Reopens the loaded media where it stands, for a change only a
   /// freshly minted stream can carry: the server's stream, or the device

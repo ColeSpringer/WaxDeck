@@ -45,7 +45,7 @@ class EpisodeActions {
   static void _refused(
     AskedFrom asked,
     AppLocalizations l10n,
-    EpisodeSummary episode,
+    ItemSummary episode,
     String subject,
     String refusal, {
     String? what,
@@ -239,7 +239,7 @@ class EpisodeActions {
   /// its control draws busy and a second press is dropped.
   Future<void> markPlayed(
     BuildContext context,
-    EpisodeSummary episode,
+    ItemSummary episode,
     String progressKey,
   ) async {
     final l10n = context.l10n;

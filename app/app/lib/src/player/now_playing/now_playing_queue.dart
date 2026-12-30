@@ -186,8 +186,8 @@ mixin _NowPlayingQueue
       messenger.withdraw(ShellChannel.playback, pid);
     }
     final entry = ref.read(queueControllerProvider).currentEntry;
-    if (_known[entry?.pid] case EpisodeSummary(:final showPid)) {
-      messenger.withdraw(ShellChannel.podcasts, showPlaySubject(showPid));
+    if (_known[entry?.pid]?.showPid case final show?) {
+      messenger.withdraw(ShellChannel.podcasts, showPlaySubject(show));
     }
   }
 

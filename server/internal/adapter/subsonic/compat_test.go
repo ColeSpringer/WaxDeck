@@ -11,9 +11,8 @@ func TestEpisodeShape(t *testing.T) {
 	base := service.EpisodeSummary{
 		ItemSummary: service.ItemSummary{
 			PID: "ep-01JZX5N8QW3F4V9T2B7KD3M9R6", Title: "Pilot",
-			Artist: "The Show", DurationMS: 61000,
+			Artist: "The Show", ShowPID: show.PID, DurationMS: 61000,
 		},
-		ShowPID:     show.PID,
 		PublishedNS: 1_700_000_000_000_000_000,
 	}
 

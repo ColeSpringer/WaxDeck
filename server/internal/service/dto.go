@@ -36,6 +36,7 @@ type ItemSummary struct {
 	Album      string
 	ArtistPID  string
 	AlbumPID   string
+	ShowPID    string // an episode's show; empty for any other kind
 	TrackNo    int
 	DiscNo     int
 	SortKey    string

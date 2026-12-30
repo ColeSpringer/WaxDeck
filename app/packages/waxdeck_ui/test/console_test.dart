@@ -1493,4 +1493,47 @@ void main() {
     await tester.pumpAndSettle();
     expect(answer, isTrue);
   });
+
+  testWidgets('the two confirmations stand on one surface', (tester) async {
+    final surfaces = <Color?>[];
+    for (final ask in <Future<bool> Function(BuildContext)>[
+      (context) => showPlainConfirm(
+        context,
+        title: 'Prune the cache?',
+        message: 'Pruned answers are asked for again.',
+        confirmLabel: 'Prune cache',
+      ),
+      (context) => showTypedConfirm(
+        context,
+        title: 'Clear the slot?',
+        confirmWord: 'CLEAR',
+        confirmLabel: 'Clear slot',
+      ),
+    ]) {
+      await _pump(
+        tester,
+        Builder(
+          builder: (context) =>
+              WaxButton(label: 'Ask', onPressed: () => unawaited(ask(context))),
+        ),
+      );
+      await tester.tap(find.text('Ask'));
+      await tester.pumpAndSettle();
+      surfaces.add(
+        tester
+            .widget<Material>(
+              find
+                  .descendant(
+                    of: find.byType(Dialog),
+                    matching: find.byType(Material),
+                  )
+                  .first,
+            )
+            .color,
+      );
+      Navigator.of(tester.element(find.byType(Dialog))).pop();
+      await tester.pumpAndSettle();
+    }
+    expect(surfaces.first, surfaces.last);
+  });
 }

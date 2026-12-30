@@ -17,3 +17,5 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [12-29-26] For the edit metadata page for a track, if the track was downloaded from youtube it only shows the address without the identifier. So they all look they have the same origin until you click on the origin to actually see the identifier information.
 
 [12-29-26] There is no way to set anything as explicit from what I can tell. Musicbrainz (or any provider i believe) doesn't provide this so it has to be done manually (which i thought we already implemented? or maybe that was just the permissions system for it).
+
+[12-30-26] With the window between 840 and 1199 px wide, an open side panel (queue or lyrics) lies over the page's scrollbar, so it can't be seen or dragged until the panel is closed. The A to Z indexes already make room for the panel, every other page does not. Pages pick their layout from the window's width, so just making room would squeeze desktop layouts into as little as 256 px. The fix is to have pages pick their layout from the width they are actually given.

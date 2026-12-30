@@ -1987,6 +1987,7 @@ class SyncEngine {
       sortKey: item.titleOrderKey,
       artistPid: Value(item.artistPid),
       albumPid: Value(item.albumPid),
+      showPid: Value(item.showPid),
     );
   }
 

@@ -92,15 +92,17 @@ String chapterTitle(AppLocalizations l10n, ChapterMark chapter) =>
 class ShowOverline extends ConsumerWidget {
   const ShowOverline({required this.episode, super.key});
 
-  final EpisodeSummary episode;
+  /// One that names its show.
+  final ItemSummary episode;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final show = episode.showPid!;
     // The summary's own artist line is the show's name and arrives with
     // the item; the detail is watched only so a show renamed elsewhere
     // corrects itself without a reload.
     final name =
-        ref.watch(podcastDetailProvider(episode.showPid)).value?.show.title ??
+        ref.watch(podcastDetailProvider(show)).value?.show.title ??
         episode.artist;
     if (name == null) return const SizedBox.shrink();
     // The episode screen's show link, drawn the same way: one look for
@@ -112,7 +114,7 @@ class ShowOverline extends ConsumerWidget {
       kind: WaxButtonKind.inline,
       maxLines: 1,
       semanticsId: SemanticsIds.playerShow,
-      onPressed: () => context.go(WaxRoute.show(episode.showPid)),
+      onPressed: () => context.go(WaxRoute.show(show)),
     );
   }
 }
@@ -551,10 +553,9 @@ class _VoiceBoostChipState extends ConsumerState<VoiceBoostChip> {
     }
     final asked = AskedFrom.of(context);
     // The show's or the book's, which is what keeps the setting.
-    final subject = switch (widget.session.item) {
-      EpisodeSummary(:final showPid) => showPid,
-      ItemSummary(:final pid) => pid,
-    };
+    final item = widget.session.item;
+    final show = item.showPid;
+    final subject = show ?? item.pid;
     setState(() => _busy = true);
     try {
       // The chip puts itself back when there was nothing to store the
@@ -569,10 +570,7 @@ class _VoiceBoostChipState extends ConsumerState<VoiceBoostChip> {
           location: asked.location,
           channel: _effects,
           subject: subject,
-          name: switch (widget.session.item) {
-            EpisodeSummary(:final artist, :final album) => artist ?? album,
-            ItemSummary(:final title) => title,
-          },
+          name: show == null ? item.title : item.artist ?? item.album,
         );
       }
     } finally {

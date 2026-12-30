@@ -15,6 +15,7 @@ class EpisodeDetail extends EpisodeSummary {
     super.artistPid,
     super.artistKey,
     super.albumPid,
+    required super.showPid,
     super.albumArtist,
     super.albumArtistPid,
     super.albumArtistKey,
@@ -24,7 +25,6 @@ class EpisodeDetail extends EpisodeSummary {
     super.artistSort,
     super.artistSortKey,
     super.artUrl,
-    required super.showPid,
     required super.downloaded,
     super.season,
     super.episodeNumber,
@@ -122,6 +122,7 @@ class EpisodeSummary extends ItemSummary {
     super.artistPid,
     super.artistKey,
     super.albumPid,
+    required String super.showPid,
     super.albumArtist,
     super.albumArtistPid,
     super.albumArtistKey,
@@ -131,7 +132,6 @@ class EpisodeSummary extends ItemSummary {
     super.artistSort,
     super.artistSortKey,
     super.artUrl,
-    required this.showPid,
     required this.downloaded,
     this.season,
     this.episodeNumber,
@@ -145,8 +145,8 @@ class EpisodeSummary extends ItemSummary {
     this.hasEnclosure = false,
   });
 
-  /// The show this episode belongs to.
-  final String showPid;
+  @override
+  String get showPid => super.showPid!;
 
   /// Season number, when the feed declares one.
   final int? season;

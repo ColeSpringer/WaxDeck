@@ -304,7 +304,6 @@ type SubscribeRequest struct {
 // plus the episode dimension.
 type EpisodeSummary struct {
 	ItemSummary
-	ShowPID     string
 	Season      int
 	EpisodeNo   int
 	EpisodeType string
