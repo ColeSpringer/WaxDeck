@@ -335,6 +335,8 @@ func TestAnArtistsSortSpellingReachesTheFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	spellingScan(t, ctx, svc)
+	// The sweep is cached under the feed's position while it trails.
+	feedCaughtUp(t, ctx, svc)
 	want := map[string]string{"Alpha": "Alpha, The", "Beta": "Beta, The", "Gamma": "Gamma, The", "Delta": "", "Zeta": ""}
 	got := sorts()
 	for name, w := range want {

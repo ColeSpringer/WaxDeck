@@ -165,6 +165,11 @@ type Service struct {
 	// group restarts Run.
 	releaseOnce sync.Once
 
+	// saving is held from reading a session to writing its row, so rows
+	// land in the order they were read: the database's pool picks among
+	// its waiters at random. Taken before mu, never under it.
+	saving sync.Mutex
+
 	mu         sync.Mutex
 	sessions   map[string]*session
 	byEndpoint map[string]string // endpoint id -> active session id
@@ -1610,6 +1615,8 @@ func (s *Service) flushListen(ctx context.Context, userID string, lt *listenTrac
 // persist checkpoints the session row. One that ended behind a place its
 // queue was heard out from leaves none.
 func (s *Service) persist(ctx context.Context, sess *session, active bool) {
+	s.saving.Lock()
+	defer s.saving.Unlock()
 	s.mu.Lock()
 	at := sess.updatedAt
 	behind := sess.behind()
@@ -1630,7 +1637,7 @@ func (s *Service) persist(ctx context.Context, sess *session, active bool) {
 	}
 	s.mu.Unlock()
 	if behind && !row.Active {
-		s.dropPlaces(ctx, row.UserID, row.SourceKey, at)
+		s.dropPlacesSaving(ctx, row.UserID, row.SourceKey, at)
 		return
 	}
 	if err := s.cfg.Store.SavePlaybackSession(ctx, row); err != nil {
@@ -1640,6 +1647,13 @@ func (s *Service) persist(ctx context.Context, sess *session, active bool) {
 
 // dropPlaces forgets every place of a queue up to at.
 func (s *Service) dropPlaces(ctx context.Context, userID, key string, at time.Time) {
+	s.saving.Lock()
+	defer s.saving.Unlock()
+	s.dropPlacesSaving(ctx, userID, key, at)
+}
+
+// dropPlacesSaving is dropPlaces for a caller that holds s.saving.
+func (s *Service) dropPlacesSaving(ctx context.Context, userID, key string, at time.Time) {
 	if err := s.cfg.Store.DropPlaybackSessions(ctx, userID, key, at.UnixNano()); err != nil {
 		s.cfg.Logger.Warn("dropping a queue's older places", "err", err)
 	}

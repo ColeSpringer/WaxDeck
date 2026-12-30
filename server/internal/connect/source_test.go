@@ -555,13 +555,15 @@ func TestAnEndedRowIsAnnouncedOnceWritten(t *testing.T) {
 	p = newPhone(t, func(c *Config) {
 		store := c.Store
 		c.InvalidatePlayer = func() {
+			// Held over the read: the disconnect and the teardown announce
+			// at once, and the older read must not be recorded last.
+			mu.Lock()
+			defer mu.Unlock()
 			rows, err := store.EndedPlaybackSessions(context.Background(), "us-alice", nil, sessionKeepPerKind)
 			if err != nil {
 				t.Error(err)
 			}
-			mu.Lock()
 			seen = len(rows)
-			mu.Unlock()
 		}
 	})
 	p.play(albumBlue, twoTracks, 0, 5*time.Second)
@@ -571,5 +573,44 @@ func TestAnEndedRowIsAnnouncedOnceWritten(t *testing.T) {
 	defer mu.Unlock()
 	if seen != 1 {
 		t.Errorf("the last announcement found %d ended rows, want one", seen)
+	}
+}
+
+// A checkpoint waiting for the database as the phone disconnects does not
+// land over the row that says the queue ended. The pool picks among those
+// waiting at random, so one round proves little.
+func TestACheckpointInHandDoesNotReviveAnEndedRow(t *testing.T) {
+	t.Parallel()
+	p := newPhone(t)
+	writer := p.svc.cfg.Store.Writer()
+	for round := range 12 {
+		p.connect("se-phone")
+		p.play(albumBlue, twoTracks, 0, 5*time.Second)
+		busy, err := writer.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waits := writer.Stats().WaitCount
+		checkpointed := make(chan struct{})
+		go func() {
+			defer close(checkpointed)
+			p.svc.checkpointPlaying(context.Background())
+		}()
+		waitFor(t, func() bool { return writer.Stats().WaitCount == waits+1 })
+		p.svc.OnDisconnect(context.Background(), p.link)
+		// Long enough for the teardown to reach the pool, were it not held
+		// back until the checkpoint is written.
+		for end := time.Now().Add(20 * time.Millisecond); time.Now().Before(end) && writer.Stats().WaitCount == waits+1; {
+			time.Sleep(time.Millisecond)
+		}
+		if err := busy.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		<-checkpointed
+		waitDrained(t, p.svc.cfg.Group)
+		if got := names(p.history()); !slices.Equal(got, []string{"Blue"}) {
+			t.Fatalf("round %d: stopped queues = %v, want the album just left", round, got)
+		}
+		p.at.advance(reportGrace + time.Second)
 	}
 }
