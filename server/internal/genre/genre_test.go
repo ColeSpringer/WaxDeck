@@ -87,6 +87,37 @@ func TestNormalizeScalarDeduplicates(t *testing.T) {
 	}
 }
 
+func TestChangeKeepsTheOtherGenres(t *testing.T) {
+	n := mustNew(t, genre.Default())
+	for _, c := range []struct {
+		what, scalar string
+		add, remove  []string
+		want         string
+		changed      bool
+	}{
+		{"added at the end", "Rock; Dub", []string{"Ska"}, nil, "Rock; Dub; Ska", true},
+		{"added to none", "", []string{"Ska", "Rock"}, nil, "Ska; Rock", true},
+		{"held already", "Rock; Dub", []string{"rock"}, nil, "Rock; Dub", false},
+		{"held under an alias", "Rap", []string{"Hip Hop"}, nil, "Rap", false},
+		{"written as the tree has it", "Rock", []string{"rap"}, nil, "Rock; Hip Hop", true},
+		{"added twice", "Rock", []string{"Rap", "Hip-Hop"}, nil, "Rock; Hip Hop", true},
+		{"taken off", "Rock; Dub; Ska", nil, []string{"dub"}, "Rock; Ska", true},
+		{"taken off by its other name", "Rock; Rap", nil, []string{"Hip Hop"}, "Rock", true},
+		{"the last one taken off", "Rock", nil, []string{"Rock"}, "", true},
+		{"not there to take off", "Rock", nil, []string{"Dub"}, "Rock", false},
+		{"both", "Rock; Dub", []string{"Ska"}, []string{"Dub"}, "Rock; Ska", true},
+		{"unknown to the tree", "Sea Shanty Revival", []string{"Klunk"}, nil, "Sea Shanty Revival; Klunk", true},
+		{"two in one name", "Rock", []string{"Singer/Songwriter"}, nil, "Rock; Singer; Songwriter", true},
+		{"kept as it is written", "hiphop; rock", []string{"Hip Hop"}, nil, "hiphop; rock", false},
+		{"the kept ones spelled as the tree has them", "Rap; Hip-Hop; rock", []string{"Ska"}, nil, "Hip Hop; Rock; Ska", true},
+	} {
+		got, changed := n.Change(c.scalar, c.add, c.remove)
+		if got != c.want || changed != c.changed {
+			t.Errorf("%s: Change(%q, %q, %q) = %q, %v; want %q, %v", c.what, c.scalar, c.add, c.remove, got, changed, c.want, c.changed)
+		}
+	}
+}
+
 func TestParentGrouping(t *testing.T) {
 	n := mustNew(t, genre.Default())
 	if got := n.Parent("thrash"); got != "Metal" {

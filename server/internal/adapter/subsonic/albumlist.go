@@ -103,13 +103,7 @@ func indexOrder(idx *index, q listQuery) ([]*album, bool) {
 		})
 		return albums, true
 	case "byGenre":
-		var albums []*album
-		for _, al := range idx.albums {
-			if al.hasGenre(q.genre) {
-				albums = append(albums, al)
-			}
-		}
-		return albums, true
+		return idx.genreNamed(q.genre).albums, true
 	}
 	return nil, false
 }

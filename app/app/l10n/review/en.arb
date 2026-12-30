@@ -1086,7 +1086,7 @@
   },
   "reviewUndo": "Undo",
   "@reviewUndo": {
-    "description": "Action on the confirmation of a decision, one entry's or a bulk one's: takes it back, as the entry's own Revert or Reopen does. Also what a refusal of that calls it, after the entry's title."
+    "description": "Action on the confirmation of a decision, one entry's or a bulk one's: takes it back, as the entry's own Revert or Reopen does. Also what a refusal of that calls it, after the entry's title. And on one staged genre change in the metadata editors: takes it off the save."
   },
   "reviewUndoing": "Taking it back...",
   "@reviewUndoing": {

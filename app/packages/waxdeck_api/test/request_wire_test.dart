@@ -360,6 +360,42 @@ final _rows = <_Row>[
     long: true,
   ),
   _Row(
+    'bulkEditMetadata sends genres by name, and no fields where none is set',
+    (c) => c.bulkEditMetadata(
+      itemPids: ['tr-1'],
+      genres: const GenreChange(add: ['Ska'], remove: ['Dub']),
+    ),
+    'POST',
+    '/items/bulk-edit',
+    json: {
+      'itemPids': ['tr-1'],
+      'genres': {
+        'add': ['Ska'],
+        'remove': ['Dub'],
+      },
+      'writeBack': false,
+      'skipLocked': false,
+      'force': false,
+    },
+    answer: {'edited': <Object?>[]},
+    long: true,
+  ),
+  _Row(
+    "editAlbumGenres waits for every track's file to be written",
+    (c) => c.editAlbumGenres('al-1', add: ['Ska'], writeBack: true),
+    'PATCH',
+    '/albums/al-1/genres',
+    json: {
+      'add': ['Ska'],
+      'remove': <Object?>[],
+      'writeBack': true,
+      'lock': true,
+      'force': false,
+    },
+    answer: {'edited': <Object?>[]},
+    long: true,
+  ),
+  _Row(
     'refreshEntityArtwork fills an empty slot by default',
     (c) => c.refreshEntityArtwork('artist', 'ar-1'),
     'POST',

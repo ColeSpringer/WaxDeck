@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -406,10 +408,31 @@ func TestSubsonicGenreAlbumsAndTopSongs(t *testing.T) {
 		m := jmap(g)
 		counts[m["value"].(string)] = [2]float64{m["songCount"].(float64), m["albumCount"].(float64)}
 	}
-	for genre, want := range map[string][2]float64{"Pop": {3, 2}, "Rock": {2, 1}, "Jazz": {1, 1}, "Soul": {1, 1}} {
+	for genre, want := range map[string][2]float64{"Pop": {3, 2}, "Rock": {2, 1}, "Dub": {1, 1}, "Jazz": {1, 1}, "Soul": {1, 1}} {
 		if counts[genre] != want {
 			t.Errorf("%s = %v songs/albums, want %v", genre, counts[genre], want)
 		}
+	}
+	if len(counts) != 5 {
+		t.Errorf("genres = %v, want the five names alone", counts)
+	}
+
+	// A track of two genres answers for each, on every read by genre.
+	for genre, want := range map[string]string{"Dub": "Old Three", "Rock": "Old One, Old Three", "rock": "Old One, Old Three"} {
+		q := "&genre=" + url.QueryEscape(genre)
+		for view, key := range map[string]string{"getSongsByGenre": "songsByGenre", "getRandomSongs": "randomSongs"} {
+			songs := songsByTitle(mustOK(t, h, secret, "test", view, q+"&size=50"), key)
+			if got := strings.Join(slices.Sorted(maps.Keys(songs)), ", "); got != want {
+				t.Errorf("%s of %s = [%s], want [%s]", view, genre, got, want)
+			}
+		}
+		if got, _ := albumListNames(t, h, secret, "&type=byGenre"+q); strings.Join(got, ", ") != "Old Record" {
+			t.Errorf("albums of %s = %v, want Old Record", genre, got)
+		}
+	}
+	three := songsByTitle(mustOK(t, h, secret, "test", "getSongsByGenre", "&genre=Rock"), "songsByGenre")["Old Three"]
+	if three["genre"] != "Rock" || fmt.Sprint(three["genres"]) != "[map[name:Rock] map[name:Dub]]" {
+		t.Errorf("Old Three carries %v and %v, want Rock, and Rock and Dub", three["genre"], three["genres"])
 	}
 
 	top := func(artist, extra string) string {

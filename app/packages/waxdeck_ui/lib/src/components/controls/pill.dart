@@ -98,38 +98,46 @@ class WaxPill extends StatelessWidget {
       busy: busy,
       borderRadius: WaxRadius.pill,
       onPressed: onPressed,
-      child: Ink(
-        decoration: BoxDecoration(
-          color: selected
-              ? colors.accentContainer
-              : (surface ?? colors.surface2),
-          borderRadius: WaxRadius.pill,
-          border: Border.all(color: selected ? colors.accent : colors.hairline),
-        ),
-        child: InkWell(
-          borderRadius: WaxRadius.pill,
-          onTap: onPressed,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: WaxSpace.s12,
-              vertical: WaxSpace.s8,
+      // A Material of its own: on the page's, which a scroller between the two
+      // does not repaint, the fill stays where the pill was before it moved.
+      child: Material(
+        type: MaterialType.transparency,
+        animationDuration: Duration.zero,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: selected
+                ? colors.accentContainer
+                : (surface ?? colors.surface2),
+            borderRadius: WaxRadius.pill,
+            border: Border.all(
+              color: selected ? colors.accent : colors.hairline,
             ),
-            // The spinner at a glyph's size, held to the word's line so
-            // a pill going busy keeps its height as well as its width.
-            child: busy
-                ? ReservedSize(
-                    reserve: word,
-                    child: WaxSpinner(
-                      color: foreground,
-                      size: math.min(
-                        16,
-                        MediaQuery.textScalerOf(context)
-                                .scale(style.fontSize ?? 16) *
-                            (style.height ?? 1),
+          ),
+          child: InkWell(
+            borderRadius: WaxRadius.pill,
+            onTap: onPressed,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: WaxSpace.s12,
+                vertical: WaxSpace.s8,
+              ),
+              // The spinner at a glyph's size, held to the word's line so
+              // a pill going busy keeps its height as well as its width.
+              child: busy
+                  ? ReservedSize(
+                      reserve: word,
+                      child: WaxSpinner(
+                        color: foreground,
+                        size: math.min(
+                          16,
+                          MediaQuery.textScalerOf(context)
+                                  .scale(style.fontSize ?? 16) *
+                              (style.height ?? 1),
+                        ),
                       ),
-                    ),
-                  )
-                : word,
+                    )
+                  : word,
+            ),
           ),
         ),
       ),

@@ -227,7 +227,7 @@ func TestAnEditThatRenamesNothingLeavesTheReleaseStanding(t *testing.T) {
 				if len(songs) == 1 {
 					_, err = r.svc.Editor.EditItemMetadata(r.ctx, r.uc, api[0], fields, MetadataEditParams{WriteBack: true, Lock: true, Force: true})
 				} else {
-					_, err = r.svc.Editor.BulkEditMetadata(r.ctx, r.uc, api, fields, true, false, true)
+					_, err = r.svc.Editor.BulkEditMetadata(r.ctx, r.uc, api, BulkEditParams{Fields: fields, WriteBack: true, Force: true})
 				}
 				r.must(err)
 				for _, when := range []string{"edited", "read again"} {

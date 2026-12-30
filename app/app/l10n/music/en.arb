@@ -124,6 +124,35 @@
   "@musicAlbumFillUnsavedIdHelp": {
     "description": "Under the button that fills an album in, and its tip, while it takes no press: the release ID typed in the field above is not saved yet."
   },
+  "musicAlbumGenresApply": "Save genres",
+  "@musicAlbumGenresApply": {
+    "description": "Button that writes the staged genre changes to the album's tracks."
+  },
+  "musicAlbumGenresHelp": "Saved on the tracks. Each track keeps its other genres.",
+  "@musicAlbumGenresHelp": {
+    "description": "Line under the album editor's genres heading: where a change goes and what it leaves alone."
+  },
+  "musicAlbumGenresSaved": "{count, plural, =1{Updated 1 track} other{Updated {count} tracks}}",
+  "@musicAlbumGenresSaved": {
+    "description": "Message after an album's genres were saved: how many of its tracks changed.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "musicAlbumGenresTitle": "Genres",
+  "@musicAlbumGenresTitle": {
+    "description": "Heading of the album editor's genres, and what a save of them that failed is called on the bell, after the album's title."
+  },
+  "musicAlbumGenresUnchanged": "Every track already had it that way",
+  "@musicAlbumGenresUnchanged": {
+    "description": "Message after a save of an album's genres that changed no track."
+  },
+  "musicAlbumGenresWriteBackHelp": "Also writes genres into the files of the changed tracks",
+  "@musicAlbumGenresWriteBackHelp": {
+    "description": "Info tip on the write-back switch of the album editor's genres: which files it reaches, those of the tracks whose genres the save changes and no other."
+  },
   "musicAlbumLoadError": "Could not load this album",
   "@musicAlbumLoadError": {
     "description": "Title of the error state when an album could not be read."

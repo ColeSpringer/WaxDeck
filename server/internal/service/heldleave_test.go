@@ -412,7 +412,7 @@ func TestUndoKeepsWhatAPersonChangedSince(t *testing.T) {
 					for _, n := range songs {
 						pids = append(pids, itemAPIPID(r.item(n)))
 					}
-					_, err := r.svc.Editor.BulkEditMetadata(r.ctx, r.uc, pids, fields, true, false, true)
+					_, err := r.svc.Editor.BulkEditMetadata(r.ctx, r.uc, pids, BulkEditParams{Fields: fields, WriteBack: true, Force: true})
 					r.must(err)
 				}
 				title, on, by, one := "Band - Two (Video)", "Hits", "Channel", "Album"
@@ -955,7 +955,7 @@ func TestASongTypedBackOntoItsOldAlbumLeavesTheReleaseBehind(t *testing.T) {
 			d := r.approve(r.facted("One"), "One")
 			typed := tagSet{"album": "Hits", "album_artist": "Channel", "artist": "Channel", "year": ""}
 			if bulk {
-				_, err := r.svc.Editor.BulkEditMetadata(r.ctx, r.uc, []string{itemAPIPID(r.item("One"))}, typed, true, false, false)
+				_, err := r.svc.Editor.BulkEditMetadata(r.ctx, r.uc, []string{itemAPIPID(r.item("One"))}, BulkEditParams{Fields: typed, WriteBack: true})
 				r.must(err)
 			} else {
 				_, err := r.svc.Editor.EditItemMetadata(r.ctx, r.uc, itemAPIPID(r.item("One")), typed, MetadataEditParams{WriteBack: true, Lock: true})
@@ -998,7 +998,7 @@ func TestABulkEditLeavesASkippedSongsAlbumItsRelease(t *testing.T) {
 			album, facts := r.album("Two"), r.facts("Two")
 			whole := r.whole(album)
 			out, err := r.svc.Editor.BulkEditMetadata(r.ctx, r.uc, []string{itemAPIPID(r.item("One")), itemAPIPID(r.item("Two"))},
-				tagSet{"album": "Hits", "album_artist": "Channel"}, true, true, false)
+				BulkEditParams{Fields: tagSet{"album": "Hits", "album_artist": "Channel"}, WriteBack: true, SkipLocked: true})
 			r.must(err)
 			if len(out.Skipped) != len(locked) {
 				t.Fatalf("the edit passed over %v, want %v", out.Skipped, locked)
@@ -1053,7 +1053,7 @@ func TestAnEditCutShortLeavesTheAlbumItsRelease(t *testing.T) {
 			typed := tagSet{"album": "Hits", "album_artist": "Channel"}
 			var err error
 			if bulk {
-				_, err = r.svc.Editor.BulkEditMetadata(ctx, r.uc, []string{itemAPIPID(it)}, typed, true, false, false)
+				_, err = r.svc.Editor.BulkEditMetadata(ctx, r.uc, []string{itemAPIPID(it)}, BulkEditParams{Fields: typed, WriteBack: true})
 			} else {
 				_, err = r.svc.Editor.EditItemMetadata(ctx, r.uc, itemAPIPID(it), typed, MetadataEditParams{WriteBack: true, Lock: true})
 			}

@@ -608,6 +608,30 @@ void main() {
     ]);
   });
 
+  testWidgets('a name a tag would take for two genres is refused on the '
+      'field', (tester) async {
+    final repo = FakeRepository()
+      ..genreTree = <GenreNode>[const GenreNode(name: 'Soul')];
+    await _pump(tester, _container(repo), const GenreTreeScreen());
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.genreNode('Soul')),
+    );
+    await tester.pumpAndSettle();
+    final name = find.bySemanticsIdentifier(SemanticsIds.genreName);
+    for (final typed in ['R&B/Soul', r'R&B\Soul', 'R&B; Soul']) {
+      await tester.enterText(name, typed);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('separates genres'),
+        findsOneWidget,
+        reason: typed,
+      );
+    }
+    await tester.enterText(name, 'R&B-Soul');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('separates genres'), findsNothing);
+  });
+
   testWidgets('the normalize actions start dry and wet runs', (tester) async {
     final repo = FakeRepository();
     final container = _container(repo);

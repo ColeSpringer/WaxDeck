@@ -556,6 +556,9 @@ abstract final class SemanticsIds {
   static const String albumEditorTotalTracks = 'album-editor-total-tracks';
   static const String albumEditorTracks = 'album-editor-tracks';
   static const String albumFill = 'album-fill';
+  static const String albumGenres = 'album-genres';
+  static const String albumGenresApply = 'album-genres-apply';
+  static const String albumGenresWriteBack = 'album-genres-writeback';
   static const String albumIdentity = 'album-identity';
   static const String albumRewrite = 'album-rewrite';
   static const String albumRewriteApply = 'album-rewrite-apply';
@@ -607,6 +610,7 @@ abstract final class SemanticsIds {
       'metadata-genre-picker-search';
   static String metadataGenreRemove(Object name) =>
       'metadata-genre-remove-$name';
+  static String metadataGenreUndo(Object name) => 'metadata-genre-undo-$name';
   static const String metadataLock = 'metadata-lock';
   static const String metadataOpenAlbum = 'metadata-open-album';
   static const String metadataOpenArtist = 'metadata-open-artist';

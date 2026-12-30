@@ -229,7 +229,7 @@ func TestSinglesNamedAsOneAlbumKeepNoRelease(t *testing.T) {
 	first, _ := f.approve(t, numbered(0, "Release", 0), 0)
 	all, _ := f.approve(t, numbered(1, "Release", 0, 1, 2), 0, 1, 2)
 	pids := []string{itemAPIPID(f.items[0]), itemAPIPID(f.items[1]), itemAPIPID(f.items[2])}
-	if _, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, pids, map[string]string{"album": "Right Name"}, true, false, false); err != nil {
+	if _, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, pids, BulkEditParams{Fields: map[string]string{"album": "Right Name"}, WriteBack: true}); err != nil {
 		t.Fatal(err)
 	}
 	f.revert(t, all)

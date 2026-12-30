@@ -1569,15 +1569,31 @@ components:
             approved match or person set: every group a scan files starts
             as one.
           example: ep
+        genres:
+          type: array
+          default: []
+          description: >
+            The genres of the album's tracks, those most tracks hold
+            first, each under the server vocabulary's name for it. Of the
+            tracks the caller can see. Absent when none has one.
+          items:
+            $ref: "#/components/schemas/AlbumGenre"
+        trackCount:
+          type: integer
+          description: >
+            The tracks of the album the caller can see, which is what
+            `genres` counts out of. Unlike `itemCount` it is there for
+            every caller.
+          example: 12
         mayCurate:
           type: boolean
           description: >
             Whether the caller may change the album's `barcode`, `label`,
-            `catalog_number`, `media` and `country` (`editEntity`) and
-            fill them in from its release (`fillAlbumFromRelease`): an
-            administrator, or somebody whose uploads brought in every
-            track on it, those they cannot see counted too. Absent when
-            they may not.
+            `catalog_number`, `media` and `country` (`editEntity`), fill
+            them in from its release (`fillAlbumFromRelease`) and change
+            its genres (`editAlbumGenres`): an administrator, or somebody
+            whose uploads brought in every track on it, those they cannot
+            see counted too. Absent when they may not.
         mayFill:
           type: boolean
           description: >
@@ -1607,6 +1623,20 @@ components:
           example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         artSource:
           $ref: "#/components/schemas/ArtSource"
+
+    AlbumGenre:
+      type: object
+      description: One genre of an album, and how many of its tracks hold it.
+      required: [name, trackCount]
+      properties:
+        name:
+          type: string
+          description: The genre.
+          example: Rock
+        trackCount:
+          type: integer
+          description: The tracks that hold it, of the album's `trackCount`.
+          example: 12
 
     Item:
       allOf:

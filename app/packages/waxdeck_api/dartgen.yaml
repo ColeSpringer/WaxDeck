@@ -28,6 +28,7 @@ models:
       artistAliasKeys: {default: []}
       mayCurate: {default: false}
       mayFill: {default: false}
+      trackCount: {default: 0}
   AlbumFill:
     fields:
       creditsUnanswered: {default: false}
@@ -655,6 +656,7 @@ operations:
   # With write-back the server writes every file the entity or the batch has
   # before it answers, here and in renameEntity, bulkEditMetadata and
   # setEntityArtwork.
+  editAlbumGenres: {long: true}
   editEntity: {long: true}
   enrichItem: {long: true}
   exchangeOidcCode: {as: oidcExchange, hand: true}

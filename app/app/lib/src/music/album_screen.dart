@@ -175,7 +175,9 @@ class AlbumScreen extends ConsumerWidget {
                 _TrackList(tracks: tracks, facts: facts, albumPid: pid),
           ),
           if (tracks.isNotEmpty)
-            SliverToBoxAdapter(child: _ReleaseDetail(track: tracks.first)),
+            SliverToBoxAdapter(
+              child: _ReleaseDetail(pid: pid, track: tracks.first),
+            ),
           if (state.hasValue)
             SliverToBoxAdapter(child: _AlbumIdentity(pid: pid)),
         ],
@@ -621,16 +623,20 @@ class _TrackList extends ConsumerWidget {
 /// The technical line at the end of the list: what this release is, in
 /// mono, where somebody looking for it will find it and nobody else has
 /// to meet it.
+///
+/// The codec is one track's, for all of them. The year and the genres are the
+/// album's own, since a first track can lack a genre the others hold.
 class _ReleaseDetail extends ConsumerWidget {
-  const _ReleaseDetail({required this.track});
+  const _ReleaseDetail({required this.pid, required this.track});
 
+  final String pid;
   final ItemSummary track;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final sizeClass = WaxSizeClass.of(context);
     final detail = ref.watch(itemDetailProvider(track.pid)).value;
-    if (detail == null) return const SizedBox(height: WaxSpace.s32);
+    final album = ref.watch(albumDetailProvider(pid)).value;
     // Asked for rather than guarded on the codec: a release with a
     // sample rate and no codec still has something to say, and one with
     // neither answers empty and draws no chip at all.
@@ -639,13 +645,13 @@ class _ReleaseDetail extends ConsumerWidget {
     // governs. A year and a genre are what a release is about; the
     // format is what the file is, which is the distinction the switch
     // draws.
-    final codec = ref.watch(technicalDetailsProvider)
+    final codec = ref.watch(technicalDetailsProvider) && detail != null
         ? codecChipLabel(context.l10n, detail)
         : '';
     final chips = <String>[
       if (codec.isNotEmpty) codec,
-      if (detail.year != null) '${detail.year}',
-      ...detail.genres,
+      if (album?.year case final year?) '$year',
+      for (final genre in album?.genres ?? const <AlbumGenre>[]) genre.name,
     ];
     if (chips.isEmpty) return const SizedBox(height: WaxSpace.s32);
     return Padding(

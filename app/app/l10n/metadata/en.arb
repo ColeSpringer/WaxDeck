@@ -358,9 +358,51 @@
       }
     }
   },
+  "metadataGenreAdds": "{count, plural, =1{Adds {name} to 1 track} other{Adds {name} to {count} tracks}}",
+  "@metadataGenreAdds": {
+    "description": "What a save will do, under the genres of an album or a selection: the tracks that lack the genre take it. {name} is the genre and is not translated here.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ska"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "metadataGenreOnSome": "{name} · {count} of {total}",
+  "@metadataGenreOnSome": {
+    "description": "A genre only some of an album's or a selection's tracks hold, on its chip and in the genre picker: its name, how many hold it, of how many. {name} is the genre and is not translated here.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Dub"
+      },
+      "count": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "metadataGenrePickerTitle": "Genres",
   "@metadataGenrePickerTitle": {
     "description": "Title of the genre picker sheet."
+  },
+  "metadataGenreRemoves": "{count, plural, =1{Takes {name} off 1 track} other{Takes {name} off {count} tracks}}",
+  "@metadataGenreRemoves": {
+    "description": "What a save will do, under the genres of an album or a selection: the tracks that hold the genre lose it. {name} is the genre and is not translated here.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Dub"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "metadataGenreSearchHint": "Search or type a genre",
   "@metadataGenreSearchHint": {

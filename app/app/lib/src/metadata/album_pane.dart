@@ -21,6 +21,7 @@ import '../shell/semantics_ids.dart';
 import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
+import 'album_genres_section.dart';
 import 'artwork_manager.dart';
 import 'edit_refused.dart';
 import 'entity_editor_screen.dart';
@@ -71,15 +72,16 @@ final _rewriteSeedProvider = FutureProvider.autoDispose
 /// The album half of the release workbench: what the album editor
 /// screen used to be, as a pane. The release before the form - the
 /// cover, the title, and what is on it - then the entity's own fields,
-/// and last the rewrite section for the values that live on the tracks.
+/// and last the genres and the rewrite section for the values that live on
+/// the tracks.
 ///
-/// Somebody who is no administrator has the release and its edition
-/// fields alone: the rest is not theirs to change.
+/// Somebody who is no administrator has the release, its edition fields and
+/// its genres alone: the rest is not theirs to change.
 ///
-/// The entity fields and the track rewrite keep separate Save buttons
-/// deliberately: they write through different endpoints with
-/// independent failure, and one button over both would report success
-/// for a pair of calls of which one failed.
+/// The entity fields, the genres and the track rewrite keep separate Save
+/// buttons deliberately: they write through different endpoints with
+/// independent failure, and one button over them would report success
+/// for calls of which one failed.
 class AlbumPane extends ConsumerStatefulWidget {
   const AlbumPane({
     super.key,
@@ -96,7 +98,7 @@ class AlbumPane extends ConsumerStatefulWidget {
   /// pane in a sheet has a sheet to close first.
   final EditFollow? Function() follow;
 
-  /// Reports whether either form on this pane holds anything unsaved,
+  /// Reports whether any form on this pane holds anything unsaved,
   /// so a host that replaces the pane can ask before it discards
   /// typing. Fired on the edges only.
   final ValueChanged<Unsaved>? onDirtyChanged;
@@ -131,6 +133,9 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
   /// reports up.
   var _rewriteUnsaved = Unsaved.nothing;
 
+  /// The same of the genres section.
+  var _genresUnsaved = Unsaved.nothing;
+
   /// The fields the last save was sent, unless it was refused.
   var _sent = const <String, String>{};
 
@@ -162,7 +167,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
   Unsaved get _unsaved {
     final album = ref.read(albumDetailProvider(widget.pid)).value;
     final changed = album == null ? const <String, String>{} : _changed(album);
-    return Unsaved.of(changed, _sent).and(_rewriteUnsaved);
+    return Unsaved.of(changed, _sent).and(_rewriteUnsaved).and(_genresUnsaved);
   }
 
   void _reportDirty() {
@@ -424,6 +429,19 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
               ],
             ),
             const SizedBox(height: WaxSpace.s32),
+            // With no track to see there is none to put a genre on.
+            if (album.trackCount > 0) ...<Widget>[
+              AlbumGenresSection(
+                album: album,
+                busy: _busy,
+                onBusyChanged: (busy) => setState(() => _busy = busy),
+                onDirtyChanged: (dirty) {
+                  setState(() => _genresUnsaved = dirty);
+                  _reportDirty();
+                },
+              ),
+              const SizedBox(height: WaxSpace.s32),
+            ],
             if (admin) ...<Widget>[
               _rewriteSection(),
               const SizedBox(height: WaxSpace.s32),

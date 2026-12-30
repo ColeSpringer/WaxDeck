@@ -253,6 +253,8 @@ type albumID3 struct {
 	Duration  int    `xml:"duration,attr" json:"duration"`
 	Year      int    `xml:"year,attr,omitempty" json:"year,omitempty"`
 	Genre     string `xml:"genre,attr,omitempty" json:"genre,omitempty"`
+	// Genres is OpenSubsonic's list of every genre, where Genre is one.
+	Genres []itemGenre `xml:"genres,omitempty" json:"genres,omitempty"`
 
 	// ExplicitStatus follows the child field of the same name: any
 	// member track asserting the advisory marks the album, so a badge
@@ -290,25 +292,27 @@ type albumList2 struct {
 // that a wrong "clean" would be worse than the unknown an absent
 // attribute already reads as.
 type child struct {
-	ID          string `xml:"id,attr" json:"id"`
-	Parent      string `xml:"parent,attr,omitempty" json:"parent,omitempty"`
-	IsDir       bool   `xml:"isDir,attr" json:"isDir"`
-	Title       string `xml:"title,attr" json:"title"`
-	SortName    string `xml:"sortName,attr,omitempty" json:"sortName,omitempty"`
-	Album       string `xml:"album,attr,omitempty" json:"album,omitempty"`
-	Artist      string `xml:"artist,attr,omitempty" json:"artist,omitempty"`
-	Track       int    `xml:"track,attr,omitempty" json:"track,omitempty"`
-	DiscNumber  int    `xml:"discNumber,attr,omitempty" json:"discNumber,omitempty"`
-	Year        int    `xml:"year,attr,omitempty" json:"year,omitempty"`
-	BPM         int    `xml:"bpm,attr,omitempty" json:"bpm,omitempty"`
-	Genre       string `xml:"genre,attr,omitempty" json:"genre,omitempty"`
-	CoverArt    string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
-	Duration    int    `xml:"duration,attr" json:"duration"`
-	Suffix      string `xml:"suffix,attr,omitempty" json:"suffix,omitempty"`
-	ContentType string `xml:"contentType,attr,omitempty" json:"contentType,omitempty"`
-	AlbumID     string `xml:"albumId,attr,omitempty" json:"albumId,omitempty"`
-	ArtistID    string `xml:"artistId,attr,omitempty" json:"artistId,omitempty"`
-	Type        string `xml:"type,attr" json:"type"`
+	ID         string `xml:"id,attr" json:"id"`
+	Parent     string `xml:"parent,attr,omitempty" json:"parent,omitempty"`
+	IsDir      bool   `xml:"isDir,attr" json:"isDir"`
+	Title      string `xml:"title,attr" json:"title"`
+	SortName   string `xml:"sortName,attr,omitempty" json:"sortName,omitempty"`
+	Album      string `xml:"album,attr,omitempty" json:"album,omitempty"`
+	Artist     string `xml:"artist,attr,omitempty" json:"artist,omitempty"`
+	Track      int    `xml:"track,attr,omitempty" json:"track,omitempty"`
+	DiscNumber int    `xml:"discNumber,attr,omitempty" json:"discNumber,omitempty"`
+	Year       int    `xml:"year,attr,omitempty" json:"year,omitempty"`
+	BPM        int    `xml:"bpm,attr,omitempty" json:"bpm,omitempty"`
+	Genre      string `xml:"genre,attr,omitempty" json:"genre,omitempty"`
+	// Genres is as an album's (albumID3).
+	Genres      []itemGenre `xml:"genres,omitempty" json:"genres,omitempty"`
+	CoverArt    string      `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
+	Duration    int         `xml:"duration,attr" json:"duration"`
+	Suffix      string      `xml:"suffix,attr,omitempty" json:"suffix,omitempty"`
+	ContentType string      `xml:"contentType,attr,omitempty" json:"contentType,omitempty"`
+	AlbumID     string      `xml:"albumId,attr,omitempty" json:"albumId,omitempty"`
+	ArtistID    string      `xml:"artistId,attr,omitempty" json:"artistId,omitempty"`
+	Type        string      `xml:"type,attr" json:"type"`
 
 	ExplicitStatus string `xml:"explicitStatus,attr,omitempty" json:"explicitStatus,omitempty"`
 
@@ -330,6 +334,19 @@ type child struct {
 
 type genres struct {
 	Genres []genre `xml:"genre" json:"genre"`
+}
+
+// itemGenre is one genre of a song or an album.
+type itemGenre struct {
+	Name string `xml:"name,attr" json:"name"`
+}
+
+func itemGenres(names []string) []itemGenre {
+	var out []itemGenre
+	for _, name := range names {
+		out = append(out, itemGenre{Name: name})
+	}
+	return out
 }
 
 type genre struct {
@@ -441,6 +458,7 @@ func (al *album) id3() albumID3 {
 		Duration:  int(al.durMS / 1000),
 		Year:      al.year,
 		Genre:     al.genre,
+		Genres:    itemGenres(al.genres),
 		Created:   stamp(al.created),
 		tracks:    al.tracks,
 	}
@@ -487,6 +505,7 @@ func albumDirChild(al *album) child {
 		Artist:   al.artist,
 		Year:     al.year,
 		Genre:    al.genre,
+		Genres:   itemGenres(al.genres),
 		CoverArt: al.id,
 		Duration: int(al.durMS / 1000),
 		AlbumID:  al.id,
@@ -514,7 +533,7 @@ func songChild(tr track, al *album) child {
 		DiscNumber:  tr.DiscNo,
 		Year:        tr.Year,
 		BPM:         tr.BPM,
-		Genre:       tr.Genre,
+		Genres:      itemGenres(tr.Genres),
 		CoverArt:    tr.PID,
 		Duration:    int(tr.DurationMS / 1000),
 		Suffix:      suffix,
@@ -522,6 +541,11 @@ func songChild(tr track, al *album) child {
 		Type:        "music",
 		BitRate:     tr.BitrateKbps,
 		Created:     stamp(tr.AddedAt),
+	}
+	if len(tr.Genres) > 0 {
+		// One name, never the tag's joined text: a client hands it back
+		// to getSongsByGenre.
+		c.Genre = tr.Genres[0]
 	}
 	if !tr.Virtual {
 		c.Size = tr.SizeBytes

@@ -396,14 +396,37 @@ func (s *Server) BulkEditMetadata(ctx context.Context, req BulkEditMetadataReque
 	if req.Body == nil {
 		return nil, errNoBody()
 	}
-	if len(req.Body.ItemPids) == 0 || len(req.Body.Fields) == 0 {
-		return nil, refuse(http.StatusBadRequest, "invalid-request", "itemPids and fields are required")
+	if len(req.Body.ItemPids) == 0 {
+		return nil, refuse(http.StatusBadRequest, "invalid-request", "itemPids are required")
 	}
-	out, err := s.svc.Editor.BulkEditMetadata(ctx, uc, req.Body.ItemPids, req.Body.Fields,
-		derefBool(req.Body.WriteBack), derefBool(req.Body.SkipLocked), derefBool(req.Body.Force))
+	p := service.BulkEditParams{
+		WriteBack: derefBool(req.Body.WriteBack), SkipLocked: derefBool(req.Body.SkipLocked), Force: derefBool(req.Body.Force),
+	}
+	if req.Body.Fields != nil {
+		p.Fields = *req.Body.Fields
+	}
+	if g := req.Body.Genres; g != nil {
+		p.Genres = genreChange(g.Add, g.Remove)
+	}
+	out, err := s.svc.Editor.BulkEditMetadata(ctx, uc, req.Body.ItemPids, p)
 	if err != nil {
 		return nil, err
 	}
+	return BulkEditMetadata200JSONResponse(s.bulkEditJSON(ctx, uc, out)), nil
+}
+
+func genreChange(add, remove *[]string) service.GenreChange {
+	var g service.GenreChange
+	if add != nil {
+		g.Add = *add
+	}
+	if remove != nil {
+		g.Remove = *remove
+	}
+	return g
+}
+
+func (s *Server) bulkEditJSON(ctx context.Context, uc *service.UserCtx, out service.BulkEditOutcomeDTO) BulkEditResult {
 	result := BulkEditResult{Edited: out.Edited, Skipped: out.Skipped}
 	if fs := s.writeBackFailuresJSON(ctx, uc, out.Failures); len(fs) > 0 {
 		result.WriteBackFailures = &fs
@@ -411,7 +434,25 @@ func (s *Server) BulkEditMetadata(ctx context.Context, req BulkEditMetadataReque
 	if out.ResultingAlbumPID != "" {
 		result.ResultingAlbumPid = &out.ResultingAlbumPID
 	}
-	return BulkEditMetadata200JSONResponse(result), nil
+	return result
+}
+
+// EditAlbumGenres changes the genres of an album's tracks, for whoever may
+// curate the album.
+func (s *Server) EditAlbumGenres(ctx context.Context, req EditAlbumGenresRequestObject) (EditAlbumGenresResponseObject, error) {
+	uc := userCtx(ctx)
+	if err := s.requireAlbumCurator(ctx, uc, req.Pid); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, errNoBody()
+	}
+	out, err := s.svc.Editor.EditAlbumGenres(ctx, uc, req.Pid, genreChange(req.Body.Add, req.Body.Remove),
+		editParams(req.Body.WriteBack, req.Body.Lock, req.Body.Force))
+	if err != nil {
+		return nil, err
+	}
+	return EditAlbumGenres200JSONResponse(s.bulkEditJSON(ctx, uc, out)), nil
 }
 
 // --- credits ----------------------------------------------------------------------

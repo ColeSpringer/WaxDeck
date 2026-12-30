@@ -5689,7 +5689,11 @@ paths:
       description: >
         Applies the same scalar field values to many items in one
         atomic catalog batch (a different value per item needs
-        per-item calls). `skipLocked` skips items with a target field a
+        per-item calls). `genres` adds and takes off genres by name in
+        that batch and leaves each item its others, as `editAlbumGenres`
+        does: an item it changes nothing on is not written, and with
+        `fields.genre`, which replaces them all, it answers
+        `invalid-request`. `skipLocked` skips items with a target field a
         person locked and reports them instead of failing the batch;
         without it such an item fails the whole batch with
         `field-locked`. Write-back failures are reported per item and
@@ -6605,6 +6609,61 @@ paths:
                 $ref: "#/components/schemas/Error"
         "501":
           $ref: "#/components/responses/FeatureUnavailable"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+
+  /albums/{pid}/genres:
+    parameters:
+      - $ref: "#/components/parameters/Pid"
+    patch:
+      operationId: editAlbumGenres
+      summary: Add genres to an album's tracks, or take them off
+      description: >
+        An album's genres are those of its tracks. Each track of the
+        album the caller can see takes the genres in `add` it lacks and
+        loses those in `remove`, and keeps its others. A name is matched
+        as the server's genre vocabulary has it: where `Rap` is an alias
+        of `Hip Hop`, either names both. A track this changes has all its
+        genres written under the vocabulary's names. Only the tracks this
+        changes are written and locked, in one transaction, and `edited`
+        lists them. A track that joins the album later takes none of it.
+
+
+        For whoever may curate the album (`mayCurate` on its own read).
+        A genre in both lists, and a request that names none, answer
+        `invalid-request`.
+      tags: [metadata]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlbumGenresEdit"
+      responses:
+        "200":
+          description: Per-track outcomes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkEditResult"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >
+            `field-locked`: a person locked the genre of a track this
+            would change, an earlier edit of it included, and `force` was
+            not set. `read-only`: `writeBack` while the server, or the
+            library of such a track, is read-only.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
@@ -13332,7 +13391,9 @@ paths:
         listen whose item has left, or whose item carries no such
         entity or name (a track with no artist, a book with no author,
         an episode whose show has no title), counts toward no entry, so
-        those lists can total less than the listening figures.
+        those lists can total less than the listening figures. A track
+        with several genres counts in full under each, so `genres` can
+        total more.
       tags: [stats]
       parameters:
         - name: kind
@@ -18118,7 +18179,10 @@ components:
         name:
           type: string
           maxLength: 128
-          description: The canonical display spelling. Every surface shows this.
+          description: >
+            The canonical display spelling. Every surface shows this. A
+            name with a `;`, `/` or `\` is refused: they separate genres
+            in a tag.
           example: Hip Hop
         parent:
           type: string
@@ -19174,7 +19238,10 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: Seed genre name, matched case-insensitively.
+          description: >
+            Seed genre name. Case, accents and punctuation do not matter,
+            and an alias of the server's genre vocabulary names its
+            genre. A track with several genres belongs to each.
           example: blues
         adventurousness:
           type: number
@@ -21391,15 +21458,31 @@ components:
             approved match or person set: every group a scan files starts
             as one.
           example: ep
+        genres:
+          type: array
+          default: []
+          description: >
+            The genres of the album's tracks, those most tracks hold
+            first, each under the server vocabulary's name for it. Of the
+            tracks the caller can see. Absent when none has one.
+          items:
+            $ref: "#/components/schemas/AlbumGenre"
+        trackCount:
+          type: integer
+          description: >
+            The tracks of the album the caller can see, which is what
+            `genres` counts out of. Unlike `itemCount` it is there for
+            every caller.
+          example: 12
         mayCurate:
           type: boolean
           description: >
             Whether the caller may change the album's `barcode`, `label`,
-            `catalog_number`, `media` and `country` (`editEntity`) and
-            fill them in from its release (`fillAlbumFromRelease`): an
-            administrator, or somebody whose uploads brought in every
-            track on it, those they cannot see counted too. Absent when
-            they may not.
+            `catalog_number`, `media` and `country` (`editEntity`), fill
+            them in from its release (`fillAlbumFromRelease`) and change
+            its genres (`editAlbumGenres`): an administrator, or somebody
+            whose uploads brought in every track on it, those they cannot
+            see counted too. Absent when they may not.
         mayFill:
           type: boolean
           description: >
@@ -21429,6 +21512,20 @@ components:
           example: /api/v1/items/al-01JZX5N8QW3F4V9T2B7KD3M9R6/art?v=9f2c4e1ab07d
         artSource:
           $ref: "#/components/schemas/ArtSource"
+
+    AlbumGenre:
+      type: object
+      description: One genre of an album, and how many of its tracks hold it.
+      required: [name, trackCount]
+      properties:
+        name:
+          type: string
+          description: The genre.
+          example: Rock
+        trackCount:
+          type: integer
+          description: The tracks that hold it, of the album's `trackCount`.
+          example: 12
 
     Item:
       allOf:
@@ -22701,7 +22798,9 @@ components:
             type: string
           description: >
             Field name to new value; an empty string clears the
-            field. Names come from the kind's vocabulary.
+            field. Names come from the kind's vocabulary. A `genre` is
+            stored under the names the server's genre vocabulary has for
+            it.
         writeBack:
           type: boolean
           default: false
@@ -23039,10 +23138,66 @@ components:
         refusal:
           $ref: "#/components/schemas/Error"
 
+    GenreChange:
+      type: object
+      description: >
+        Genres to add and to take off, by name. Every other genre stays.
+      properties:
+        add:
+          type: array
+          default: []
+          maxItems: 100
+          description: The genres to add where they are lacking.
+          items:
+            type: string
+            example: Indie
+        remove:
+          type: array
+          default: []
+          maxItems: 100
+          description: The genres to take off where they are held.
+          items:
+            type: string
+
+    AlbumGenresEdit:
+      type: object
+      description: A change to the genres of an album's tracks.
+      properties:
+        add:
+          type: array
+          default: []
+          maxItems: 100
+          description: The genres to add to every track that lacks them.
+          items:
+            type: string
+            example: Indie
+        remove:
+          type: array
+          default: []
+          maxItems: 100
+          description: The genres to take off every track that holds them.
+          items:
+            type: string
+        writeBack:
+          type: boolean
+          default: false
+          description: Also write into the files' tags.
+        lock:
+          type: boolean
+          default: true
+          description: Lock the genre of the tracks this changes.
+        force:
+          type: boolean
+          default: false
+          description: >
+            Override locks people set, an earlier edit's own included. A
+            provider value's own lock gives way without it.
+
     BulkEdit:
       type: object
-      description: The same scalar edits applied to many items.
-      required: [itemPids, fields]
+      description: >
+        The same edits applied to many items: `fields`, `genres` or both.
+      required: [itemPids]
       properties:
         itemPids:
           type: array
@@ -23056,7 +23211,11 @@ components:
           minProperties: 1
           additionalProperties:
             type: string
-          description: Field name to new value, applied to every item.
+          description: >
+            Field name to new value, applied to every item, a `genre` as
+            for a single edit.
+        genres:
+          $ref: "#/components/schemas/GenreChange"
         writeBack:
           type: boolean
           default: false

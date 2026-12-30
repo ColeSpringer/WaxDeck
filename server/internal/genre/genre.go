@@ -62,6 +62,19 @@ const Separator = "; "
 // Join renders normalized names back into a genre scalar.
 func Join(names []string) string { return strings.Join(names, Separator) }
 
+// SplitName is the first genre in the tree whose name a tag takes for
+// several ("R&B/Soul"), empty for none. No track could hold it: written to
+// one, it files under its halves.
+func (t Tree) SplitName() string {
+	for _, node := range t {
+		name := strings.TrimSpace(node.Name)
+		if parts := Split(name); len(parts) != 1 || parts[0] != name {
+			return name
+		}
+	}
+	return ""
+}
+
 // Normalizer resolves raw genre names against one tree.
 type Normalizer struct {
 	// byKey maps a folded name or alias to its canonical display name.
@@ -217,6 +230,53 @@ func (n *Normalizer) NormalizeScalar(raw string) (scalar string, unmapped []stri
 		}
 	}
 	return Join(out), unmapped
+}
+
+// Key is what two names of one genre share: the resolution key of the
+// canonical name, empty for a name that is none.
+func (n *Normalizer) Key(raw string) string {
+	name, _ := n.Normalize(raw)
+	return Fold(name)
+}
+
+// Change adds and takes off genres by name in a genre scalar and keeps
+// every other. Names match by Key, so taking off "Hip Hop" takes a "Rap"
+// along, and one added goes to the end. A scalar it changes comes back in
+// the canonical spelling throughout. changed is false, and the scalar the
+// one given, where it holds all of add and none of remove.
+func (n *Normalizer) Change(scalar string, add, remove []string) (_ string, changed bool) {
+	off := map[string]bool{}
+	for _, raw := range remove {
+		for _, name := range Split(raw) {
+			off[n.Key(name)] = true
+		}
+	}
+	var out []string
+	held := map[string]bool{}
+	for _, name := range Split(scalar) {
+		key := n.Key(name)
+		if off[key] {
+			changed = true
+			continue
+		}
+		held[key] = true
+		out = append(out, name)
+	}
+	for _, raw := range add {
+		for _, name := range Split(raw) {
+			key := n.Key(name)
+			if held[key] {
+				continue
+			}
+			held[key], changed = true, true
+			out = append(out, name)
+		}
+	}
+	if !changed {
+		return scalar, false
+	}
+	scalar, _ = n.NormalizeScalar(Join(out))
+	return scalar, true
 }
 
 // Parent reports the canonical parent of a canonical genre name, empty

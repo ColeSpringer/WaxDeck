@@ -224,7 +224,7 @@ func (l *Similarity) artistMix(ctx context.Context, uc *UserCtx, apiArtistPID st
 		return InstantMixResult{}, classify(err)
 	}
 	name := info.Name
-	tracks, err := l.tracksWhere(ctx, uc, "artist_pid", string(pid), 200)
+	tracks, err := l.tracksWhere(ctx, uc, query.Cond{Field: "artist_pid", Op: query.OpIs, Value: string(pid)}, 200)
 	if err != nil {
 		return InstantMixResult{}, err
 	}
@@ -235,11 +235,7 @@ func (l *Similarity) artistMix(ctx context.Context, uc *UserCtx, apiArtistPID st
 	// exclude set; writing false entries for them would clobber pids
 	// the caller explicitly excluded (already played this session).
 	var essences []string
-	genre := ""
 	for _, t := range tracks {
-		if genre == "" && t.Genre != "" {
-			genre = t.Genre
-		}
 		if es := l.itemAnalysisKey(ctx, t); es != "" {
 			essences = append(essences, es)
 		}
@@ -255,7 +251,11 @@ func (l *Similarity) artistMix(ctx context.Context, uc *UserCtx, apiArtistPID st
 			return InstantMixResult{Basis: BasisSonic, Items: items}, nil
 		}
 	}
-	items, err := l.metadataMix(ctx, uc, genre, name, adv, size, exclude)
+	names, err := l.Reads.genreNames(ctx)
+	if err != nil {
+		return InstantMixResult{}, err
+	}
+	items, err := l.metadataMix(ctx, uc, names.mostHeld(tracks), name, adv, size, exclude)
 	if err != nil {
 		return InstantMixResult{}, err
 	}
@@ -271,7 +271,7 @@ func (l *Similarity) albumMix(ctx context.Context, uc *UserCtx, apiAlbumPID stri
 	if _, err := l.lib.EntityByPID(ctx, read.EntityAlbum, pid); err != nil {
 		return InstantMixResult{}, classify(err)
 	}
-	tracks, err := l.tracksWhere(ctx, uc, "album_pid", string(pid), 200)
+	tracks, err := l.tracksWhere(ctx, uc, query.Cond{Field: "album_pid", Op: query.OpIs, Value: string(pid)}, 200)
 	if err != nil {
 		return InstantMixResult{}, err
 	}
@@ -279,11 +279,8 @@ func (l *Similarity) albumMix(ctx context.Context, uc *UserCtx, apiAlbumPID stri
 		return InstantMixResult{}, errNotFound("no tracks for album " + apiAlbumPID)
 	}
 	var essences []string
-	genre, artist := "", ""
+	artist := ""
 	for _, t := range tracks {
-		if genre == "" && t.Genre != "" {
-			genre = t.Genre
-		}
 		if artist == "" {
 			if t.AlbumArtist != "" {
 				artist = t.AlbumArtist
@@ -305,7 +302,11 @@ func (l *Similarity) albumMix(ctx context.Context, uc *UserCtx, apiAlbumPID stri
 			return InstantMixResult{Basis: BasisSonic, Items: items}, nil
 		}
 	}
-	items, err := l.metadataMix(ctx, uc, genre, artist, adv, size, exclude)
+	names, err := l.Reads.genreNames(ctx)
+	if err != nil {
+		return InstantMixResult{}, err
+	}
+	items, err := l.metadataMix(ctx, uc, names.mostHeld(tracks), artist, adv, size, exclude)
 	if err != nil {
 		return InstantMixResult{}, err
 	}
@@ -313,7 +314,7 @@ func (l *Similarity) albumMix(ctx context.Context, uc *UserCtx, apiAlbumPID stri
 }
 
 func (l *Similarity) genreMix(ctx context.Context, uc *UserCtx, genre string, adv float64, size int, exclude *exclusionSet) (InstantMixResult, error) {
-	tracks, err := l.tracksWhere(ctx, uc, "genre", genre, 500)
+	tracks, err := l.tracksOfGenres(ctx, uc, genre, 500)
 	if err != nil {
 		return InstantMixResult{}, err
 	}
@@ -474,14 +475,14 @@ func (l *Similarity) edgesToSummaries(ctx context.Context, uc *UserCtx, edges []
 	return l.summaries(ctx, kept)
 }
 
-// tracksWhere pages the music tracks the caller may be offered matching
-// one text field exactly (case-insensitively, matching the engine's text
-// semantics), capped. The caller's grants and content rules ride the
+// tracksWhere pages the music tracks the caller may be offered that match
+// (a text field case-insensitively, by the engine's text semantics),
+// capped. The caller's grants and content rules ride the
 // query, so the cap counts tracks the caller can have.
-func (l *Similarity) tracksWhere(ctx context.Context, uc *UserCtx, field, value string, cap int) ([]*model.ItemView, error) {
+func (l *Similarity) tracksWhere(ctx context.Context, uc *UserCtx, match query.Node, cap int) ([]*model.ItemView, error) {
 	q := l.Grants.scopedTo(ctx, uc, visibleItems().
 		Where("kind", query.OpIs, string(model.KindTrack)).
-		Where(field, query.OpIs, value).
+		WhereNode(match).
 		OrderBy("title", false)).Build()
 	var out []*model.ItemView
 	cursor := read.Cursor("")
@@ -502,20 +503,38 @@ func (l *Similarity) tracksWhere(ctx context.Context, uc *UserCtx, field, value 
 	return out, nil
 }
 
+// randomTracks draws up to limit of the music tracks the caller may be
+// offered at random, of those that match where match is given.
+func (l *Similarity) randomTracks(ctx context.Context, uc *UserCtx, match query.Node, limit int) ([]*model.ItemView, error) {
+	page, err := l.lib.Browse(ctx, read.ListRandom, read.BrowseOptions{
+		UserPID: model.PID(uc.CatalogPID),
+		Seed:    rand.Int63(),
+		Limit:   limit,
+		Query: l.Grants.scopedTo(ctx, uc, visibleItems().
+			Where("kind", query.OpIs, string(model.KindTrack)).
+			WhereNode(match)).Build(),
+	})
+	if err != nil {
+		return nil, classify(err)
+	}
+	return page.Items, nil
+}
+
 // metadataMix is the zero-setup fallback: a shuffled blend of same-
 // artist, same-genre, and random-catalog tracks whose proportions
-// follow the adventurousness knob.
+// follow the adventurousness knob. genre is a genre tag, whose every name
+// lends its tracks.
 func (l *Similarity) metadataMix(ctx context.Context, uc *UserCtx, genre, artist string, adv float64, size int, exclude *exclusionSet) ([]ItemSummary, error) {
-	var artistPool, genrePool, randomPool []*model.ItemView
+	var artistPool, genrePool []*model.ItemView
 	if artist != "" {
-		pool, err := l.tracksWhere(ctx, uc, "artist", artist, 100)
+		pool, err := l.tracksWhere(ctx, uc, query.Cond{Field: "artist", Op: query.OpIs, Value: artist}, 100)
 		if err != nil {
 			return nil, err
 		}
 		artistPool = pool
 	}
 	if genre != "" {
-		pool, err := l.tracksWhere(ctx, uc, "genre", genre, 400)
+		pool, err := l.tracksOfGenres(ctx, uc, genre, 400)
 		if err != nil {
 			return nil, err
 		}
@@ -524,17 +543,10 @@ func (l *Similarity) metadataMix(ctx context.Context, uc *UserCtx, genre, artist
 	// Random catalog tracks widen the mix; always fetched so a sparse
 	// genre still fills the request. Scoped in the draw, as the two pools
 	// above are, so 300 rows are 300 candidates.
-	page, err := l.lib.Browse(ctx, read.ListRandom, read.BrowseOptions{
-		UserPID: model.PID(uc.CatalogPID),
-		Seed:    rand.Int63(),
-		Limit:   300,
-		Query: l.Grants.scopedTo(ctx, uc, visibleItems().
-			Where("kind", query.OpIs, string(model.KindTrack))).Build(),
-	})
+	randomPool, err := l.randomTracks(ctx, uc, nil, 300)
 	if err != nil {
-		return nil, classify(err)
+		return nil, err
 	}
-	randomPool = append(randomPool, page.Items...)
 	// Blend proportions: closeness favors the seed artist, wandering
 	// favors the random pool, the genre carries the middle.
 	pArtist := 0.35 * (1 - adv)

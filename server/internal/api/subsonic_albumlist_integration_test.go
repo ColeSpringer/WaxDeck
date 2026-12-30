@@ -37,7 +37,7 @@ func albumListHarness(t *testing.T) (*harness, string) {
 		{
 			albumListSpec("old1", "Old One", "Old Band", "Old Record", "1999", "Rock"),
 			albumListSpec("old2", "Old Two", "Old Band", "Old Record", "1999", "Jazz"),
-			albumListSpec("old3", "Old Three", "Old Band", "Old Record", "1999", "Rock"),
+			albumListSpec("old3", "Old Three", "Old Band", "Old Record", "1999", "Rock; Dub"),
 		},
 		{
 			albumListSpec("new1", "New One", "New Band", "New Record", "2024", "Pop"),

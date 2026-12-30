@@ -1750,6 +1750,10 @@
   "@adminGenreNameLabel": {
     "description": "Field for a genre's canonical name."
   },
+  "adminGenreNameSplits": "A slash, a backslash or a semicolon separates genres in a tag, so a name cannot have one",
+  "@adminGenreNameSplits": {
+    "description": "Refusal under the genre name field when the typed name holds a character that parts two genres in a file's tag."
+  },
   "adminGenreNameTaken": "Another genre is already called {name}",
   "@adminGenreNameTaken": {
     "description": "Refusal under the genre name field when the typed name belongs to another genre.",
@@ -9556,9 +9560,51 @@
       }
     }
   },
+  "metadataGenreAdds": "{count, plural, =1{Adds {name} to 1 track} other{Adds {name} to {count} tracks}}",
+  "@metadataGenreAdds": {
+    "description": "What a save will do, under the genres of an album or a selection: the tracks that lack the genre take it. {name} is the genre and is not translated here.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Ska"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "metadataGenreOnSome": "{name} · {count} of {total}",
+  "@metadataGenreOnSome": {
+    "description": "A genre only some of an album's or a selection's tracks hold, on its chip and in the genre picker: its name, how many hold it, of how many. {name} is the genre and is not translated here.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Dub"
+      },
+      "count": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "metadataGenrePickerTitle": "Genres",
   "@metadataGenrePickerTitle": {
     "description": "Title of the genre picker sheet."
+  },
+  "metadataGenreRemoves": "{count, plural, =1{Takes {name} off 1 track} other{Takes {name} off {count} tracks}}",
+  "@metadataGenreRemoves": {
+    "description": "What a save will do, under the genres of an album or a selection: the tracks that hold the genre lose it. {name} is the genre and is not translated here.",
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Dub"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "metadataGenreSearchHint": "Search or type a genre",
   "@metadataGenreSearchHint": {
@@ -10258,6 +10304,35 @@
   "musicAlbumFillUnsavedIdHelp": "Save the release ID first",
   "@musicAlbumFillUnsavedIdHelp": {
     "description": "Under the button that fills an album in, and its tip, while it takes no press: the release ID typed in the field above is not saved yet."
+  },
+  "musicAlbumGenresApply": "Save genres",
+  "@musicAlbumGenresApply": {
+    "description": "Button that writes the staged genre changes to the album's tracks."
+  },
+  "musicAlbumGenresHelp": "Saved on the tracks. Each track keeps its other genres.",
+  "@musicAlbumGenresHelp": {
+    "description": "Line under the album editor's genres heading: where a change goes and what it leaves alone."
+  },
+  "musicAlbumGenresSaved": "{count, plural, =1{Updated 1 track} other{Updated {count} tracks}}",
+  "@musicAlbumGenresSaved": {
+    "description": "Message after an album's genres were saved: how many of its tracks changed.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "musicAlbumGenresTitle": "Genres",
+  "@musicAlbumGenresTitle": {
+    "description": "Heading of the album editor's genres, and what a save of them that failed is called on the bell, after the album's title."
+  },
+  "musicAlbumGenresUnchanged": "Every track already had it that way",
+  "@musicAlbumGenresUnchanged": {
+    "description": "Message after a save of an album's genres that changed no track."
+  },
+  "musicAlbumGenresWriteBackHelp": "Also writes genres into the files of the changed tracks",
+  "@musicAlbumGenresWriteBackHelp": {
+    "description": "Info tip on the write-back switch of the album editor's genres: which files it reaches, those of the tracks whose genres the save changes and no other."
   },
   "musicAlbumLoadError": "Could not load this album",
   "@musicAlbumLoadError": {
@@ -16825,7 +16900,7 @@
   },
   "reviewUndo": "Undo",
   "@reviewUndo": {
-    "description": "Action on the confirmation of a decision, one entry's or a bulk one's: takes it back, as the entry's own Revert or Reopen does. Also what a refusal of that calls it, after the entry's title."
+    "description": "Action on the confirmation of a decision, one entry's or a bulk one's: takes it back, as the entry's own Revert or Reopen does. Also what a refusal of that calls it, after the entry's title. And on one staged genre change in the metadata editors: takes it off the save."
   },
   "reviewUndoing": "Taking it back...",
   "@reviewUndoing": {

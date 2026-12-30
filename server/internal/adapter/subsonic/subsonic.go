@@ -27,7 +27,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +36,7 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/auth"
 	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
 	"github.com/colespringer/waxdeck/server/internal/connect"
+	genrefold "github.com/colespringer/waxdeck/server/internal/genre"
 	"github.com/colespringer/waxdeck/server/internal/httpcache"
 	"github.com/colespringer/waxdeck/server/internal/service"
 )
@@ -616,30 +616,11 @@ func (h *Handler) getGenres(w http.ResponseWriter, r *http.Request, uc *service.
 		h.fail(w, r, 0, "reading the library failed")
 		return
 	}
-	counts := make(map[string]*genre)
-	var order []string
-	for _, tr := range idx.tracks {
-		if tr.Genre == "" {
-			continue
-		}
-		g := counts[tr.Genre]
-		if g == nil {
-			g = &genre{Name: tr.Genre}
-			counts[tr.Genre] = g
-			order = append(order, tr.Genre)
-		}
-		g.SongCount++
-	}
-	for _, al := range idx.albums {
-		for _, name := range al.genres {
-			counts[name].AlbumCount++
-		}
-	}
-	sort.Strings(order)
 	out := &genres{}
-	for _, name := range order {
-		out.Genres = append(out.Genres, *counts[name])
+	for _, g := range idx.genres {
+		out.Genres = append(out.Genres, genre{Name: g.name, SongCount: len(g.tracks), AlbumCount: len(g.albums)})
 	}
+	sort.Slice(out.Genres, func(i, j int) bool { return out.Genres[i].Name < out.Genres[j].Name })
 	h.ok(w, r, envelope{Genres: out})
 }
 
@@ -1078,7 +1059,7 @@ type album struct {
 	sortName string
 	year     int
 	// genre is the one most of the tracks carry; genres is every one any
-	// of them does, which is what a genre list matches on.
+	// of them does, in album order.
 	genre    string
 	genres   []string
 	durMS    int64
@@ -1089,9 +1070,12 @@ type album struct {
 	created, latest time.Time
 }
 
-// hasGenre reports whether any of the album's tracks carries g.
-func (al *album) hasGenre(g string) bool {
-	return slices.Contains(al.genres, g)
+// genreGroup is one genre: its first spelling met, the tracks holding it
+// among theirs, and their albums, each once and in the index's order.
+type genreGroup struct {
+	name   string
+	tracks []*track
+	albums []*album
 }
 
 type artist struct {
@@ -1133,6 +1117,8 @@ type index struct {
 	// by item pid. Reconstructing it from the track's tags would miss
 	// wherever the group took the catalog's canonical spelling instead.
 	albumByTrack map[string]*album
+	// genres holds the genres by the catalog's fold of their names.
+	genres map[string]*genreGroup
 
 	// Display-key maps, kept only so an identifier a client cached
 	// before the surface moved to entity pids still resolves. Best
@@ -1140,6 +1126,15 @@ type index struct {
 	// displays misses, and the client refetches the index.
 	artistByName map[string]*artist
 	albumByKey   map[string]*album
+}
+
+// genreNamed is the genre a client names, under any spelling the catalog
+// takes for the same; one nobody holds is empty.
+func (idx *index) genreNamed(name string) *genreGroup {
+	if g := idx.genres[genrefold.Fold(name)]; g != nil {
+		return g
+	}
+	return &genreGroup{}
 }
 
 // findArtist resolves an artist identifier from either scheme: the
@@ -1349,7 +1344,10 @@ func buildIndex(rows []track, facts map[string]service.EntityFacts) *index {
 		albumByTrack: make(map[string]*album, len(rows)),
 		artistByName: make(map[string]*artist),
 		albumByKey:   make(map[string]*album),
+		genres:       make(map[string]*genreGroup),
 	}
+	// By spelling, so a name is folded once and not once a track.
+	bySpelling := make(map[string]*genreGroup)
 	// An album whose tracks credit several artists (a compilation with
 	// no album-artist tag) is one catalog album but reaches several
 	// artist groups. Attach it to each so no artist ends up albumless,
@@ -1359,6 +1357,18 @@ func buildIndex(rows []track, facts map[string]service.EntityFacts) *index {
 	for i := range rows {
 		tr := rows[i]
 		idx.trackByPID[tr.PID] = &rows[i]
+		for _, name := range tr.Genres {
+			g := bySpelling[name]
+			if g == nil {
+				key := genrefold.Fold(name)
+				if g = idx.genres[key]; g == nil {
+					g = &genreGroup{name: name}
+					idx.genres[key] = g
+				}
+				bySpelling[name] = g
+			}
+			g.tracks = append(g.tracks, &rows[i])
+		}
 		artistName, albumName := groupNames(tr, facts)
 
 		artistID := tr.AlbumArtistPID
@@ -1450,7 +1460,8 @@ func buildIndex(rows []track, facts map[string]service.EntityFacts) *index {
 			}
 			return ti.Title < tj.Title
 		})
-		al.year, al.genre, al.genres = albumYearAndGenres(al, facts)
+		al.year = albumYear(al, facts)
+		al.genre, al.genres = albumGenres(al, bySpelling)
 	}
 	// The legacy id maps, filled in sorted order so a display-name
 	// collision resolves the same way on every build.
@@ -1467,35 +1478,43 @@ func buildIndex(rows []track, facts map[string]service.EntityFacts) *index {
 	return idx
 }
 
-// albumYearAndGenres derives an album's year and genres from all of its
-// tracks, in album order: the catalog's year where it holds the album,
-// its rule over the tracks' years otherwise, and as the genre the one
-// most tracks carry, the earliest of a tie.
-func albumYearAndGenres(al *album, facts map[string]service.EntityFacts) (int, string, []string) {
-	years := make([]int, 0, len(al.tracks))
-	counts := map[string]int{}
-	var genres []string
-	for _, tr := range al.tracks {
-		years = append(years, tr.Year)
-		if tr.Genre == "" {
-			continue
-		}
-		if counts[tr.Genre] == 0 {
-			genres = append(genres, tr.Genre)
-		}
-		counts[tr.Genre]++
-	}
-	year := service.AlbumYear(years)
+// albumYear is the catalog's year where it holds the album, its rule over
+// the tracks' years otherwise.
+func albumYear(al *album, facts map[string]service.EntityFacts) int {
 	if f, ok := facts[al.pid]; ok && al.pid != "" {
-		year = f.Year
+		return f.Year
 	}
-	top := ""
-	for _, g := range genres {
-		if counts[g] > counts[top] {
-			top = g
+	years := make([]int, len(al.tracks))
+	for i, tr := range al.tracks {
+		years[i] = tr.Year
+	}
+	return service.AlbumYear(years)
+}
+
+// albumGenres files an album under every genre its tracks hold, and
+// answers the one most of them do, the earliest of a tie, and all of them
+// in album order.
+func albumGenres(al *album, bySpelling map[string]*genreGroup) (top string, all []string) {
+	counts := map[*genreGroup]int{}
+	var held []*genreGroup
+	for _, tr := range al.tracks {
+		for _, name := range tr.Genres {
+			g := bySpelling[name]
+			if counts[g] == 0 {
+				held = append(held, g)
+				all = append(all, g.name)
+				g.albums = append(g.albums, al)
+			}
+			counts[g]++
 		}
 	}
-	return year, top, genres
+	most := 0
+	for _, g := range held {
+		if counts[g] > most {
+			top, most = g.name, counts[g]
+		}
+	}
+	return top, all
 }
 
 // foldLess orders case-insensitively, falling back to byte order so

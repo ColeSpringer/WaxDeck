@@ -17,6 +17,7 @@ import (
 	"github.com/colespringer/waxbin/query"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/genre"
 )
 
 // The stats surface aggregates the caller's own listen_sessions rows.
@@ -498,7 +499,13 @@ func (l *Reads) groupTotals(ctx context.Context, uc *UserCtx, totals map[string]
 	for _, v := range views {
 		byPID[string(v.PID)] = v
 	}
-	groups := foldTopGroups(totals, byPID, kind)
+	names := &genreNames{}
+	if kind == "genres" {
+		if names, err = l.genreNames(ctx); err != nil {
+			return nil, err
+		}
+	}
+	groups := foldTopGroups(totals, byPID, kind, names)
 	if err := l.nameEntityGroups(ctx, groups, kind, limit); err != nil {
 		return nil, err
 	}
@@ -726,14 +733,11 @@ type topMember struct {
 
 // foldTopGroups folds per-item totals into the kind's groups. A group
 // takes its name and art from its most-listened member (lowest pid on a
-// tie), so two reads of one history answer the same entry.
-func foldTopGroups(totals map[string]*itemTotals, byPID map[string]*model.ItemView, kind string) []*topGroup {
+// tie), so two reads of one history answer the same entry. A track counts
+// whole in each of its genres, which are told apart and named by names.
+func foldTopGroups(totals map[string]*itemTotals, byPID map[string]*model.ItemView, kind string, names *genreNames) []*topGroup {
 	groups := map[string]*topGroup{}
-	for pid, t := range totals {
-		m, ok := topMemberOf(kind, pid, byPID[pid])
-		if !ok {
-			continue
-		}
+	add := func(pid string, t *itemTotals, m topMember) {
 		g := groups[m.key]
 		if g == nil {
 			g = &topGroup{entry: TopEntry{PID: m.pid}, entity: m.entity}
@@ -749,6 +753,16 @@ func foldTopGroups(totals map[string]*itemTotals, byPID map[string]*model.ItemVi
 			g.entry.Name, g.entry.ArtPID = m.name, m.art
 		}
 	}
+	for pid, t := range totals {
+		v := byPID[pid]
+		if kind == "genres" {
+			for _, m := range genreMembers(v, names) {
+				add(pid, t, m)
+			}
+		} else if m, ok := topMemberOf(kind, pid, v); ok {
+			add(pid, t, m)
+		}
+	}
 	out := make([]*topGroup, 0, len(groups))
 	for _, g := range groups {
 		out = append(out, g)
@@ -756,10 +770,26 @@ func foldTopGroups(totals map[string]*itemTotals, byPID map[string]*model.ItemVi
 	return out
 }
 
-// topMemberOf places one item in its kind. Per-item kinds keep an item
-// that left under its pid, unnamed, so time is never silently dropped
-// from them; the grouped kinds drop it, and drop an item that names no
-// entity and no name of the kind.
+// genreMembers places a track in each of its genres, once in one it names
+// twice ("Rap; Hip Hop").
+func genreMembers(v *model.ItemView, names *genreNames) []topMember {
+	if v == nil {
+		return nil
+	}
+	var out []topMember
+	for _, name := range genre.Split(v.Genre) {
+		m := topMember{key: names.key(name), name: names.label(name)}
+		if !slices.ContainsFunc(out, func(o topMember) bool { return o.key == m.key }) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// topMemberOf places one item in its kind, genres aside. Per-item kinds
+// keep an item that left under its pid, unnamed, so time is never silently
+// dropped from them; the grouped kinds drop it, and drop an item that
+// names no entity and no name of the kind.
 func topMemberOf(kind, pid string, v *model.ItemView) (topMember, bool) {
 	if prefix, ok := topItemPrefix[kind]; ok {
 		if v == nil {
@@ -773,11 +803,6 @@ func topMemberOf(kind, pid string, v *model.ItemView) (topMember, bool) {
 	}
 	prefix := topEntityPrefix[kind]
 	switch kind {
-	case "genres":
-		if v.Genre == "" {
-			return topMember{}, false
-		}
-		return topMember{key: nameGroupKey(v.Genre), name: v.Genre}, true
 	case "artists", "authors":
 		// A book's author is its artist.
 		return entityMember(prefix, v.ArtistPID, v.Artist, v.Artist, v)

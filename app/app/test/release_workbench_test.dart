@@ -144,6 +144,26 @@ FakeRepository _repo() => _seeded(
   ),
 );
 
+/// Whose genre vocabulary waits for [tree], and is refused where that fails.
+class _HeldTree extends FakeRepository {
+  _HeldTree()
+    : super(
+        sessionState: _admin,
+        items: [
+          testItem('tr-A', title: 'Salt Harbour'),
+          testItem('tr-B', title: 'Nightjar'),
+        ],
+      );
+
+  var tree = Completer<void>();
+
+  @override
+  Future<GenreTree> getGenreTree() async {
+    await tree.future;
+    return super.getGenreTree();
+  }
+}
+
 /// The album and its two members' tags, on [repo].
 FakeRepository _seeded(FakeRepository repo) {
   repo.albums[_album] = const AlbumDetail(
@@ -3597,6 +3617,369 @@ void main() {
 
       expect(raised, hasLength(2));
       expect(shellMessageText(raised.last), en.metadataWriteBackWarning);
+    });
+  });
+
+  group('genres', () {
+    final en = AppLocalizationsEn();
+    Finder chip(String name) => _byId(SemanticsIds.metadataGenreRemove(name));
+    Finder option(String name) => _byId(SemanticsIds.metadataGenreOption(name));
+
+    /// Two tracks of Rock, the second also Dub.
+    FakeRepository genred(FakeRepository repo) {
+      repo.itemFieldsByPid['tr-A'] = {'title': 'Salt Harbour', 'genre': 'Rock'};
+      repo.itemFieldsByPid['tr-B'] = {
+        'title': 'Nightjar',
+        'genre': 'Rock; Dub',
+      };
+      repo.metadataFields = const MetadataFields(
+        kinds: [
+          KindFields(
+            kind: MediaType.music,
+            fields: [
+              EditableField(name: 'artist', writeBack: true),
+              EditableField(name: 'genre', writeBack: true),
+            ],
+          ),
+        ],
+        entityTypes: [],
+        reservedTagKeys: [],
+      );
+      return repo..countAlbumGenres(_album);
+    }
+
+    Future<void> press(WidgetTester tester, String id) async {
+      await tester.ensureVisible(_byId(id));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(id));
+      await tester.pumpAndSettle();
+    }
+
+    /// Types [name] into the open picker and takes it as typed.
+    Future<void> add(WidgetTester tester, String name) async {
+      await press(tester, SemanticsIds.metadataGenreAdd);
+      await tester.enterText(
+        _byId(SemanticsIds.metadataGenrePickerSearch),
+        name,
+      );
+      await tester.pumpAndSettle();
+      await press(tester, SemanticsIds.metadataGenrePickerCustom);
+      await press(tester, SemanticsIds.metadataGenrePickerApply);
+    }
+
+    Future<FakeRepository> openBulk(
+      WidgetTester tester, [
+      FakeRepository? on,
+    ]) async {
+      final repo = genred(on ?? _repo());
+      await _pump(tester, repo);
+      await tester.longPress(_trackRow('tr-A'));
+      await tester.pumpAndSettle();
+      await tester.tap(_trackRow('tr-B'));
+      await tester.pumpAndSettle();
+      return repo;
+    }
+
+    bool offersSave(WidgetTester tester, String id) =>
+        tester
+            .widget<WaxButton>(
+              find.ancestor(of: _byId(id), matching: find.byType(WaxButton)),
+            )
+            .onPressed !=
+        null;
+
+    testWidgets('album genres show partial counts and preview the save', (
+      tester,
+    ) async {
+      final repo = genred(_repo());
+      await _pump(tester, repo);
+
+      expect(find.text('Rock'), findsOneWidget);
+      expect(find.text('Dub · 1 of 2'), findsOneWidget);
+      expect(offersSave(tester, SemanticsIds.albumGenresApply), isFalse);
+
+      await add(tester, 'Ska');
+      expect(find.text('Ska'), findsOneWidget);
+      expect(find.text('Adds Ska to 2 tracks'), findsOneWidget);
+      await press(tester, SemanticsIds.metadataGenreRemove('Dub'));
+      expect(chip('Dub'), findsNothing);
+      expect(find.text('Takes Dub off 1 track'), findsOneWidget);
+      await press(tester, SemanticsIds.metadataGenreRemove('Rock'));
+      expect(find.text('Takes Rock off 2 tracks'), findsOneWidget);
+      await press(tester, SemanticsIds.metadataGenreUndo('Rock'));
+      expect(chip('Rock'), findsOneWidget);
+
+      await press(tester, SemanticsIds.albumGenresWriteBack);
+      await press(tester, SemanticsIds.albumGenresApply);
+      final call = repo.albumGenresCalls.single;
+      expect(call.pid, _album);
+      expect(call.add, ['Ska']);
+      expect(call.remove, ['Dub']);
+      expect((call.writeBack, call.lock, call.force), (true, true, true));
+      expect(repo.itemFieldsByPid['tr-A']!['genre'], 'Rock; Ska');
+      expect(shellMessageText(raisedMessage(tester)), 'Updated 2 tracks');
+
+      // Saved, and read back: each on both, with nothing left to save.
+      expect(find.text('Ska'), findsOneWidget);
+      expect(find.textContaining('Adds'), findsNothing);
+      expect(offersSave(tester, SemanticsIds.albumGenresApply), isFalse);
+    });
+
+    testWidgets('Done on an untouched mixed genre stages nothing', (
+      tester,
+    ) async {
+      final repo = await openBulk(tester);
+      expect(find.text('Dub · 1 of 2'), findsOneWidget);
+      // The counts say it.
+      expect(find.text('Mixed'), findsNothing);
+
+      await press(tester, SemanticsIds.metadataGenreAdd);
+      expect(
+        find.descendant(of: option('Dub'), matching: find.text('Dub · 1 of 2')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: option('Dub'), matching: find.byType(WaxIcon)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: option('Rock'), matching: find.byType(WaxIcon)),
+        findsOneWidget,
+      );
+      await press(tester, SemanticsIds.metadataGenrePickerApply);
+
+      expect(chip('Dub'), findsOneWidget);
+      expect(offersSave(tester, SemanticsIds.workbenchBulkSave), isFalse);
+      expect(repo.bulkEditCalls, isEmpty);
+    });
+
+    testWidgets('a bulk save is drawn until the tracks are read again', (
+      tester,
+    ) async {
+      final repo = _HeldMetadata();
+      await openBulk(tester, _seeded(repo));
+      await press(tester, SemanticsIds.metadataGenreRemove('Dub'));
+
+      final read = repo.held = Completer<void>();
+      await press(tester, SemanticsIds.workbenchBulkSave);
+      expect(repo.bulkEditCalls, hasLength(1));
+      expect(chip('Dub'), findsNothing);
+      expect(find.text('Dub · 1 of 2'), findsNothing);
+      expect(find.textContaining('Takes Dub'), findsNothing);
+      read.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Dub · 1 of 2'), findsNothing);
+      expect(chip('Rock'), findsOneWidget);
+    });
+
+    testWidgets('the bulk form waits for the vocabulary, by which two names '
+        'can be one genre', (tester) async {
+      final repo = _HeldTree()
+        ..genreTree = const [
+          GenreNode(name: 'Hip Hop', aliases: ['Rap']),
+        ];
+      genred(_seeded(repo));
+      await _pump(tester, repo);
+      // The form is a skeleton meanwhile, which never settles, though its
+      // tracks are read.
+      await tester.longPress(_trackRow('tr-A'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(_trackRow('tr-B'));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(_byId(SemanticsIds.workbenchBulkPane), findsOneWidget);
+      expect(chip('Rock'), findsNothing);
+
+      repo.tree.completeError(
+        const WaxDeckApiException(code: 'internal', message: 'No vocabulary'),
+      );
+      await tester.pumpAndSettle();
+      expect(chip('Rock'), findsNothing);
+      expect(find.text(en.metadataLoadError), findsOneWidget);
+
+      repo.tree = Completer<void>()..complete();
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(chip('Rock'), findsOneWidget);
+    });
+
+    testWidgets("a bulk save says nothing of a genre a track's file still "
+        'lacks', (tester) async {
+      final repo = await openBulk(tester);
+      repo.bulkWriteBackFailures = const [
+        WriteBackFailure(filePid: 'fl-1', path: 'a.flac', reason: 'denied'),
+        WriteBackFailure(filePid: 'fl-2', path: 'b.flac', reason: 'denied'),
+      ];
+      await press(tester, SemanticsIds.metadataWriteback);
+      await add(tester, 'Ska');
+      await press(tester, SemanticsIds.workbenchBulkSave);
+      Iterable<String> owed() =>
+          reportedOnBell(_containerOf(tester))
+              .where((words) => words.contains('Genre'));
+      expect(owed().single, contains('Salt Harbour: Genre'));
+      expect(owed().single, contains('Nightjar: Genre'));
+
+      // The files take tags again. Both tracks get the artist, and only the
+      // second one's genres change.
+      repo.bulkWriteBackFailures = const [];
+      await tester.enterText(
+        _byId(SemanticsIds.workbenchBulkField('artist')),
+        'Somebody',
+      );
+      await tester.pumpAndSettle();
+      await press(tester, SemanticsIds.metadataGenreRemove('Dub'));
+      await tester.tap(_byId(SemanticsIds.workbenchBulkLockedPolicy));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(en.metadataBulkLockedForce).last);
+      await tester.pumpAndSettle();
+      await press(tester, SemanticsIds.workbenchBulkSave);
+      expect(repo.bulkEditCalls, hasLength(2));
+      expect(owed().single, contains('Salt Harbour: Genre'));
+      expect(owed().single, isNot(contains('Nightjar')));
+    });
+
+    testWidgets('a bulk genre change leaves each track its others', (
+      tester,
+    ) async {
+      final repo = await openBulk(tester);
+      await add(tester, 'Ska');
+      expect(find.text('Adds Ska to 2 tracks'), findsOneWidget);
+      await press(tester, SemanticsIds.workbenchBulkSave);
+
+      final call = repo.bulkEditCalls.single;
+      expect(call.fields, isNull);
+      expect(call.genres!.add, ['Ska']);
+      expect(call.genres!.remove, isEmpty);
+      expect(repo.itemFieldsByPid['tr-A']!['genre'], 'Rock; Ska');
+      expect(repo.itemFieldsByPid['tr-B']!['genre'], 'Rock; Dub; Ska');
+      expect(chip('Ska'), findsOneWidget);
+      expect(find.text('Dub · 1 of 2'), findsOneWidget);
+      expect(offersSave(tester, SemanticsIds.workbenchBulkSave), isFalse);
+    });
+
+    testWidgets("an uploader edits an album's genres", (tester) async {
+      final repo = _uploaders();
+      genred(repo);
+      await _pump(tester, repo);
+
+      // They have no vocabulary to read: what the album holds is offered.
+      await press(tester, SemanticsIds.metadataGenreAdd);
+      await press(tester, SemanticsIds.metadataGenreOption('Dub'));
+      await press(tester, SemanticsIds.metadataGenrePickerApply);
+      expect(find.text('Adds Dub to 1 track'), findsOneWidget);
+      await press(tester, SemanticsIds.albumGenresApply);
+
+      expect(repo.albumGenresCalls.single.add, ['Dub']);
+      expect(repo.albumGenresCalls.single.remove, isEmpty);
+      expect(find.text('Dub'), findsOneWidget);
+    });
+
+    testWidgets('a save is drawn until the album is read again', (
+      tester,
+    ) async {
+      final repo = genred(_repo());
+      await _pump(tester, repo);
+      await press(tester, SemanticsIds.metadataGenreRemove('Dub'));
+
+      final read = repo.getAlbumGate = Completer<void>();
+      await press(tester, SemanticsIds.albumGenresApply);
+      expect(repo.albumGenresCalls, hasLength(1));
+      expect(chip('Dub'), findsNothing);
+      expect(find.textContaining('Takes Dub'), findsNothing);
+      read.complete();
+      await tester.pumpAndSettle();
+      expect(chip('Dub'), findsNothing);
+      expect(chip('Rock'), findsOneWidget);
+    });
+
+    testWidgets('a change staged is kept and counted again as the album is '
+        'read again', (tester) async {
+      final repo = genred(_repo());
+      await _pump(tester, repo);
+      await add(tester, 'Ska');
+
+      // Another track joined, with none of it.
+      final tracks = repo.facetItems['album ${_album.substring(3)}']!;
+      repo.facetItems['album ${_album.substring(3)}'] = [
+        ...tracks,
+        testItem('tr-C', title: 'Third'),
+      ];
+      repo.countAlbumGenres(_album);
+      _containerOf(tester).invalidate(albumDetailProvider(_album));
+      await tester.pumpAndSettle();
+      expect(find.text('Rock · 2 of 3'), findsOneWidget);
+      expect(find.text('Adds Ska to 3 tracks'), findsOneWidget);
+    });
+
+    testWidgets('a refused save of the genres is said by its button and on '
+        'the bell, until one works', (tester) async {
+      final repo = genred(_repo());
+      await _pump(tester, repo);
+      await add(tester, 'Ska');
+      const refusal = WaxDeckApiException(
+        code: 'unavailable',
+        message: 'the server is restarting',
+      );
+      repo.metadataError = refusal;
+      await press(tester, SemanticsIds.albumGenresApply);
+
+      final said = explainError(en, refusal);
+      expectSaidIn(tester, _byId(SemanticsIds.albumGenres), said);
+      expect(reportedOnBell(_containerOf(tester)), [
+        '$said\nLong Exposure: Genres',
+      ]);
+      expect(find.text('Adds Ska to 2 tracks'), findsOneWidget);
+
+      repo.metadataError = null;
+      await press(tester, SemanticsIds.albumGenresApply);
+      expect(find.text(said), findsNothing);
+      expect(reportedOnBell(_containerOf(tester)), isEmpty);
+    });
+
+    testWidgets('files a save of the genres could not write are named by '
+        'track, in the sheet too', (tester) async {
+      final repo = genred(_repo());
+      repo.bulkWriteBackFailures = const [
+        WriteBackFailure(filePid: 'fl-1', path: 'b.flac', reason: 'denied'),
+      ];
+      await _pump(tester, repo, size: const Size(500, 900));
+      await press(tester, SemanticsIds.workbenchAlbumRow);
+      await press(tester, SemanticsIds.metadataGenreRemove('Dub'));
+      await press(tester, SemanticsIds.albumGenresWriteBack);
+      await press(tester, SemanticsIds.albumGenresApply);
+
+      expectSaidIn(
+        tester,
+        _byId(SemanticsIds.albumGenres),
+        'Updated 1 track\n${en.metadataWriteBackWarning}',
+      );
+      final kept = reportedOnBell(_containerOf(tester)).single;
+      expect(kept, contains('Nightjar: Genre'));
+      expect(kept, contains('b.flac'));
+    });
+
+    testWidgets('a save that changes no track says so', (tester) async {
+      final repo = genred(_repo());
+      await _pump(tester, repo);
+      await add(tester, 'Ska');
+      // Put on them elsewhere since.
+      for (final pid in ['tr-A', 'tr-B']) {
+        repo.itemFieldsByPid[pid]!['genre'] = 'Rock; Ska';
+      }
+      await press(tester, SemanticsIds.albumGenresApply);
+      expect(
+        shellMessageText(raisedMessage(tester)),
+        'Every track already had it that way',
+      );
+    });
+
+    testWidgets('leaving with a genre staged asks first', (tester) async {
+      final repo = genred(_repo());
+      await _pump(tester, repo);
+      await press(tester, SemanticsIds.metadataGenreRemove('Dub'));
+      await tester.tap(_trackRow('tr-A'));
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.workbenchDiscardConfirm), findsOneWidget);
     });
   });
 }

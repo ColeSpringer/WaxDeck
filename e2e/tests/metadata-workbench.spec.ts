@@ -10,16 +10,17 @@ import { SemanticsIds } from './semantics-ids';
 
 type EntityFold = components['schemas']['EntityFold'];
 
-// Two journeys over an album of this run's own, imported through the
-// upload pipeline. The release workbench: open it, edit one member in
+// Three journeys over an album of this run's own, imported through the
+// upload pipeline. Its genres: one added to both tracks, one of which has
+// another of its own. The release workbench: open it, edit one member in
 // the pane, bulk-write the pair, and rename the release in place. The
 // artist: credit the pair to a name of the run's own, rename that artist
 // from their page, and read the new name on the page and in the index
 // behind it. Everything mutated here entered the library through this
 // spec, so no shared fixture is renamed out from under a sibling worker.
 
-// In order, in one worker: the second journey takes the pair the first
-// imported. Not serial mode: either reads green or red on its own.
+// In order, in one worker: the later journeys take the pair the first
+// imported. Not serial mode: each reads green or red on its own.
 test.describe.configure({ mode: 'default' });
 
 const uploadSrc = (name: string) =>
@@ -140,6 +141,37 @@ async function allFolds(app: App): Promise<EntityFold[]> {
   } while (cursor !== undefined);
   return folds;
 }
+
+test('an album takes a genre on every track, and each track keeps its own', async ({ app }) => {
+  const { albumPid, trackPids } = await ownAlbum(app, Date.now().toString(36));
+  const genres = async () => {
+    const held: (string | undefined)[] = [];
+    for (const pid of trackPids) {
+      const item = await app.api.get('/items/{pid}/metadata', { path: { pid } });
+      held.push(item.fields?.genre);
+    }
+    return held;
+  };
+  for (const [i, genre] of ['Rock; Dub', 'Rock'].entries()) {
+    await app.api.patch('/items/{pid}/metadata', {
+      path: { pid: trackPids[i] },
+      data: { fields: { genre }, force: true },
+    });
+  }
+
+  await app.metadata.openWorkbench(albumPid);
+  await app.metadata.intoView(app.metadata.genresApply(), app.metadata.pane());
+  const section = app.metadata.albumGenres();
+  await expect(section).toContainText('Dub · 1 of 2', { timeout: T.fetch });
+  // Under its other name.
+  await app.metadata.addGenre('Hip Hop', 'rap');
+  await expect(section).toContainText('Adds Hip Hop to 2 tracks');
+  await app.metadata.intoView(app.metadata.genresApply(), app.metadata.pane());
+  await app.metadata.genresApply().click({ timeout: T.step });
+  await expect.poll(genres, { timeout: T.fetch }).toEqual(['Rock; Dub; Hip Hop', 'Rock; Hip Hop']);
+  await expect(section).not.toContainText('Adds Hip Hop');
+  await expect(section).toContainText('Dub · 1 of 2');
+});
 
 test('the workbench edits a member, bulk-writes the pair, and renames the release in place', async ({ app, page }) => {
   test.setTimeout(J.journey);

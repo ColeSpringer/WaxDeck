@@ -2542,6 +2542,49 @@ void main() {
     expect(repo.editItemMetadataCalls.single.fields, {'genre': 'Rock; House'});
   });
 
+  testWidgets('Rap offers Hip Hop', (tester) async {
+    final repo = _repo(admin: true)
+      ..metadataFields = _vocabulary(['title', 'genre']);
+    repo.itemFieldsByPid['tr-1']!['genre'] = 'Rock';
+    repo.genreTree = const [
+      GenreNode(name: 'Hip Hop', aliases: ['Rap']),
+      GenreNode(name: 'Rock'),
+    ];
+    await _pump(tester, _container(repo));
+
+    final add = find.bySemanticsIdentifier(SemanticsIds.metadataGenreAdd);
+    await tester.ensureVisible(add);
+    await tester.pumpAndSettle();
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.metadataGenrePickerSearch),
+      'Rap',
+    );
+    await tester.pumpAndSettle();
+    // The server writes it as Hip Hop, so no Rap of its own is offered.
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.metadataGenrePickerCustom),
+      findsNothing,
+    );
+    expect(
+      find.bySemanticsIdentifier(SemanticsIds.metadataGenreOption('Rock')),
+      findsNothing,
+    );
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.metadataGenreOption('Hip Hop')),
+    );
+    await tester.pump();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.metadataGenrePickerApply),
+    );
+    await tester.pumpAndSettle();
+    await _saveNow(tester);
+    expect(repo.editItemMetadataCalls.single.fields, {
+      'genre': 'Rock; Hip Hop',
+    });
+  });
+
   testWidgets('without the tree the picker takes genres as typed', (
     tester,
   ) async {

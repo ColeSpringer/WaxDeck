@@ -2251,7 +2251,8 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
   @override
   Future<BulkEditResult> bulkEditMetadata({
     required List<String> itemPids,
-    required Map<String, String> fields,
+    Map<String, String>? fields,
+    GenreChange? genres,
     bool writeBack = false,
     bool skipLocked = false,
     bool force = false,
@@ -2260,6 +2261,7 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
       body: BulkEdit(
         itemPids: itemPids,
         fields: fields,
+        genres: genres,
         writeBack: writeBack,
         skipLocked: skipLocked,
         force: force,
@@ -2763,6 +2765,43 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
       response,
       'fillAlbumFromRelease',
       (v, at) => decodeAlbumFill(wireObject(v, at), _wire),
+    );
+  });
+
+  Future<Response<Object?>> _editAlbumGenres(
+    String pid, {
+    required AlbumGenresEdit body,
+  }) => _send(
+    'PATCH',
+    '/albums/${Uri.encodeComponent(pid)}/genres',
+    body: encodeAlbumGenresEdit(body),
+    contentType: 'application/json',
+    extra: const {_longOperation: true},
+  );
+
+  @override
+  Future<BulkEditResult> editAlbumGenres(
+    String pid, {
+    List<String> add = const [],
+    List<String> remove = const [],
+    bool writeBack = false,
+    bool lock = true,
+    bool force = false,
+  }) => _guard(() async {
+    final response = await _editAlbumGenres(
+      pid,
+      body: AlbumGenresEdit(
+        add: add,
+        remove: remove,
+        writeBack: writeBack,
+        lock: lock,
+        force: force,
+      ),
+    );
+    return _decode(
+      response,
+      'editAlbumGenres',
+      (v, at) => decodeBulkEditResult(wireObject(v, at), _wire),
     );
   });
 

@@ -74,7 +74,7 @@ func fileTagsOf(t *testing.T, h *harness, pid string) map[tag.Key]string {
 		t.Fatalf("reading %s: %v", filepath.Base(path), err)
 	}
 	out := map[tag.Key]string{}
-	for _, k := range []tag.Key{tag.Title, tag.Artist, tag.Album, tag.AlbumArtist} {
+	for _, k := range []tag.Key{tag.Title, tag.Artist, tag.Album, tag.AlbumArtist, tag.Genre} {
 		if v, ok := doc.Get(k); ok && len(v) > 0 {
 			out[k] = v[0]
 		}

@@ -815,7 +815,8 @@ class EnrichmentCacheReport {
 class GenreNode {
   const GenreNode({required this.name, this.parent, this.aliases = const []});
 
-  /// The canonical display spelling. Every surface shows this.
+  /// The canonical display spelling. Every surface shows this. A name with a
+  /// `;`, `/` or `\` is refused: they separate genres in a tag.
   final String name;
 
   /// The top-level genre this one groups under, by canonical name. Absent or

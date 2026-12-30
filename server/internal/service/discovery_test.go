@@ -2,16 +2,20 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/enrich"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/source"
 	"github.com/colespringer/waxdeck/fixtures"
 
@@ -486,6 +490,233 @@ func TestInstantMixIsMusicOnly(t *testing.T) {
 			}
 			onlyMusic(t, fmt.Sprintf("mix %+v", seed), mix.Items)
 		}
+	}
+}
+
+// The tracks a mix draws of a seed's genres are a share of each, and from
+// anywhere in it: the first titles of a large genre would crowd out a
+// small one, and be the same in every mix.
+func TestAGenrePoolHoldsEachOfTheSeedsGenres(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{extra: func(t *testing.T, dir string) {
+		rock, dub := sameArtistTracks("Aside", 0, 40), sameArtistTracks("Zside", 40, 3)
+		for _, spec := range rock {
+			spec.Tags["GENRE"] = "Rock"
+		}
+		for i, spec := range dub {
+			spec.Tags["GENRE"] = []string{"Dub", "Rock; Dub", "Dub"}[i]
+		}
+		if _, err := fixtures.Generate(dir, append(rock, dub...)...); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	pool, err := svc.Similarity.tracksOfGenres(ctx, uc, "Rock; Dub", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rock []string
+	dub, seen := 0, map[string]bool{}
+	for _, it := range pool {
+		if seen[it.Title] {
+			t.Errorf("%s is in the pool twice", it.Title)
+		}
+		seen[it.Title] = true
+		if strings.HasPrefix(it.Title, "Zside") {
+			dub++
+		} else {
+			rock = append(rock, it.Title)
+		}
+	}
+	if dub != 3 || len(rock) < 9 || len(pool) > 20 {
+		t.Errorf("the pool holds %d of 3 Dub tracks and %d Rock ones, want every Dub one and its share of Rock", dub, len(rock))
+	}
+	slices.Sort(rock)
+	if len(rock) > 0 && rock[len(rock)-1] == fmt.Sprintf("Aside %04d", len(rock)-1) {
+		t.Errorf("the Rock tracks are the first by title: %v", rock)
+	}
+}
+
+// A genre merged into another leaves its name in its tracks' tags, where it
+// stands for the one it went into.
+func TestAMergedGenreIsTheOneItWentInto(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{extra: func(t *testing.T, dir string) {
+		kept, merged := sameArtistTracks("Kept", 0, 3), sameArtistTracks("Merged", 3, 2)
+		for _, spec := range kept {
+			spec.Tags["GENRE"] = "Klunk"
+		}
+		for _, spec := range merged {
+			spec.Tags["GENRE"] = "The Klunk"
+		}
+		if _, err := fixtures.Generate(dir, append(kept, merged...)...); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	names, err := svc.Reads.genreNames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(name string) model.PID {
+		rows := names.pids(name)
+		if len(rows) != 1 || len(rows[0]) != 1 {
+			t.Fatalf("%q is the rows %v, want one", name, rows)
+		}
+		return model.PID(rows[0][0])
+	}
+	before := svc.Reads.CatalogContentSeq(ctx)
+	if _, err := svc.lib.Merge(ctx, model.MergeGenre, row("Klunk"), row("The Klunk")); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(30 * time.Second); svc.Reads.CatalogContentSeq(ctx) == before; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the feed never took the merge in")
+		}
+	}
+	for _, seed := range []string{"The Klunk", "Klunk"} {
+		pool, err := svc.Similarity.tracksOfGenres(ctx, uc, seed, 20)
+		if err != nil || len(pool) != 5 {
+			t.Errorf("a mix seeded by %q draws on %d tracks (%v), want all five", seed, len(pool), err)
+		}
+	}
+	if names, err = svc.Reads.genreNames(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := genreMembers(&model.ItemView{Genre: "The Klunk; Klunk"}, names); len(got) != 1 || got[0].name != "Klunk" {
+		t.Errorf("a track of both counts in the top genres %+v, want Klunk once", got)
+	}
+}
+
+// An album's or an artist's mix is seeded by what most of the tracks are,
+// not by the one that sorts first.
+func TestAnAlbumMixFollowsMostOfItsTracks(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{extra: func(t *testing.T, dir string) {
+		album := sameArtistTracks("Set", 0, 4)
+		for i, spec := range album {
+			spec.Tags["ALBUM"], spec.Tags["ARTIST"] = "The Set", "Set Band"
+			spec.Tags["GENRE"] = []string{"Klunk", "Zonk; Dub", "Zonk", "Dub; Zonk"}[i]
+		}
+		klunk, zonk := bulkTracks("Aside", 10, 60), bulkTracks("Bside", 100, 60)
+		for i := range klunk {
+			klunk[i].Tags["GENRE"], zonk[i].Tags["GENRE"] = "Klunk", "Zonk"
+		}
+		if _, err := fixtures.Generate(dir, slices.Concat(album, klunk, zonk)...); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	held, err := svc.lib.Query(ctx, visibleTracks().Where("title", query.OpIs, "Set 0000").Build(), "")
+	if err != nil || len(held) != 1 {
+		t.Fatalf("the album's first track: %v (%v)", held, err)
+	}
+	first := held[0]
+	for what, seed := range map[string]string{
+		"album": apiPID(PrefixAlbum, first.AlbumPID), "artist": apiPID(PrefixArtist, first.ArtistPID),
+	} {
+		res, err := svc.Similarity.InstantMix(ctx, uc, InstantMixInput{SeedPID: seed, Size: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		klunk, zonk := 0, 0
+		for _, it := range res.Items {
+			switch {
+			case strings.HasPrefix(it.Title, "Aside"):
+				klunk++
+			case strings.HasPrefix(it.Title, "Bside"):
+				zonk++
+			}
+		}
+		if zonk <= klunk {
+			t.Errorf("the %s's mix holds %d Zonk and %d Klunk tracks, want it to follow the three that are Zonk", what, zonk, klunk)
+		}
+	}
+}
+
+// A track of several genres is in the mix of each, and seeds one drawing on
+// all of them. A name finds its genre under any spelling the vocabulary
+// knows it by.
+func TestGenreMixTakesTracksWithSeveralGenres(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{extra: func(t *testing.T, dir string) {
+		for title, genre := range map[string]string{
+			"Echo Riff": "Rock; Dub", "Plain Riff": "Rock", "Plain Echo": "Dub", "Bars": "Rap", "More Bars": "hip hop",
+		} {
+			if _, err := fixtures.Generate(dir, fixtures.Spec{
+				Name: title, Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
+				Tags: map[string]string{"TITLE": title, "ARTIST": title + " Band", "ALBUM": title, "GENRE": genre},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}})
+
+	// Below zero the knob draws nothing at random while the genre lasts,
+	// so a mix as long as the genre is the genre.
+	mix := func(genre string, size int) string {
+		t.Helper()
+		items, err := svc.Similarity.metadataMix(ctx, uc, genre, "", -0.25, size, newExclusionSet(map[string]bool{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		titles := make([]string, len(items))
+		for i, it := range items {
+			titles[i] = it.Title
+		}
+		slices.Sort(titles)
+		return strings.Join(titles, ", ")
+	}
+	for _, c := range []struct {
+		genre, want string
+		size        int
+	}{
+		{"Rock", "Echo Riff, Plain Riff", 2},
+		{"dub", "Echo Riff, Plain Echo", 2},
+		{"Rock; Dub", "Echo Riff, Plain Echo, Plain Riff", 3}, // as a seed track's tag reads
+		{"Hip Hop", "Bars, More Bars", 2},
+		{"rap", "Bars, More Bars", 2},
+	} {
+		if got := mix(c.genre, c.size); got != c.want {
+			t.Errorf("the genre of a %q mix = [%s], want [%s]", c.genre, got, c.want)
+		}
+	}
+	if _, err := svc.Similarity.InstantMix(ctx, uc, InstantMixInput{Genre: "Hip-Hop"}); err != nil {
+		t.Errorf("a mix by a label the catalog spells otherwise: %v", err)
+	}
+	if _, err := svc.Similarity.InstantMix(ctx, uc, InstantMixInput{Genre: "Polka"}); KindOf(err) != KindNotFound {
+		t.Errorf("a genre nobody has: %v, want not-found", err)
+	}
+}
+
+// With no vocabulary to read, a mix goes by the catalog's own fold, and
+// what it resolved that way is not kept for the next one.
+func TestGenreMixWithoutAVocabulary(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{extra: func(t *testing.T, dir string) {
+		if _, err := fixtures.Generate(dir, fixtures.Spec{
+			Name: "bars", Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
+			Tags: map[string]string{"TITLE": "Bars", "ARTIST": "Bars Band", "ALBUM": "Bars", "GENRE": "Rap"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	mix := func(genre string) error {
+		_, err := svc.Similarity.InstantMix(ctx, uc, InstantMixInput{Genre: genre})
+		return err
+	}
+	svc.Reads.trackFacts.fallbackHook = func(read string) error {
+		if read == "genre vocabulary" {
+			return errors.New("the store is busy")
+		}
+		return nil
+	}
+	if err := mix("RAP"); err != nil {
+		t.Errorf("a genre by its own name: %v", err)
+	}
+	if err := mix("Hip Hop"); KindOf(err) != KindNotFound {
+		t.Errorf("an alias with no vocabulary: %v, want not-found", err)
+	}
+	svc.Reads.trackFacts.fallbackHook = nil
+	if err := mix("Hip Hop"); err != nil {
+		t.Errorf("the alias once the vocabulary reads: %v", err)
 	}
 }
 

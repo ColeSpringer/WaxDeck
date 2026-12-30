@@ -1037,12 +1037,15 @@ func (l *Reads) Album(ctx context.Context, uc *UserCtx, apiAlbumPID string) (Alb
 	// or content scope, so they describe the release rather than the
 	// caller's reach. Handing them to a restricted caller would advertise
 	// nine tracks on a screen that can open three, so they are answered
-	// only where they are true. Left absent rather than recomputed:
-	// nothing draws them today (a header counts the rows it listed), and
-	// a per-album scoped count is a read spent on a number nobody reads.
+	// only where they are true. TrackCount below is the caller's own.
 	if fullReach(uc) {
 		out.ItemCount, out.TotalDurationMS = info.ItemCount, info.TotalDurationMS
 	}
+	tracks, err := l.albumTracks(ctx, uc, info.PID)
+	if err != nil {
+		return AlbumDetail{}, err
+	}
+	out.TrackCount, out.Genres = len(tracks), l.albumGenres(ctx, tracks)
 	out.ArtSource = l.artSourceForRef(ctx, model.EntityRef{Type: model.ArtAlbum, PID: info.PID}, "")
 	return out, nil
 }

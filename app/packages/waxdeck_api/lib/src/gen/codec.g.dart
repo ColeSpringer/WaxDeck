@@ -9,6 +9,7 @@ export 'models.g.dart'
         AcquisitionProbeRequest,
         AcquisitionRequest,
         AlbumFillRequest,
+        AlbumGenresEdit,
         AppPasswordCreate,
         AppPasswordList,
         ArtworkLock,
@@ -398,6 +399,19 @@ AlbumDetail decodeAlbumDetail(Map<String, Object?> json, WireContext ctx) {
     media: readOptional(json, 'media', type, wireString),
     country: readOptional(json, 'country', type, wireString),
     releaseType: readOptional(json, 'releaseType', type, wireString),
+    genres:
+        readOptional(
+          json,
+          'genres',
+          type,
+          (v, at) => wireList(
+            v,
+            at,
+            (e, at) => decodeAlbumGenre(wireObject(e, at), ctx),
+          ),
+        ) ??
+        const [],
+    trackCount: readOptional(json, 'trackCount', type, wireInt) ?? 0,
     mayCurate: readOptional(json, 'mayCurate', type, wireBool) ?? false,
     mayFill: readOptional(json, 'mayFill', type, wireBool) ?? false,
     itemCount: readOptional(json, 'itemCount', type, wireInt),
@@ -434,6 +448,8 @@ Map<String, Object?> encodeAlbumDetail(AlbumDetail value) => {
   'media': ?value.media,
   'country': ?value.country,
   'releaseType': ?value.releaseType,
+  'genres': [for (final e in value.genres) encodeAlbumGenre(e)],
+  'trackCount': value.trackCount,
   'mayCurate': value.mayCurate,
   'mayFill': value.mayFill,
   'itemCount': ?value.itemCount,
@@ -493,6 +509,55 @@ AlbumFillRequest decodeAlbumFillRequest(
 
 Map<String, Object?> encodeAlbumFillRequest(AlbumFillRequest value) => {
   'writeBack': value.writeBack,
+};
+
+AlbumGenre decodeAlbumGenre(Map<String, Object?> json, WireContext ctx) {
+  const type = 'AlbumGenre';
+  return AlbumGenre(
+    name: readRequired(json, 'name', type, wireString),
+    trackCount: readRequired(json, 'trackCount', type, wireInt),
+  );
+}
+
+Map<String, Object?> encodeAlbumGenre(AlbumGenre value) => {
+  'name': value.name,
+  'trackCount': value.trackCount,
+};
+
+AlbumGenresEdit decodeAlbumGenresEdit(
+  Map<String, Object?> json,
+  WireContext ctx,
+) {
+  const type = 'AlbumGenresEdit';
+  return AlbumGenresEdit(
+    add:
+        readOptional(
+          json,
+          'add',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
+    remove:
+        readOptional(
+          json,
+          'remove',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
+    writeBack: readOptional(json, 'writeBack', type, wireBool) ?? false,
+    lock: readOptional(json, 'lock', type, wireBool) ?? true,
+    force: readOptional(json, 'force', type, wireBool) ?? false,
+  );
+}
+
+Map<String, Object?> encodeAlbumGenresEdit(AlbumGenresEdit value) => {
+  'add': value.add,
+  'remove': value.remove,
+  'writeBack': value.writeBack,
+  'lock': value.lock,
+  'force': value.force,
 };
 
 AppPassword decodeAppPassword(Map<String, Object?> json, WireContext ctx) {
@@ -1452,11 +1517,17 @@ BulkEdit decodeBulkEdit(Map<String, Object?> json, WireContext ctx) {
       type,
       (v, at) => wireList(v, at, wireString),
     ),
-    fields: readRequired(
+    fields: readOptional(
       json,
       'fields',
       type,
       (v, at) => wireMap(v, at, wireString),
+    ),
+    genres: readOptional(
+      json,
+      'genres',
+      type,
+      (v, at) => decodeGenreChange(wireObject(v, at), ctx),
     ),
     writeBack: readOptional(json, 'writeBack', type, wireBool) ?? false,
     skipLocked: readOptional(json, 'skipLocked', type, wireBool) ?? false,
@@ -1466,7 +1537,8 @@ BulkEdit decodeBulkEdit(Map<String, Object?> json, WireContext ctx) {
 
 Map<String, Object?> encodeBulkEdit(BulkEdit value) => {
   'itemPids': value.itemPids,
-  'fields': value.fields,
+  'fields': ?value.fields,
+  if (value.genres case final v?) 'genres': encodeGenreChange(v),
   'writeBack': value.writeBack,
   'skipLocked': value.skipLocked,
   'force': value.force,
@@ -4041,6 +4113,33 @@ FoldedEntity decodeFoldedEntity(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodeFoldedEntity(FoldedEntity value) => {
   'pid': value.pid,
   'into': value.into,
+};
+
+GenreChange decodeGenreChange(Map<String, Object?> json, WireContext ctx) {
+  const type = 'GenreChange';
+  return GenreChange(
+    add:
+        readOptional(
+          json,
+          'add',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
+    remove:
+        readOptional(
+          json,
+          'remove',
+          type,
+          (v, at) => wireList(v, at, wireString),
+        ) ??
+        const [],
+  );
+}
+
+Map<String, Object?> encodeGenreChange(GenreChange value) => {
+  'add': value.add,
+  'remove': value.remove,
 };
 
 GenreNode decodeGenreNode(Map<String, Object?> json, WireContext ctx) {

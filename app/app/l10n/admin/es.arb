@@ -276,6 +276,7 @@
   "adminGenreEmptyTitle": "No hay géneros",
   "adminGenreGroup": "Género",
   "adminGenreNameLabel": "Nombre",
+  "adminGenreNameSplits": "Una barra, una barra invertida o un punto y coma separa géneros en una etiqueta, así que un nombre no puede llevarlos",
   "adminGenreNameTaken": "Ya hay otro género que se llama {name}",
   "adminGenreNewName": "Género nuevo",
   "adminGenreNewNameNumbered": "Género nuevo {number}",

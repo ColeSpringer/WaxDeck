@@ -4,6 +4,7 @@ import 'dart:ui' show Tristate;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/metadata/release_workbench.dart';
+import 'package:waxdeck/src/music/album_screen.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/sync/catalog_reads.dart';
@@ -22,11 +23,13 @@ Finder _byId(String id) => find.bySemanticsIdentifier(id);
 FakeRepository _repo({
   AlbumDetail? album,
   List<EntityCuratedField> curation = const <EntityCuratedField>[],
+  List<ItemSummary> items = const [],
 }) {
   // Signed in as an administrator: the entity-edit endpoint is
   // administrators-only and the screen says so, so every test about the
   // form itself needs the role that can reach it.
   final repo = FakeRepository(
+    items: items,
     sessionState: const SessionState(
       authenticated: true,
       user: WaxDeckUser(
@@ -865,6 +868,44 @@ void main() {
       expect(button(tester).detail, 'Save the release ID first');
       expect(repo.refreshEntityArtworkCalls, isEmpty);
     });
+  });
+
+  testWidgets("the album page shows the album's genres", (tester) async {
+    // The first track holds none of them.
+    final tracks = [testItem('tr-A', title: 'Salt Harbour')];
+    final repo =
+        _repo(
+            items: tracks,
+            album: const AlbumDetail(
+              pid: _album,
+              title: 'Long Exposure',
+              year: 1981,
+              genres: [
+                AlbumGenre(name: 'Rock', trackCount: 11),
+                AlbumGenre(name: 'Dub', trackCount: 1),
+              ],
+              trackCount: 12,
+            ),
+          )
+          ..itemDetailYear = 1975
+          ..itemDetailGenres = const ['Blues']
+          ..facetItems['album ${_album.substring(3)}'] = tracks;
+    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(
+      tester,
+      const AlbumScreen(pid: _album),
+      container: appContainer(repo: repo),
+    );
+    await tester.pumpAndSettle();
+
+    final chips = tester
+        .widgetList<CodecChip>(find.byType(CodecChip))
+        .map((chip) => chip.label);
+    expect(chips, containsAllInOrder(['1981', 'Rock', 'Dub']));
+    expect(chips, isNot(contains('Blues')));
+    expect(chips, isNot(contains('1975')));
   });
 
   testWidgets('an album that will not load says so and offers a retry', (

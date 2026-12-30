@@ -2,8 +2,6 @@
 
 List of current bugs or correctness issues. Also an area for me to keep my rambling where what I want to add is not clear.
 
-[12-21-26] Should be able to set album genres. Setting an album genre should add (or set/overwrite?) the genre to its tracks as well. Should still be able to edit track genre as desired.
-
 [12-21-26] In music over pretty much all sections, there is a "Most First" button. It sorts the relavant objects from high to low based on relavant criteria but the wording doesn't make sense for all sections to have there. I think a general overhaul of those overhead sort buttons is needed for the sections (can even remove them if a sort doesn't really make sense for anything other than A-Z such as genre). (books have this same thing going on. i havent checked podcasts or radio)
 
 [12-27-26] Playlist entries should not have the visible x icon that users can click for each track. It would be too easy to accidentally press. Remove from playlist should be in the "More for" dot menu.
@@ -19,3 +17,5 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [12-29-26] There is no way to set anything as explicit from what I can tell. Musicbrainz (or any provider i believe) doesn't provide this so it has to be done manually (which i thought we already implemented? or maybe that was just the permissions system for it).
 
 [12-30-26] With the window between 840 and 1199 px wide, an open side panel (queue or lyrics) lies over the page's scrollbar, so it can't be seen or dragged until the panel is closed. The A to Z indexes already make room for the panel, every other page does not. Pages pick their layout from the window's width, so just making room would squeeze desktop layouts into as little as 256 px. The fix is to have pages pick their layout from the width they are actually given.
+
+[12-30-26] In the bulk edit form, genres in Greek, Russian and other non-Latin alphabets count as different when only their accents differ (Λαϊκά and Λαικα, or a Russian name with ё and with е). The server treats them as one, so if the selected tracks mix both spellings, the form shows two genres, and removing one takes both off more tracks than it says. Latin letters are fine. The fix is for the app to compare those letters the way the server does.

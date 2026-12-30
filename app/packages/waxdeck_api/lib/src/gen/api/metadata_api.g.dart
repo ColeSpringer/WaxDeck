@@ -178,27 +178,32 @@ abstract interface class MetadataApi {
   /// `POST /items/bulk-edit`: Edit fields on many items.
   ///
   /// Applies the same scalar field values to many items in one atomic catalog
-  /// batch (a different value per item needs per-item calls). `skipLocked`
-  /// skips items with a target field a person locked and reports them instead
-  /// of failing the batch; without it such an item fails the whole batch with
-  /// `field-locked`. Write-back failures are reported per item and never undo
-  /// the catalog batch. A track's recording id (`mbid`) that another track
-  /// holds, or that an earlier item of the batch takes into its file, is not
-  /// written back, as for a single edit, and is named in `writeBackFailures`
-  /// under its key. Every edited field is locked on every edited item, so a
-  /// repeat edit of the same field needs `force` or `skipLocked`. Editing a
-  /// release-keying field (`album`, `album_artist`) moves the edited tracks to
-  /// a new release identity, and where they land depends on coverage: a batch
-  /// holding **every** member of the album renames the release in place, so the
-  /// album keeps its pid along with its artwork, curation and play state, while
-  /// a batch holding only **some** of them forks those onto a fresh album
-  /// entity and leaves the rest behind. A rename onto a name another release
-  /// already owns merges into it. `resultingAlbumPid` reports where the edited
-  /// items sit either way. A year keys no release: an album's year follows the
-  /// years of its tracks, so a `year` edit changes it without moving anything.
+  /// batch (a different value per item needs per-item calls). `genres` adds and
+  /// takes off genres by name in that batch and leaves each item its others, as
+  /// `editAlbumGenres` does: an item it changes nothing on is not written, and
+  /// with `fields.genre`, which replaces them all, it answers
+  /// `invalid-request`. `skipLocked` skips items with a target field a person
+  /// locked and reports them instead of failing the batch; without it such an
+  /// item fails the whole batch with `field-locked`. Write-back failures are
+  /// reported per item and never undo the catalog batch. A track's recording id
+  /// (`mbid`) that another track holds, or that an earlier item of the batch
+  /// takes into its file, is not written back, as for a single edit, and is
+  /// named in `writeBackFailures` under its key. Every edited field is locked
+  /// on every edited item, so a repeat edit of the same field needs `force` or
+  /// `skipLocked`. Editing a release-keying field (`album`, `album_artist`)
+  /// moves the edited tracks to a new release identity, and where they land
+  /// depends on coverage: a batch holding **every** member of the album renames
+  /// the release in place, so the album keeps its pid along with its artwork,
+  /// curation and play state, while a batch holding only **some** of them forks
+  /// those onto a fresh album entity and leaves the rest behind. A rename onto
+  /// a name another release already owns merges into it. `resultingAlbumPid`
+  /// reports where the edited items sit either way. A year keys no release: an
+  /// album's year follows the years of its tracks, so a `year` edit changes it
+  /// without moving anything.
   Future<BulkEditResult> bulkEditMetadata({
     required List<String> itemPids,
-    required Map<String, String> fields,
+    Map<String, String>? fields,
+    GenreChange? genres,
     bool writeBack = false,
     bool skipLocked = false,
     bool force = false,
@@ -542,6 +547,29 @@ abstract interface class MetadataApi {
   /// on MusicBrainz `feature-unavailable` (`params.feature` `matching`):
   /// `mayFill` on the album's read says whether there is anything to ask.
   Future<AlbumFill> fillAlbumFromRelease(String pid, {bool writeBack = false});
+
+  /// `PATCH /albums/{pid}/genres`: Add genres to an album's tracks, or take
+  /// them off.
+  ///
+  /// An album's genres are those of its tracks. Each track of the album the
+  /// caller can see takes the genres in `add` it lacks and loses those in
+  /// `remove`, and keeps its others. A name is matched as the server's genre
+  /// vocabulary has it: where `Rap` is an alias of `Hip Hop`, either names
+  /// both. A track this changes has all its genres written under the
+  /// vocabulary's names. Only the tracks this changes are written and locked,
+  /// in one transaction, and `edited` lists them. A track that joins the album
+  /// later takes none of it.
+  ///
+  /// For whoever may curate the album (`mayCurate` on its own read). A genre in
+  /// both lists, and a request that names none, answer `invalid-request`.
+  Future<BulkEditResult> editAlbumGenres(
+    String pid, {
+    List<String> add = const [],
+    List<String> remove = const [],
+    bool writeBack = false,
+    bool lock = true,
+    bool force = false,
+  });
 
   /// `POST /entities/{entityType}/{entityPid}/rename`: Rename an entity in
   /// place.

@@ -703,6 +703,16 @@ func (s *Server) albumJSON(d service.AlbumDetail) AlbumDetail {
 	if len(d.ArtistAliasKeys) > 0 {
 		out.ArtistAliasKeys = &d.ArtistAliasKeys
 	}
+	if d.TrackCount != 0 {
+		out.TrackCount = new(d.TrackCount)
+	}
+	if len(d.Genres) > 0 {
+		genres := make([]AlbumGenre, len(d.Genres))
+		for i, g := range d.Genres {
+			genres[i] = AlbumGenre{Name: g.Name, TrackCount: g.TrackCount}
+		}
+		out.Genres = &genres
+	}
 	out.ArtSource = s.artSourceJSON(d.ArtSource)
 	return out
 }

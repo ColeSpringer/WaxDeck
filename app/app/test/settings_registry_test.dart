@@ -61,6 +61,10 @@ void main() {
       expect(foldForSearch('Reproducción'), 'reproduccion');
       expect(foldForSearch('Reproduccio\u0301n'), 'reproduccion');
       expect(foldForSearch('año'), 'ano');
+      expect(
+        foldForSearch('Čeština, Türkçe, tiếng Việt'),
+        'cestina, turkce, tieng viet',
+      );
     });
 
     test('a script it has no folding for is carried through', () {

@@ -24,9 +24,11 @@ adventurousness knob gets real teeth, and sonic paths exist.
 `POST /api/v1/mixes/instant` builds a mix from a seed: a track pid, an
 artist pid, an album pid, or a genre name. An album seed anchors on its
 own tracks, addressed by entity identity rather than a display-string
-match. In the apps it is the "Instant mix" action on the playing track,
-the item menus on track rows, the artist and genre cards on home, and
-the album screen's overflow and album rows, which seed by the album pid.
+match. A track with several genres belongs to each of them, so a Rock
+mix draws on "Rock; Dub" too. In the apps it is the "Instant mix" action
+on the playing track, the item menus on track rows, the artist and genre
+cards on home, and the album screen's overflow and album rows, which
+seed by the album pid.
 
 The `adventurousness` knob (0 to 1) controls how far the mix wanders.
 At 0 a sonic mix hugs the seed's closest neighbors; at 1 it samples
@@ -110,21 +112,21 @@ The stats surface aggregates all of it:
   a range. Each kind counts one medium: artists, albums, tracks, and
   genres count music; shows and episodes podcasts; books and authors
   audiobooks; stations radio - so spoken-word hours never drown a music
-  chart. Every kind but genres groups by its entity rather than by the
-  name it is shown with, so two albums that share a title are two
-  entries and one artist credited under two spellings is one. Each
-  entry grouped by an entity carries the entity's pid and picture (an
-  artist, author or show with no picture of its own draws its
-  most-listened item's); a listen whose item has no such entity counts
-  under the name its item gives it, in an entry with no pid that draws
-  that item's picture. A picture drawn from an item is always one you
-  can open. An entry you cannot open now - a track, episode or book in
-  the trash or outside what you may see, an artist, album or author
-  none of whose items you may see, a show outside your reach - keeps
-  its name and time with no pid and no picture. A track, episode, book,
-  or station that has since left keeps its time under its pid with no
-  name; in the grouped kinds, a listen whose item left or names nothing
-  of the kind counts toward no entry.
+  chart. A track with several genres counts in full under each. Every
+  kind but genres groups by its entity rather than by the name it is
+  shown with, so two albums that share a title are two entries and one
+  artist credited under two spellings is one. Each entry grouped by an
+  entity carries the entity's pid and picture (an artist, author or show
+  with no picture of its own draws its most-listened item's); a listen
+  whose item has no such entity counts under the name its item gives it,
+  in an entry with no pid that draws that item's picture. A picture
+  drawn from an item is always one you can open. An entry you cannot
+  open now - a track, episode or book in the trash or outside what you
+  may see, an artist, album or author none of whose items you may see, a
+  show outside your reach - keeps its name and time with no pid and no
+  picture. A track, episode, book, or station that has since left keeps
+  its time under its pid with no name; in the grouped kinds, a listen
+  whose item left or names nothing of the kind counts toward no entry.
 - `GET /api/v1/stats/sessions` - the listens that counted, newest first,
   with the reporting client, so "what played on which device when" is
   answerable. Filter by client label.

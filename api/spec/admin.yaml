@@ -3894,7 +3894,10 @@ components:
         name:
           type: string
           maxLength: 128
-          description: The canonical display spelling. Every surface shows this.
+          description: >
+            The canonical display spelling. Every surface shows this. A
+            name with a `;`, `/` or `\` is refused: they separate genres
+            in a tag.
           example: Hip Hop
         parent:
           type: string

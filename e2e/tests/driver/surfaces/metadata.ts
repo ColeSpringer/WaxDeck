@@ -9,7 +9,7 @@ import { SemanticsIds, sem } from '../../semantics-ids';
 import { Surface } from '../context';
 import { loaded } from '../nav';
 import { T } from '../budgets';
-import { longPressOn, typeInto, wheelIntoReach } from '../gestures';
+import { clickThrough, clickToward, longPressOn, typeInto, wheelIntoReach } from '../gestures';
 
 export class Metadata extends Surface {
   /// The editor screen, whichever surface opened it.
@@ -142,6 +142,26 @@ export class Metadata extends Surface {
 
   bulkSave(): Locator {
     return this.ctx.page.locator(sem(SemanticsIds.workbenchBulkSave));
+  }
+
+  /// The album form's genres: what the tracks have, and what a save would
+  /// change.
+  albumGenres(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.albumGenres));
+  }
+
+  genresApply(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.albumGenresApply));
+  }
+
+  /// Stage [name] for every track, found in the picker by [typed].
+  async addGenre(name: string, typed: string = name): Promise<void> {
+    const page = this.ctx.page;
+    const search = page.locator(sem(SemanticsIds.metadataGenrePickerSearch));
+    await clickThrough(page.locator(sem(SemanticsIds.metadataGenreAdd)), search);
+    await this.type(search, typed);
+    await page.locator(sem(SemanticsIds.metadataGenreOption(name))).click({ timeout: T.step });
+    await clickToward(page.locator(sem(SemanticsIds.metadataGenrePickerApply)), { gone: search });
   }
 
   rewriteField(name: string): Locator {

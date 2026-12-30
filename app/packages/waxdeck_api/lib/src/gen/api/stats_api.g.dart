@@ -47,6 +47,8 @@ abstract interface class StatsApi {
   /// has left, or whose item carries no such entity or name (a track with no
   /// artist, a book with no author, an episode whose show has no title), counts
   /// toward no entry, so those lists can total less than the listening figures.
+  /// A track with several genres counts in full under each, so `genres` can
+  /// total more.
   Future<TopList> getTopList({required String kind, String? range, int? limit});
 
   /// `GET /stats/sessions`: Listen session log.

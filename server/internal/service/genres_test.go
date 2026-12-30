@@ -600,3 +600,96 @@ func TestADryRunCanceledDuringALockReadCountsNothing(t *testing.T) {
 		t.Errorf("dry run = %+v, %v with changes %q, want the stop and no candidate counted", res, err, sum.Samples.Changes)
 	}
 }
+
+// A genre put on an album stays on its tracks through the clean-up pass and
+// a forced rescan, though no file says it.
+func TestAnAlbumGenreSurvivesTheSweepAndARescan(t *testing.T) {
+	t.Parallel()
+	f := newGenreFixture(t)
+	f.sweepToQuiet(t)
+	album := apiPID(PrefixAlbum, f.itemNamed(t, "Canonical").AlbumPID)
+	out, err := f.svc.Editor.EditAlbumGenres(f.ctx, f.uc, album, GenreChange{Add: []string{"Ska"}}, MetadataEditParams{Lock: true})
+	if err != nil || len(out.Edited) != 5 {
+		t.Fatalf("edited %v (%v), want all five tracks", out.Edited, err)
+	}
+	f.sweepToQuiet(t)
+	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.sweepToQuiet(t)
+	for title, want := range map[string]string{
+		"Lowercase": "Hip Hop; Ska", "Synonym": "Hip Hop; Ska", "Run Together": "Hip Hop; Ska",
+		"Canonical": "Jazz; Ska", "Off Tree": "Sea Shanty Revival; Ska",
+	} {
+		if got := f.genreOf(t, title); got != want {
+			t.Errorf("%s: genre = %q, want %q", title, got, want)
+		}
+	}
+	d, err := f.svc.Reads.Album(f.ctx, f.uc, album)
+	if want := []AlbumGenre{{"Ska", 5}, {"Hip Hop", 3}, {"Jazz", 1}, {"Sea Shanty Revival", 1}}; err != nil || d.TrackCount != 5 || !sameGenres(d.Genres, want) {
+		t.Errorf("the album's genres = %+v of %d (%v), want %+v of 5", d.Genres, d.TrackCount, err, want)
+	}
+}
+
+// sameGenres compares two counts, ties in either order.
+func sameGenres(got, want []AlbumGenre) bool {
+	got, want = slices.Clone(got), slices.Clone(want)
+	for _, l := range [][]AlbumGenre{got, want} {
+		if !slices.IsSortedFunc(l, func(a, b AlbumGenre) int { return b.TrackCount - a.TrackCount }) {
+			return false
+		}
+		slices.SortFunc(l, func(a, b AlbumGenre) int { return strings.Compare(a.Name, b.Name) })
+	}
+	return slices.Equal(got, want)
+}
+
+// An album of more tracks than any listing's page is counted and edited
+// whole, in one go.
+func TestEditAlbumGenresCoversMoreThanAPage(t *testing.T) {
+	t.Parallel()
+	const tracks = 1200
+	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{extra: func(t *testing.T, dir string) {
+		specs := sameArtistTracks("Long", 0, tracks)
+		for _, spec := range specs {
+			spec.Tags["ALBUM"] = "The Long One"
+		}
+		if _, err := fixtures.Generate(dir, specs...); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	items, err := svc.lib.Query(ctx, visibleTracks().Where("album", query.OpIs, "The Long One").Build(), "")
+	if err != nil || len(items) != tracks {
+		t.Fatalf("%d tracks scanned (%v), want %d", len(items), err, tracks)
+	}
+	album := apiPID(PrefixAlbum, items[0].AlbumPID)
+	out, err := svc.Editor.EditAlbumGenres(ctx, uc, album, GenreChange{Add: []string{"Ska"}, Remove: []string{"Bulk"}}, MetadataEditParams{Lock: true})
+	if err != nil || len(out.Edited) != tracks {
+		t.Fatalf("edited %d (%v), want %d", len(out.Edited), err, tracks)
+	}
+	d, err := svc.Reads.Album(ctx, uc, album)
+	if want := []AlbumGenre{{"Ska", tracks}}; err != nil || d.TrackCount != tracks || !slices.Equal(d.Genres, want) {
+		t.Errorf("the album's genres = %+v of %d (%v), want %+v of %d", d.Genres, d.TrackCount, err, want, tracks)
+	}
+}
+
+// A slash separates two genres in a tag, so a genre named with one could never
+// be held: writing it would file its tracks under its halves.
+func TestAGenreNameHoldsNoSeparator(t *testing.T) {
+	t.Parallel()
+	f := newGenreFixture(t)
+	for _, name := range []string{"R&B/Soul", "Rock; Pop", `Drum\Bass`} {
+		_, err := f.svc.Reads.PutGenreTree(f.ctx, f.uc, []GenreNodeDTO{{Name: "Rock"}, {Name: name}})
+		if KindOf(err) != KindInvalid || !strings.Contains(err.Error(), name) {
+			t.Errorf("a genre called %q: %v, want it refused by name", name, err)
+		}
+	}
+	// One stored before stays in force, for its administrator to rename: the
+	// default in its place would respell the whole catalog.
+	if err := f.svc.Reads.db.ReplaceGenreTree(f.ctx, []wdb.GenreNode{{Name: "Shanty", Aliases: []string{"Rap"}}, {Name: "R&B/Soul"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Reads.invalidateGenreVocabulary()
+	if tree, err := f.svc.Reads.GenreTreeFor(f.ctx, f.uc); err != nil || tree.Source != genreSourceCustom {
+		t.Errorf("the stored tree = %+v (%v), want it in force", tree, err)
+	}
+}

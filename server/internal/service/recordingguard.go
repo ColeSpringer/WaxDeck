@@ -131,14 +131,14 @@ func splitHeldRecordingIDs(ctx context.Context, lib *waxbin.Library, batch []mod
 // catalog alone, locked, or the next read of their silent files would
 // clear them. A held item's locked id refuses the whole edit before
 // anything moves, as the catalog edit would.
-func (l *Editor) editKeepingRecordingIDs(ctx context.Context, pids []model.PID, held map[model.PID]*model.ItemView, fields map[string]string, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
+func (l *Editor) editKeepingRecordingIDs(ctx context.Context, edits []model.ItemFieldEdit, held map[model.PID]*model.ItemView, opts waxbin.EditOptions) (*waxbin.BatchEditResult, error) {
 	res := &waxbin.BatchEditResult{}
 	if !opts.Force {
-		for _, pid := range pids {
-			if held[pid] == nil {
+		for _, e := range edits {
+			if held[e.ItemPID] == nil {
 				continue
 			}
-			prov, err := l.lib.Provenance(ctx, pid)
+			prov, err := l.lib.Provenance(ctx, e.ItemPID)
 			if err != nil {
 				return nil, err
 			}
@@ -147,20 +147,19 @@ func (l *Editor) editKeepingRecordingIDs(ctx context.Context, pids []model.PID, 
 			}
 		}
 	}
-	rest := maps.Clone(fields)
-	delete(rest, recordingIDField)
 	var batch []model.ItemFieldEdit
 	var ids []model.ItemFieldEdit
-	for _, pid := range pids {
-		switch {
-		case held[pid] == nil:
-			batch = append(batch, model.ItemFieldEdit{ItemPID: pid, Fields: fields})
-		default:
-			if len(rest) > 0 {
-				batch = append(batch, model.ItemFieldEdit{ItemPID: pid, Fields: rest})
-			}
-			ids = append(ids, model.ItemFieldEdit{ItemPID: pid, Fields: map[string]string{recordingIDField: fields[recordingIDField]}})
+	for _, e := range edits {
+		if held[e.ItemPID] == nil {
+			batch = append(batch, e)
+			continue
 		}
+		rest := maps.Clone(e.Fields)
+		delete(rest, recordingIDField)
+		if len(rest) > 0 {
+			batch = append(batch, model.ItemFieldEdit{ItemPID: e.ItemPID, Fields: rest})
+		}
+		ids = append(ids, model.ItemFieldEdit{ItemPID: e.ItemPID, Fields: map[string]string{recordingIDField: e.Fields[recordingIDField]}})
 	}
 	edited := map[model.PID]bool{}
 	var err error
@@ -185,9 +184,9 @@ func (l *Editor) editKeepingRecordingIDs(ctx context.Context, pids []model.PID, 
 			edited[e.ItemPID] = true
 		}
 	}
-	for _, pid := range pids {
-		if edited[pid] {
-			res.Edited = append(res.Edited, pid)
+	for _, e := range edits {
+		if edited[e.ItemPID] {
+			res.Edited = append(res.Edited, e.ItemPID)
 		}
 	}
 	return res, err

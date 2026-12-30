@@ -191,7 +191,7 @@ func newStatsFixture(t *testing.T) *statsFixture {
 	for _, s := range []struct{ dir, name, title, artist, album, genre string }{
 		// One artist under two spellings of one match key.
 		{"one", "b1", "Halo", "Beyoncé", "I Am", "Pop"},
-		{"two", "b2", "Formation", "Beyonce", "Lemonade", "Pop"},
+		{"two", "b2", "Formation", "Beyonce", "Lemonade", "Pop; Rap"},
 		// One album title by one artist, kept apart by its folders.
 		{"Blue", "j1", "River", "Joni", "Blue", "Folk"},
 		{"Blue Again", "j2", "Carey", "Joni", "Blue", "Folk"},
@@ -475,8 +475,11 @@ func TestStatsPerMedium(t *testing.T) {
 
 	t.Run("genres", func(t *testing.T) {
 		got := top(t, "genres")
-		if len(got) != 2 || got[0].Name != "Pop" || got[0].Ms != 8*minute || got[1].Name != "Folk" {
-			t.Fatalf("genres = %+v", got)
+		// Formation is Pop and Rap: its time and play count in each, the
+		// second under the vocabulary's name for it.
+		if len(got) != 3 || got[0].Name != "Pop" || got[0].Ms != 8*minute || got[1].Name != "Folk" ||
+			got[2].Name != "Hip Hop" || got[2].Ms != 3*minute || got[2].Plays != 1 {
+			t.Fatalf("genres = %+v, want Pop, Folk and Hip Hop", got)
 		}
 		for _, e := range got {
 			if e.PID != "" || e.ArtPID != "" {
@@ -559,6 +562,9 @@ func TestStatsPerMedium(t *testing.T) {
 		if len(recap.TopArtists) != 2 || recap.TopArtists[0].PID != apiPID(PrefixArtist, f.view(t, "Halo").ArtistPID) {
 			t.Errorf("recap artists = %+v", recap.TopArtists)
 		}
+		if g := recap.TopGenres; len(g) != 3 || g[2].Name != "Hip Hop" {
+			t.Errorf("recap genres = %+v, want Pop, Folk and Hip Hop", g)
+		}
 		// The recaps draw an artist or author the way the top lists do.
 		halo, ada := f.view(t, "Halo"), f.view(t, "The Fixture Book")
 		if len(recap.TopArtists) == 2 && (recap.TopArtists[0].ArtPID != itemAPIPID(halo) ||
@@ -624,7 +630,7 @@ func TestFoldTopGroups(t *testing.T) {
 
 	byKey := func(kind string) map[string]TopEntry {
 		out := map[string]TopEntry{}
-		for _, g := range foldTopGroups(totals, views, kind) {
+		for _, g := range foldTopGroups(totals, views, kind, &genreNames{}) {
 			out[g.entry.PID+"|"+g.entry.Name] = g.entry
 		}
 		return out
@@ -666,7 +672,7 @@ func TestFoldTopGroups(t *testing.T) {
 			pids = append(pids, pid)
 		}
 		out := map[string]TopEntry{}
-		for _, g := range foldTopGroups(totals, views, kind) {
+		for _, g := range foldTopGroups(totals, views, kind, &genreNames{}) {
 			out[g.entry.ArtPID] = g.entry
 		}
 		return out, pids

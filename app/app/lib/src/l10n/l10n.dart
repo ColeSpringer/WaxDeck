@@ -61,7 +61,8 @@ const Map<String, String> languageEndonyms = <String, String>{
 
 /// Case and diacritics folded away, both spellings of an accent alike:
 /// composed letters mapped, combining marks dropped. Here rather than
-/// in either search, which would be two answers to one query.
+/// in any of its callers (the searches, the genre names), which would be
+/// two answers to one query.
 String foldForSearch(String text) {
   final lower = text.toLowerCase();
   final out = <int>[];
@@ -79,16 +80,38 @@ String foldForSearch(String text) {
   return String.fromCharCodes(out);
 }
 
-/// Precomposed lowercase Latin letters to their base, by code unit.
-const Map<int, int> _folded = <int, int>{
-  0xE0: 0x61, 0xE1: 0x61, 0xE2: 0x61, 0xE3: 0x61, 0xE4: 0x61, 0xE5: 0x61, //
-  0xE7: 0x63,
-  0xE8: 0x65, 0xE9: 0x65, 0xEA: 0x65, 0xEB: 0x65,
-  0xEC: 0x69, 0xED: 0x69, 0xEE: 0x69, 0xEF: 0x69,
-  0xF1: 0x6E,
-  0xF2: 0x6F, 0xF3: 0x6F, 0xF4: 0x6F, 0xF5: 0x6F, 0xF6: 0x6F,
-  0xF9: 0x75, 0xFA: 0x75, 0xFB: 0x75, 0xFC: 0x75,
-  0xFD: 0x79, 0xFF: 0x79,
+/// The precomposed lowercase Latin letters, by their base.
+const Map<String, String> _accented = <String, String>{
+  'a': 'àáâãäåāăąǎǟǡǻȁȃȧḁạảấầẩẫậắằẳẵặ',
+  'b': 'ḃḅḇ',
+  'c': 'çćĉċčḉ',
+  'd': 'ďḋḍḏḑḓ',
+  'e': 'èéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ',
+  'f': 'ḟ',
+  'g': 'ĝğġģǧǵḡ',
+  'h': 'ĥȟḣḥḧḩḫẖ',
+  'i': 'ìíîïĩīĭįǐȉȋḭḯỉị',
+  'j': 'ĵǰ',
+  'k': 'ķǩḱḳḵ',
+  'l': 'ĺļľḷḹḻḽ',
+  'm': 'ḿṁṃ',
+  'n': 'ñńņňǹṅṇṉṋ',
+  'o': 'òóôõöōŏőơǒǫǭȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ',
+  'p': 'ṕṗ',
+  'r': 'ŕŗřȑȓṙṛṝṟ',
+  's': 'śŝşšșṡṣṥṧṩ',
+  't': 'ţťțṫṭṯṱẗ',
+  'u': 'ùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự',
+  'v': 'ṽṿ',
+  'w': 'ŵẁẃẅẇẉẘ',
+  'x': 'ẋẍ',
+  'y': 'ýÿŷȳẏẙỳỵỷỹ',
+  'z': 'źżžẑẓẕ',
+};
+
+final Map<int, int> _folded = <int, int>{
+  for (final MapEntry(key: base, value: letters) in _accented.entries)
+    for (final unit in letters.codeUnits) unit: base.codeUnitAt(0),
 };
 
 /// A stored BCP 47 tag as a Flutter Locale, via intl's parser (dart:ui

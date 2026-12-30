@@ -2,6 +2,8 @@ package subsonic
 
 import (
 	"context"
+	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -16,10 +18,10 @@ import (
 // album whose tracks carry two genres.
 func albumListIndex() *index {
 	return buildIndex([]track{
-		{PID: "tr-o1", Title: "Old One", AlbumArtist: "Zed Band", Album: "Old Record", Year: 1999, Genre: "Rock", TrackNo: 1},
-		{PID: "tr-o2", Title: "Old Two", AlbumArtist: "Zed Band", Album: "Old Record", Year: 1999, Genre: "Jazz", TrackNo: 2},
-		{PID: "tr-m1", Title: "Mid One", AlbumArtist: "Alpha Band", Album: "Mid Record", Year: 2010, Genre: "Pop"},
-		{PID: "tr-n1", Title: "New One", AlbumArtist: "Mid Band", Album: "New Record", Year: 2024, Genre: "Pop"},
+		{PID: "tr-o1", Title: "Old One", AlbumArtist: "Zed Band", Album: "Old Record", Year: 1999, Genres: []string{"Rock"}, TrackNo: 1},
+		{PID: "tr-o2", Title: "Old Two", AlbumArtist: "Zed Band", Album: "Old Record", Year: 1999, Genres: []string{"Jazz"}, TrackNo: 2},
+		{PID: "tr-m1", Title: "Mid One", AlbumArtist: "Alpha Band", Album: "Mid Record", Year: 2010, Genres: []string{"Pop"}},
+		{PID: "tr-n1", Title: "New One", AlbumArtist: "Mid Band", Album: "New Record", Year: 2024, Genres: []string{"Pop"}},
 		{PID: "tr-u1", Title: "Undated One", AlbumArtist: "Alpha Band", Album: "Undated"},
 	}, nil)
 }
@@ -215,25 +217,51 @@ func TestRankByPlaysSumsAnAlbumsTracks(t *testing.T) {
 // An album's year and genre are the album's, not whichever track a sweep
 // reached first: the catalog's year where it holds the album, the
 // catalog's rule over the tracks otherwise, and the genre most of its
-// tracks carry.
+// tracks carry. Every genre any track carries is the album's, told apart
+// by the catalog's fold.
 func TestAlbumYearAndGenreAreTheAlbums(t *testing.T) {
 	idx := buildIndex([]track{
-		{PID: "r1", AlbumArtist: "X", Album: "Loose", Year: 2021, Genre: "Rock", TrackNo: 1},
-		{PID: "r2", AlbumArtist: "X", Album: "Loose", Year: 1999, Genre: "Jazz", TrackNo: 2},
-		{PID: "r3", AlbumArtist: "X", Album: "Loose", Year: 1999, Genre: "Jazz", TrackNo: 3},
-		{PID: "e1", AlbumArtist: "X", Album: "Known", AlbumPID: "al-K", Year: 2010, Genre: "Pop", TrackNo: 1},
-		{PID: "e2", AlbumArtist: "X", Album: "Known", AlbumPID: "al-K", Year: 2010, Genre: "Soul", TrackNo: 2},
+		{PID: "r1", AlbumArtist: "X", Album: "Loose", Year: 2021, Genres: []string{"Rock"}, TrackNo: 1},
+		{PID: "r2", AlbumArtist: "X", Album: "Loose", Year: 1999, Genres: []string{"rock", "Dub"}, TrackNo: 2},
+		{PID: "r3", AlbumArtist: "X", Album: "Loose", Year: 1999, Genres: []string{"Dub"}, TrackNo: 3},
+		{PID: "r4", AlbumArtist: "X", Album: "Loose", Year: 1999, Genres: []string{"Dub"}, TrackNo: 4},
+		{PID: "e1", AlbumArtist: "X", Album: "Known", AlbumPID: "al-K", Year: 2010, Genres: []string{"Pop"}, TrackNo: 1},
+		{PID: "e2", AlbumArtist: "X", Album: "Known", AlbumPID: "al-K", Year: 2010, Genres: []string{"Soul"}, TrackNo: 2},
+		{PID: "n1", AlbumArtist: "X", Album: "Plain", Year: 2010},
 	}, map[string]service.EntityFacts{"al-K": {Name: "Known", Year: 2005}})
 	loose := idx.albumForTrack(track{PID: "r1"})
-	if loose.year != 1999 || loose.genre != "Jazz" {
-		t.Errorf("loose album = %d %q, want 1999 Jazz", loose.year, loose.genre)
+	if loose.year != 1999 || loose.genre != "Dub" {
+		t.Errorf("loose album = %d %q, want 1999 Dub", loose.year, loose.genre)
 	}
 	known := idx.albumForTrack(track{PID: "e1"})
 	if known.year != 2005 || known.genre != "Pop" {
 		t.Errorf("cataloged album = %d %q, want the catalog's 2005 and the first of the tied genres", known.year, known.genre)
 	}
-	if !known.hasGenre("Soul") || known.hasGenre("Jazz") {
-		t.Error("hasGenre does not answer for any member track")
+	for genre, want := range map[string]string{"Rock": "Loose", "ROCK": "Loose", "dub": "Loose", "Soul": "Known", "Rock; Dub": "", "Jazz": ""} {
+		if albums, _ := indexOrder(idx, listQuery{typ: "byGenre", genre: genre}); albumNames(albums) != want {
+			t.Errorf("byGenre %q = [%s], want [%s]", genre, albumNames(albums), want)
+		}
+	}
+
+	// The list on each shape: JSON objects, and an XML element apiece.
+	const inJSON, inXML = `"genres":[{"name":"Rock"},{"name":"Dub"}]`, `<genres name="Rock"></genres><genres name="Dub"></genres>`
+	both, plain := *idx.trackByPID["r2"], idx.albumForTrack(track{PID: "n1"})
+	both.Genres = []string{"Rock", "Dub"}
+	for what, v := range map[string]any{"album": loose.id3(), "folder": albumDirChild(loose), "song": songChild(both, loose)} {
+		if raw, err := json.Marshal(v); err != nil || !strings.Contains(string(raw), inJSON) {
+			t.Errorf("%s = %s (%v), want %s", what, raw, err, inJSON)
+		}
+		if raw, err := xml.Marshal(v); err != nil || !strings.Contains(string(raw), inXML) {
+			t.Errorf("%s = %s (%v), want %s", what, raw, err, inXML)
+		}
+	}
+	if got := songChild(both, loose).Genre; got != "Rock" {
+		t.Errorf("song genre = %q, want its first", got)
+	}
+	for what, v := range map[string]any{"album": plain.id3(), "folder": albumDirChild(plain), "song": songChild(*idx.trackByPID["n1"], plain)} {
+		if raw, _ := json.Marshal(v); strings.Contains(string(raw), "genre") {
+			t.Errorf("%s with no genre = %s", what, raw)
+		}
 	}
 }
 

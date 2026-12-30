@@ -427,7 +427,8 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   final List<
     ({
       List<String> itemPids,
-      Map<String, String> fields,
+      Map<String, String>? fields,
+      GenreChange? genres,
       bool writeBack,
       bool skipLocked,
       bool force,
@@ -449,7 +450,8 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   @override
   Future<BulkEditResult> bulkEditMetadata({
     required List<String> itemPids,
-    required Map<String, String> fields,
+    Map<String, String>? fields,
+    GenreChange? genres,
     bool writeBack = false,
     bool skipLocked = false,
     bool force = false,
@@ -459,7 +461,8 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     if (error != null) throw error;
     bulkEditCalls.add((
       itemPids: List.of(itemPids),
-      fields: Map.of(fields),
+      fields: fields == null ? null : Map.of(fields),
+      genres: genres,
       writeBack: writeBack,
       skipLocked: skipLocked,
       force: force,
@@ -468,27 +471,136 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     final skipped = <String>[];
     for (final pid in itemPids) {
       final locked = lockedFieldsByPid[pid] ?? const {};
-      if (!force && skipLocked && fields.keys.any(locked.contains)) {
+      final values = {
+        ...?fields,
+        'genre': ?_genresChanged(
+          pid,
+          genres?.add ?? const [],
+          genres?.remove ?? const [],
+        ),
+      };
+      if (values.isEmpty) continue;
+      if (!force && skipLocked && values.keys.any(locked.contains)) {
         skipped.add(pid);
         continue;
       }
-      _requireUnlocked(pid, fields.keys, force);
-      (itemFieldsByPid[pid] ??= {}).addAll(fields);
+      _requireUnlocked(pid, values.keys, force);
+      (itemFieldsByPid[pid] ??= {}).addAll(values);
       // The real endpoint always locks what it writes (Lock: LockOn);
       // the fake keeps that so a repeat edit refuses the same way.
-      (lockedFieldsByPid[pid] ??= {}).addAll(fields.keys);
+      (lockedFieldsByPid[pid] ??= {}).addAll(values.keys);
       edited.add(pid);
     }
     final keyed = const [
       'album',
       'album_artist',
       'year',
-    ].any(fields.containsKey);
+    ].any((fields ?? const {}).containsKey);
     return BulkEditResult(
       edited: edited,
       skipped: skipped,
       writeBackFailures: writeBack ? bulkWriteBackFailures : const [],
       resultingAlbumPid: keyed && edited.isNotEmpty ? bulkEditRegroupsTo : null,
+    );
+  }
+
+  /// The `genre` of [pid] with [add] put on and [remove] taken off; null
+  /// where that changes nothing. By name alone, with no vocabulary.
+  String? _genresChanged(String pid, List<String> add, List<String> remove) {
+    final held = [
+      for (final name in (itemFieldsByPid[pid]?['genre'] ?? '').split(';'))
+        if (name.trim() case final name when name.isNotEmpty) name,
+    ];
+    final now = [
+      for (final name in held)
+        if (!remove.contains(name)) name,
+      for (final name in add)
+        if (!held.contains(name)) name,
+    ];
+    return now.join('; ') == held.join('; ') ? null : now.join('; ');
+  }
+
+  /// Every edit of an album's genres, in call order.
+  final List<
+    ({
+      String pid,
+      List<String> add,
+      List<String> remove,
+      bool writeBack,
+      bool lock,
+      bool force,
+    })
+  >
+  albumGenresCalls = [];
+
+  /// Holds [editAlbumGenres] until completed, with the call already recorded.
+  Completer<void>? albumGenresGate;
+
+  /// Changes the genres of the tracks [facetItems] lists on the album, and
+  /// counts the album's own again from them.
+  @override
+  Future<BulkEditResult> editAlbumGenres(
+    String pid, {
+    List<String> add = const [],
+    List<String> remove = const [],
+    bool writeBack = false,
+    bool lock = true,
+    bool force = false,
+  }) async {
+    albumGenresCalls.add((
+      pid: pid,
+      add: add,
+      remove: remove,
+      writeBack: writeBack,
+      lock: lock,
+      force: force,
+    ));
+    await albumGenresGate?.future;
+    final error = metadataError;
+    if (error != null) throw error;
+    final edited = <String>[];
+    for (final ItemSummary(pid: track) in _members(pid)) {
+      final genre = _genresChanged(track, add, remove);
+      if (genre == null) continue;
+      _requireUnlocked(track, const ['genre'], force);
+      (itemFieldsByPid[track] ??= {})['genre'] = genre;
+      if (lock) (lockedFieldsByPid[track] ??= {}).add('genre');
+      edited.add(track);
+    }
+    countAlbumGenres(pid);
+    return BulkEditResult(
+      edited: edited,
+      writeBackFailures: writeBack ? bulkWriteBackFailures : const [],
+    );
+  }
+
+  List<ItemSummary> _members(String albumPid) =>
+      facetItems['album ${albumPid.substring(3)}'] ?? const <ItemSummary>[];
+
+  /// The album's read answers the genres its tracks hold in
+  /// [itemFieldsByPid], those on most of them first.
+  void countAlbumGenres(String pid) {
+    final album = albums[pid];
+    if (album == null) return;
+    final tracks = _members(pid);
+    final counts = <String, int>{};
+    for (final track in tracks) {
+      for (final name in (itemFieldsByPid[track.pid]?['genre'] ?? '').split(
+        ';',
+      )) {
+        if (name.trim().isEmpty) continue;
+        counts.update(name.trim(), (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+    final genres = [
+      for (final MapEntry(:key, :value) in counts.entries)
+        AlbumGenre(name: key, trackCount: value),
+    ]..sort((a, b) => b.trackCount.compareTo(a.trackCount));
+    albums[pid] = _albumWith(
+      album,
+      const {},
+      genres: genres,
+      trackCount: tracks.length,
     );
   }
 
@@ -930,8 +1042,10 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   /// [album] as it reads once [stored] landed on it.
   static AlbumDetail _albumWith(
     AlbumDetail album,
-    Map<String, String> stored,
-  ) => AlbumDetail(
+    Map<String, String> stored, {
+    List<AlbumGenre>? genres,
+    int? trackCount,
+  }) => AlbumDetail(
     pid: album.pid,
     title: album.title,
     sortKey: album.sortKey,
@@ -944,6 +1058,8 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     media: stored['media'] ?? album.media,
     country: stored['country'] ?? album.country,
     releaseType: album.releaseType,
+    genres: genres ?? album.genres,
+    trackCount: trackCount ?? album.trackCount,
     mayCurate: album.mayCurate,
     mayFill: album.mayFill,
     itemCount: album.itemCount,
@@ -1086,6 +1202,8 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
           catalogNumber: album.catalogNumber,
           media: album.media,
           country: album.country,
+          genres: album.genres,
+          trackCount: album.trackCount,
           mayCurate: album.mayCurate,
           mayFill: album.mayFill,
           itemCount: album.itemCount,

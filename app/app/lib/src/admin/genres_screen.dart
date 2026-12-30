@@ -4,6 +4,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../metadata/metadata_form.dart' show splitMetadataGenres;
 import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
@@ -606,6 +607,12 @@ class _GenreDetailState extends State<_GenreDetail> {
     // nothing is reported until there is a name to judge.
     if (name.isEmpty || name == widget.node.name) {
       if (_nameError != null) setState(() => _nameError = null);
+      return;
+    }
+    // No track could hold it: a tag that names it names its halves.
+    if (splitMetadataGenres(name) case final parts
+        when parts.length != 1 || parts.single != name) {
+      setState(() => _nameError = context.l10n.adminGenreNameSplits);
       return;
     }
     if (widget.isNameTaken(name)) {

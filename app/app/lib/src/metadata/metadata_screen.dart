@@ -348,10 +348,9 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
   });
 
   Future<void> _pickGenres(MetadataEditorState state) async {
-    final tree = ref.read(canonicalGenresProvider).value ?? const <GenreNode>[];
     final picked = await showMetadataGenrePicker(
       context,
-      tree: tree,
+      names: ref.read(genreNamesProvider),
       selected: _draft.genresValue(state.metadata.fields['genre']),
     );
     if (picked != null) _draft.setGenres(picked);
@@ -502,7 +501,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     final sizeClass = WaxSizeClass.of(context);
     final editor = ref.watch(metadataControllerProvider(widget.pid));
     // Kept warm for the picker: read at tap time, fetched once here.
-    ref.watch(canonicalGenresProvider);
+    ref.watch(genreNamesProvider);
     ref.listen(metadataControllerProvider(widget.pid), (previous, next) {
       final value = next.value;
       if (value != null) _draft.adopt(value);

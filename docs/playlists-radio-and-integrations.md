@@ -550,7 +550,9 @@ Album lists answer every type: `random`, `newest` (recently added),
 added up), `highest` (your album ratings), `starred`,
 `alphabeticalByName`, `alphabeticalByArtist`, `byYear` (either
 direction; albums with no year only when the range reaches 0) and
-`byGenre` (any album with a track of that genre). `recent`, `frequent`,
+`byGenre` (any album with a track of that genre). A track with several
+genres is found and counted under each, and songs and albums name all of
+theirs in `genres`. `recent`, `frequent`,
 `highest` and `starred` are the signed-in account's own; `recent` and
 `frequent` can lag a play by up to a minute. `newest` lists every
 album by when a track of it was last added, latest first, so paging

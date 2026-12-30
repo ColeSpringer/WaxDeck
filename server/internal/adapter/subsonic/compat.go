@@ -182,14 +182,18 @@ func (h *Handler) getRandomSongs(w http.ResponseWriter, r *http.Request, uc *ser
 	// The protocol's filters narrow the pool before the shuffle; a
 	// year filter excludes untagged tracks (year zero is unknown, not
 	// "before everything").
-	genre := r.Form.Get("genre")
+	var pool []*track
+	if genre := r.Form.Get("genre"); genre != "" {
+		pool = idx.genreNamed(genre).tracks
+	} else {
+		for i := range idx.tracks {
+			pool = append(pool, &idx.tracks[i])
+		}
+	}
 	fromYear := formInt(r, "fromYear", 0)
 	toYear := formInt(r, "toYear", 0)
-	picks := make([]int, 0, len(idx.tracks))
-	for i, tr := range idx.tracks {
-		if genre != "" && tr.Genre != genre {
-			continue
-		}
+	picks := make([]*track, 0, len(pool))
+	for _, tr := range pool {
 		if (fromYear > 0 || toYear > 0) && tr.Year == 0 {
 			continue
 		}
@@ -199,16 +203,15 @@ func (h *Handler) getRandomSongs(w http.ResponseWriter, r *http.Request, uc *ser
 		if toYear > 0 && tr.Year > toYear {
 			continue
 		}
-		picks = append(picks, i)
+		picks = append(picks, tr)
 	}
 	rand.Shuffle(len(picks), func(i, j int) { picks[i], picks[j] = picks[j], picks[i] })
 	out := &songList{}
-	for _, i := range picks {
+	for _, tr := range picks {
 		if len(out.Songs) >= size {
 			break
 		}
-		tr := idx.tracks[i]
-		out.Songs = append(out.Songs, songChild(tr, idx.albumForTrack(tr)))
+		out.Songs = append(out.Songs, songChild(*tr, idx.albumForTrack(*tr)))
 	}
 	h.ok(w, r, envelope{RandomSongs: out})
 }
@@ -226,19 +229,10 @@ func (h *Handler) getSongsByGenre(w http.ResponseWriter, r *http.Request, uc *se
 	count := clampCount(formInt(r, "count", 10))
 	offset := max(formInt(r, "offset", 0), 0)
 	out := &songList{}
-	seen := 0
-	for _, tr := range idx.tracks {
-		if tr.Genre != g {
-			continue
-		}
-		if seen < offset {
-			seen++
-			continue
-		}
-		if len(out.Songs) >= count {
-			break
-		}
-		out.Songs = append(out.Songs, songChild(tr, idx.albumForTrack(tr)))
+	tracks := idx.genreNamed(g).tracks
+	tracks = tracks[min(offset, len(tracks)):]
+	for _, tr := range tracks[:min(count, len(tracks))] {
+		out.Songs = append(out.Songs, songChild(*tr, idx.albumForTrack(*tr)))
 	}
 	h.ok(w, r, envelope{SongsByGenre: out})
 }

@@ -85,6 +85,21 @@ type FoldedDTO struct {
 	PID, Into string
 }
 
+// GenreChange names genres to add to an item and to take off it. Its others
+// stay.
+type GenreChange struct {
+	Add    []string
+	Remove []string
+}
+
+// BulkEditParams is one edit of many items: the same value per field, a
+// change to the genres each has, or both.
+type BulkEditParams struct {
+	Fields                       map[string]string
+	Genres                       GenreChange
+	WriteBack, SkipLocked, Force bool
+}
+
 // BulkEditOutcomeDTO reports a bulk edit's per-item outcomes.
 type BulkEditOutcomeDTO struct {
 	Edited   []string

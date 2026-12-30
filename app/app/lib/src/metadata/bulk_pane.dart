@@ -17,6 +17,8 @@ import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'edit_refused.dart';
 import 'field_source_chip.dart';
+import 'genre_change_field.dart';
+import 'genre_edit.dart';
 import 'leave_guard.dart';
 import 'metadata_controller.dart';
 import 'metadata_form.dart';
@@ -56,6 +58,8 @@ final _bulkSeedProvider = FutureProvider.autoDispose.family<BulkSeed, String>((
 /// `skipLocked` and `force` are mutually exclusive on the wire.
 enum BulkLockedPolicy { fail, skip, force }
 
+const _genreField = 'genre';
+
 /// A boolean field's three bulk states. An enum rather than `bool?`
 /// because the choice menu reports a dismissal as null, so a nullable
 /// "leave as is" could never be picked back once left.
@@ -65,7 +69,8 @@ enum _BulkToggle { leave, on, off }
 /// tracks, writing through `bulkEditMetadata` in one batch. A field the
 /// selection agrees on opens on that value; one it disagrees on opens
 /// empty under a "Mixed" chip, and typing there sets it on every track.
-/// Only the fields that were actually edited are sent.
+/// Only the fields that were actually edited are sent. Genres are added and
+/// taken off by name instead, so each track keeps its others.
 class WorkbenchBulkPane extends ConsumerStatefulWidget {
   const WorkbenchBulkPane({
     super.key,
@@ -113,13 +118,14 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
   /// switch cannot say.
   final _toggles = <String, _BulkToggle>{};
 
-  /// Staged genres; null until the person edits them. The seed is set
-  /// once on first sight (and by a save), never rewritten from a
-  /// build: the seed provider's refetch briefly serves pre-save items,
-  /// and re-deriving from those resurrected the values a save had just
-  /// retired.
-  List<String>? _genres;
-  String? _genresSeed;
+  /// The staged change of the tracks' genres.
+  var _genres = const GenreChange();
+
+  /// The genres of each track as the last save left them, held until the
+  /// refetch it asks for lands: until then the seed is still the items
+  /// [over] which it was sent, and drawing those resurrected the values a
+  /// save had just retired.
+  ({List<ItemMetadata> over, List<List<String>> genres})? _genresSaved;
 
   var _writeBack = false;
   var _policy = BulkLockedPolicy.fail;
@@ -157,7 +163,10 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
 
   Unsaved get _unsaved {
     final seed = ref.read(_bulkSeedProvider(_seedKey)).value;
-    return Unsaved.of(seed == null ? const {} : _staged(seed), _sent);
+    return Unsaved.of(
+      seed == null ? const {} : {..._staged(seed), ..._genreEdit(seed).unsaved},
+      _sent,
+    );
   }
 
   void _reportDirty() {
@@ -189,14 +198,27 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
         return controller;
       });
 
-  String _genreSeed(BulkSeed seed) => _genresSeed ??= joinMetadataGenres(
-    splitMetadataGenres(_common(seed.items, 'genre') ?? ''),
+  List<List<String>> _genresOf(BulkSeed seed) {
+    final saved = _genresSaved;
+    return saved != null && identical(saved.over, seed.items)
+        ? saved.genres
+        : [
+            for (final item in seed.items)
+              splitMetadataGenres(item.fields[_genreField] ?? ''),
+          ];
+  }
+
+  GenreEdit _genreEdit(BulkSeed seed) => GenreEdit.ofTracks(
+    _genresOf(seed),
+    names: ref.read(genreNamesProvider),
+    staged: _genres,
   );
 
-  /// Everything edited, serialized for the wire. A field is staged when
-  /// its value differs from its seed - or when it was touched over a
-  /// mixed seed, where the empty seed makes "cleared" and "untouched"
-  /// the same string and only touching distinguishes a deliberate wipe.
+  /// Every field edited but the genres, serialized for the wire. A field
+  /// is staged when its value differs from its seed - or when it was
+  /// touched over a mixed seed, where the empty seed makes "cleared" and
+  /// "untouched" the same string and only touching distinguishes a
+  /// deliberate wipe.
   Map<String, String> _staged(BulkSeed seed) {
     final staged = <String, String>{};
     for (final field in seed.kindFields.fields) {
@@ -217,17 +239,10 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
             case _BulkToggle.off:
               staged[field.name] = 'false';
           }
-        case MetadataFieldType.genres:
-          final genres = _genres;
-          if (genres == null) break;
-          final joined = joinMetadataGenres(genres);
-          if (joined != _genreSeed(seed) || _isMixed(seed, field.name)) {
-            staged[field.name] = joined;
-          }
-        // No closed-choice field exists on music; a vocabulary that
-        // grows one is left to the per-item editor rather than guessed
-        // at here.
-        case MetadataFieldType.choice:
+        // [_genres] has those. No closed-choice field exists on music; a
+        // vocabulary that grows one is left to the per-item editor rather
+        // than guessed at here.
+        case MetadataFieldType.genres || MetadataFieldType.choice:
           break;
       }
     }
@@ -250,35 +265,47 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
       );
     }
     final seedAsync = ref.watch(_bulkSeedProvider(_seedKey));
-    // Kept warm for the genre picker, the way the item editor keeps it.
-    ref.watch(canonicalGenresProvider);
-    final seed = seedAsync.value;
+    // Waited for: without it "Rap" and "Hip Hop" are two genres here, and one
+    // to the server, which would change more tracks than this says.
+    final tree = ref.watch(canonicalGenresProvider);
+    ref.watch(genreNamesProvider);
+    final seed = tree.hasValue ? seedAsync.value : null;
+    final failed = <AsyncValue<Object?>>[
+      seedAsync,
+      tree,
+    ].where((read) => read.hasError && !read.hasValue).firstOrNull;
     final staged = seed == null ? null : _staged(seed);
+    final genres = seed == null ? null : _genreEdit(seed);
     final form = Semantics(
       container: true,
       explicitChildNodes: true,
       identifier: SemanticsIds.workbenchBulkPane,
       child: WaxFootedPane(
-        body: switch (seedAsync) {
-          AsyncValue(value: final loaded?) => _form(loaded, staged!),
-          AsyncValue(hasError: true) => Padding(
+        body: switch ((seed, failed)) {
+          (final seed?, _) => _form(seed, staged!, genres!),
+          (_, final failed?) => Padding(
             padding: const EdgeInsets.all(WaxSpace.s16),
             child: AsyncFailureCard.from(
-              seedAsync,
+              failed,
               title: l10n.metadataLoadError,
-              onRetry: () => ref.invalidate(_bulkSeedProvider(_seedKey)),
+              onRetry: () {
+                if (tree.hasError) ref.invalidate(canonicalGenresProvider);
+                if (seedAsync.hasError) {
+                  ref.invalidate(_bulkSeedProvider(_seedKey));
+                }
+              },
             ),
           ),
           _ => const SkeletonShapes(shape: SkeletonShape.list),
         },
-        foot: staged == null
+        foot: staged == null || genres == null
             ? null
             : MetadataSaveBar(
-                count: staged.length,
+                count: staged.length + (genres.isEmpty ? 0 : 1),
                 busy: _busy || widget.pids.length > metadataBulkEditCap,
                 // The save is the pane's one write.
                 saving: _busy,
-                onSave: () => _save(staged),
+                onSave: () => _save(staged, genres),
                 saveSemanticsId: SemanticsIds.workbenchBulkSave,
                 writeBackFailures: _writeBackFailures,
                 onDismissFailures: () =>
@@ -293,7 +320,7 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     return LeaveGuard(holds: () => _unsaved == Unsaved.typed, child: form);
   }
 
-  Widget _form(BulkSeed seed, Map<String, String> staged) {
+  Widget _form(BulkSeed seed, Map<String, String> staged, GenreEdit genres) {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     return SingleChildScrollView(
@@ -305,7 +332,7 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
             children: <Widget>[
               SectionHeader(title: l10n.metadataBulkTitle(widget.pids.length)),
               for (final field in seed.kindFields.fields) ...<Widget>[
-                _fieldRow(seed, field.name, staged),
+                _fieldRow(seed, field.name, staged, genres),
                 const SizedBox(height: WaxSpace.s12),
               ],
             ],
@@ -357,12 +384,21 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     );
   }
 
-  Widget _fieldRow(BulkSeed seed, String field, Map<String, String> staged) {
+  Widget _fieldRow(
+    BulkSeed seed,
+    String field,
+    Map<String, String> staged,
+    GenreEdit genres,
+  ) {
     final l10n = context.l10n;
     final common = _common(seed.items, field);
     final mixed = common == null;
+    final isGenres = metadataFieldType(field) == MetadataFieldType.genres;
+    // The counts on the genres' own chips say where those differ.
     final chip = mixed
-        ? l10n.metadataBulkMixedChip
+        ? isGenres
+              ? null
+              : l10n.metadataBulkMixedChip
         : sharedFieldSourceName(l10n, seed.items, field);
     final marks = Padding(
       padding: const EdgeInsets.only(bottom: WaxSpace.s8),
@@ -371,7 +407,7 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
           : FieldSourceChip(
               chip,
               field: metadataFieldLabel(l10n, field),
-              dirty: staged.containsKey(field),
+              dirty: isGenres ? !genres.isEmpty : staged.containsKey(field),
             ),
     );
     final control = switch (metadataFieldType(field)) {
@@ -406,7 +442,7 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
                 _reportDirty();
               },
       ),
-      MetadataFieldType.genres => _genreChips(seed, field),
+      MetadataFieldType.genres => _genreChips(genres),
       MetadataFieldType.choice => const SizedBox.shrink(),
     };
     return Row(
@@ -419,76 +455,42 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     );
   }
 
-  Widget _genreChips(BulkSeed seed, String field) {
-    final l10n = context.l10n;
-    final genres = _genres ?? splitMetadataGenres(_genreSeed(seed));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsetsDirectional.only(
-            bottom: WaxSpace.s4,
-            start: WaxSpace.s12,
-          ),
-          child: ExcludeSemantics(
-            child: Text(
-              metadataFieldLabel(l10n, field),
-              style: WaxType.label.copyWith(
-                color: WaxColors.of(context).textSecondary,
-              ),
+  Widget _genreChips(GenreEdit genres) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      Padding(
+        padding: const EdgeInsetsDirectional.only(
+          bottom: WaxSpace.s4,
+          start: WaxSpace.s12,
+        ),
+        child: ExcludeSemantics(
+          child: Text(
+            metadataFieldLabel(context.l10n, _genreField),
+            style: WaxType.label.copyWith(
+              color: WaxColors.of(context).textSecondary,
             ),
           ),
         ),
-        Semantics(
-          container: true,
-          explicitChildNodes: true,
-          identifier: SemanticsIds.workbenchBulkField(field),
-          child: Wrap(
-            spacing: WaxSpace.s8,
-            runSpacing: WaxSpace.s8,
-            children: <Widget>[
-              for (final name in genres)
-                RemovableChip(
-                  text: name,
-                  label: l10n.metadataRemoveGenre(name),
-                  onRemove: _busy
-                      ? null
-                      : () {
-                          setState(() {
-                            _genres = List.of(genres)..remove(name);
-                          });
-                          _reportDirty();
-                        },
-                ),
-              WaxPill(
-                label: l10n.metadataAddGenre,
-                onPressed: _busy ? null : () => _pickGenres(genres),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
+      ),
+      GenreChangeField(
+        edit: genres,
+        semanticsId: SemanticsIds.workbenchBulkField(_genreField),
+        onChanged: _busy
+            ? null
+            : (staged) {
+                setState(() => _genres = staged);
+                _reportDirty();
+              },
+      ),
+    ],
+  );
 
-  Future<void> _pickGenres(List<String> current) async {
-    final tree = ref.read(canonicalGenresProvider).value ?? const <GenreNode>[];
-    final picked = await showMetadataGenrePicker(
-      context,
-      tree: tree,
-      selected: current,
-    );
-    if (picked == null || !mounted) return;
-    setState(() => _genres = picked);
-    _reportDirty();
-  }
-
-  Future<void> _save(Map<String, String> staged) async {
-    if (_busy || staged.isEmpty) return;
+  Future<void> _save(Map<String, String> staged, GenreEdit genres) async {
+    if (_busy || staged.isEmpty && genres.isEmpty) return;
     setState(() {
       _busy = true;
       _note = null;
-      _sent = staged;
+      _sent = {...staged, ...genres.unsaved};
     });
     _reportDirty();
     final l10n = context.l10n;
@@ -503,22 +505,28 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     final pids = widget.pids;
     final writeBack = _writeBack;
     final subject = 'bulk:$albumPid';
-    final items =
-        ref.read(_bulkSeedProvider(seedKey)).value?.items ??
-        const <ItemMetadata>[];
+    final seed = ref.read(_bulkSeedProvider(seedKey)).value;
+    final items = seed?.items ?? const <ItemMetadata>[];
     final album = _common(items, 'album') ?? '';
+    final regenred = {
+      if (seed != null)
+        for (final (at, held) in _genresOf(seed).indexed)
+          if (genres.alters(held)) items[at].pid,
+    };
     try {
       final result = await ref
           .read(repositoryProvider)
           .bulkEditMetadata(
             itemPids: pids,
-            fields: staged,
+            fields: staged.isEmpty ? null : staged,
+            genres: genres.isEmpty ? null : genres.change,
             writeBack: writeBack,
             skipLocked: _policy == BulkLockedPolicy.skip,
             force: _policy == BulkLockedPolicy.force,
           );
       if (mounted) {
         _markSaved(staged);
+        _markGenresSaved(genres, skipped: result.skipped);
         _reportDirty();
         setState(() => _writeBackFailures = result.writeBackFailures);
       }
@@ -561,24 +569,23 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
           onAction: door,
         );
       }
-      // Of every track sent: the answer names the files, not whose they are.
       final failures = result.writeBackFailures;
       if (failures.isNotEmpty || writeBack) {
         final edited = failures.isNotEmpty && result.edited.isEmpty
             ? pids
             : result.edited;
-        // Which track a file is of is known where every one failed. Else the
-        // files are named alone, and no track that took it.
-        final files = {for (final failure in failures) failure.filePid};
-        final titles = files.length < edited.length
-            ? const <String, String?>{}
-            : {for (final item in items) item.pid: item.fields['title']};
-        sayWriteBack(
+        sayTracksWriteBack(
           asked,
           l10n,
-          titleOf: (pid) => titles[pid],
-          parts: [for (final pid in edited) ...tagsOwedOfAll(pid, staged.keys)],
+          tracks: edited,
+          // The genre of those alone it changed: the file of another may owe
+          // it still, from an edit before.
+          fields: (pid) => [
+            ...staged.keys,
+            if (regenred.contains(pid)) _genreField,
+          ],
           failures: failures,
+          titles: {for (final item in items) item.pid: item.fields['title']},
           location: _editorOf(moved ?? albumPid),
         );
       }
@@ -628,12 +635,23 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
         case MetadataFieldType.toggle:
           // Sent, so "leave as is" now leaves the sent value.
           _toggles.remove(entry.key);
-        case MetadataFieldType.genres:
-          _genresSeed = entry.value;
-          _genres = null;
-        case MetadataFieldType.choice:
+        case MetadataFieldType.genres || MetadataFieldType.choice:
           break;
       }
     }
+  }
+
+  /// [saved] is on every track but those [skipped] for a lock.
+  void _markGenresSaved(GenreEdit saved, {required List<String> skipped}) {
+    final seed = ref.read(_bulkSeedProvider(_seedKey)).value;
+    if (seed == null || saved.isEmpty) return;
+    _genresSaved = (
+      over: seed.items,
+      genres: [
+        for (final (at, genres) in _genresOf(seed).indexed)
+          skipped.contains(seed.items[at].pid) ? genres : saved.savedOn(genres),
+      ],
+    );
+    _genres = const GenreChange();
   }
 }

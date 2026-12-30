@@ -123,6 +123,7 @@ export 'models/health.g.dart'
 export 'models/library.g.dart'
     show
         AlbumDetail,
+        AlbumGenre,
         ArtRoleInfo,
         ArtRoles,
         DeleteFolder,
@@ -165,6 +166,7 @@ export 'models/metadata.g.dart'
         EntityTypeFields,
         FieldProvenance,
         FoldedEntity,
+        GenreChange,
         ItemAcquisition,
         ItemMetadata,
         ItemPermissions,

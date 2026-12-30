@@ -39,7 +39,9 @@ class InstantMixRequest {
   /// display-string match).
   final String? seedPid;
 
-  /// Seed genre name, matched case-insensitively.
+  /// Seed genre name. Case, accents and punctuation do not matter, and an alias
+  /// of the server's genre vocabulary names its genre. A track with several
+  /// genres belongs to each.
   final String? genre;
 
   /// How far the mix wanders from the seed. 0 hugs the seed's closest sonic

@@ -291,7 +291,7 @@ func TestAHandEditedRecordingIDReachesTheFile(t *testing.T) {
 			}
 		},
 		"bulk": func(t *testing.T, f recordingFixture) {
-			out, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, []string{f.pid}, edit, true, false, false)
+			out, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, []string{f.pid}, BulkEditParams{Fields: edit, WriteBack: true})
 			if err != nil || len(out.Edited) != 1 || len(out.Failures) != 0 {
 				t.Fatalf("bulk edit = %+v (%v), want the track edited", out, err)
 			}
@@ -429,7 +429,7 @@ func TestAnEditKeepsARecordingIDAnotherTrackHoldsOutOfTheFile(t *testing.T) {
 			}
 		},
 		"bulk": func(t *testing.T, f recordingFixture) {
-			out, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, []string{f.pid}, edit, true, false, false)
+			out, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, []string{f.pid}, BulkEditParams{Fields: edit, WriteBack: true})
 			if err != nil || len(out.Edited) != 1 || len(out.Failures) != 1 ||
 				out.Failures[0].Key != recordingIDField || out.Failures[0].Path != f.path {
 				t.Fatalf("bulk edit = %+v (%v), want the track edited and its kept recording id named", out, err)
@@ -464,7 +464,7 @@ func TestARetitleSavedWithAHeldRecordingIDDropsTheFilesTitleSort(t *testing.T) {
 			}
 		},
 		"bulk": func(t *testing.T, f recordingFixture) {
-			out, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, []string{f.pid}, edit, true, false, false)
+			out, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, []string{f.pid}, BulkEditParams{Fields: edit, WriteBack: true})
 			if err != nil || len(out.Edited) != 1 || len(out.Failures) != 1 || out.Failures[0].Key != recordingIDField {
 				t.Fatalf("bulk edit = %+v (%v), want the track edited and its kept recording id named", out, err)
 			}
@@ -507,12 +507,12 @@ func TestALockedHeldRecordingIDRefusesTheWholeEdit(t *testing.T) {
 			}
 		},
 		"bulk": func(t *testing.T, f recordingFixture) {
-			if _, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, []string{f.pid}, edit, true, false, false); KindOf(err) != KindLocked {
+			if _, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, []string{f.pid}, BulkEditParams{Fields: edit, WriteBack: true}); KindOf(err) != KindLocked {
 				t.Fatalf("bulk edit err = %v, want the lock's refusal", err)
 			}
 		},
 		"bulk, skipping locked": func(t *testing.T, f recordingFixture) {
-			out, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, []string{f.pid}, edit, true, true, false)
+			out, err := f.svc.Editor.BulkEditMetadata(f.ctx, f.uc, []string{f.pid}, BulkEditParams{Fields: edit, WriteBack: true, SkipLocked: true})
 			if err != nil || len(out.Edited) != 0 || !slices.Equal(out.Skipped, []string{f.pid}) || len(out.Failures) != 0 {
 				t.Fatalf("bulk edit = %+v (%v), want the track skipped", out, err)
 			}

@@ -5,6 +5,7 @@ import '../auth/auth_controller.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
 import '../sync/catalog_writes.dart';
+import 'genre_edit.dart';
 import 'item_provenance.dart';
 import 'metadata_form.dart';
 
@@ -417,10 +418,9 @@ final metadataControllerProvider =
 ///
 /// The tree read is administrators-only, so the fetch is not even tried
 /// for anyone else - their picker takes genres as typed, which is what
-/// every session may store anyway. Failure is final for the same reason
-/// [mayCurateItemProvider]'s is: whatever the cause, the caller reads
-/// the error as "no vocabulary", and retrying buys nothing the first
-/// answer did not.
+/// every session may store anyway. Failure is final: the pickers read the
+/// error as "no vocabulary", and the bulk form, which counts by it, offers
+/// to try again.
 final canonicalGenresProvider = FutureProvider.autoDispose<List<GenreNode>>((
   ref,
 ) async {
@@ -428,6 +428,11 @@ final canonicalGenresProvider = FutureProvider.autoDispose<List<GenreNode>>((
   final tree = await ref.watch(repositoryProvider).getGenreTree();
   return tree.genres;
 }, retry: (_, _) => null);
+
+/// How this session tells genre names apart: by [canonicalGenresProvider].
+final genreNamesProvider = Provider.autoDispose<GenreNames>(
+  (ref) => GenreNames(ref.watch(canonicalGenresProvider).value ?? const []),
+);
 
 /// Whether this account may edit one item's metadata.
 ///

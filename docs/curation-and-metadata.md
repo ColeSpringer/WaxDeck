@@ -786,7 +786,8 @@ seasons) take digits only, booleans (compilation, an episode's
 explicit flag) are switches, an episode's type is a closed choice over the three values
 the server accepts, and genres are chips backed by a picker. An administrator's
 picker lists the canonical genre tree - the vocabulary the normalizer
-rewrites onto - and anyone may still type a genre as free text, which
+rewrites onto - and finds a genre by its aliases too, so typing "Rap"
+offers Hip Hop. Anyone may still type a genre as free text, which
 is what the server accepts from every session. Credits are chips per
 role, driven by the same per-kind role vocabulary the server
 advertises: remove a name from its chip, add names under a chosen
@@ -950,22 +951,21 @@ overflow, for administrators and for somebody whose uploads brought in
 every track on it. One track of somebody else's on the album, in a
 library the uploader cannot see too, and it is an administrator's again:
 a later download approved to the same release can do that. An uploader
-finds the edition fields there and their tracks' own editors. The
-album's name, sort name, release ID, cover and release group, and the
-bulk form, are an administrator's, since those reach past the album or
-can merge it into another. Where there is room it is two
+finds the edition fields there, the album's genres and their tracks' own
+editors. The album's name, sort name, release ID, cover and release
+group, and the bulk form, are an administrator's, since those reach past
+the album or can merge it into another. Where there is room it is two
 panes with a draggable seam the client remembers: the release and its
-member tracks on the left, and an editor for whatever is selected on
-the right. The album row opens the release's own form; a track row
-opens that track's full item editor - the same typed form, staged
-draft, and save bar it has at its own location; checking several
-tracks opens a bulk form over the selection. On a phone the workbench
-is the track list: a track pushes its own editor, and the album and
-bulk forms open as sheets. A window made too narrow for both panes keeps
-a form with unsaved changes in the list's place, and back returns to the
-list. The list drives from the keyboard - j/k and
-the arrows move, space checks, e opens, Escape backs out -
-and never while a text field has focus.
+member tracks on the left, and an editor for whatever is selected on the
+right. The album row opens the release's own form; a track row opens
+that track's full item editor - the same typed form, staged draft, and
+save bar it has at its own location; checking several tracks opens a
+bulk form over the selection. On a phone the workbench is the track
+list: a track pushes its own editor, and the album and bulk forms open
+as sheets. A window made too narrow for both panes keeps a form with
+unsaved changes in the list's place, and back returns to the list. The
+list drives from the keyboard - j/k and the arrows move, space checks, e
+opens, Escape backs out - and never while a text field has focus.
 
 The album form holds the cover in the same artwork grid the item editor
 uses (set, clear, the source mark, and the pin), the release's own name
@@ -1008,6 +1008,18 @@ pin. A cover that is not the archive's says whose it is. Only where no
 source has one does the cover there stay, and a source that did not
 answer is named.
 
+An album's genres are its tracks' genres, counted. The album's page and
+its form list them, the one most tracks have first, and in the form a
+genre only some tracks have says how many ("Dub · 1 of 12"). **Add
+genre** puts a genre on every track that lacks it, removing one takes it
+off every track that has it, and each track keeps its others. The form
+says what a save would do before it is made ("Adds Ska to 12 tracks").
+Only the tracks it changes are written, all at once, and their genre is
+locked, so a rescan or the genre clean-up leaves it alone. With the
+section's own write-back switch on, their files take it too. A track that
+joins the album later keeps its own genres: the form then reads
+"Rock · 12 of 13", and ticking Rock in the picker completes it.
+
 The album title and album artist live on the tracks rather than the
 release: an album's page is headed by the album artist most of its
 tracks state, and names a guest on the guest's own track. So the album
@@ -1032,11 +1044,13 @@ no release.
 The bulk form works over any checked set of tracks. A field the
 selection agrees on opens on that value; one it disagrees on opens
 empty under a **Mixed** chip, and typing there sets it on every
-track. Only edited fields ride the batch, which reports what it
-edited, what it skipped for locks (a choice on the form: refuse the
-batch, skip locked tracks, or override the locks), and any files
-whose tags could not be rewritten. A bulk save locks every field it
-writes, and one batch takes at most 1,000 items - the form says both.
+track. Genres are added and removed by name instead, as on the album
+form, so no track loses one the form does not name. Only edited fields
+ride the batch, which reports what it edited, what it skipped for locks
+(a choice on the form: refuse the batch, skip locked tracks, or override
+the locks), and any files whose tags could not be rewritten. A bulk save
+locks every field it writes, and one batch takes at most 1,000 items -
+the form says both.
 
 ### Artists and release groups
 
@@ -1082,10 +1096,11 @@ A background sweeper keeps the catalog folded onto the vocabulary
 continuously, following the catalog's change log, so a library
 scanned tomorrow normalizes shortly after it lands rather than
 waiting for anyone to press a button. A genre you locked in the
-editor is yours and is left alone. `POST /admin/genre-normalize`
-runs a full-catalog pass for a library older than the change log
-retains, or to apply a vocabulary edit at once; `dryRun` reports what
-would change first.
+editor is yours and is left alone. An edit writes the vocabulary's names
+itself, so one saved as "Rap" is stored as Hip Hop.
+`POST /admin/genre-normalize` runs a full-catalog pass for a library
+older than the change log retains, or to apply a vocabulary edit at
+once; `dryRun` reports what would change first.
 
 WaxDeck ships a broad default tree. The admin console's Genre tree
 section edits it: the vocabulary on one side, one genre's name, parent,
@@ -1095,11 +1110,12 @@ one change rather than two full re-checks). Reverting to the shipped
 default and starting a normalization pass, dry-run first, are both
 there. Over the API, `GET /admin/genre-tree` reads whatever is in force
 and `PUT` replaces it wholesale (an empty list goes back to the shipped
-default). A tree that could not resolve one
-way is refused rather than stored, so an alias claimed by two genres
-or a genre nested three levels deep is a clear error, not a silent
-coin flip. The `genre-whitelist` health rule lists what is still
-off-tree, which is the list to work from when deciding what the
+default). A tree that could not resolve one way is refused rather than
+stored, so an alias claimed by two genres or a genre nested three levels
+deep is a clear error, not a silent coin flip. So is a name with a
+slash, a backslash or a semicolon, which separate genres in a tag
+("R&B/Soul" is two). The `genre-whitelist` health rule lists what is
+still off-tree, which is the list to work from when deciding what the
 vocabulary should learn next.
 
 ## Health dashboard

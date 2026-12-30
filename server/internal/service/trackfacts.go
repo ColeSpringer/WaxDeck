@@ -11,6 +11,8 @@ import (
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
 	"github.com/colespringer/waxbin/waxerr"
+
+	"github.com/colespringer/waxdeck/server/internal/genre"
 )
 
 // advisoryTagKey is the custom tag the content-advisory surfaces read:
@@ -43,10 +45,11 @@ type TrackFacts struct {
 	TitleSort       string
 	AlbumSort       string
 	AlbumArtistSort string
-	Genre           string
-	TrackNo         int
-	DiscNo          int
-	Year            int
+	// Genres are the names the track's genre tag holds, in its order.
+	Genres  []string
+	TrackNo int
+	DiscNo  int
+	Year    int
 	// BPM is the stated tempo, whole; 0 for a track carrying none.
 	BPM        int
 	DurationMS int64
@@ -319,6 +322,7 @@ func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts,
 	// and the stream refuses.
 	q := visibleTracks().WhereNode(l.Grants.contentRuleNode(ctx, uc)).Build()
 	var out []TrackFacts
+	splits := map[string][]string{} // by tag text, which tracks share
 	cursor := read.Cursor("")
 	for {
 		page, err := l.lib.QueryPage(ctx, q, cursor, 1000, false, model.PID(uc.CatalogPID))
@@ -350,6 +354,11 @@ func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts,
 			if albumArtistPID == "" {
 				albumArtistPID = it.ArtistPID
 			}
+			genres, ok := splits[it.Genre]
+			if !ok {
+				genres = genre.Split(it.Genre)
+				splits[it.Genre] = genres
+			}
 			out = append(out, TrackFacts{
 				PID:         itemAPIPID(it),
 				Title:       it.Title,
@@ -361,7 +370,7 @@ func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts,
 				AlbumSort:       it.AlbumSort,
 				AlbumArtistSort: albumArtistSort,
 
-				Genre:       it.Genre,
+				Genres:      genres,
 				TrackNo:     it.TrackNo,
 				DiscNo:      it.DiscNo,
 				Year:        it.Year,

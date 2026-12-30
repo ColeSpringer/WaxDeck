@@ -6,6 +6,7 @@ import '../artwork/art_source_label.dart';
 import '../l10n/l10n.dart';
 import '../shell/semantics_ids.dart';
 import 'field_source_chip.dart';
+import 'genre_edit.dart';
 import 'metadata_controller.dart';
 import 'tags_owed.dart';
 
@@ -1380,24 +1381,32 @@ class RemovableChip extends StatelessWidget {
   }
 }
 
-/// Picks genres over the canonical tree. [tree] may be empty - the
-/// vocabulary read is administrators-only - and the sheet then takes
-/// genres as typed, which every caller may do anyway.
+/// Picks genres over the vocabulary of [names]. That may be empty - its read
+/// is administrators-only - and the sheet then offers what is [selected] or
+/// [held] and takes others as typed, which every caller may do anyway.
+/// [held] is listed whatever is selected, each under the words given for it.
 Future<List<String>?> showMetadataGenrePicker(
   BuildContext context, {
-  required List<GenreNode> tree,
+  required GenreNames names,
   required List<String> selected,
+  Map<String, String> held = const {},
 }) => showWaxSheet<List<String>>(
   context: context,
   isScrollControlled: true,
-  builder: (_) => _GenrePickerSheet(tree: tree, selected: selected),
+  builder: (_) =>
+      _GenrePickerSheet(names: names, selected: selected, held: held),
 );
 
 class _GenrePickerSheet extends StatefulWidget {
-  const _GenrePickerSheet({required this.tree, required this.selected});
+  const _GenrePickerSheet({
+    required this.names,
+    required this.selected,
+    required this.held,
+  });
 
-  final List<GenreNode> tree;
+  final GenreNames names;
   final List<String> selected;
+  final Map<String, String> held;
 
   @override
   State<_GenrePickerSheet> createState() => _GenrePickerSheetState();
@@ -1405,19 +1414,29 @@ class _GenrePickerSheet extends StatefulWidget {
 
 class _GenrePickerSheetState extends State<_GenrePickerSheet> {
   late final List<String> _selected = List.of(widget.selected);
-  late final Set<String> _selectedLower = {
-    for (final name in _selected) name.toLowerCase(),
-  };
+  late final Set<String> _selectedKeys = _selected.map(_key).toSet();
   final _query = TextEditingController();
 
   /// The tree flattened once - it never changes while the sheet is up -
   /// in reading order: each top-level genre, then its children indented
-  /// under it. Selected off-tree genres are appended per build (they
-  /// change with every toggle) so they can be toggled off from here too.
-  late final List<({String name, bool child})> _treeOptions = _flatten();
-  late final Set<String> _treeLower = {
-    for (final option in _treeOptions) option.name.toLowerCase(),
+  /// under it. The genres outside it follow, and stay once unticked.
+  late final List<({String name, bool child})> _options = _flatten();
+  late final Set<String> _optionKeys = {
+    for (final option in _options) _key(option.name),
   };
+
+  /// What a held genre's row says, by its key.
+  late final Map<String, String> _words = {
+    for (final MapEntry(:key, :value) in widget.held.entries) _key(key): value,
+  };
+
+  String _key(String name) => widget.names.key(name);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.held.keys.followedBy(widget.selected).forEach(_list);
+  }
 
   @override
   void dispose() {
@@ -1429,7 +1448,7 @@ class _GenrePickerSheetState extends State<_GenrePickerSheet> {
     final out = <({String name, bool child})>[];
     final children = <String, List<String>>{};
     final tops = <String>[];
-    for (final node in widget.tree) {
+    for (final node in widget.names.tree) {
       final parent = node.parent;
       if (parent == null || parent.isEmpty) {
         tops.add(node.name);
@@ -1453,32 +1472,32 @@ class _GenrePickerSheetState extends State<_GenrePickerSheet> {
     return out;
   }
 
-  List<({String name, bool child})> _options() => [
-    ..._treeOptions,
-    for (final name in _selected)
-      if (!_treeLower.contains(name.toLowerCase())) (name: name, child: false),
-  ];
+  void _list(String name) {
+    if (_optionKeys.add(_key(name))) _options.add((name: name, child: false));
+  }
 
   void _toggle(String name) {
     setState(() {
-      final lower = name.toLowerCase();
-      if (_selectedLower.remove(lower)) {
-        _selected.removeWhere((g) => g.toLowerCase() == lower);
+      final key = _key(name);
+      if (_selectedKeys.remove(key)) {
+        _selected.removeWhere((g) => _key(g) == key);
       } else {
         _selected.add(name);
-        _selectedLower.add(lower);
+        _selectedKeys.add(key);
       }
     });
   }
 
   /// Stages typed text, split the way the catalog splits a genre tag:
   /// `Singer/Songwriter` is two genres to the store, and staging it as
-  /// one would come back split and read as dirty for ever.
+  /// one would come back split and read as dirty for ever. An alias is
+  /// staged as the genre it stands for, which is what the server writes.
   void _addTyped(String query) {
     setState(() {
-      for (final name in splitMetadataGenres(query)) {
-        final lower = name.toLowerCase();
-        if (_selectedLower.add(lower)) _selected.add(name);
+      for (final typed in splitMetadataGenres(query)) {
+        final name = widget.names.nameOf(typed);
+        if (_selectedKeys.add(_key(name))) _selected.add(name);
+        _list(name);
       }
     });
     _query.clear();
@@ -1489,16 +1508,13 @@ class _GenrePickerSheetState extends State<_GenrePickerSheet> {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final query = _query.text.trim();
-    final options = _options()
-        .where(
-          (o) =>
-              query.isEmpty ||
-              o.name.toLowerCase().contains(query.toLowerCase()),
-        )
-        .toList();
-    final exact = options.any(
-      (o) => o.name.toLowerCase() == query.toLowerCase(),
-    );
+    final options = query.isEmpty
+        ? _options
+        : [
+            for (final option in _options)
+              if (widget.names.matches(option.name, query)) option,
+          ];
+    final exact = _optionKeys.contains(_key(query));
     return Padding(
       // Over the keyboard, which the entry field raises.
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -1547,12 +1563,16 @@ class _GenrePickerSheetState extends State<_GenrePickerSheet> {
                     itemCount: options.length,
                     itemBuilder: (context, index) {
                       final option = options[index];
+                      final selected = _selectedKeys.contains(
+                        _key(option.name),
+                      );
                       return _OptionRow(
-                        text: option.name,
+                        // Ticked is all of the tracks, so no count then.
+                        text: selected
+                            ? option.name
+                            : _words[_key(option.name)] ?? option.name,
                         child: option.child,
-                        selected: _selectedLower.contains(
-                          option.name.toLowerCase(),
-                        ),
+                        selected: selected,
                         semanticsId: SemanticsIds.metadataGenreOption(
                           option.name,
                         ),

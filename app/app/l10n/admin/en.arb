@@ -1663,6 +1663,10 @@
   "@adminGenreNameLabel": {
     "description": "Field for a genre's canonical name."
   },
+  "adminGenreNameSplits": "A slash, a backslash or a semicolon separates genres in a tag, so a name cannot have one",
+  "@adminGenreNameSplits": {
+    "description": "Refusal under the genre name field when the typed name holds a character that parts two genres in a file's tag."
+  },
   "adminGenreNameTaken": "Another genre is already called {name}",
   "@adminGenreNameTaken": {
     "description": "Refusal under the genre name field when the typed name belongs to another genre.",

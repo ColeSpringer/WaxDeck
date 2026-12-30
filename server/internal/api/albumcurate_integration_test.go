@@ -68,11 +68,16 @@ func wantAlbumCurator(t *testing.T, h *harness, token, album, what string, want 
 	edit := reqAs(t, h, "PATCH", "/api/v1/entities/album/"+album, token, map[string]any{
 		"edits": map[string]string{"label": "Label " + what}, "force": true,
 	})
+	genres := reqAs(t, h, "PATCH", "/api/v1/albums/"+album+"/genres", token, map[string]any{
+		"add": []string{"Genre " + what}, "force": true,
+	})
 	if want {
 		wantStatus(t, edit, 200, what+": the label's edit")
+		wantStatus(t, genres, 200, what+": the genres' edit")
 		return
 	}
 	refusedAs(t, edit, 403, "forbidden", what+": the label's edit")
+	refusedAs(t, genres, 403, "forbidden", what+": the genres' edit")
 }
 
 // An uploader changes the facts of an album their uploads brought in

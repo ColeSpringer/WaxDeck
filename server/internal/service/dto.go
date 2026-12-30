@@ -116,8 +116,12 @@ type AlbumDetail struct {
 	// ReleaseType is the type of the album's release group, empty for none
 	// and for an "album" nobody set.
 	ReleaseType string
+	// Genres are those of the album's tracks, most-held first, and
+	// TrackCount the tracks they are counted over: the ones the caller sees.
+	Genres     []AlbumGenre
+	TrackCount int
 	// MayCurate reports whether the caller may change the album's own
-	// facts ([Ingest.MayCurateAlbum]).
+	// facts and its tracks' genres ([Ingest.MayCurateAlbum]).
 	MayCurate bool
 	// MayFill reports whether [Ingest.FillAlbum] has a release to look up
 	// for the caller.
@@ -127,6 +131,12 @@ type AlbumDetail struct {
 	ArtSource       ArtSourceDTO
 	// ArtHash is the version of the album's cover, empty for none.
 	ArtHash string
+}
+
+// AlbumGenre is one genre of an album and how many of its tracks hold it.
+type AlbumGenre struct {
+	Name       string
+	TrackCount int
 }
 
 // Page is one keyset page of items.

@@ -173,7 +173,10 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          description: Seed genre name, matched case-insensitively.
+          description: >
+            Seed genre name. Case, accents and punctuation do not matter,
+            and an alias of the server's genre vocabulary names its
+            genre. A track with several genres belongs to each.
           example: blues
         adventurousness:
           type: number

@@ -135,6 +135,31 @@ bool sayWriteBack(
   return true;
 }
 
+/// [sayWriteBack] of what was written of several [tracks], each track's
+/// [fields]: the answer names the
+/// files, not whose they are, so which track a file is of is known only
+/// where every one failed. Else the files are named alone, and no track that
+/// took it. [titles] are the tracks' own, by pid.
+void sayTracksWriteBack(
+  AskedFrom asked,
+  AppLocalizations l10n, {
+  required List<String> tracks,
+  required Iterable<String> Function(String pid) fields,
+  required List<WriteBackFailure> failures,
+  required Map<String, String?> titles,
+  required String? location,
+}) {
+  final files = {for (final failure in failures) failure.filePid};
+  sayWriteBack(
+    asked,
+    l10n,
+    parts: [for (final pid in tracks) ...tagsOwedOfAll(pid, fields(pid))],
+    failures: failures,
+    titleOf: (pid) => files.length < tracks.length ? null : titles[pid],
+    location: location,
+  );
+}
+
 /// The parts the warnings of a save of [changes] are about. The answer does
 /// not say which part each is of: the lyrics' and the credits' where any were
 /// sent, else a field's.

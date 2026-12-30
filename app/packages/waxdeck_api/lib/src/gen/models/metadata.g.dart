@@ -47,6 +47,33 @@ class AlbumFillRequest {
   final bool writeBack;
 }
 
+/// A change to the genres of an album's tracks.
+class AlbumGenresEdit {
+  const AlbumGenresEdit({
+    this.add = const [],
+    this.remove = const [],
+    this.writeBack = false,
+    this.lock = true,
+    this.force = false,
+  });
+
+  /// The genres to add to every track that lacks them.
+  final List<String> add;
+
+  /// The genres to take off every track that holds them.
+  final List<String> remove;
+
+  /// Also write into the files' tags.
+  final bool writeBack;
+
+  /// Lock the genre of the tracks this changes.
+  final bool lock;
+
+  /// Override locks people set, an earlier edit's own included. A provider
+  /// value's own lock gives way without it.
+  final bool force;
+}
+
 /// Whether one of an entity's artwork slots is pinned against enrichment and
 /// scan re-derives.
 class ArtworkLock {
@@ -116,11 +143,12 @@ class ArtworkRefreshRequest {
   final bool writeBack;
 }
 
-/// The same scalar edits applied to many items.
+/// The same edits applied to many items: `fields`, `genres` or both.
 class BulkEdit {
   const BulkEdit({
     required this.itemPids,
-    required this.fields,
+    this.fields,
+    this.genres,
     this.writeBack = false,
     this.skipLocked = false,
     this.force = false,
@@ -129,8 +157,11 @@ class BulkEdit {
   /// The items to edit.
   final List<String> itemPids;
 
-  /// Field name to new value, applied to every item.
-  final Map<String, String> fields;
+  /// Field name to new value, applied to every item, a `genre` as for a single
+  /// edit.
+  final Map<String, String>? fields;
+
+  final GenreChange? genres;
 
   /// Also write into the files' tags.
   final bool writeBack;
@@ -736,6 +767,17 @@ class FoldedEntity {
   final String into;
 }
 
+/// Genres to add and to take off, by name. Every other genre stays.
+class GenreChange {
+  const GenreChange({this.add = const [], this.remove = const []});
+
+  /// The genres to add where they are lacking.
+  final List<String> add;
+
+  /// The genres to take off where they are held.
+  final List<String> remove;
+}
+
 /// How and where the item entered the library: recorded evidence first, and a
 /// field only where somebody has corrected it. It is derived from what the
 /// import saw - an acquisition the server performed, or the file's own
@@ -1221,7 +1263,8 @@ class MetadataEdit {
   });
 
   /// Field name to new value; an empty string clears the field. Names come from
-  /// the kind's vocabulary.
+  /// the kind's vocabulary. A `genre` is stored under the names the server's
+  /// genre vocabulary has for it.
   final Map<String, String> fields;
 
   /// Also write the new values into the file's tags.

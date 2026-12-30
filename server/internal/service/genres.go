@@ -84,6 +84,8 @@ type genreVocabulary struct {
 	// rather than guarded by mu so a reader can sample it without
 	// contending with a load that is hitting the database.
 	version atomic.Int64
+	// names is the catalog's genre rows by name, under this vocabulary.
+	names genreNamesCache
 }
 
 // GenreNodeDTO is one genre in the vocabulary for the API layer.
@@ -239,6 +241,11 @@ func (l *Reads) PutGenreTree(ctx context.Context, uc *UserCtx, nodes []GenreNode
 		built, err := genre.New(tree)
 		if err != nil {
 			return GenreTreeDTO{}, errInvalid(err.Error())
+		}
+		// Here and not in New, which reads a stored tree too: refused there,
+		// the default would take its place and respell the catalog.
+		if name := tree.SplitName(); name != "" {
+			return GenreTreeDTO{}, errInvalid(`a genre cannot be called "` + name + `": a slash, a backslash or a semicolon separates two genres in a tag`)
 		}
 		for _, n := range built.Tree() {
 			rows = append(rows, wdb.GenreNode{Name: n.Name, Parent: n.Parent, Aliases: n.Aliases})

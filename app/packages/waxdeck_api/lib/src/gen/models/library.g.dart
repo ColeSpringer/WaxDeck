@@ -24,6 +24,8 @@ class AlbumDetail {
     this.media,
     this.country,
     this.releaseType,
+    this.genres = const [],
+    this.trackCount = 0,
     this.mayCurate = false,
     this.mayFill = false,
     this.itemCount,
@@ -95,11 +97,21 @@ class AlbumDetail {
   /// a scan files starts as one.
   final String? releaseType;
 
+  /// The genres of the album's tracks, those most tracks hold first, each under
+  /// the server vocabulary's name for it. Of the tracks the caller can see.
+  /// Absent when none has one.
+  final List<AlbumGenre> genres;
+
+  /// The tracks of the album the caller can see, which is what `genres` counts
+  /// out of. Unlike `itemCount` it is there for every caller.
+  final int trackCount;
+
   /// Whether the caller may change the album's `barcode`, `label`,
-  /// `catalog_number`, `media` and `country` (`editEntity`) and fill them in
-  /// from its release (`fillAlbumFromRelease`): an administrator, or somebody
-  /// whose uploads brought in every track on it, those they cannot see counted
-  /// too. Absent when they may not.
+  /// `catalog_number`, `media` and `country` (`editEntity`), fill them in from
+  /// its release (`fillAlbumFromRelease`) and change its genres
+  /// (`editAlbumGenres`): an administrator, or somebody whose uploads brought
+  /// in every track on it, those they cannot see counted too. Absent when they
+  /// may not.
   final bool mayCurate;
 
   /// Whether `fillAlbumFromRelease` has something to ask for the caller: they
@@ -123,6 +135,17 @@ class AlbumDetail {
   final String? artUrl;
 
   final ArtSource? artSource;
+}
+
+/// One genre of an album, and how many of its tracks hold it.
+class AlbumGenre {
+  const AlbumGenre({required this.name, required this.trackCount});
+
+  /// The genre.
+  final String name;
+
+  /// The tracks that hold it, of the album's `trackCount`.
+  final int trackCount;
 }
 
 /// One artwork slot an entity holds at its own level, with where its image came
