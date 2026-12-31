@@ -395,34 +395,43 @@ func TestAStoppedPaymentIsFinished(t *testing.T) {
 // release's own gave.
 func TestFillingAnAlbumInGivesItsTracksGenres(t *testing.T) {
 	t.Parallel()
-	rel := pressing(approvedRelease, "", "Their Label", 2)
-	rel.Tracks[0].RecordingMBID, rel.Tracks[1].RecordingMBID = recordingOf(1, 1), recordingOf(1, 2)
-	credits := &fakeCredits{fail: errors.New("timed out"),
-		releases: map[string]providers.ReleaseCredits{approvedRelease: creditedRelease(1, tripHop, tripHop)}}
-	f := openApprovalTracksWith(t, nil, func(c *Config) { c.MatchSource, c.ReleaseCredits = knownReleases(rel), credits.ask },
-		approvalTrack{title: "One", album: "Filled"}, approvalTrack{title: "Two", album: "Filled"})
-	before := f.states(t)
-	cand := recordedCandidate(1, approvedRelease, approvedGroup, "One", "Two")
-	cand.Pairings[1].RecordingMBID = ""
-	id, _ := f.approve(t, cand, 0, 1)
-	if err := f.svc.db.DropOwedOf(f.ctx, id); err != nil {
-		t.Fatal(err)
-	}
-	album := apiPID(PrefixAlbum, f.item(t, 0).AlbumPID)
-	out, err := f.svc.Ingest.FillAlbum(f.ctx, album, true)
-	if err != nil || out.Unanswered || !out.CreditsUnanswered || !slices.Equal(out.Filled, []string{"label", "track_total", "disc_total"}) {
-		t.Fatalf("with no answer for the credits: %+v, %v; want the rest filled and that said", out, err)
-	}
-	credits.fail = nil
-	f.fill(t, album, true, "genre", "credits")
-	for i := range f.items {
-		f.wantCredited(t, "filled", i, tripHopState)
-	}
-	f.fill(t, album, true)
-	f.revert(t, id)
-	f.wantStates(t, "reverted", before)
-	for i := range f.items {
-		f.wantCredited(t, "reverted", i, "")
+	for _, rename := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the vocabulary changed %v", rename), func(t *testing.T) {
+			t.Parallel()
+			rel := pressing(approvedRelease, "", "Their Label", 2)
+			rel.Tracks[0].RecordingMBID, rel.Tracks[1].RecordingMBID = recordingOf(1, 1), recordingOf(1, 2)
+			credits := &fakeCredits{fail: errors.New("timed out"),
+				releases: map[string]providers.ReleaseCredits{approvedRelease: creditedRelease(1, tripHop, tripHop)}}
+			f := openApprovalTracksWith(t, nil, func(c *Config) { c.MatchSource, c.ReleaseCredits = knownReleases(rel), credits.ask },
+				approvalTrack{title: "One", album: "Filled"}, approvalTrack{title: "Two", album: "Filled"})
+			before := f.states(t)
+			cand := recordedCandidate(1, approvedRelease, approvedGroup, "One", "Two")
+			cand.Pairings[1].RecordingMBID = ""
+			id, _ := f.approve(t, cand, 0, 1)
+			if err := f.svc.db.DropOwedOf(f.ctx, id); err != nil {
+				t.Fatal(err)
+			}
+			album := apiPID(PrefixAlbum, f.item(t, 0).AlbumPID)
+			out, err := f.svc.Ingest.FillAlbum(f.ctx, album, true)
+			if err != nil || out.Unanswered || !out.CreditsUnanswered || !slices.Equal(out.Filled, []string{"label", "track_total", "disc_total"}) {
+				t.Fatalf("with no answer for the credits: %+v, %v; want the rest filled and that said", out, err)
+			}
+			credits.fail = nil
+			f.fill(t, album, true, "genre", "credits")
+			for i := range f.items {
+				f.wantCredited(t, "filled", i, tripHopState)
+			}
+			f.fill(t, album, true)
+			if rename {
+				f.renameElectronic(t)
+				f.wantGenre(t, "respelled", 0, tripHopRespelled)
+			}
+			f.revert(t, id)
+			f.wantStates(t, "reverted", before)
+			for i := range f.items {
+				f.wantCredited(t, "reverted", i, "")
+			}
+		})
 	}
 }
 

@@ -196,9 +196,9 @@ run, one interval after the cancel, or until you press **Sync now**. A
 canceled sync does not start again by itself before then either, unless
 a download the playlist waits for lands.
 
-A playlist can also start from **Add from URL**: with a link to a
-YouTube playlist, **Also make a playlist** creates one beside the
-download, named by **Playlist name** or, left blank, by the source's
+A playlist can also start from **Add from URL**: adding music from a
+link to a YouTube playlist, **Also make a playlist** creates one beside
+the download, named by **Playlist name** or, left blank, by the source's
 title. With **Keep it in sync** on, it is an ordinary synced playlist, a
 mirror every six hours, whose first sync runs once the download
 ends and whose later downloads go to the same library, in the same
@@ -428,28 +428,32 @@ by a per-account cap. Emptying the inbox is on the screen and asks
 first: it is durable, shared by every device on the account, and there
 is nothing to undo it with.
 
-Beside the inbox the screen lists what this device had to say. Everything
-that went wrong is there, on the page you were on as well: a setting that
-did not save, a track it could not play, a review decision that could not
+Beside the inbox the screen lists what this device had to say. Every
+failure and warning a message told of is there, on the page you were on
+as well: a setting that did not save, a track it could not play, a
+review decision that could not
 do everything, an upload that failed. Such a row keeps the whole text,
 with a button that copies it, until you delete it, for thirty days at
 most and the newest fifty. The same problem again counts the row up, with
 a line for each thing it is about, and one put right (the setting saved
 on the second try) takes its line away, the last one the row. So does
 deleting the thing itself. It counts as read once you open it, close its
-message by hand, or see it whole in the bell's list. Problems are this
-device's own and your account's: they outlive a reload, another account
+message by hand, see it whole in the bell's list, leave the screen, or
+press **Mark all read**. Problems are this device's own and your
+account's: they outlive a reload, another account
 here does not see them, and signing out removes them.
 
-The other news of this device lasts for as long as the app is open: a
-finished download, a result that came after you left the page you asked
+The other news of this device, the newest twenty, lasts for as long as
+the app is open: a finished download, a result that came after you left
+the page you asked
 for it on. What answers a tap you just made (saved, added to the queue)
 is said once and not listed, and a refusal of what you just typed stands
 beside the field instead.
 
-A message is up for four seconds, longer for a long one, and for as long
-as you point at it. One about a problem has a close button, and a long
-one a **Details** button that opens the screen.
+A message is up for four seconds, one about a problem for eight, longer
+for a long one, and for as long as you point at it. One about a problem
+has a close button and, where the bar does not say it all and has no
+button of its own, a **Details** button that opens the screen.
 
 A target is one destination: native Pushover, ntfy,
 or Gotify delivery, a Discord or generic webhook, an
@@ -462,8 +466,8 @@ a podcast app's subscription change refused or its device removed, the
 review queue ready, an upload or acquisition filed without review, a
 synced playlist pulling in changes or being suspended, a failed task
 such as a URL download or a book merge, a URL download that finished
-without some of its videos, a match you approved that got no cover, and
-for an administrator
+without some of its videos, a match you approved, or an upload of yours
+that applied itself, that got no cover, and for an administrator
 somebody joining by their invite and the end of a library job or a
 health fix they started) from the server's event catalog, has
 a per-target test button that waits for the delivery and says whether

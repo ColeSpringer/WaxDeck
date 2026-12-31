@@ -12,6 +12,7 @@ import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_list.dart';
 import '../shell/sheet_note.dart';
 import '../shell/shell_messages.dart';
 import '../sync/server_event_bus.dart';
@@ -373,83 +374,80 @@ class _BookmarkSheetState extends ConsumerState<_BookmarkSheet> {
           container: true,
           explicitChildNodes: true,
           label: l10n.playerBookmarks,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    SectionHeader(title: l10n.playerBookmarks),
-                    WaxTextField(
-                      controller: _note,
-                      label: l10n.playerBookmarkNote,
-                      semanticsId: SemanticsIds.playerBookmarkNote,
-                      onSubmitted: (_) => unawaited(_add()),
-                    ),
+          child: SheetList(
+            rows: marks.value?.length,
+            head: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SectionHeader(title: l10n.playerBookmarks),
+                  WaxTextField(
+                    controller: _note,
+                    label: l10n.playerBookmarkNote,
+                    semanticsId: SemanticsIds.playerBookmarkNote,
+                    onSubmitted: (_) => unawaited(_add()),
+                  ),
+                  const SizedBox(height: WaxSpace.s8),
+                  if (_refusal case final refusal?) ...<Widget>[
+                    SheetNote(refusal),
                     const SizedBox(height: WaxSpace.s8),
-                    if (_refusal case final refusal?) ...<Widget>[
-                      SheetNote(refusal),
-                      const SizedBox(height: WaxSpace.s8),
-                    ],
-                    WaxButton(
-                      label: l10n.playerBookmarkAdd(
-                        formatTimecode(widget.session.displayPosition),
-                      ),
-                      semanticsId: SemanticsIds.playerBookmarkAdd,
-                      expand: true,
-                      busy: _saving,
-                      onPressed: () => unawaited(_add()),
-                    ),
-                    const SizedBox(height: WaxSpace.s16),
                   ],
+                  WaxButton(
+                    label: l10n.playerBookmarkAdd(
+                      formatTimecode(widget.session.displayPosition),
+                    ),
+                    semanticsId: SemanticsIds.playerBookmarkAdd,
+                    expand: true,
+                    busy: _saving,
+                    onPressed: () => unawaited(_add()),
+                  ),
+                  const SizedBox(height: WaxSpace.s16),
+                ],
+              ),
+            ),
+            list: switch (marks) {
+              AsyncData(:final value) when value.isEmpty => SliverPadding(
+                padding: const EdgeInsets.fromLTRB(
+                  WaxSpace.s24,
+                  0,
+                  WaxSpace.s24,
+                  WaxSpace.s24,
+                ),
+                sliver: SliverToBoxAdapter(
+                  child: Text(
+                    l10n.playerBookmarksEmpty,
+                    style: WaxType.caption.copyWith(color: colors.textTertiary),
+                  ),
                 ),
               ),
-              Flexible(
-                child: switch (marks) {
-                  AsyncData(:final value) when value.isEmpty => Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      WaxSpace.s24,
-                      0,
-                      WaxSpace.s24,
-                      WaxSpace.s24,
-                    ),
-                    child: Text(
-                      l10n.playerBookmarksEmpty,
-                      style: WaxType.caption.copyWith(
-                        color: colors.textTertiary,
-                      ),
-                    ),
+              AsyncData(:final value) => SliverPadding(
+                padding: const EdgeInsets.only(bottom: WaxSpace.s16),
+                sliver: SliverList.builder(
+                  itemCount: value.length,
+                  itemBuilder: (context, index) => _BookmarkRow(
+                    held: value[index],
+                    index: index,
+                    onJump: () => _jumpTo(value[index].mark.positionMs),
+                    onRemove: () => unawaited(_remove(value[index].mark.id)),
                   ),
-                  AsyncData(:final value) => ListView.builder(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.only(bottom: WaxSpace.s16),
-                    itemCount: value.length,
-                    itemBuilder: (context, index) => _BookmarkRow(
-                      held: value[index],
-                      index: index,
-                      onJump: () => _jumpTo(value[index].mark.positionMs),
-                      onRemove: () => unawaited(_remove(value[index].mark.id)),
-                    ),
-                  ),
-                  AsyncValue(:final error?) => Padding(
-                    padding: const EdgeInsets.all(WaxSpace.s24),
-                    child: Text(
-                      error is WaxDeckApiException
-                          ? explainError(l10n, error)
-                          : l10n.playerBookmarksError,
-                      style: WaxType.caption.copyWith(color: colors.error),
-                    ),
-                  ),
-                  _ => const SkeletonShapes(
-                    shape: SkeletonShape.list,
-                    count: 3,
-                  ),
-                },
+                ),
               ),
-            ],
+              AsyncValue(:final error?) => SliverPadding(
+                padding: const EdgeInsets.all(WaxSpace.s24),
+                sliver: SliverToBoxAdapter(
+                  child: Text(
+                    error is WaxDeckApiException
+                        ? explainError(l10n, error)
+                        : l10n.playerBookmarksError,
+                    style: WaxType.caption.copyWith(color: colors.error),
+                  ),
+                ),
+              ),
+              _ => const SliverToBoxAdapter(
+                child: SkeletonShapes(shape: SkeletonShape.list, count: 3),
+              ),
+            },
           ),
         ),
       ),

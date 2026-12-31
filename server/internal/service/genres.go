@@ -28,6 +28,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,6 +46,7 @@ import (
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/genre"
+	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
 const (
@@ -398,17 +400,18 @@ type genreNormalizeResult struct {
 
 // normalizeGenres rewrites a batch of items' genre scalars onto the
 // vocabulary. Items are grouped by their target value so one edit covers
-// every item landing on the same scalar, and the batch runs with
-// SkipLocked so an item whose genre a user locked is reported and left
-// alone instead of failing the pass. dryRun computes without writing.
+// every item landing on the same scalar. An item whose genre a person
+// holds locked is reported and left alone instead of failing the pass. A
+// genre a provider gave stays that provider's (providers.Respelled), with an
+// approval's lock, for a later match or an undo to take away. dryRun computes
+// without writing.
 func (l *Reads) normalizeGenres(ctx context.Context, norm *genre.Normalizer, views []*model.ItemView, dryRun bool, sum *genreNormalizeSummary) (genreNormalizeResult, error) {
 	var res genreNormalizeResult
 	// An item is counted once its outcome is: one with nothing to change
 	// at once, a candidate once its value's write (or a dry run's look at
 	// it) is done, so a pass stopped part way counts nothing past the stop.
 	type candidate struct {
-		pid      model.PID
-		from     string
+		it       *model.ItemView
 		unmapped []string
 	}
 	count := func(unmapped []string) {
@@ -423,7 +426,7 @@ func (l *Reads) normalizeGenres(ctx context.Context, norm *genre.Normalizer, vie
 	countChange := func(c candidate, to string) {
 		count(c.unmapped)
 		if sum != nil && len(sum.Samples.Changes) < genreSampleCap {
-			sum.Samples.Changes = append(sum.Samples.Changes, c.from+" -> "+to)
+			sum.Samples.Changes = append(sum.Samples.Changes, c.it.Genre+" -> "+to)
 		}
 	}
 	byValue := map[string][]candidate{}
@@ -440,15 +443,14 @@ func (l *Reads) normalizeGenres(ctx context.Context, norm *genre.Normalizer, vie
 		if _, known := byValue[normalized]; !known {
 			order = append(order, normalized)
 		}
-		byValue[normalized] = append(byValue[normalized], candidate{pid: it.PID, from: it.Genre, unmapped: unmapped})
+		byValue[normalized] = append(byValue[normalized], candidate{it: it, unmapped: unmapped})
 	}
 	if dryRun {
 		// A dry run's whole job is to report what the apply will do, so it
 		// has to separate the items the apply would rewrite from the ones
-		// it would refuse. The apply learns that from the batch edit's
-		// skip-locked accounting; there is no bulk lock read, so the dry
-		// run pays one provenance lookup per *candidate* -- the items whose
-		// scalar would actually change, which is empty on an already
+		// it would refuse. There is no bulk lock read, so it pays one
+		// provenance lookup per *candidate*, as the apply does -- the items
+		// whose scalar would actually change, which is empty on an already
 		// normalized catalog and bounded by how much is off-vocabulary
 		// otherwise.
 		for _, v := range order {
@@ -456,13 +458,18 @@ func (l *Reads) normalizeGenres(ctx context.Context, norm *genre.Normalizer, vie
 				if err := ctx.Err(); err != nil {
 					return res, err
 				}
-				locked := l.genreFieldLocked(ctx, c.pid)
-				// A read the stop cut short answers no lock: not an outcome.
+				rows, err := l.itemRowsOf(ctx, c.it.PID)
+				// A read the stop cut short is no outcome.
 				if err := ctx.Err(); err != nil {
 					return res, err
 				}
+				if err != nil {
+					// Over-reporting what the apply would rewrite is a smaller
+					// lie than an item somebody keeps when nothing says so.
+					l.log.Warn("genre: reading the locks for a dry run", "item", c.it.PID, "err", err)
+				}
 				countChange(c, v)
-				if locked {
+				if rows.genreKept() {
 					res.locked++
 					continue
 				}
@@ -475,10 +482,32 @@ func (l *Reads) normalizeGenres(ctx context.Context, norm *genre.Normalizer, vie
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		group := byValue[v]
-		pids := make([]model.PID, len(group))
-		for i, c := range group {
-			pids[i] = c.pid
+		var pids []model.PID
+		var given []candidate
+		paged := map[model.PID]candidate{}
+		for _, c := range byValue[v] {
+			rows, err := l.itemRowsOf(ctx, c.it.PID)
+			if err != nil {
+				return res, err
+			}
+			if rows.genreGiven() {
+				given = append(given, c)
+				continue
+			}
+			pids, paged[c.it.PID] = append(pids, c.it.PID), c
+		}
+		// WaxBin takes no write that stands only over the value read, so the
+		// values are read again right before it: a decision may have taken one
+		// away or replaced it since the page was, and its change comes round.
+		now, err := l.lib.GetMany(ctx, pids)
+		if err != nil {
+			return res, classify(err)
+		}
+		pids = pids[:0]
+		for _, it := range now {
+			if it != nil && it.Genre == paged[it.PID].it.Genre {
+				pids = append(pids, it.PID)
+			}
 		}
 		// Lock stays off: normalization is housekeeping, not a user
 		// decision, and locking would freeze the value against the
@@ -493,36 +522,72 @@ func (l *Reads) normalizeGenres(ctx context.Context, norm *genre.Normalizer, vie
 		// tags, therefore reverts a normalized genre and the next sweep
 		// re-applies it -- the same round trip an enriched genre makes, and
 		// the intended consequence of the database being the working copy.
-		batch, err := l.lib.EditManyFields(ctx, pids, map[string]string{"genre": v},
-			waxbin.EditOptions{SkipLocked: true, Lock: model.LockUnchanged, Source: model.SourceNormalize})
-		if err != nil {
-			return res, classify(err)
+		if len(pids) > 0 {
+			batch, err := l.lib.EditManyFields(ctx, pids, map[string]string{"genre": v},
+				waxbin.EditOptions{SkipLocked: true, Lock: model.LockUnchanged, Source: model.SourceNormalize})
+			if err != nil {
+				return res, classify(err)
+			}
+			for _, pid := range pids {
+				countChange(paged[pid], v)
+				delete(paged, pid)
+			}
+			res.normalized += len(batch.Edited)
+			res.locked += len(batch.Skipped)
 		}
-		for _, c := range group {
+		for _, c := range paged {
+			count(c.unmapped)
+		}
+		for _, c := range given {
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			wrote, err := l.respellGiven(ctx, c.it, v)
+			if err != nil {
+				return res, err
+			}
+			if !wrote {
+				count(c.unmapped)
+				continue
+			}
 			countChange(c, v)
+			res.normalized++
 		}
-		res.normalized += len(batch.Edited)
-		res.locked += len(batch.Skipped)
 	}
 	return res, nil
 }
 
-// genreFieldLocked reports whether a user has locked the item's genre.
-// A read failure answers false: over-reporting what a dry run would
-// rewrite is a smaller lie than claiming an item is user-curated when
-// nothing says so.
-func (l *Reads) genreFieldLocked(ctx context.Context, pid model.PID) bool {
-	prov, err := l.lib.Provenance(ctx, pid)
+// respellGiven writes v over the genre a provider gave an item, where it
+// stands as the item was read and nobody has locked it since, and reports
+// whether it did. A file that owes the genre already goes on owing it, in the
+// new spelling.
+func (l *Reads) respellGiven(ctx context.Context, it *model.ItemView, v string) (bool, error) {
+	drift, err := l.Ingest.itemWriteDrift(ctx, it)
 	if err != nil {
-		l.log.Warn("genre: reading provenance for a dry run", "item", pid, "err", err)
-		return false
+		return false, err
 	}
-	for _, p := range prov {
-		if p.Field == "genre" && p.Locked {
-			return true
-		}
+	// Last, and an item at a time, for the same reason.
+	rows, err := l.itemRowsOf(ctx, it.PID)
+	if err != nil {
+		return false, err
 	}
-	return false
+	now, err := l.lib.Get(ctx, it.PID)
+	if err != nil {
+		return false, classify(err)
+	}
+	if now.Genre != it.Genre || !rows.genreGiven() {
+		return false, nil
+	}
+	provider := providers.Respelled(rows.rows["genre"].Provider)
+	if slices.Contains(drift.owed, "genre") {
+		provider = providers.Giver(provider)
+	}
+	if err := l.lib.EditField(ctx, it.PID, "genre", v, waxbin.EditOptions{
+		Force: true, Lock: model.LockUnchanged, Source: model.SourceEnrichment, Provider: provider,
+	}); err != nil {
+		return false, classify(err)
+	}
+	return true, nil
 }
 
 // StartGenreNormalize queues a full-catalog normalization pass.

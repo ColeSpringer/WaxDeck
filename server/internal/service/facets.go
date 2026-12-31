@@ -206,9 +206,9 @@ type FacetBucket struct {
 	// unknown bucket, which has no rail row; optional on the API, so an
 	// older client that derives its own is unaffected.
 	Letter string
-	// Artist and Year are who an album bucket's album is by, as its page
-	// heads it, and the year it came out. Empty and 0 on every other
-	// dimension.
+	// Artist and Year are the artist an album bucket's release group is
+	// filed under and the year the album came out. Empty and 0 on every
+	// other dimension.
 	Artist string
 	Year   int
 	// released is the year FacetSortReleased goes by: an album's, or the one

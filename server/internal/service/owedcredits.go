@@ -447,13 +447,24 @@ func (l *Ingest) payLateDrift(ctx context.Context, snap reviewSnapshot, pid mode
 // which goes with that one's other values.
 type staleCredits struct {
 	genre string
+	// from is who gave an unlocked genre.
+	from  reviewAttribution
 	roles reviewRolesDoc
 }
 
 func (l *Ingest) staleCreditsOf(ctx context.Context, it *model.ItemView, rows itemRows) (staleCredits, error) {
 	var stale staleCredits
-	if rows.approvals("genre") && !rows.held["genre"] {
+	switch row := rows.rows["genre"]; {
+	case rows.genreGiven():
 		stale.genre = it.Genre
+		if !row.Locked {
+			stale.from = reviewAttribution{Source: row.Source, Provider: row.Provider}
+		}
+	case row.Source == model.SourceNormalize && !row.Locked && l.fileLacks(ctx, it, tag.Genre):
+		// The clean-up's own, of a genre no file says: a pass gave it before the
+		// clean-up kept whose it was.
+		stale.genre = it.Genre
+		stale.from = reviewAttribution{Source: model.SourceEnrichment, Provider: providers.Respelled(reviewMatchProvider)}
 	}
 	for _, role := range providers.CreditRoles {
 		if field := model.CreditField(role); !rows.approvals(field) || rows.held[field] {

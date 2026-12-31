@@ -598,8 +598,9 @@ class FacetBucket {
   /// an older server that omits it derives a letter from `label` itself.
   final String? letter;
 
-  /// Who the album is by, as its own page heads it. On `album` buckets alone,
-  /// absent where the album names nobody.
+  /// The artist the album's release group is filed under: the first alone where
+  /// the album is credited to several. On `album` buckets alone, absent where
+  /// the album names nobody.
   final String? artist;
 
   /// The album's release year, on `album` buckets alone. Absent where the album

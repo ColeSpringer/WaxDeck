@@ -42,7 +42,7 @@ func (l *Ingest) itemWriteDrift(ctx context.Context, it *model.ItemView) (writeD
 		case model.DiagTagWriteUnsynced, model.DiagTagWriteLost:
 			d.unsynced = true
 		case model.DiagTagWriteOwed:
-			if r.Source != model.SourceNormalize && !slices.Contains(owed, r.TagKey) {
+			if !cleanedUp(r) && !slices.Contains(owed, r.TagKey) {
 				owed = append(owed, r.TagKey)
 			}
 		}

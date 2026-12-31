@@ -402,8 +402,10 @@ paths:
         In a music playlist or channel, a video the source will not
         deliver (removed, private, age-restricted and the like) is
         skipped and named in `summary.skipped`, and the rest download.
-        An audiobook's list stops at the first part it cannot get,
-        keeping the parts before it.
+        An audiobook's list is one book: a part the source lists as
+        removed, private or otherwise not available is skipped and named
+        the same way, and each other part keeps its place in the list. One
+        that fails as it downloads stops it, keeping the parts before it.
 
 
         `playlistCopy` also makes a playlist from the one the link
@@ -616,9 +618,10 @@ components:
             import, and whose read-only state gates it; it does not
             choose where the file is placed, which is the catalog's own
             routing by media type into a managed root. Omitted, the
-            entry belongs to no named library and per-library settings
-            fall back to the one library that could hold its media,
-            staying off where that is ambiguous.
+            settings are those of the one library that could hold its
+            media, and among several the most careful of them: `review`
+            where any of them is, `off` only where all are, and singles
+            apply themselves only where every one has that on.
         sha256:
           type: string
           description: >

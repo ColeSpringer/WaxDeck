@@ -5,6 +5,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../artwork/art_source_label.dart';
 import '../l10n/l10n.dart';
 import '../shell/semantics_ids.dart';
+import '../shell/sheet_list.dart';
 import 'field_source_chip.dart';
 import 'genre_edit.dart';
 import 'metadata_controller.dart';
@@ -1515,6 +1516,56 @@ class _GenrePickerSheetState extends State<_GenrePickerSheet> {
               if (widget.names.matches(option.name, query)) option,
           ];
     final exact = _optionKeys.contains(_key(query));
+    final head = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
+          child: Text(
+            l10n.metadataGenrePickerTitle,
+            style: WaxType.headline.copyWith(color: colors.textPrimary),
+          ),
+        ),
+        const SizedBox(height: WaxSpace.s8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
+          child: WaxTextField(
+            label: l10n.metadataGenreSearchHint,
+            hint: l10n.metadataGenreSearchHint,
+            showLabel: false,
+            glyph: WaxIcons.search,
+            controller: _query,
+            onChanged: (_) => setState(() {}),
+            semanticsId: SemanticsIds.metadataGenrePickerSearch,
+          ),
+        ),
+        if (query.isNotEmpty && !exact)
+          _OptionRow(
+            text: l10n.metadataGenreAddCustom(query),
+            child: false,
+            selected: false,
+            semanticsId: SemanticsIds.metadataGenrePickerCustom,
+            onPressed: () => _addTyped(query),
+          ),
+      ],
+    );
+    final list = SliverList.builder(
+      itemCount: options.length,
+      itemBuilder: (context, index) {
+        final option = options[index];
+        final selected = _selectedKeys.contains(_key(option.name));
+        return _OptionRow(
+          // Ticked is all of the tracks, so no count then.
+          text: selected
+              ? option.name
+              : _words[_key(option.name)] ?? option.name,
+          child: option.child,
+          selected: selected,
+          semanticsId: SemanticsIds.metadataGenreOption(option.name),
+          onPressed: () => _toggle(option.name),
+        );
+      },
+    );
     return Padding(
       // Over the keyboard, which the entry field raises.
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -1523,74 +1574,23 @@ class _GenrePickerSheetState extends State<_GenrePickerSheet> {
           container: true,
           explicitChildNodes: true,
           identifier: SemanticsIds.metadataGenrePicker,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: WaxSpace.s16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
-                  child: Text(
-                    l10n.metadataGenrePickerTitle,
-                    style: WaxType.headline.copyWith(color: colors.textPrimary),
-                  ),
-                ),
-                const SizedBox(height: WaxSpace.s8),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
-                  child: WaxTextField(
-                    label: l10n.metadataGenreSearchHint,
-                    hint: l10n.metadataGenreSearchHint,
-                    showLabel: false,
-                    glyph: WaxIcons.search,
-                    controller: _query,
-                    onChanged: (_) => setState(() {}),
-                    semanticsId: SemanticsIds.metadataGenrePickerSearch,
-                  ),
-                ),
-                if (query.isNotEmpty && !exact)
-                  _OptionRow(
-                    text: l10n.metadataGenreAddCustom(query),
-                    child: false,
-                    selected: false,
-                    semanticsId: SemanticsIds.metadataGenrePickerCustom,
-                    onPressed: () => _addTyped(query),
-                  ),
-                Flexible(
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: options.length,
-                    itemBuilder: (context, index) {
-                      final option = options[index];
-                      final selected = _selectedKeys.contains(
-                        _key(option.name),
-                      );
-                      return _OptionRow(
-                        // Ticked is all of the tracks, so no count then.
-                        text: selected
-                            ? option.name
-                            : _words[_key(option.name)] ?? option.name,
-                        child: option.child,
-                        selected: selected,
-                        semanticsId: SemanticsIds.metadataGenreOption(
-                          option.name,
-                        ),
-                        onPressed: () => _toggle(option.name),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: WaxSpace.s8),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
-                  child: WaxButton(
-                    label: l10n.commonDone,
-                    semanticsId: SemanticsIds.metadataGenrePickerApply,
-                    onPressed: () => Navigator.of(context).pop(_selected),
-                  ),
-                ),
-              ],
+          child: SheetList(
+            vertical: WaxSpace.s16,
+            head: head,
+            list: list,
+            rows: options.length,
+            foot: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                WaxSpace.s16,
+                WaxSpace.s8,
+                WaxSpace.s16,
+                0,
+              ),
+              child: WaxButton(
+                label: l10n.commonDone,
+                semanticsId: SemanticsIds.metadataGenrePickerApply,
+                onPressed: () => Navigator.of(context).pop(_selected),
+              ),
             ),
           ),
         ),

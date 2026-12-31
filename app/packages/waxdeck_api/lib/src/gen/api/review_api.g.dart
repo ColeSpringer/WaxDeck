@@ -111,7 +111,9 @@ abstract interface class ReviewApi {
   /// composer, lyricist, writer, arranger, conductor, producer or remixer takes
   /// the ones MusicBrainz names for it, and one with no genre up to three of
   /// the release's, each role and the genre only where it is empty and not
-  /// locked.
+  /// locked. Where the track was matched to another recording before, the genre
+  /// any source gave it then and the credits MusicBrainz did go first, unless a
+  /// person has changed or locked them since.
   ///
   /// `as-is` accepts the unit's current metadata (staged files enter the
   /// library as they are). `unofficial` is `as-is` plus a locked
@@ -355,17 +357,16 @@ abstract interface class ReviewApi {
   /// `GET /review/stats`: Review and calibration statistics.
   ///
   /// Queue depth and auto-apply calibration: how many entries auto applied and
-  /// how many of those were later reverted. The revert rate is the trust signal
-  /// the review surface shows next to the auto-apply behavior; it is
-  /// deliberately not the accuracy metric that tunes thresholds (reverts are
-  /// sparse and lagging). The calibration counts take only what the matcher
-  /// applied at its own threshold: an entry applied because its submission
-  /// asked to take its best match (`UploadCreate.acceptBestMatch`) reads
-  /// `auto-applied` but counts in neither `autoApplied` nor
-  /// `revertedAutoApplied`. The counts cover the entries the caller can see,
-  /// the scope of `GET /review/queue`: administrators count every entry, other
-  /// callers only the entries their own uploads, acquisitions and rematches
-  /// produced.
+  /// how many of those were later reverted. The revert rate says how far
+  /// auto-apply can be trusted; it is deliberately not the accuracy metric that
+  /// tunes thresholds (reverts are sparse and lagging). The calibration counts
+  /// take only what the matcher applied at its own threshold: an entry applied
+  /// because its submission asked to take its best match
+  /// (`UploadCreate.acceptBestMatch`) reads `auto-applied` but counts in
+  /// neither `autoApplied` nor `revertedAutoApplied`. The counts cover the
+  /// entries the caller can see, the scope of `GET /review/queue`:
+  /// administrators count every entry, other callers only the entries their own
+  /// uploads, acquisitions and rematches produced.
   Future<ReviewStats> getReviewStats();
 
   /// `GET /libraries/{pid}/matching`: Read a library's matching behavior.

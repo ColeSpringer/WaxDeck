@@ -1021,6 +1021,17 @@ func (l *Ingest) fileValues(ctx context.Context, it *model.ItemView, key tag.Key
 	return vals
 }
 
+// fileLacks reports a song's file that can be read and says nothing under a
+// tag.
+func (l *Ingest) fileLacks(ctx context.Context, it *model.ItemView, key tag.Key) bool {
+	doc, err := waxlabel.ParseFile(ctx, string(it.Path), waxlabel.WithUnmeasuredAudio())
+	if err != nil {
+		return false
+	}
+	vals, _ := doc.Get(key)
+	return len(vals) == 0
+}
+
 // wordsInFile is what a song's file says of its album or group by field, as an
 // undo tells it from what the approval wrote there: an id as it stands, any
 // other field its first value. nil is for a file that cannot be read.

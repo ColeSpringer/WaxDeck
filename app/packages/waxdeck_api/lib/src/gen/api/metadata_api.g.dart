@@ -674,9 +674,10 @@ abstract interface class MetadataApi {
   /// matching mode: it waits with its candidates for whoever asked. Items
   /// marked unofficial are eligible here (an explicit rematch is the way back
   /// from that state). The entry id returns immediately; candidates fill in
-  /// asynchronously and the entry updates over the event channel. A caller who
-  /// is not an administrator owns the entry, so it lists in their queue, and
-  /// its unit holds only the tracks their own uploads brought in.
+  /// asynchronously and the entry updates over the event channel. In a library
+  /// whose matching mode is `off` nothing is searched, and it waits with none.
+  /// A caller who is not an administrator owns the entry, so it lists in their
+  /// queue, and its unit holds only the tracks their own uploads brought in.
   Future<String> rematchItem(String pid);
 
   /// `POST /items/{pid}/enrich`: Enrich one item now.

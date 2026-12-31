@@ -334,7 +334,8 @@ func normalizeAcquireFormat(format string) (string, bool) {
 // music list, which is skipped and named, as is a sign-in wall one of its
 // videos alone meets; its other failures wait, at most toolSourceWaits
 // times. A run that lets others go first waits for them. A music list also
-// leaves out what the caller holds already (planMusicList).
+// leaves out what the caller holds already (planMusicList), and a book
+// takes every part its source has (noteBookGaps).
 func (l *Ingest) runAcquire(ctx context.Context, t *wdb.ToolTask, p toolTaskParams) ([]string, error) {
 	// However the run ends, its summary names what it opened.
 	defer func() { t.Summary = l.acquireSummary(ctx, t) }()
@@ -380,6 +381,8 @@ func (l *Ingest) runAcquire(ctx context.Context, t *wdb.ToolTask, p toolTaskPara
 			// The last run: nothing is left to try again.
 			skips = skipFailures
 		}
+	} else if err := l.noteBookGaps(ctx, t, items); err != nil {
+		return nil, err
 	}
 	_, _, _, fetchErr, entriesErr := l.fetchAcquireBatch(ctx, t, p, provider, items, list.title, uc, 90, skips)
 	if entriesErr != nil {
@@ -493,6 +496,34 @@ func (l *Ingest) planMusicList(ctx context.Context, t *wdb.ToolTask, p toolTaskP
 		}
 	}
 	return fetch, nil
+}
+
+// noteBookGaps records the parts of a book its list leaves out over the part
+// itself, which the batch passes over in their place. A part held already or
+// not is taken, and one the source's own trouble held back at the listing, a
+// bot check, is asked for, or the book would end without it. One the task
+// has staged is no gap, whatever a list read anew says of it.
+func (l *Ingest) noteBookGaps(ctx context.Context, t *wdb.ToolTask, items []acquireItem) error {
+	ran := taskParamsOf(t)
+	known := map[string]bool{}
+	for _, f := range ran.Fetched {
+		known[f.Key] = true
+	}
+	for _, s := range ran.Skipped {
+		known[s.Key] = true
+	}
+	var left []skippedItem
+	for _, item := range items {
+		if item.leftOut != nil && !sourceTrouble(item.leftOut) && !known[item.key()] {
+			left = append(left, skippedAs(item, item.leftOut, false))
+		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	return l.Tools.editTaskParams(ctx, t, func(q *toolTaskParams) {
+		q.Skipped = sortSkipped(append(q.Skipped, left...))
+	})
 }
 
 // skippedItem is a listed video the source would not deliver, by its key,
@@ -656,7 +687,7 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 	var (
 		docs      []reviewTrackDoc
 		rowByPath = map[string]string{}
-		fetched   = map[string]bool{}
+		settled   = map[string]bool{}
 		bound     = cmp.Or(l.acquireItemBound, acquireItemTimeout)
 		// A book listed as several items is one book, whichever of its
 		// parts a try stages.
@@ -700,14 +731,19 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 		entryIDs = append(entryIDs, ids...)
 		return err
 	}
-	// What an earlier run staged is skipped below; the run's start opened
-	// its entry.
-	for _, f := range taskParamsOf(t).Fetched {
-		fetched[f.Key] = true
+	// What an earlier run staged is passed over below, the run's start having
+	// opened its entry, and so is what the task leaves out. A book's part keeps
+	// its place in the list by it.
+	ran := taskParamsOf(t)
+	for _, f := range ran.Fetched {
+		settled[f.Key] = true
+	}
+	for _, s := range ran.Skipped {
+		settled[s.Key] = true
 	}
 	for i, item := range items {
 		key := item.key()
-		if fetched[key] {
+		if settled[key] {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -759,7 +795,7 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 			case skipNone:
 				// A part asked for though its lookup met a bot check,
 				// refused now as that lookup would have refused it: left
-				// out, unnamed, as the listing leaves such a part out.
+				// out as the listing leaves such a part out.
 				goOn = item.leftOut != nil && (verdict || signInWalled(err))
 			case skipVerdicts:
 				goOn = outOfBound || verdict || wall && walled == nil
@@ -774,7 +810,7 @@ func (l *Ingest) fetchAcquireBatch(ctx context.Context, t *wdb.ToolTask, p toolT
 				skipped++
 				lastPassing = passing
 				l.log.Warn("skipping undeliverable acquisition item", "item", item.URL, "err", err)
-				if acquiring && skips != skipNone {
+				if acquiring {
 					settleWall()
 					if wall {
 						walled, wallErr = &item, err
@@ -1120,9 +1156,8 @@ type acquireListed struct {
 // within the enumeration bound, reporting as it reads, and a failed
 // listing is the answer. A list an earlier run of the task read is the
 // answer as that run had it, the source not asked again. The items
-// include, in place, those the listing left out: all of a music list's,
-// and of a book's those the source's own trouble held back. A source
-// failure comes back as a sourceFault.
+// include, in place, those the listing left out. A source failure comes
+// back as a sourceFault.
 func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParams) (provider source.Provider, items []acquireItem, list acquireListing, cut bool, err error) {
 	provider, _, link, err := l.acquireOwner(p.URL, p.Playlist)
 	if err != nil {
@@ -1142,14 +1177,7 @@ func (l *Ingest) acquireList(ctx context.Context, taskID string, p toolTaskParam
 	enumerate := provider.Enumerate
 	if o, ok := provider.(onceEnumerator); ok {
 		opts := syncsource.EnumerateOptions{Progress: progress, OnCut: func() { cut = true }}
-		// A book names nothing it leaves out. A part the source's own
-		// trouble held back at the listing, a bot check, is asked for all
-		// the same, or the book would end without it.
-		opts.OnLeftOut = func(e syncsource.LeftOut) {
-			if list.music || sourceTrouble(e.Err) {
-				leftOut = append(leftOut, e)
-			}
-		}
+		opts.OnLeftOut = func(e syncsource.LeftOut) { leftOut = append(leftOut, e) }
 		enumerate = func(ctx context.Context, req source.Request) (*source.Enumeration, error) {
 			return o.EnumerateOnce(ctx, req, opts)
 		}

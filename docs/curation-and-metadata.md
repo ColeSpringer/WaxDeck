@@ -18,9 +18,10 @@ A unit never half applies.
 Files reach the pipeline four ways: an upload, a URL acquisition, a
 rematch pressed on an item, and a scan. A rematch takes the album's
 songs that are in the library, and waits in the queue for whoever
-pressed it, whatever the library's matching mode. One pressed by an
-uploader rather than an administrator opens an entry of their own,
-holding only the tracks their uploads brought in. A scan is what covers
+pressed it, whatever the library's matching mode, though in one set to
+**Leave alone** nothing is searched for it. One pressed by an uploader
+rather than an administrator opens an entry of their own, holding only
+the tracks their uploads brought in. A scan is what covers
 files dropped into a library root by hand: the server watches its roots
 and scans a dropped directory seconds after it goes quiet (on a network
 mount without change events, its timed rescan of the library finds it
@@ -30,7 +31,7 @@ entry for what a scan added, waiting for the scan to settle first so an
 album arrives whole rather than one entry per file indexed so far. It watches from the
 moment the feature lands rather than sweeping up what was already there,
 so an upgrade does not drop an existing library into the queue; a
-library set to **leave alone** in the console (matching mode `off`) is
+library set to **Leave alone** in the console (matching mode `off`) is
 never touched at all.
 
 Confident matches apply themselves and appear in the queue as
@@ -39,9 +40,10 @@ with the rest, and its entry says why. So does one that would change a
 field somebody locked: no match applies itself over that. What a
 decision could not do (a
 file whose tags were not written, a cover that could not be fetched)
-stays on its entry under **What this decision could not do**, for a match
-that applied itself too, which also leaves an unread notification.
-Everything else waits for review,
+stays on its entry under **What this decision could not do**, for a
+match that applied itself too, which for an upload or a download also
+leaves its uploader an unread notification. Everything else waits for
+review,
 where an entry lists the names it can be filed under as rows: the
 ranked candidates, then the name suggested for a download where it
 differs from the one the track carries, then the tags as delivered. A
@@ -54,9 +56,9 @@ MusicBrainz names it ("2xCD") and track count, with the barcode under
 them, so two editions of one album can be told apart. A track carved
 from a CUE rip has no fingerprint of its own and
 goes by its tags and length. Where fingerprints point at a release
-group, identification reads every edition in it (a hundred to a paced
-request, up to ten requests) so that the right edition can rank among
-the five candidates
+group, identification reads the editions in it (up to a hundred to a
+paced request, fewer where they are long, and up to ten requests) so
+that the right edition can rank among the five candidates
 an entry keeps, and among editions that score alike the one the files
 are already tagged with ranks first and an official release ranks
 ahead of the others.
@@ -161,7 +163,7 @@ release. Decisions:
   land in several folders are one album. An album or release group shared
   with tracks that are not approved to the release, and that names none
   or another one, takes neither the ids nor the fields, and the decision
-  says so.
+  says so of an album.
 
   An approval also gives the tracks the release's cover (its front, else
   its release group's, else a cover provider's) where an item has none,
@@ -181,11 +183,15 @@ release. Decisions:
 
   The release's genres and credits follow the same way: a track without
   a genre takes up to three, the ones MusicBrainz has the most votes for
-  on the song, the release and its group, and a track without a
-  composer, lyricist, writer, arranger, conductor, producer or remixer
-  takes those MusicBrainz names. What a track has already stays, and so
-  does a genre or credit somebody emptied and locked. The release's
-  artist ids go onto the artists the tracks credit, as performers and
+  on the song, the release and its group, or on the release's artists
+  where those have none, and a track without a composer, lyricist,
+  writer, arranger, conductor, producer or remixer
+  takes those MusicBrainz names. What a track has already stays, but for
+  the genre a source gave it, and the credits MusicBrainz did, under an
+  earlier match to another recording, and so does a genre or credit
+  somebody emptied and locked. The release's artist ids go onto the
+  artists the tracks credit, as
+  performers and
   as album artist, wherever such an artist holds no id of its own: an
   id already there is never replaced. An artist the approval renames,
   because these tracks were its only ones, first gives up the id it
@@ -281,8 +287,9 @@ release. Decisions:
   it. A reverted
   download is unmatched again, so one left without an album gets the
   "<Title> - Single" album. Reverts of entries the matcher applied at its own threshold
-  feed the calibration statistic the queue shows, so trust in
-  auto-apply is measured, not asserted; an accept-the-best-match
+  feed a calibration statistic the API answers (`GET /review/stats`), so
+  trust in auto-apply is measured, not asserted; an
+  accept-the-best-match
   apply, which also reads auto-applied, does not count.
 
   What becomes of the entry goes by where its files were. One over files
@@ -428,11 +435,13 @@ one of them names; a bonus track, album version, explicit or original
 mix note, or a title that only continues the other's words, is no cut
 there), and never while a session, a re-recording or another track at
 about its length could be the file instead, as accepting the best match
-(below) judges that. An upload
-or URL acquisition names no library until import places it; the mode
-and the switch reach those through the one library that could hold the
-music, so on a server with several music libraries they follow `auto`
-(or `off`, when every one of them is) and singles always queue.
+(below) judges that. An upload or URL acquisition follows the library
+picked under **Library**, which both sheets offer where several could
+take the files: it picks whose settings apply, not where the files go.
+With none picked it follows the one library that could hold the music,
+and among several the most careful of them: `review` where any of them
+is, `off` only where all are, and singles apply themselves only where
+every one has the switch on.
 
 An upload or acquisition can also ask to **accept the best match** (a
 second switch under Identify in both sheets, seeded from an account
@@ -459,9 +468,11 @@ the search listed counts against the best, not only the releases it
 fetched; a search that counted more recordings than it lists, the last
 listed matching as well as the best, leaves it waiting, since one past
 the list could be closer. This reaches past the singles switch and a
-library in `review`, never past `off`, a typed search, or a possible
-duplicate. The distance it must be within is the same for every unit
-size, so an album the library's own `auto` mode would apply can still
+library in `review`, never past `off`, a typed search, a possible
+duplicate, or a release whose album in the library has the song already.
+The distance it must be within is the same for every unit size, so an
+album
+the library's own `auto` mode would apply can still
 wait under accept-best in a `review` library. Otherwise the entry
 waits as usual and says why: the best was too far, another recording
 was too close or could not be ruled out, or nothing was found. Such an
@@ -489,9 +500,12 @@ upload, a download, a rematch, a typed search, a reopened entry) goes
 ahead of what a scan found. An entry's row in the queue reads
 **Waiting to identify**, **Identifying** or **Lookup failed, it will be
 tried again**. An attempt's lookups get five minutes, and a failed
-attempt is tried again after one, two, four and then eight minutes,
-five attempts in all. An entry whose every attempt failed reads
-**Could not identify**, which is not the same as finding no match:
+attempt is tried again after one, two, four and then eight minutes, five
+attempts in all. While MusicBrainz is away, entries wait for it instead
+and keep their attempts, for up to two hours (see [When a source does
+not answer](#when-a-source-does-not-answer)). An entry whose every
+attempt failed reads **Could not identify**, which is not the same as
+finding no match:
 **Search again** starts it over, and candidates an earlier search found
 stay.
 
@@ -703,8 +717,10 @@ downloads again. A video that was removed, is private or age-restricted,
 or cannot be delivered for another such reason is skipped, and the rest
 of the list goes on. The download's row in Tasks says how many were in
 your library already and which were not available, and a notification
-names the skipped ones once it has finished. An audiobook's
-playlist is one book and stops at the first part it cannot get. With
+names the skipped ones once it has finished. An audiobook's playlist is
+one book: every part downloads, whatever you have already, a part the
+list shows as removed, private or otherwise not available is left out
+and named the same way, and one that fails after that stops it. With
 **Also make a playlist** on, a playlist's download makes a playlist
 here too, as a one-time copy or, with **Keep it in sync**, one that follows
 its source. See "Synced from a source" in the playlists guide.
@@ -825,15 +841,19 @@ The catalog database is the working copy: edits land there first and
 touch files only when the request opts into write-back. Edits lock
 their fields by default so scans and enrichment respect curation.
 A lock somebody set, by an edit or with the lock button, holds against
-other edits too, which take **Force** to pass it. A lock that came with
-an approved match keeps out scans and enrichment alone, over a field
+other edits too, which take **Force** to pass it. A rename, an album's
+genres, the removal of a custom tag and the unofficial mark pass it
+without. A lock that came with an approved match keeps out scans and
+enrichment alone, over a field
 somebody had locked too: the next edit of the field goes through, and is
-locked as that person's, and so is the match's value once the lock button
-is pressed on it again.
-Locks are visible and reversible in the editor, and each field and
+locked as that person's, and so is the match's value once it is unlocked
+and locked again with the lock button. Locks are visible and reversible
+in the editor, and each field and
 credit role names where its value came from: the file's tags, a hand
-edit, the provider by name, or the organizer. The header says how long
-the item is. A write-back that fails after the catalog committed
+edit, the provider by name, the organizer, a podcast's feed, or the
+clean-up pass for a genre put under the vocabulary's name. The header
+says how long the item is. A write-back that fails after the catalog
+committed
 reports per-file detail and surfaces as an out-of-sync diagnostic
 rather than failing the edit. Lyrics write-back writes the `.lrc`
 sidecar, with its audio file's permissions, so corrections stay
@@ -979,7 +999,9 @@ approved before approvals wrote these, or whose release ID was typed by
 hand. The genres and credits are a second question to MusicBrainz, and
 one it does not answer is said, with the rest filled in. It writes over
 nothing but what MusicBrainz gave earlier, so it can be pressed again
-once a wrong ID is put right. A field somebody cleared and locked stays
+once a wrong ID is put right: the edition columns and the totals are
+corrected where the right release has them, while genres and credits the
+wrong one gave stay. A field somebody cleared and locked stays
 empty. The values go into the files with the write-back switch on.
 Behind the write-back switch the sort name, the release ID and every
 edition column but media reach the member files' tags, the release ID
@@ -1004,9 +1026,9 @@ Where the album or its release group has a MusicBrainz ID, **Use the
 release's cover** in the artwork grid fetches what an approval gives:
 the release's front from the Cover Art Archive, else its group's, else a
 cover provider's. It takes the place of the cover there and lifts the
-pin. A cover that is not the archive's says whose it is. Only where no
-source has one does the cover there stay, and a source that did not
-answer is named.
+pin. A cover that is not the archive's says whose it is. The cover there
+stays where no source has one, and where one did not answer and no other
+has one, which is said with its name.
 
 An album's genres are its tracks' genres, counted. The album's page and
 its form list them, the one most tracks have first, and in the form a
@@ -1014,9 +1036,10 @@ genre only some tracks have says how many ("Dub · 1 of 12"). **Add
 genre** puts a genre on every track that lacks it, removing one takes it
 off every track that has it, and each track keeps its others. The form
 says what a save would do before it is made ("Adds Ska to 12 tracks").
-Only the tracks it changes are written, all at once, and their genre is
-locked, so a rescan or the genre clean-up leaves it alone. With the
-section's own write-back switch on, their files take it too. A track that
+Only the tracks it changes are written, all at once, over a genre
+somebody locked too, and their genre is locked, so a rescan or the genre
+clean-up leaves it alone. With the section's own write-back switch on,
+their files take it too. A track that
 joins the album later keeps its own genres: the form then reads
 "Rock · 12 of 13", and ticking Rock in the picker completes it.
 
@@ -1095,9 +1118,10 @@ the tree does not know is left exactly as it is, never guessed at.
 A background sweeper keeps the catalog folded onto the vocabulary
 continuously, following the catalog's change log, so a library
 scanned tomorrow normalizes shortly after it lands rather than
-waiting for anyone to press a button. A genre you locked in the
-editor is yours and is left alone. An edit writes the vocabulary's names
-itself, so one saved as "Rap" is stored as Hip Hop.
+waiting for anyone to press a button. A genre you locked in the editor
+is yours and is left alone, while one an approval gave follows the
+vocabulary. An edit writes the vocabulary's names itself, so one saved
+as "Rap" is stored as Hip Hop.
 `POST /admin/genre-normalize` runs a full-catalog pass for a library
 older than the change log retains, or to apply a vocabulary edit at
 once; `dryRun` reports what would change first.
@@ -1140,9 +1164,10 @@ count. Fixing that rule writes each lagging value through the editor
 that owns it (fields, credits, custom tags, the item's own cover, its
 release's and release group's MusicBrainz ids, and its album's barcode,
 label, catalog number and country), keeping who set it,
-and counts an item only once nothing is left owed; an album's sort name
-and cover and an origin are written by their own editors. A release or
-release group id cleared in the catalog alone, or a track detached
+and counts an item only once nothing is left owed; an album's or an
+artist's sort name, an album's cover and an origin are written by their
+own editors. A release or release group id cleared in the catalog alone,
+or a track detached
 without writing its file, counts too: the fix strips the old id
 through the album or release group the files sit under now, clearing
 its id again with write-back, which changes nothing in the catalog, or
@@ -1175,9 +1200,9 @@ there. One misplaced file moves from its row in the rule's list with
 **Move into place**, which shows where the file is and where it goes
 before anything moves. Fixing named items, or tags that lag the
 catalog, runs a health-fix task that works item by item, on a worker it
-shares only with catalog repairs, so a long fix holds up nothing else; a
-path fix moves its
-items as organize runs, which the Organizer's history lists and can
+shares only with catalog repairs and file restores, so a long fix holds
+up nothing but those; a path fix moves its items as organize runs, which
+the Organizer's history lists and can
 undo. Either is listed in Tasks while it runs. When it ends, the items
 it reached are re-checked (for a pass, every item failing the rule),
 and whoever started it gets a notification saying what it filled (for
@@ -1463,9 +1488,12 @@ catalog's key-free built-ins included: the **Enrichment** screen in the
 admin console moves each one up or down and switches it off. Order
 decides which provider fills an empty field first, since the next one
 finds it filled. A pass keeps the list it started with. A source
-switched off opens no phase and fills nothing, and nothing records that
-it was off, so switched back on it is not asked about what a pass
-settled meanwhile until a run forces those phases or, for a miss, the
+switched off opens no phase and fills nothing, in a pass or a fetch,
+though review approvals, **Fill in from the release** and **Use the
+release's cover** ask MusicBrainz and the Cover Art Archive all the
+same. Nothing records that it was off, so switched back on it is not
+asked about what a pass settled meanwhile until a run forces those
+phases or, for a miss, the
 retry window passes.
 
 Artist portraits come from one pass. The catalog's enrichment walk
@@ -1538,14 +1566,16 @@ Applying passes the previewed proposal back, and the server commits
 exactly those values rather than fetching fresh ones a moment later:
 what was approved is what lands, with the local guards re-run so a
 field locked or filled since the preview is skipped, never
-overwritten. The catalog's key-free built-ins cannot be previewed -
-their fetch and write are one engine pass - so they run fill-when-empty
-when the apply lands, and the sheet says so; an empty preview offers the
+overwritten. The catalog's key-free built-ins cannot be previewed, but
+for a cover asked for by its release (below): their fetch and write are
+one engine pass, so they run fill-when-empty when the apply lands, and
+the sheet says so; an empty preview offers the
 fetch for exactly that reason. An item marked unofficial is left out of
 that pass, and the fetch's answer says so: the pass matches by name,
 and would give an edit the official release's cover. For a track whose
-album names its MusicBrainz release, the cover is asked for by that
-release first, as an approval asks, and by the album's name after. The fetch keeps
+album or release group has a MusicBrainz ID, the cover is asked for by
+that first, the Cover Art Archive ahead of the cover providers as an
+approval asks, and by the album's name after. Otherwise the fetch keeps
 the source order: a want that a switched-on built-in ranks ahead of
 this server's providers for is left to that pass, which asks the
 built-in first and the rest after it. The bodyless `enrichItem` stays

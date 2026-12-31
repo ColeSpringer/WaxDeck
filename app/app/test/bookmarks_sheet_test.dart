@@ -8,6 +8,7 @@ import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/player/bookmarks.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
+import 'package:waxdeck/src/shell/sheet_list.dart';
 import 'package:waxdeck/src/sync/server_event_bus.dart';
 import 'package:waxdeck/src/sync/sync_providers.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -149,6 +150,47 @@ Finder _state(int index) =>
     find.bySemanticsIdentifier(SemanticsIds.playerBookmarkState(index));
 
 void main() {
+  testWidgets('on a phone on its side the sheet keeps clear of the keyboard', (
+    tester,
+  ) async {
+    final rig = _Rig(offline: false);
+    await rig.pump(tester);
+    await rig.openSheet(tester);
+    addTearDown(tester.view.reset);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(800, 360);
+    await tester.pumpAndSettle();
+    final note = find.bySemanticsIdentifier(SemanticsIds.playerBookmarkNote);
+    await tester.showKeyboard(note);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // The field keeps the keyboard through the change of layout.
+    tester.testTextInput.enterText('The harbour');
+    await tester.pumpAndSettle();
+    expect(tester.getRect(note).bottom, lessThanOrEqualTo(160));
+    final add = find.bySemanticsIdentifier(SemanticsIds.playerBookmarkAdd);
+    await tester.ensureVisible(add);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(add).bottom, lessThanOrEqualTo(160));
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(find.text('The harbour'), findsOneWidget);
+    // A screen reader is told how many there are, not how many are drawn.
+    expect(
+      tester
+          .widget<CustomScrollView>(
+            find.descendant(
+              of: find.byType(SheetList),
+              matching: find.byType(CustomScrollView),
+            ),
+          )
+          .semanticChildCount,
+      1,
+    );
+  });
+
   testWidgets('a mark made offline shows as not sent and waits', (
     tester,
   ) async {

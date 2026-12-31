@@ -309,9 +309,10 @@ type toolTaskParams struct {
 	ListURL     string        `json:"listUrl,omitempty"`
 	ListID      string        `json:"listId,omitempty"`
 	Truncated   bool          `json:"truncated,omitempty"`
-	// Skipped are the videos of a music list the source would not deliver,
-	// in list order, which a later run neither asks for nor names again,
-	// and Known how many the last run found held already.
+	// Skipped are the videos of a list the source would not deliver, a book's
+	// parts among them, in list order, which a later run neither asks for nor
+	// names again, and Known how many of a music list the last run found held
+	// already.
 	Skipped []skippedItem `json:"skipped,omitempty"`
 	Known   int           `json:"known,omitempty"`
 	// PlaylistPID is the API pid of the bound playlist a sync syncs, or of

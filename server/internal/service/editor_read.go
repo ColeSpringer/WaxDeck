@@ -12,6 +12,8 @@ import (
 
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
+
+	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
 // writeBackIssueCodes maps the catalog's write-back diagnostics onto the
@@ -293,7 +295,7 @@ func (l *Editor) ItemMetadataFor(ctx context.Context, uc *UserCtx, apiPID string
 	out.Acquisition = l.acquisitionFor(ctx, it.PID, prov)
 	for _, r := range prov {
 		dto := FieldProvenanceDTO{
-			Field: r.Field, Source: string(r.Source), Provider: r.Provider,
+			Field: r.Field, Source: string(r.Source), Provider: providers.Giver(r.Provider),
 			// Redacted for the same reason the acquisition block below
 			// is, and it is the same class of value: a feed cover's row
 			// carries the show's enclosure URL, credentials and all,

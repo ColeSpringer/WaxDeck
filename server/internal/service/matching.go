@@ -384,8 +384,8 @@ func (p reviewPayload) waitDigest() string {
 // where the artist field would not give them back, where its recording
 // id came from, the front it replaced, and what it recorded of the
 // release, as they were. Provided is where the value of each locked field
-// no person holds came from, an earlier approval, which a revert gives it
-// back. Credits is the credits in other roles that the approval's release
+// no person holds came from, an earlier approval, and that of an unlocked
+// genre a provider gave, which a revert gives it back. Credits is the credits in other roles that the approval's release
 // gave late, or that it took off. Credited is, per item whose artist the
 // decision writes,
 // the artist entities it credited before and the MusicBrainz id each
@@ -409,31 +409,34 @@ func (p reviewPayload) waitDigest() string {
 // TakenBack is the items it let go of (letGo), whose album's before-values stay
 // for the entries that took them.
 type reviewSnapshot struct {
-	Items        map[string]map[string]string            `json:"items"`
-	Locked       map[string][]string                     `json:"locked,omitempty"`
-	Provided     map[string]map[string]reviewAttribution `json:"provided,omitempty"`
-	Tags         map[string]map[string]reviewTagDoc      `json:"tags,omitempty"`
-	Artists      map[string]reviewArtistsDoc             `json:"artists,omitempty"`
-	Credits      map[string]reviewRolesDoc               `json:"credits,omitempty"`
-	Credited     map[string]map[string]string            `json:"credited,omitempty"`
-	CreditedAttr map[string]artistIDAttr                 `json:"creditedAttr,omitempty"`
-	Recordings   map[string]reviewAttribution            `json:"recordings,omitempty"`
-	Covers       map[string]reviewCoverDoc               `json:"covers,omitempty"`
-	Entities     []reviewEntityDoc                       `json:"entities,omitempty"`
-	Left         []reviewEntityDoc                       `json:"left,omitempty"`
-	Stood        []reviewEntityDoc                       `json:"stood,omitempty"`
-	Join         *reviewJoinDoc                          `json:"join,omitempty"`
-	Release      string                                  `json:"release,omitempty"`
-	Group        string                                  `json:"group,omitempty"`
-	Says         map[string]string                       `json:"says,omitempty"`
-	Led          []string                                `json:"led,omitempty"`
-	Given        map[string]givenAlbum                   `json:"given,omitempty"`
-	Undoing      bool                                    `json:"undoing,omitempty"`
-	Owed         map[string][]string                     `json:"owed,omitempty"`
-	Applying     map[string]map[string]string            `json:"applying,omitempty"`
-	Tried        map[string]map[string]string            `json:"tried,omitempty"`
-	AsTyped      bool                                    `json:"asTyped,omitempty"`
-	TakenBack    []string                                `json:"takenBack,omitempty"`
+	Items    map[string]map[string]string            `json:"items"`
+	Locked   map[string][]string                     `json:"locked,omitempty"`
+	Provided map[string]map[string]reviewAttribution `json:"provided,omitempty"`
+	Tags     map[string]map[string]reviewTagDoc      `json:"tags,omitempty"`
+	Artists  map[string]reviewArtistsDoc             `json:"artists,omitempty"`
+	Credits  map[string]reviewRolesDoc               `json:"credits,omitempty"`
+	Credited map[string]map[string]string            `json:"credited,omitempty"`
+	// Genres is what genre each item had as an approval began, "" for none,
+	// which tells one given since from one that was there.
+	Genres       map[string]string            `json:"genres,omitempty"`
+	CreditedAttr map[string]artistIDAttr      `json:"creditedAttr,omitempty"`
+	Recordings   map[string]reviewAttribution `json:"recordings,omitempty"`
+	Covers       map[string]reviewCoverDoc    `json:"covers,omitempty"`
+	Entities     []reviewEntityDoc            `json:"entities,omitempty"`
+	Left         []reviewEntityDoc            `json:"left,omitempty"`
+	Stood        []reviewEntityDoc            `json:"stood,omitempty"`
+	Join         *reviewJoinDoc               `json:"join,omitempty"`
+	Release      string                       `json:"release,omitempty"`
+	Group        string                       `json:"group,omitempty"`
+	Says         map[string]string            `json:"says,omitempty"`
+	Led          []string                     `json:"led,omitempty"`
+	Given        map[string]givenAlbum        `json:"given,omitempty"`
+	Undoing      bool                         `json:"undoing,omitempty"`
+	Owed         map[string][]string          `json:"owed,omitempty"`
+	Applying     map[string]map[string]string `json:"applying,omitempty"`
+	Tried        map[string]map[string]string `json:"tried,omitempty"`
+	AsTyped      bool                         `json:"asTyped,omitempty"`
+	TakenBack    []string                     `json:"takenBack,omitempty"`
 	// lockedBefore is, per item, the fields locked as the decision began,
 	// read ahead of its writes (noteLocks), which record keeps with the
 	// values it records: where each came from for a lock no person holds,
@@ -779,9 +782,13 @@ func (s *reviewSnapshot) lock(pid, field string, from reviewAttribution) {
 	if !slices.Contains(s.Locked[pid], field) {
 		s.Locked[pid] = append(s.Locked[pid], field)
 	}
-	if from == (reviewAttribution{}) {
-		return
+	if from != (reviewAttribution{}) {
+		s.provide(pid, field, from)
 	}
+}
+
+// provide notes where the value an item's field had came from.
+func (s *reviewSnapshot) provide(pid, field string, from reviewAttribution) {
 	if s.Provided == nil {
 		s.Provided = map[string]map[string]reviewAttribution{}
 	}
@@ -881,8 +888,21 @@ func (l *Ingest) keepSetSince(ctx context.Context, entry *wdb.ReviewEntry, s *re
 		filled := func(field string) bool {
 			return entry.Status != reviewPending && rows.rows[field].UpdatedAt > entry.DecidedAtNS && rows.approvals(field) && !rows.held[field] && leaves(it)
 		}
-		if _, wrote := s.Items[pid]["genre"]; !wrote && s.Items[pid] != nil && now["genre"] != "" && filled("genre") {
-			s.record(pid, "genre", "", now["genre"])
+		// A genre a provider gave is the decision's where it wrote one or found
+		// none, whatever it reads by now: the clean-up respells it, and a fill
+		// or a pass gives one only where there is none.
+		if s.Items[pid] != nil && rows.genreGiven() {
+			row := rows.rows["genre"]
+			before, wrote := s.Items[pid]["genre"]
+			had, noted := s.Genres[pid]
+			if !noted && (row.UpdatedAt <= entry.DecidedAtNS || providers.IsRespelled(row.Provider)) {
+				// An entry from before this was noted goes by the time, which a
+				// respelling moves.
+				had = now["genre"]
+			}
+			if wrote || had == "" && now["genre"] != "" && entry.Status != reviewPending && leaves(it) {
+				s.record(pid, "genre", before, now["genre"])
+			}
 		}
 		for _, role := range providers.CreditRoles {
 			doc, wrote := s.Credits[pid][role]
@@ -894,8 +914,8 @@ func (l *Ingest) keepSetSince(ctx context.Context, entry *wdb.ReviewEntry, s *re
 			if err != nil {
 				return classify(err)
 			}
-			if !wrote {
-				s.recordCredit(pid, role, reviewArtistsDoc{}, st.Names)
+			if !wrote || len(doc.Wrote) == 0 && filled(field) {
+				s.recordCredit(pid, role, doc, st.Names)
 			} else if since(field, creditKey(st.Names), creditKey(doc.Wrote), creditKey(doc.Names), asTyped) {
 				delete(s.Credits[pid], role)
 			}
@@ -914,7 +934,18 @@ func (l *Ingest) keepSetSince(ctx context.Context, entry *wdb.ReviewEntry, s *re
 			if !kept {
 				wrote = now[field]
 			}
-			if given(field) || !since(field, now[field], wrote, before, asTyped) {
+			is := now[field]
+			if field == "genre" && is != wrote {
+				// Unlocked, it is the clean-up's own once respelled.
+				norm, err := l.Reads.genreNormalizer(ctx)
+				if err != nil {
+					return err
+				}
+				for _, v := range []*string{&is, &wrote, &before} {
+					*v, _ = norm.NormalizeScalar(*v)
+				}
+			}
+			if given(field) || !since(field, is, wrote, before, asTyped) {
 				continue
 			}
 			if field == "album" || field == "album_artist" {
@@ -1127,8 +1158,10 @@ func (l *Ingest) retrySnapshot(ctx context.Context, entry *wdb.ReviewEntry) revi
 				continue
 			}
 			snap.record(pid, f, before, now[f])
-			if slices.Contains(was.Locked[pid], f) {
-				snap.lock(pid, f, was.Provided[pid][f])
+			if from, ok := was.Provided[pid][f]; slices.Contains(was.Locked[pid], f) {
+				snap.lock(pid, f, from)
+			} else if ok {
+				snap.provide(pid, f, from)
 			}
 			if a, ok := was.Recordings[pid]; ok && f == recordingIDField {
 				if snap.Recordings == nil {
@@ -3170,6 +3203,10 @@ func (l *Ingest) applyOnce(ctx context.Context, entry *wdb.ReviewEntry, payload 
 			snapshot.Items[string(pid)] = map[string]string{}
 		}
 		snapshot.noteLocks(string(pid), edits.rows[pid])
+		if snapshot.Genres == nil {
+			snapshot.Genres = map[string]string{}
+		}
+		snapshot.Genres[string(pid)] = it.Genre
 		// The fields the apply may change, as they were: the item's own
 		// recording id included.
 		was := applyFields(it)
@@ -3179,6 +3216,9 @@ func (l *Ingest) applyOnce(ctx context.Context, entry *wdb.ReviewEntry, payload 
 		stale := edits.stale[pid]
 		if stale.genre != "" {
 			snapshot.record(string(pid), "genre", stale.genre, "")
+			if _, known := snapshot.Provided[string(pid)]["genre"]; !known && stale.from != (reviewAttribution{}) {
+				snapshot.provide(string(pid), "genre", stale.from)
+			}
 		}
 		for role, doc := range stale.roles {
 			snapshot.recordCredit(string(pid), role, doc, nil)
@@ -4162,7 +4202,9 @@ func (l *Ingest) sayUnwritable(ctx context.Context, snap reviewSnapshot, said *u
 
 // restoreProvided gives the restored values that came with an earlier
 // approval's lock that source again, locked, in the catalog alone: put back
-// as the files' they would lock as a person's, and refuse the next edit.
+// as the files' they would lock as a person's, and refuse the next edit. An
+// unlocked genre a provider gave is that one's again too, or no later match
+// would take it away. Its lock goes with the others'.
 // batch is the restore as written, whose values these are again, so the
 // entities they key stay where it put them.
 func (l *Ingest) restoreProvided(ctx context.Context, snap reviewSnapshot, batch []model.ItemFieldEdit) error {

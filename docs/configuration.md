@@ -456,8 +456,10 @@ genres, ListenBrainz, LRCLIB), unless an administrator sets another
 order: **Enrichment** in the admin console moves each one up or down and
 switches it off, built-ins included, without a restart. A pass keeps
 the list it started with; the next one takes the new order. A source
-switched off opens no phase and fills nothing, and nothing records that
-it was off: switched back on, it is not asked about what a pass settled
+switched off opens no phase and fills nothing, in a pass or a fetch,
+though review approvals and the album editor ask MusicBrainz and the
+Cover Art Archive for a release all the same. Nothing records that it
+was off: switched back on, it is not asked about what a pass settled
 meanwhile until a run forces those phases or, for a miss, the retry
 window passes. Switching off the
 MusicBrainz entry leaves its genres out; the identity lookups still

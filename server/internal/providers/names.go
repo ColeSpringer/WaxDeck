@@ -2,10 +2,24 @@ package providers
 
 import (
 	"cmp"
+	"strings"
 
 	"github.com/colespringer/waxbin/enrich"
 	"github.com/colespringer/waxbin/model"
 )
+
+// respelled marks the provider of a genre the clean-up has respelled since:
+// that provider's still, in a spelling the file does not have.
+const respelled = ":respelled"
+
+// Respelled is a provider's id with that mark.
+func Respelled(id string) string { return Giver(id) + respelled }
+
+// IsRespelled reports an id with that mark.
+func IsRespelled(id string) bool { return strings.HasSuffix(id, respelled) }
+
+// Giver is a provider's id without that mark.
+func Giver(id string) string { return strings.TrimSuffix(id, respelled) }
 
 // displayNames are proper nouns, the same in every language.
 var displayNames = map[string]string{

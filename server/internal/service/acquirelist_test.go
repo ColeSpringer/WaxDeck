@@ -389,8 +389,7 @@ func TestAVideoListedTwiceDownloadsOnce(t *testing.T) {
 }
 
 // An audiobook's list is one book: every part downloads whatever is held,
-// what the listing leaves out is not named, and a part it cannot get stops
-// it.
+// what the listing leaves out is named, and a part it cannot get stops it.
 func TestAnAudiobooksListTakesEveryPartAndStopsAtAGap(t *testing.T) {
 	t.Parallel()
 	src := newMix(t, "one", "two", "three")
@@ -402,11 +401,11 @@ func TestAnAudiobooksListTakesEveryPartAndStopsAtAGap(t *testing.T) {
 	})
 	id := acquireMix(t, ctx, svc, uc, "audiobook", "", nil)
 	row := storedTask(t, ctx, svc, id)
-	if row.State != taskStateFailed || row.ErrorParams != `{"reason":"video-unavailable"}` || !strings.Contains(row.Error, "1 of 2 items staged before") {
+	if row.State != taskStateFailed || row.ErrorParams != `{"reason":"video-unavailable"}` || !strings.Contains(row.Error, "1 of 3 items staged before") {
 		t.Errorf("task = %s, %s (error %q), want it stopped at the part it cannot get", row.State, row.ErrorParams, row.Error)
 	}
-	if _, sum := summaryOf(t, ctx, svc, id); sum.Known != nil || sum.Skipped != nil {
-		t.Errorf("an audiobook's summary = %+v, want nothing held or skipped", sum)
+	if _, sum := summaryOf(t, ctx, svc, id); sum.Known != nil || !slices.Equal(sum.Skipped, []string{"one"}) {
+		t.Errorf("an audiobook's summary = %+v, want nothing held and the part left out named", sum)
 	}
 	if got, want := src.fetched(), map[string]int{"two": 1, "three": 1}; !maps.Equal(got, want) {
 		t.Errorf("fetched %v, want every part again up to the gap", got)
@@ -416,7 +415,7 @@ func TestAnAudiobooksListTakesEveryPartAndStopsAtAGap(t *testing.T) {
 // A part the listing left out over a bot check, which is about the
 // server's address, is asked for all the same: the book does not end
 // without it, on the run that listed it or on one that goes by that list.
-// One left out over a wall that may be its own is passed over as before.
+// One left out over a wall that may be its own is passed over and named.
 func TestAnAudiobookAsksForAPartABotCheckHeldBackAtTheListing(t *testing.T) {
 	t.Parallel()
 	src := newMix(t, "one", "two", "three", "four")
@@ -434,6 +433,7 @@ func TestAnAudiobookAsksForAPartABotCheckHeldBackAtTheListing(t *testing.T) {
 	if got, want := src.fetched(), map[string]int{"one": 2, "two": 1, "three": 1}; !maps.Equal(got, want) {
 		t.Errorf("fetched %v, want every part but the one behind its own wall: %v", got, want)
 	}
+	wantLeftOut(t, ctx, svc, id, 0, "four")
 	if n := src.lists.Load(); n != 1 {
 		t.Errorf("the source was asked for its list %d times, want once", n)
 	}
@@ -441,8 +441,8 @@ func TestAnAudiobookAsksForAPartABotCheckHeldBackAtTheListing(t *testing.T) {
 
 // A part asked for over a bot check at its lookup that the source then
 // refuses is passed over as the listing would have left it out: the rest
-// of the book downloads, the part unnamed, and the book lands with its
-// parts.
+// of the book downloads, the part is named, and the book lands with the
+// others.
 func TestAnAudiobookPassesOverAPartItsLookupWouldHaveLeftOut(t *testing.T) {
 	t.Parallel()
 	for name, refusal := range map[string]error{"on a verdict": verdict(waxtap.ErrMembersOnly), "at a wall of its own": signInWall} {
@@ -457,9 +457,7 @@ func TestAnAudiobookPassesOverAPartItsLookupWouldHaveLeftOut(t *testing.T) {
 			if row.State != taskStateDone || len(entries) != 1 {
 				t.Fatalf("task = %s with entries %v (error %q), want it done with the book's one entry", row.State, entries, row.Error)
 			}
-			if _, sum := summaryOf(t, ctx, svc, id); sum.Skipped != nil {
-				t.Errorf("the book names %v as skipped, want nothing named", sum.Skipped)
-			}
+			wantLeftOut(t, ctx, svc, id, 0, "two")
 			if got, want := src.fetched(), map[string]int{"one": 1, "two": 1, "three": 1}; !maps.Equal(got, want) {
 				t.Errorf("fetched %v, want each part asked for once: %v", got, want)
 			}
@@ -526,6 +524,59 @@ func TestAFinishedDownloadNamesTheVideosItSkipped(t *testing.T) {
 	}
 	if rows := inboxOf(t, ctx, svc, uc, "download-incomplete"); len(rows) != 1 {
 		t.Errorf("notices after a whole download %+v, want none added", rows)
+	}
+}
+
+// A book whose list holds a part the source no longer has comes without
+// it, and says so as a music list does.
+func TestAnAudiobookSaysWhichPartsItCameWithout(t *testing.T) {
+	t.Parallel()
+	src := newMix(t, "one", "two", "three")
+	src.out["two"] = waxtap.ErrVideoUnavailable
+	ctx, svc, uc := mixFixture(t, src)
+	id := acquireMix(t, ctx, svc, uc, "audiobook", "", nil)
+	wantLeftOut(t, ctx, svc, id, 0, "two")
+	rows := inboxOf(t, ctx, svc, uc, "download-incomplete")
+	if want := "URL download of The Mix finished without 1 video: two"; len(rows) != 1 || rows[0].Body != want {
+		t.Errorf("notices %+v, want one reading %q", rows, want)
+	}
+}
+
+// A part keeps its place in the book over the runs of a download that one
+// was left out of, so the parts of a later run land beside the earlier
+// ones, and what the task has is not named as missing by a list read anew.
+func TestAnAudiobooksPartsKeepTheirPlacesPastAGap(t *testing.T) {
+	t.Parallel()
+	for name, anew := range map[string]bool{"by the list it has": false, "by a list read anew": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := newMix(t, "one", "two", "three", "four")
+			src.out["two"] = botCheck
+			src.fails["two"], src.fails["four"] = verdict(waxtap.ErrMembersOnly), botCheck
+			ctx, svc, uc := mixFixture(t, src)
+			id := acquireMix(t, ctx, svc, uc, "audiobook", "", nil)
+			if row := storedTask(t, ctx, svc, id); row.State != taskStateRunning {
+				t.Fatalf("task = %s (error %q), want it waiting out the bot check", row.State, row.Error)
+			}
+			src.set(func() { clear(src.fails) })
+			if anew {
+				// As a restart leaves it.
+				src.set(func() { src.out["one"] = waxtap.ErrVideoUnavailable })
+				svc.Tools.listAgain(id)
+			}
+			drainTaskAt(t, ctx, svc, time.Now().Add(24*time.Hour))
+			wantLeftOut(t, ctx, svc, id, 0, "two")
+			row := storedTask(t, ctx, svc, id)
+			entries := taskParamsOf(&row).Entries
+			for _, entry := range entries {
+				if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, entry, "as-is", "", "", nil); err != nil {
+					t.Fatalf("taking the book as it is: %v", err)
+				}
+			}
+			if got := bookRates(t, ctx, svc, landedBook(t, ctx, svc, entries[0]).PID); len(got) != 3 {
+				t.Errorf("the book holds files at %v, want its three parts", got)
+			}
+		})
 	}
 }
 

@@ -78,8 +78,8 @@ func (m *heldMap) setGroup(pid model.PID, e *read.EntityInfo) {
 	putUnder(m.byArtist, e.ArtistPID, pid)
 }
 
-// artistOf names who an album is by, as its page heads it: its release group's
-// artist.
+// artistOf names the artist an album's release group is filed under, the first
+// of several.
 func (m *heldMap) artistOf(album recordedAlbum) string {
 	return m.artists[m.groups[album.group].artist]
 }

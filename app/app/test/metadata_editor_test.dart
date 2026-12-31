@@ -2618,6 +2618,57 @@ void main() {
     expect(repo.editItemMetadataCalls.single.fields, {'genre': 'Rock; Zeuhl'});
   });
 
+  testWidgets('on a phone on its side the picker keeps clear of the keyboard', (
+    tester,
+  ) async {
+    final repo = _repo()..metadataFields = _vocabulary(['title', 'genre']);
+    repo.itemFieldsByPid['tr-1']!['genre'] = 'Rock';
+    await _pump(tester, _container(repo));
+    addTearDown(tester.view.reset);
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(800, 360);
+    await tester.pumpAndSettle();
+
+    final add = find.bySemanticsIdentifier(SemanticsIds.metadataGenreAdd);
+    await tester.ensureVisible(add);
+    await tester.pumpAndSettle();
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    final search = find.bySemanticsIdentifier(
+      SemanticsIds.metadataGenrePickerSearch,
+    );
+    await tester.showKeyboard(search);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    await tester.pumpAndSettle();
+    // The field keeps the keyboard through the change of layout.
+    tester.testTextInput.enterText('Zeuhl');
+    await tester.pumpAndSettle();
+    final done = find.bySemanticsIdentifier(
+      SemanticsIds.metadataGenrePickerApply,
+    );
+    expect(tester.getRect(done).bottom, lessThanOrEqualTo(160));
+    expect(
+      tester.getRect(search).bottom,
+      lessThanOrEqualTo(tester.getRect(done).top),
+    );
+    final custom = find.bySemanticsIdentifier(
+      SemanticsIds.metadataGenrePickerCustom,
+    );
+    await tester.ensureVisible(custom);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(custom).bottom,
+      lessThanOrEqualTo(tester.getRect(done).top),
+    );
+    await tester.tap(custom);
+    await tester.pump();
+    await tester.tap(done);
+    await tester.pumpAndSettle();
+    await _saveNow(tester);
+    expect(repo.editItemMetadataCalls.single.fields, {'genre': 'Rock; Zeuhl'});
+  });
+
   group('a credit names its source', () {
     const vocabulary = MetadataFields(
       kinds: [

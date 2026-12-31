@@ -40,6 +40,7 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/auth"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 	"github.com/colespringer/waxdeck/server/internal/genre"
+	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
 // Health is library health, its fixes, and organizing files.
@@ -572,6 +573,9 @@ func (l *Health) fileDiagnosticRules(ctx context.Context) (map[string]*fileFindi
 		return nil, classify(err)
 	}
 	for _, d := range owed {
+		if cleanedUp(d) {
+			continue
+		}
 		ff := out[string(d.FilePID)]
 		if ff == nil {
 			ff = &fileFinding{}
@@ -662,6 +666,12 @@ func (l *Health) itemFindings(ctx context.Context, it *model.ItemView, findings 
 		d.WholeFile = it.Virtual
 	}
 	return ff.rules, d, ff.owed
+}
+
+// cleanedUp reports a value a clean-up pass rewrote in the catalog alone,
+// which the file is not to follow.
+func cleanedUp(d model.FileDiagnostic) bool {
+	return d.Source == model.SourceNormalize || providers.IsRespelled(d.Provider)
 }
 
 // owedToFiles drops the owed keys no file is to be written: a track's

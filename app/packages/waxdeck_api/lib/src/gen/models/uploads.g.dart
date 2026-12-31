@@ -215,9 +215,10 @@ class UploadCreate {
   /// selects the library whose matching mode and singles auto-apply setting
   /// govern the import, and whose read-only state gates it; it does not choose
   /// where the file is placed, which is the catalog's own routing by media type
-  /// into a managed root. Omitted, the entry belongs to no named library and
-  /// per-library settings fall back to the one library that could hold its
-  /// media, staying off where that is ambiguous.
+  /// into a managed root. Omitted, the settings are those of the one library
+  /// that could hold its media, and among several the most careful of them:
+  /// `review` where any of them is, `off` only where all are, and singles apply
+  /// themselves only where every one has that on.
   final String? libraryPid;
 
   /// Lowercase hex SHA-256 of the file, for the up-front exact duplicate

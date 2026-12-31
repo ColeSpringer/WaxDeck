@@ -441,7 +441,10 @@ paths:
         no composer, lyricist, writer, arranger, conductor, producer or
         remixer takes the ones MusicBrainz names for it, and one with no
         genre up to three of the release's, each role and the genre
-        only where it is empty and not locked.
+        only where it is empty and not locked. Where the track was matched
+        to another recording before, the genre any source gave it then and
+        the credits MusicBrainz did go first, unless a person has changed
+        or locked them since.
 
 
         `as-is` accepts the unit's current metadata (staged files enter
@@ -899,9 +902,9 @@ paths:
       description: >
         Queue depth and auto-apply calibration: how many entries auto
         applied and how many of those were later reverted. The revert
-        rate is the trust signal the review surface shows next to the
-        auto-apply behavior; it is deliberately not the accuracy metric
-        that tunes thresholds (reverts are sparse and lagging). The
+        rate says how far auto-apply can be trusted; it is deliberately
+        not the accuracy metric that tunes thresholds (reverts are sparse
+        and lagging). The
         calibration counts take only what the matcher applied at its own
         threshold: an entry applied because its submission asked to take
         its best match (`UploadCreate.acceptBestMatch`) reads
@@ -1874,12 +1877,9 @@ components:
           type: string
           enum: [approve, as-is, unofficial, skip, discard]
           description: >
-            The decision. `approve` uses each entry's `best`,
-            and fetches covers as the single-entry
-            `approve` does, within one time bound on cover fetches
-            shared by every entry in the call: an entry it did not reach
-            keeps its cover and, left with none or a download's
-            thumbnail, carries the warning.
+            The decision. `approve` uses each entry's `best`. Covers,
+            genres and credits follow as they do for a single `approve`,
+            which waits for none of them (`coverOwed`).
 
     ReviewBulkRevert:
       type: object
@@ -2020,8 +2020,7 @@ components:
           description: >
             Entries the engine applied at its own threshold whose decision
             was taken back, whatever they read now; with `autoApplied` this
-            is the observed auto-apply revert rate, the trust signal the
-            queue surfaces. An entry applied because its submission
+            is the observed auto-apply revert rate. An entry applied because its submission
             asked to take its best match counts in neither.
 
     LibraryMatching:

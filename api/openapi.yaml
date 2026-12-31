@@ -6920,7 +6920,9 @@ paths:
         Items marked unofficial are eligible here (an explicit
         rematch is the way back from that state). The entry id
         returns immediately; candidates fill in asynchronously and
-        the entry updates over the event channel. A caller who is not
+        the entry updates over the event channel. In a library whose
+        matching mode is `off` nothing is searched, and it waits with
+        none. A caller who is not
         an administrator owns the entry, so it lists in their queue,
         and its unit holds only the tracks their own uploads brought
         in.
@@ -12358,7 +12360,10 @@ paths:
         no composer, lyricist, writer, arranger, conductor, producer or
         remixer takes the ones MusicBrainz names for it, and one with no
         genre up to three of the release's, each role and the genre
-        only where it is empty and not locked.
+        only where it is empty and not locked. Where the track was matched
+        to another recording before, the genre any source gave it then and
+        the credits MusicBrainz did go first, unless a person has changed
+        or locked them since.
 
 
         `as-is` accepts the unit's current metadata (staged files enter
@@ -12816,9 +12821,9 @@ paths:
       description: >
         Queue depth and auto-apply calibration: how many entries auto
         applied and how many of those were later reverted. The revert
-        rate is the trust signal the review surface shows next to the
-        auto-apply behavior; it is deliberately not the accuracy metric
-        that tunes thresholds (reverts are sparse and lagging). The
+        rate says how far auto-apply can be trusted; it is deliberately
+        not the accuracy metric that tunes thresholds (reverts are sparse
+        and lagging). The
         calibration counts take only what the matcher applied at its own
         threshold: an entry applied because its submission asked to take
         its best match (`UploadCreate.acceptBestMatch`) reads
@@ -14668,8 +14673,10 @@ paths:
         In a music playlist or channel, a video the source will not
         deliver (removed, private, age-restricted and the like) is
         skipped and named in `summary.skipped`, and the rest download.
-        An audiobook's list stops at the first part it cannot get,
-        keeping the parts before it.
+        An audiobook's list is one book: a part the source lists as
+        removed, private or otherwise not available is skipped and named
+        the same way, and each other part keeps its place in the list. One
+        that fails as it downloads stops it, keeping the parts before it.
 
 
         `playlistCopy` also makes a playlist from the one the link
@@ -21109,7 +21116,8 @@ components:
         artist:
           type: string
           description: >
-            Who the album is by, as its own page heads it. On `album`
+            The artist the album's release group is filed under: the
+            first alone where the album is credited to several. On `album`
             buckets alone, absent where the album names nobody.
           example: Miles Davis
         year:
@@ -29313,12 +29321,9 @@ components:
           type: string
           enum: [approve, as-is, unofficial, skip, discard]
           description: >
-            The decision. `approve` uses each entry's `best`,
-            and fetches covers as the single-entry
-            `approve` does, within one time bound on cover fetches
-            shared by every entry in the call: an entry it did not reach
-            keeps its cover and, left with none or a download's
-            thumbnail, carries the warning.
+            The decision. `approve` uses each entry's `best`. Covers,
+            genres and credits follow as they do for a single `approve`,
+            which waits for none of them (`coverOwed`).
 
     ReviewBulkRevert:
       type: object
@@ -29459,8 +29464,7 @@ components:
           description: >
             Entries the engine applied at its own threshold whose decision
             was taken back, whatever they read now; with `autoApplied` this
-            is the observed auto-apply revert rate, the trust signal the
-            queue surfaces. An entry applied because its submission
+            is the observed auto-apply revert rate. An entry applied because its submission
             asked to take its best match counts in neither.
 
     LibraryMatching:
@@ -31150,9 +31154,10 @@ components:
             import, and whose read-only state gates it; it does not
             choose where the file is placed, which is the catalog's own
             routing by media type into a managed root. Omitted, the
-            entry belongs to no named library and per-library settings
-            fall back to the one library that could hold its media,
-            staying off where that is ambiguous.
+            settings are those of the one library that could hold its
+            media, and among several the most careful of them: `review`
+            where any of them is, `off` only where all are, and singles
+            apply themselves only where every one has that on.
         sha256:
           type: string
           description: >

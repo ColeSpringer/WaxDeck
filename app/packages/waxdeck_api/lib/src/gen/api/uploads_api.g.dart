@@ -185,8 +185,11 @@ abstract interface class UploadsApi {
   ///
   /// In a music playlist or channel, a video the source will not deliver
   /// (removed, private, age-restricted and the like) is skipped and named in
-  /// `summary.skipped`, and the rest download. An audiobook's list stops at the
-  /// first part it cannot get, keeping the parts before it.
+  /// `summary.skipped`, and the rest download. An audiobook's list is one book:
+  /// a part the source lists as removed, private or otherwise not available is
+  /// skipped and named the same way, and each other part keeps its place in the
+  /// list. One that fails as it downloads stops it, keeping the parts before
+  /// it.
   ///
   /// `playlistCopy` also makes a playlist from the one the link names,
   /// `summary.playlistPid` naming it from the start.

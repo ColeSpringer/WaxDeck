@@ -187,10 +187,9 @@ class ReviewBulkDecision {
   /// The entries to decide.
   final List<String> entryIds;
 
-  /// The decision. `approve` uses each entry's `best`, and fetches covers as
-  /// the single-entry `approve` does, within one time bound on cover fetches
-  /// shared by every entry in the call: an entry it did not reach keeps its
-  /// cover and, left with none or a download's thumbnail, carries the warning.
+  /// The decision. `approve` uses each entry's `best`. Covers, genres and
+  /// credits follow as they do for a single `approve`, which waits for none of
+  /// them (`coverOwed`).
   final String action;
 }
 
@@ -912,9 +911,8 @@ class ReviewStats {
 
   /// Entries the engine applied at its own threshold whose decision was taken
   /// back, whatever they read now; with `autoApplied` this is the observed
-  /// auto-apply revert rate, the trust signal the queue surfaces. An entry
-  /// applied because its submission asked to take its best match counts in
-  /// neither.
+  /// auto-apply revert rate. An entry applied because its submission asked to
+  /// take its best match counts in neither.
   final int revertedAutoApplied;
 }
 

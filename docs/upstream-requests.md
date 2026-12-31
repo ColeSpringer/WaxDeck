@@ -444,12 +444,12 @@ note.
   state, chosen as the group's artist is (`settleGroupArtistsTx`). Where
   none states an album artist both are empty, so that a host can tell
   that from a stated one, and the group's artist says whose it is filed
-  as. Shipped workaround: a pinned album shows its release group's
-  artist, so the second name is missing. The Albums index shows no
-  artist. The album page takes the album artist most of its tracks
-  state. Where none states one it takes the group's artist if that
-  artist is behind more than half of the tracks, else the one name the
-  tracks share, else "Various artists".
+  as. Shipped workaround: a pinned album and the Albums index show the
+  release group's artist, so the second name is missing. The album page
+  takes the album artist most of its tracks state. Where none states one
+  it takes the group's artist if that artist is behind more than half of
+  the tracks, else the one name the tracks share, else "Various
+  artists".
 - **An episode's date does not say how closely it is known.**
   `FeedEpisode` carries `PubDateNS` alone, and a provider can know a date
   only roughly. Real use: following a YouTube channel lists up to 1,000

@@ -18,6 +18,8 @@ import (
 	"github.com/colespringer/waxbin/waxerr"
 	waxlabel "github.com/colespringer/waxlabel"
 	"github.com/colespringer/waxlabel/tag"
+
+	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
 // discTitleKey is the custom tag a disc's title is kept in, as a scan keeps
@@ -520,12 +522,12 @@ type itemRows struct {
 	held map[string]bool
 }
 
-func (l *Ingest) itemRowsOf(ctx context.Context, pid model.PID) (itemRows, error) {
-	prov, err := l.lib.Provenance(ctx, pid)
+func (c *core) itemRowsOf(ctx context.Context, pid model.PID) (itemRows, error) {
+	prov, err := c.lib.Provenance(ctx, pid)
 	if err != nil {
 		return itemRows{}, classify(err)
 	}
-	notes, err := l.handNotes(ctx, []model.PID{pid})
+	notes, err := c.handNotes(ctx, []model.PID{pid})
 	if err != nil {
 		return itemRows{}, err
 	}
@@ -582,6 +584,17 @@ func (r itemRows) approvals(field string) bool {
 	p := r.rows[field]
 	return p.Source == model.SourceEnrichment && p.Provider == reviewMatchProvider
 }
+
+// genreGiven reports a genre a provider gave, by an approval or a pass, and no
+// person holds: it goes with the match it was given under, and the clean-up
+// respells it as that provider's. Nobody but an approval locks one.
+func (r itemRows) genreGiven() bool {
+	p := r.rows["genre"]
+	return p.Source == model.SourceEnrichment && !r.held["genre"] && (!p.Locked || providers.Giver(p.Provider) == reviewMatchProvider)
+}
+
+// genreKept reports a locked genre the clean-up leaves alone.
+func (r itemRows) genreKept() bool { return r.rows["genre"].Locked && !r.genreGiven() }
 
 // firstISRC is the first of a recording's codes the catalog takes.
 func firstISRC(codes []string) string {
