@@ -20,19 +20,20 @@ abstract interface class LibraryApi {
   /// `GET /library/browse`: Browse a discovery list.
   ///
   /// Keyset-paginated discovery lists over the whole library: newest, recently
-  /// added, most played, recently played, random, starred, alphabetical, never
-  /// played, rediscover, and in progress. Play-derived lists reflect the
-  /// calling user's own listening state. `recently-played`, `random`,
-  /// `starred`, `alphabetical` and `in-progress` span every media type; the
-  /// others do not. `newest` orders by release year, which a podcast episode
-  /// has not got, so it covers music and audiobooks only. Pairing it with
-  /// `mediaType=podcast`, or drilling its `kind` dimension to `episode`, is
-  /// `invalid-request` rather than an empty page that would read as "your
+  /// added, most played, recently played, random, starred, alphabetical, by
+  /// author, never played, rediscover, and in progress. Play-derived lists
+  /// reflect the calling user's own listening state. `recently-played`,
+  /// `random`, `starred`, `alphabetical` and `in-progress` span every media
+  /// type; the others do not. `newest` orders by release year, which a podcast
+  /// episode has not got, so it covers music and audiobooks only. Pairing it
+  /// with `mediaType=podcast`, or drilling its `kind` dimension to `episode`,
+  /// is `invalid-request` rather than an empty page that would read as "your
   /// library holds none". `recently-added`, `never-played`, `rediscover` and
   /// `most-played` without a `mediaType` cover music and audiobooks only, since
   /// episodes have their own lists; naming `mediaType=podcast`, or drilling the
-  /// `kind` dimension to `episode`, lists the episodes. Episodes ordered by
-  /// publication date live on `/podcasts/episodes`.
+  /// `kind` dimension to `episode`, lists the episodes. `by-author` holds
+  /// audiobooks alone, and naming another kind is `invalid-request`. Episodes
+  /// ordered by publication date live on `/podcasts/episodes`.
   Future<ItemPage> browse(
     DiscoveryList list, {
     MediaType? mediaType,
@@ -50,29 +51,29 @@ abstract interface class LibraryApi {
   /// built from. Buckets come biggest first by default, ties broken by label,
   /// so the list leads with what is worth opening and paging stays stable;
   /// `sort=label` orders them A to Z instead, for an index with an alphabet
-  /// rail. Drill a bucket by passing its `key` back as `listItems`' `facetKey`
-  /// together with the same `facet`. A cursor is only valid for the `sort` and
-  /// the scope it was issued under: the two orders interleave differently, so
-  /// resuming one from the other's boundary would skip or repeat buckets, and a
-  /// scope change is a different bucket list entirely. Sending a mismatched
-  /// pair is `invalid-request` rather than a silently wrong page. The `genre`,
-  /// `artist`, `credit-artist`, `album-artist`, `album`, `release-group`,
-  /// `year`, `author`, and `narrator` dimensions each carry a bucket for the
-  /// items the dimension is absent from (`[No Genre]`, `[Unknown Artist]`,
-  /// `[Non-Album]`, `[No Release Group]`, `[Unknown Year]`, `[Unknown Author]`,
-  /// `[No Narrator]`), with an empty `key` and `unknown` true.
-  /// `[No Release Group]` is not `[Non-Album]`: a track on an album whose
-  /// release group is unresolved is in the first and not the second. `genre`,
-  /// `credit-artist`, `author`, and `narrator` are the many-per-item
-  /// dimensions: an item contributes a count to every bucket it belongs to, so
-  /// their bucket counts sum to more than the number of items. Every other
-  /// dimension buckets an item exactly once. `kind` has none, because an item's
-  /// kind is never absent, and a custom tag dimension has none, because only
-  /// items carrying the key contribute at all; on those two, drilling an empty
-  /// `facetKey` is `invalid-request` rather than an empty page. Podcast
-  /// episodes are excluded from the music dimensions, which they have no
-  /// artist, album, genre, or year for; the `kind` dimension counts them.
-  /// `author` and `narrator` count books alone, and drilling any of their
+  /// rail, and albums and years take the orders `sort` lists. Drill a bucket by
+  /// passing its `key` back as `listItems`' `facetKey` together with the same
+  /// `facet`. A cursor is only valid for the `sort` and the scope it was issued
+  /// under: two orders interleave differently, so resuming one from the other's
+  /// boundary would skip or repeat buckets, and a scope change is a different
+  /// bucket list entirely. Sending a mismatched pair is `invalid-request`
+  /// rather than a silently wrong page. The `genre`, `artist`, `credit-artist`,
+  /// `album-artist`, `album`, `release-group`, `year`, `author`, and `narrator`
+  /// dimensions each carry a bucket for the items the dimension is absent from
+  /// (`[No Genre]`, `[Unknown Artist]`, `[Non-Album]`, `[No Release Group]`,
+  /// `[Unknown Year]`, `[Unknown Author]`, `[No Narrator]`), with an empty
+  /// `key` and `unknown` true. `[No Release Group]` is not `[Non-Album]`: a
+  /// track on an album whose release group is unresolved is in the first and
+  /// not the second. `genre`, `credit-artist`, `author`, and `narrator` are the
+  /// many-per-item dimensions: an item contributes a count to every bucket it
+  /// belongs to, so their bucket counts sum to more than the number of items.
+  /// Every other dimension buckets an item exactly once. `kind` has none,
+  /// because an item's kind is never absent, and a custom tag dimension has
+  /// none, because only items carrying the key contribute at all; on those two,
+  /// drilling an empty `facetKey` is `invalid-request` rather than an empty
+  /// page. Podcast episodes are excluded from the music dimensions, which they
+  /// have no artist, album, genre, or year for; the `kind` dimension counts
+  /// them. `author` and `narrator` count books alone, and drilling any of their
   /// buckets lists books alone. Counts are scoped to the libraries the caller
   /// may see and to the caller's tag rules. They also count the explicit items
   /// a caller without the explicit setting does not see and, under `kind`, the

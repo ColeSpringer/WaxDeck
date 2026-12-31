@@ -1,6 +1,7 @@
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../library/list_order.dart';
 import '../music/music_controllers.dart';
 
 /// A way the books hub browses its shelf, under a segment of its own
@@ -11,7 +12,8 @@ enum BookDimension implements IndexDimension {
     segment: 'authors',
     wireName: 'author',
     glyph: WaxIcons.artists,
-    sortsLike: MusicDimension.artists,
+    like: MusicDimension.artists,
+    ordered: OrderedList.authors,
   ),
 
   /// Every narrator a book credits.
@@ -19,20 +21,22 @@ enum BookDimension implements IndexDimension {
     segment: 'narrators',
     wireName: 'narrator',
     glyph: WaxIcons.chat,
-    sortsLike: MusicDimension.artists,
+    like: MusicDimension.artists,
+    ordered: OrderedList.narrators,
   ),
   genres(
     segment: 'genres',
     wireName: 'genre',
     glyph: WaxIcons.filter,
-    sortsLike: MusicDimension.genres,
+    like: MusicDimension.genres,
   );
 
   const BookDimension({
     required this.segment,
     required this.wireName,
     required this.glyph,
-    required this.sortsLike,
+    required this.like,
+    this.ordered,
   });
 
   /// The path segment under `/books`. Never `series`, which is taken, and
@@ -46,22 +50,24 @@ enum BookDimension implements IndexDimension {
   @override
   final WaxGlyph glyph;
 
-  /// The music index whose order this one opens in, and whose buckets'
-  /// shape its own share: authors and narrators are artists.
-  @override
-  final MusicDimension sortsLike;
+  /// The music index whose buckets this one's are shaped as: authors and
+  /// narrators are artists.
+  final MusicDimension like;
 
   @override
-  String? get entityPrefix => sortsLike.entityPrefix;
+  final OrderedList? ordered;
 
   @override
-  ArtworkShape get shape => sortsLike.shape;
+  String? get entityPrefix => like.entityPrefix;
 
   @override
-  bool get isEntity => sortsLike.isEntity;
+  ArtworkShape get shape => like.shape;
 
   @override
-  bool get hasArtwork => sortsLike.hasArtwork;
+  bool get isEntity => like.isEntity;
+
+  @override
+  bool get hasArtwork => like.hasArtwork;
 
   /// What this way of browsing is called: the hub tile and the index it
   /// opens. Selected on `name`, as [MusicDimension.titleOf] is.

@@ -723,16 +723,6 @@
   "@podcastSkipOutro": {
     "description": "Field taking how much of the end of every episode to skip."
   },
-  "podcastSortRow": "{sort, select, recent{Sort by recent} title{Sort by title} added{Sort by added} other{Sort by {sort}}}",
-  "@podcastSortRow": {
-    "description": "Row in the hub overflow choosing what order the shows are in.",
-    "placeholders": {
-      "sort": {
-        "type": "String",
-        "example": "recent"
-      }
-    }
-  },
   "podcastSourceLabel": "Source",
   "@podcastSourceLabel": {
     "description": "Segmented control choosing what kind of address was typed. Not the smart-rule field of the same English, which means provenance."
@@ -825,6 +815,15 @@
   "podcastYoutubeUrlLabel": "Channel or playlist URL",
   "@podcastYoutubeUrlLabel": {
     "description": "URL field label while the YouTube source is selected in the add-by-URL form; the parser takes either address."
+  },
+  "podcastsCount": "{count, plural, =1{1 show} other{{count} shows}}",
+  "@podcastsCount": {
+    "description": "How many shows are followed, in the row above them.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "podcastsEmptyAction": "Add a show",
   "@podcastsEmptyAction": {

@@ -1013,9 +1013,10 @@ class _BookOverflow extends ConsumerWidget {
   void _refresh(ProviderContainer container) {
     container.invalidate(bookResumeProvider(book.pid));
     container.invalidate(playStateControllerProvider(book.pid));
-    // The hub's shelf and its finished filter read the batch, which is
-    // keyed by whichever rows were on screen; dropping the family is
-    // cheaper than working out which key held this pid.
+    container.invalidate(booksContinueProvider);
+    // The hub's finished filter reads the batch, which is keyed by
+    // whichever rows were on screen; dropping the family is cheaper than
+    // working out which key held this pid.
     container.invalidate(playProgressProvider);
   }
 

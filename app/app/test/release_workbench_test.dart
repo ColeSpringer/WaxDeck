@@ -1959,6 +1959,7 @@ void main() {
       dimension: MusicDimension.albums,
       segment: _album,
       domain: BrowseDomain.wholeLibrary,
+      order: null,
     );
     container.listen(musicItemsProvider(listing), (_, _) {});
     final gate = repo.bulkEditGate = Completer<void>();
@@ -2007,6 +2008,7 @@ void main() {
       dimension: MusicDimension.albums,
       segment: _album,
       domain: BrowseDomain.wholeLibrary,
+      order: null,
     );
     container.listen(musicItemsProvider(listing), (_, _) {});
     await tester.tap(_trackRow('tr-A'));

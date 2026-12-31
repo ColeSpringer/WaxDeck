@@ -11,7 +11,7 @@ import {
 import { Surface } from '../context';
 import { DEST, loaded } from '../nav';
 import { T } from '../budgets';
-import { chooseFromMenu, chooseOnce, clickThrough, wheelIntoReach } from '../gestures';
+import { chooseFromMenu, chooseOnce, clickThrough, sortList, wheelIntoReach } from '../gestures';
 
 /// The dimensions the hub offers, which are also the index locations.
 export type MusicDimension = 'artists' | 'albums' | 'tracks' | 'genres' | 'years';
@@ -192,10 +192,10 @@ export class Music extends Surface {
     return this.ctx.page.locator(sem(SemanticsIds.indexRail));
   }
 
-  /// Switch the index to biggest-first, a listing of its own with its
-  /// own cursor space.
-  async sortByCount(): Promise<void> {
-    await this.ctx.page.locator(sem(SemanticsIds.indexSortCount)).click();
+  /// Put the list on screen in another of its orders, which the account
+  /// keeps.
+  async sortBy(list: string, order: string): Promise<void> {
+    await sortList(this.ctx.page, list, order);
   }
 
   /// Any item row on screen, for a spec that means "some track" rather

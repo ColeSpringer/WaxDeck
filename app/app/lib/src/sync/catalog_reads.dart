@@ -48,6 +48,7 @@ final List<ProviderBase<Object?>> catalogReadProviders =
       // The music hub's shelves are the same reads scoped to one medium.
       ...musicShelfProviders,
       booksProvider,
+      booksContinueProvider,
       // The series a book's tags name are a catalog fact too, and the
       // books hub stays mounted as a shell branch - so without this a
       // scan that lands a new series leaves the shelf drawing the old

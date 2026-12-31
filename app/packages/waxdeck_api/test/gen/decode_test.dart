@@ -97,14 +97,14 @@ void main() {
     test('is kept as the free-form string a browse sort is, and written '
         'back', () {
       const wire = <String, Object?>{
-        'browseSorts': <String, Object?>{
+        'listOrders': <String, Object?>{
           'album': 'hologram-order',
           'genre': 'count',
         },
       };
       final prefs = decodePrefs(wire, noBase);
-      expect(prefs.browseSorts, {'album': 'hologram-order', 'genre': 'count'});
-      expect(encodePrefs(prefs)['browseSorts'], wire['browseSorts']);
+      expect(prefs.listOrders, {'album': 'hologram-order', 'genre': 'count'});
+      expect(encodePrefs(prefs)['listOrders'], wire['listOrders']);
     });
 
     test('reads as music for a media type; a known one is kept', () {

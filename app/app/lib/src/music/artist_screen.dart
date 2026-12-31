@@ -11,6 +11,7 @@ import '../books/book_dimension.dart';
 import '../home/pin_action.dart';
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
+import '../library/list_order.dart';
 import '../player/entity_star_rating_row.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
@@ -76,8 +77,12 @@ class ArtistScreen extends ConsumerWidget {
   /// the title until the artist's card answers, and where it does not.
   final String? label;
 
-  MusicListing _listing(IndexDimension dimension) =>
-      (dimension: dimension, segment: pid, domain: BrowseDomain.music);
+  MusicListing _listing(IndexDimension dimension) => (
+    dimension: dimension,
+    segment: pid,
+    domain: BrowseDomain.music,
+    order: null,
+  );
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -368,6 +373,7 @@ class _ReleaseBuckets extends ConsumerWidget {
         releaseTile(
           album.label,
           trackCount: album.count,
+          year: album.year,
           artUrl: album.artUrl,
           l10n: l10n,
           store: store,
@@ -427,7 +433,136 @@ class _ReleaseBuckets extends ConsumerWidget {
   }
 }
 
-class _Body extends ConsumerWidget {
+/// The Releases shelf: the releases of the artist's own tracks, newest
+/// first.
+///
+/// The tracks say nothing about when a release came out, so the order is
+/// the buckets', and the shelf is a ghost until they answer: drawn before,
+/// it would move under the reader. Where that read fails it is drawn in the
+/// order of the tracks, and keeps that order whatever a retry answers.
+class _Releases extends ConsumerStatefulWidget {
+  const _Releases({required this.pid, required this.albums, super.key});
+
+  final String pid;
+  final List<ArtistAlbum> albums;
+
+  @override
+  ConsumerState<_Releases> createState() => _ReleasesState();
+}
+
+class _ReleasesState extends ConsumerState<_Releases> {
+  /// Drawn before the buckets answered, so in the order of the tracks.
+  bool _asListed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final read = ref.watch(ownReleasesProvider(widget.pid));
+    if (!read.hasValue && !read.hasError) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const SizedBox(height: WaxSpace.s16),
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: WaxSizeClass.of(context).gutter.horizontal / 2,
+            ),
+            child: SectionHeader(title: l10n.musicArtistReleases),
+          ),
+          const SkeletonShapes(shape: SkeletonShape.shelf),
+        ],
+      );
+    }
+    if (!read.hasValue) _asListed = true;
+    final buckets = read.value ?? const <FacetBucket>[];
+    final albums = _asListed
+        ? widget.albums
+        : albumsInOrder(widget.albums, buckets);
+    final store = ref.watch(artworkStoreProvider);
+    // A track's own cover is not its album's, so each release draws its
+    // bucket's versioned URL.
+    final byPid = <String, FacetBucket>{
+      for (final bucket in buckets) ?bucket.entityPid: bucket,
+    };
+    final tiles = <MediaTileData>[
+      for (final album in albums)
+        releaseTile(
+          album.title,
+          trackCount: album.tracks.length,
+          year: byPid[album.pid]?.year,
+          artUrl: byPid[album.pid]?.artUrl,
+          l10n: l10n,
+          store: store,
+          semanticsId: album.pid == null
+              ? null
+              : SemanticsIds.entityAlbum(album.pid!),
+        ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        const SizedBox(height: WaxSpace.s16),
+        ShelfRow(
+          title: l10n.musicArtistReleases,
+          items: tiles,
+          onTapItem: (tile) {
+            // By position, never by title: two releases that share one
+            // are exactly what grouping by entity keeps apart, and
+            // matching on the text would open the first of them twice.
+            // Tiles carry no value equality, so this is identity.
+            final at = tiles.indexOf(tile);
+            if (at < 0) return;
+            final target = albums[at].pid;
+            // An album with no entity behind it (a loose folder of
+            // tracks tagged with a title) has no location to open;
+            // its tracks are still in the list below.
+            //
+            // Pushed, not gone to: an album is declared under the
+            // albums index, which is not where this is, so `go` would
+            // rebuild that ancestry and throw the artist away - back
+            // from a release would land on the index rather than on
+            // the artist whose release it is.
+            if (target != null) {
+              context.push(
+                WaxRoute.musicBucket(MusicDimension.albums, target),
+                extra: albums[at].title,
+              );
+            }
+          },
+          // A loose folder has no entity to play or to hold a menu.
+          itemHasActions: (tile) {
+            final at = tiles.indexOf(tile);
+            return at >= 0 && albums[at].pid != null;
+          },
+          onPlayItem: (tile) {
+            final at = tiles.indexOf(tile);
+            if (at < 0) return;
+            if (albums[at].pid case final pid?) {
+              unawaited(playAlbumPid(ref, pid, label: albums[at].title));
+            }
+          },
+          onMoreItem: (tile) {
+            final at = tiles.indexOf(tile);
+            if (at < 0) return;
+            if (albums[at].pid case final pid?) {
+              unawaited(
+                showAlbumMenuSheet(
+                  context,
+                  ref,
+                  pid: pid,
+                  title: albums[at].title,
+                ),
+              );
+            }
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _Body extends StatelessWidget {
   const _Body({
     required this.pid,
     required this.name,
@@ -454,93 +589,13 @@ class _Body extends ConsumerWidget {
   final bool credited;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final albums = own ? albumsOf(items) : const <ArtistAlbum>[];
-    final store = ref.watch(artworkStoreProvider);
-    // A track's own cover is not its album's, so each release draws its
-    // bucket's versioned URL; none until the buckets answer.
-    final covers = <String, String?>{
-      if (albums.isNotEmpty)
-        for (final bucket
-            in ref.watch(ownReleasesProvider(pid)).value ??
-                const <FacetBucket>[])
-          ?bucket.entityPid: bucket.artUrl,
-    };
-    final l10n = context.l10n;
-    final tiles = <MediaTileData>[
-      for (final album in albums)
-        releaseTile(
-          album.title,
-          trackCount: album.tracks.length,
-          artUrl: covers[album.pid],
-          l10n: l10n,
-          store: store,
-          semanticsId: album.pid == null
-              ? null
-              : SemanticsIds.entityAlbum(album.pid!),
-        ),
-    ];
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (albums.isNotEmpty) ...<Widget>[
-          const SizedBox(height: WaxSpace.s16),
-          ShelfRow(
-            title: l10n.musicArtistReleases,
-            items: tiles,
-            onTapItem: (tile) {
-              // By position, never by title: two releases that share one
-              // are exactly what grouping by entity keeps apart, and
-              // matching on the text would open the first of them twice.
-              // Tiles carry no value equality, so this is identity.
-              final at = tiles.indexOf(tile);
-              if (at < 0) return;
-              final target = albums[at].pid;
-              // An album with no entity behind it (a loose folder of
-              // tracks tagged with a title) has no location to open;
-              // its tracks are still in the list below.
-              //
-              // Pushed, not gone to: an album is declared under the
-              // albums index, which is not where this is, so `go` would
-              // rebuild that ancestry and throw the artist away - back
-              // from a release would land on the index rather than on
-              // the artist whose release it is.
-              if (target != null) {
-                context.push(
-                  WaxRoute.musicBucket(MusicDimension.albums, target),
-                  extra: albums[at].title,
-                );
-              }
-            },
-            // A loose folder has no entity to play or to hold a menu.
-            itemHasActions: (tile) {
-              final at = tiles.indexOf(tile);
-              return at >= 0 && albums[at].pid != null;
-            },
-            onPlayItem: (tile) {
-              final at = tiles.indexOf(tile);
-              if (at < 0) return;
-              if (albums[at].pid case final pid?) {
-                unawaited(playAlbumPid(ref, pid, label: albums[at].title));
-              }
-            },
-            onMoreItem: (tile) {
-              final at = tiles.indexOf(tile);
-              if (at < 0) return;
-              if (albums[at].pid case final pid?) {
-                unawaited(
-                  showAlbumMenuSheet(
-                    context,
-                    ref,
-                    pid: pid,
-                    title: albums[at].title,
-                  ),
-                );
-              }
-            },
-          ),
-        ],
+        if (albums.isNotEmpty)
+          _Releases(key: ValueKey(pid), pid: pid, albums: albums),
         if (own) _AppearsOn(pid: pid) else _CreditedShelves(pid: pid),
         if (items.isNotEmpty) ...<Widget>[
           const SizedBox(height: WaxSpace.s16),
@@ -670,8 +725,8 @@ class ArtistAlbum {
 /// By entity pid where the rows carry one, so two albums that share a
 /// title stay two albums, and by title where they do not, which is what
 /// a loose folder of tagged files looks like. Order is the order the
-/// releases first appear in the listing; there is no release date on a
-/// summary row to sort by.
+/// releases first appear in the listing; [albumsInOrder] gives them a
+/// better one.
 List<ArtistAlbum> albumsOf(List<ItemSummary> tracks) {
   final byKey = <String, List<ItemSummary>>{};
   final titles = <String, String>{};
@@ -691,6 +746,23 @@ List<ArtistAlbum> albumsOf(List<ItemSummary> tracks) {
         pid: pids[entry.key],
         tracks: entry.value,
       ),
+  ];
+}
+
+/// [albums] in the order of [buckets]. One no bucket names comes after
+/// those, and one with no entity behind it last.
+List<ArtistAlbum> albumsInOrder(
+  List<ArtistAlbum> albums,
+  List<FacetBucket> buckets,
+) {
+  final byPid = <String, ArtistAlbum>{
+    for (final album in albums) ?album.pid: album,
+  };
+  return <ArtistAlbum>[
+    for (final bucket in buckets) ?byPid.remove(bucket.entityPid),
+    ...byPid.values,
+    for (final album in albums)
+      if (album.pid == null) album,
   ];
 }
 
@@ -723,8 +795,7 @@ const _creditArtistDimension = 'credit-artist';
 /// be: album buckets, counted over this artist's credits, bounded by
 /// construction.
 ///
-/// Buckets come back count-ordered, so the shelf leads with the release
-/// this artist plays most on rather than with whichever sorted first.
+/// Newest release first, so past the limit the shelf leaves out the oldest.
 ///
 /// Two reads, because the exclusion has to be exact. The albums the
 /// artist *heads* come from [ownReleasesProvider], the same facet space,
@@ -745,6 +816,7 @@ final appearsOnProvider = FutureProvider.autoDispose
       final answers = await Future.wait<Object>(<Future<Object>>[
         repository.listFacets(
           MusicDimension.albums.wireName,
+          sort: FacetSort.released,
           facet: _creditArtistDimension,
           facetKey: musicFacetKey(MusicDimension.artists, pid),
           limit: _appearsOnLimit,
@@ -757,8 +829,8 @@ final appearsOnProvider = FutureProvider.autoDispose
     });
 
 /// The releases an artist's own tracks are on, as album buckets, every
-/// page of them: what Appears on leaves out, and the versioned cover each
-/// tile of the Releases shelf draws.
+/// page of them, newest first: what Appears on leaves out, and the order,
+/// year and versioned cover the Releases shelf draws.
 final ownReleasesProvider = FutureProvider.autoDispose
     .family<List<FacetBucket>, String>((ref, pid) async {
       final repository = ref.watch(repositoryProvider);
@@ -767,6 +839,7 @@ final ownReleasesProvider = FutureProvider.autoDispose
       do {
         final page = await repository.listFacets(
           MusicDimension.albums.wireName,
+          sort: FacetSort.released,
           facet: MusicDimension.artists.wireName,
           facetKey: musicFacetKey(MusicDimension.artists, pid),
           cursor: cursor,
@@ -799,16 +872,16 @@ enum _ArtistCredit implements IndexDimension {
   String get segment => wireName;
 
   @override
-  MusicDimension get sortsLike => MusicDimension.artists;
+  OrderedList? get ordered => null;
 
   @override
-  WaxGlyph get glyph => sortsLike.glyph;
+  WaxGlyph get glyph => MusicDimension.artists.glyph;
 
   @override
-  String? get entityPrefix => sortsLike.entityPrefix;
+  String? get entityPrefix => MusicDimension.artists.entityPrefix;
 
   @override
-  ArtworkShape get shape => sortsLike.shape;
+  ArtworkShape get shape => MusicDimension.artists.shape;
 
   @override
   bool get isEntity => true;
@@ -817,13 +890,13 @@ enum _ArtistCredit implements IndexDimension {
   bool get hasArtwork => true;
 
   @override
-  String titleOf(AppLocalizations l10n) => sortsLike.titleOf(l10n);
+  String titleOf(AppLocalizations l10n) => MusicDimension.artists.titleOf(l10n);
 }
 
 /// The releases an artist heads as album artist, as album buckets: what
 /// the page draws for one with no track of their own, a compilation's
 /// "Various Artists" among them. Every page of them, since the shelf is
-/// that artist's only list of their releases.
+/// that artist's only list of their releases. Newest first.
 final headedReleasesProvider = FutureProvider.autoDispose
     .family<List<FacetBucket>, String>((ref, pid) async {
       final repository = ref.watch(repositoryProvider);
@@ -832,6 +905,7 @@ final headedReleasesProvider = FutureProvider.autoDispose
       do {
         final page = await repository.listFacets(
           MusicDimension.albums.wireName,
+          sort: FacetSort.released,
           facet: _albumArtistDimension,
           facetKey: musicFacetKey(MusicDimension.artists, pid),
           cursor: cursor,

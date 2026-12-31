@@ -57,7 +57,7 @@ func TestEachAccountIsToldItsOwnURL(t *testing.T) {
 	if _, _, err := e.svc.Podcasts.Subscribe(e.ctx, e.listener("bob"), service.SubscribeRequest{URL: theirs}); err != nil {
 		t.Fatal(err)
 	}
-	eps, _, err := e.svc.Podcasts.Episodes(e.ctx, e.uc, show, "", 1)
+	eps, _, err := e.svc.Podcasts.Episodes(e.ctx, e.uc, show, service.EpisodesNewest, "", 1)
 	if err != nil || len(eps) != 1 {
 		t.Fatalf("episodes = %+v (%v)", eps, err)
 	}

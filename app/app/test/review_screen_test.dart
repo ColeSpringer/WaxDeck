@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/artwork/artwork_providers.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/queue/queue_panel.dart';
@@ -6677,6 +6678,7 @@ void main() {
       dimension: null,
       segment: '',
       domain: BrowseDomain.music,
+      order: ListOrder.label,
     );
     final decisions =
         <String, Future<void> Function(ProviderContainer container)>{

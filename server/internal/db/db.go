@@ -327,6 +327,8 @@ const baselineSchema = `
 		show_pid         TEXT    NOT NULL,
 		folder           TEXT    NOT NULL DEFAULT '',
 		private          INTEGER NOT NULL DEFAULT 0,
+		-- The order the account reads the episodes in; '' for the default.
+		episode_order    TEXT    NOT NULL DEFAULT '',
 		retention_keep   INTEGER,
 		auto_download    INTEGER NOT NULL DEFAULT 0,
 		speed            REAL,

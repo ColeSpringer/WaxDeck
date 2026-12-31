@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +12,7 @@ import 'package:waxdeck/src/books/book_dimension.dart';
 import 'package:waxdeck/src/books/books_screen.dart';
 import 'package:waxdeck/src/home/home_shelves.dart';
 import 'package:waxdeck/src/home/pinned_controller.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/music/artist_screen.dart';
 import 'package:waxdeck/src/music/index_screen.dart';
 import 'package:waxdeck/src/music/listing_screen.dart';
@@ -30,6 +32,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import 'android_text_scale.dart';
 import 'app_host.dart';
+import 'bundled_type.dart';
 import 'fakes.dart';
 import 'routed_host.dart';
 
@@ -163,11 +166,29 @@ Future<ProviderContainer> _pump(
   );
 }
 
-/// The Music > Artists index's sort.
-const _artistsSort = (
-  dimension: MusicDimension.artists,
-  domain: BrowseDomain.music,
-);
+/// An account signed in on this server, for what the account keeps.
+FakeRepository _signedIn({Map<String, String>? listOrders}) => FakeRepository()
+  ..sessionState = const SessionState(
+    authenticated: true,
+    user: WaxDeckUser(id: 'us-1', username: 'alice', roles: <String>[]),
+  )
+  ..prefs = Prefs(listOrders: listOrders);
+
+/// Puts [list] in [order] through its own control.
+Future<void> _choose(WidgetTester tester, String list, String order) async {
+  await tester.tap(find.bySemanticsIdentifier(SemanticsIds.listSort(list)));
+  await tester.pumpAndSettle();
+  await tester.tap(
+    find.bySemanticsIdentifier(SemanticsIds.listSortOption(order)),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// Each row's title and the line under it, as drawn.
+List<(String, String?)> _rows(WidgetTester tester) => [
+  for (final row in tester.widgetList<MediaListRow>(find.byType(MediaListRow)))
+    (row.data.title, row.data.subtitle),
+];
 
 void main() {
   testWidgets('the artists index asks for the A-to-Z order and rails it', (
@@ -199,10 +220,10 @@ void main() {
     ]);
   });
 
-  testWidgets('the order\'s own chips stay where they are as it changes', (
+  testWidgets('the control stays at the end of its row as the order changes', (
     tester,
   ) async {
-    final repository = FakeRepository()
+    final repository = _signedIn()
       ..facets['artist'] = <FacetBucket>[_artist('Mogwai'), _artist('Zebra')];
     await _pump(
       tester,
@@ -210,14 +231,150 @@ void main() {
       repository,
       size: const Size(700, 900),
     );
-    final chips = find.byType(FilterChipRow);
-    final before = tester.getRect(chips);
+    final control = find.byType(ListOrderChoice);
+    final before = tester.getRect(control);
     expect(find.byType(FastScrollRail), findsOneWidget);
-    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.indexSortCount));
-    await tester.pumpAndSettle();
+    await _choose(tester, 'artists', 'count');
     expect(find.byType(FastScrollRail), findsNothing);
-    expect(tester.getRect(chips), before);
+    expect(tester.getRect(control).topRight, before.topRight);
+    expect(tester.getRect(control).bottom, before.bottom);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('genres and years offer no sort', (tester) async {
+    final repository = FakeRepository()
+      ..facets['genre'] = const <FacetBucket>[
+        FacetBucket(key: '01JZXR', label: 'Rock', count: 9),
+        FacetBucket(key: '01JZXA', label: 'Ambient', count: 6),
+      ]
+      ..facets['release-group'] = const <FacetBucket>[
+        FacetBucket(key: '01JZXG', label: 'Kind of Blue', count: 5),
+      ]
+      ..facets['year'] = const <FacetBucket>[
+        FacetBucket(key: '1959', label: '1959', count: 40),
+        FacetBucket(key: '2024', label: '2024', count: 2),
+      ];
+    Future<Rect> open(
+      IndexDimension dimension, {
+      BrowseDomain domain = BrowseDomain.music,
+    }) async {
+      await _pump(
+        tester,
+        MusicIndexScreen(dimension: dimension, domain: domain),
+        repository,
+      );
+      return tester.getRect(find.byType(ListHeaderRow));
+    }
+
+    final ordered = await open(MusicDimension.artists);
+    expect(find.byType(ListOrderChoice), findsOneWidget);
+
+    for (final (dimension, domain) in const <(IndexDimension, BrowseDomain)>[
+      (MusicDimension.genres, BrowseDomain.music),
+      (BookDimension.genres, BrowseDomain.books),
+      (MusicDimension.releaseGroups, BrowseDomain.music),
+    ]) {
+      expect(await open(dimension, domain: domain), ordered);
+      expect(repository.facetSorts.last, FacetSort.label);
+      expect(find.byType(ListOrderChoice), findsNothing);
+      expect(find.byType(FastScrollRail), findsOneWidget);
+    }
+
+    final years = await open(MusicDimension.years);
+    expect(years, ordered, reason: 'the row keeps its place and height');
+    expect(repository.facetSorts.last, FacetSort.released);
+    expect(find.byType(ListOrderChoice), findsNothing);
+    expect(find.byType(FastScrollRail), findsNothing);
+    expect(_rows(tester).map((row) => row.$1), <String>['2024', '1959']);
+  });
+
+  testWidgets('a page that never has a rail keeps no room for one', (
+    tester,
+  ) async {
+    final repository = FakeRepository()
+      ..facets['year'] = const <FacetBucket>[
+        FacetBucket(key: '1959', label: '1959', count: 40),
+      ];
+    await _pump(
+      tester,
+      const MusicIndexScreen(dimension: MusicDimension.years),
+      repository,
+      size: const Size(320, 700),
+    );
+    final padding = tester
+        .widget<ListHeaderRow>(find.byType(ListHeaderRow))
+        .padding
+        .resolve(TextDirection.ltr);
+    expect(padding.right, padding.left);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('an album row names its artist and year', (tester) async {
+    final repository = FakeRepository()
+      ..facets['album'] = const <FacetBucket>[
+        FacetBucket(
+          key: '01JZXA',
+          label: 'Kind of Blue',
+          count: 5,
+          entityPid: 'al-01JZXA',
+          artist: 'Miles Davis',
+          year: 1959,
+        ),
+        FacetBucket(
+          key: '01JZXB',
+          label: 'Mixtape',
+          count: 1,
+          entityPid: 'al-01JZXB',
+          year: 1998,
+        ),
+        FacetBucket(
+          key: '01JZXC',
+          label: 'Sessions',
+          count: 2,
+          entityPid: 'al-01JZXC',
+          artist: 'Nightjar',
+        ),
+        FacetBucket(
+          key: '01JZXD',
+          label: 'Untitled',
+          count: 3,
+          entityPid: 'al-01JZXD',
+        ),
+      ];
+    await _pump(
+      tester,
+      const MusicIndexScreen(dimension: MusicDimension.albums),
+      repository,
+    );
+    expect(_rows(tester), <(String, String?)>[
+      ('Kind of Blue', 'Miles Davis · 1959 · 5 tracks'),
+      ('Mixtape', '1998 · 1 track'),
+      ('Sessions', 'Nightjar · 2 tracks'),
+      ('Untitled', '3 tracks'),
+    ]);
+  });
+
+  testWidgets('two albums of one title are told apart', (tester) async {
+    FacetBucket hits(String key, String artist, int year) => FacetBucket(
+      key: key,
+      label: 'Greatest Hits',
+      count: 17,
+      entityPid: 'al-$key',
+      artist: artist,
+      year: year,
+    );
+    await _pump(
+      tester,
+      const MusicIndexScreen(dimension: MusicDimension.albums),
+      FakeRepository()
+        ..facets['album'] = <FacetBucket>[
+          hits('01JZXA', 'Queen', 1981),
+          hits('01JZXB', 'ABBA', 1975),
+        ],
+    );
+    expect(_rows(tester).map((row) => row.$2), <String>[
+      'Queen · 1981 · 17 tracks',
+      'ABBA · 1975 · 17 tracks',
+    ]);
+  });
 
   testWidgets('the rail stands inside the insets of the edge it is on, '
       'and the rows clear it there', (tester) async {
@@ -266,7 +423,7 @@ void main() {
       expect(rail.right, 900 - WaxScrollLane.width);
       expect(tester.getRect(find.byType(MediaListRow).first).right, rail.left);
       expect(
-        tester.getRect(find.byType(FilterChipRow)).right,
+        tester.getRect(find.byType(ListOrderChoice)).right,
         lessThanOrEqualTo(rail.left),
       );
       expect(
@@ -342,7 +499,7 @@ void main() {
         inner(rail),
       );
       expect(
-        from(tester.getRect(find.byType(FilterChipRow))),
+        from(tester.getRect(find.byType(ListOrderChoice))),
         greaterThanOrEqualTo(inner(rail)),
       );
       expect(
@@ -574,10 +731,8 @@ void main() {
     );
   });
 
-  testWidgets('the sort toggle restarts the listing in the other order', (
-    tester,
-  ) async {
-    final repository = FakeRepository()
+  testWidgets('another order restarts the listing in it', (tester) async {
+    final repository = _signedIn()
       ..facets['artist'] = <FacetBucket>[
         _artist('Zebra', count: 9),
         _artist('abba', count: 2),
@@ -587,18 +742,8 @@ void main() {
       const MusicIndexScreen(dimension: MusicDimension.artists),
       repository,
     );
-
-    // The e2e driver reaches this chip by identifier rather than by the
-    // copy below, which a translation sweep is free to reword.
-    expect(
-      find.bySemanticsIdentifier(SemanticsIds.indexSortCount),
-      findsOneWidget,
-    );
-
-    // The settings picker's own words for this FacetSort: one order, one
-    // name, so a stored default and the chip that arrives selected agree.
-    await tester.tap(find.text('Most first'));
-    await tester.pumpAndSettle();
+    await _choose(tester, 'artists', 'count');
+    expect(find.text('Most tracks'), findsOneWidget);
 
     // A separate listing with a cursor space of its own - the server
     // refuses a cursor carried across the two - so the request goes out
@@ -607,6 +752,31 @@ void main() {
     // And the rail goes with it: in count order the letters are scattered
     // down the list, so a rail beside it would be lying.
     expect(find.byType(FastScrollRail), findsNothing);
+  });
+
+  testWidgets('A to Z chosen again starts at the top, and the rail says so', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      const MusicIndexScreen(dimension: MusicDimension.artists),
+      _signedIn()
+        ..facets['artist'] = <FacetBucket>[
+          _artist('abba', count: 2),
+          _artist('Zebra', count: 9),
+        ],
+    );
+    String? marked() =>
+        tester.widget<FastScrollRail>(find.byType(FastScrollRail)).selected;
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.indexRailLetter('Z')),
+    );
+    await tester.pumpAndSettle();
+    expect(marked(), 'Z');
+
+    await _choose(tester, 'artists', 'count');
+    await _choose(tester, 'artists', 'label');
+    expect(marked(), isNull);
   });
 
   testWidgets('a bucket opens its own location, entity pid and all', (
@@ -860,109 +1030,51 @@ void main() {
     );
   });
 
-  testWidgets('an index opens in the order the account stored', (tester) async {
-    // Artists lead A-to-Z by default; this account said otherwise.
-    final repository = FakeRepository()
-      ..facets['artist'] = <FacetBucket>[_artist('Zebra'), _artist('abba')];
-    await _pump(
-      tester,
-      const MusicIndexScreen(dimension: MusicDimension.artists),
-      repository,
-      prefs: const Prefs(browseSorts: <String, String>{'artist': 'count'}),
-    );
+  testWidgets('a choice is stored and survives a new session', (tester) async {
+    final repository = _signedIn()
+      ..facets['album'] = <FacetBucket>[_album('Zebra'), _album('abba')];
+    const albums = MusicIndexScreen(dimension: MusicDimension.albums);
+    await _pump(tester, albums, repository);
+    expect(repository.facetSorts.last, FacetSort.label);
+    await _choose(tester, 'albums', 'added');
+    expect(repository.prefs.listOrders, <String, String>{'albums': 'added'});
 
-    expect(repository.facetSorts.last, FacetSort.count);
-    expect(
-      find.byType(FastScrollRail),
-      findsNothing,
-      reason: 'a rail over a biggest-first list would be lying about it',
-    );
+    // Another container: nothing but the account is left.
+    await _pump(tester, albums, repository);
+    expect(repository.facetSorts.last, FacetSort.added);
+    expect(find.text('Recently added'), findsOneWidget);
+    expect(find.byType(FastScrollRail), findsNothing);
   });
 
-  group('a toolbar sort is the index\'s own', () {
-    const authors = MusicIndexScreen(
-      dimension: BookDimension.authors,
-      domain: BrowseDomain.books,
-    );
-    const artists = MusicIndexScreen(dimension: MusicDimension.artists);
-    FakeRepository seeded() => FakeRepository()
+  testWidgets('choosing for authors leaves artists alone', (tester) async {
+    final repository = _signedIn()
       ..facets['artist'] = <FacetBucket>[_artist('Zebra'), _artist('abba')]
+      ..facets['narrator|kind|book'] = <FacetBucket>[_artist('Reader')]
       ..facets['author|kind|book'] = <FacetBucket>[_artist('Herbert')];
-
-    Future<void> show(
-      WidgetTester tester,
-      ProviderContainer container,
-      Widget screen,
-    ) async {
-      await pumpApp(tester, screen, container: container);
-    }
-
-    testWidgets('sorting Books > Authors leaves Music > Artists alone', (
-      tester,
-    ) async {
-      final repository = seeded();
-      final container = await _pump(tester, authors, repository);
-      await tester.tap(find.text('Most first'));
-      await tester.pumpAndSettle();
-      expect(repository.facetSorts.last, FacetSort.count);
-
-      await show(tester, container, artists);
-      expect(repository.facetSorts.last, FacetSort.label);
-
-      // And the books index keeps its own for the session.
-      await show(tester, container, authors);
-      expect(repository.facetSorts.last, FacetSort.count);
-    });
-
-    testWidgets('both open in the order stored for the dimension', (
-      tester,
-    ) async {
-      final repository = seeded();
-      final container = await _pump(
-        tester,
-        authors,
-        repository,
-        prefs: const Prefs(browseSorts: <String, String>{'artist': 'count'}),
-      );
-      expect(repository.facetSorts.last, FacetSort.count);
-      await show(tester, container, artists);
-      // The music index's own read, not the books one before it.
-      final read = repository.facetReads.last;
-      expect((read.facet, read.facetKey), ('kind', 'track'));
-      expect(read.sort, FacetSort.count);
-    });
-  });
-
-  testWidgets('setting the default outranks an earlier toolbar tap', (
-    tester,
-  ) async {
-    // The provider outlives its screen, so a session-local choice would
-    // otherwise make the setting look dead for the rest of the session.
-    final repository = FakeRepository()
-      ..facets['artist'] = <FacetBucket>[_artist('Zebra'), _artist('abba')];
+    MusicIndexScreen books(BookDimension dimension) =>
+        MusicIndexScreen(dimension: dimension, domain: BrowseDomain.books);
     final container = await _pump(
       tester,
-      const MusicIndexScreen(dimension: MusicDimension.artists),
+      books(BookDimension.authors),
       repository,
-      prefs: const Prefs(),
     );
-    final sort = container.read(musicIndexSortProvider(_artistsSort).notifier);
-    sort.select(FacetSort.count);
-    await tester.pumpAndSettle();
-    expect(
-      container.read(musicIndexSortProvider(_artistsSort)),
-      FacetSort.count,
-    );
+    await _choose(tester, 'authors', 'count');
+    expect(find.text('Most books'), findsOneWidget);
+    expect(repository.facetSorts.last, FacetSort.count);
 
-    container.read(prefsControllerProvider.notifier).state = const AsyncData(
-      Prefs(browseSorts: <String, String>{'artist': 'label'}),
+    await pumpApp(
+      tester,
+      const MusicIndexScreen(dimension: MusicDimension.artists),
+      container: container,
     );
-    await tester.pumpAndSettle();
-    expect(
-      container.read(musicIndexSortProvider(_artistsSort)),
-      FacetSort.label,
-      reason: 'a stored default set later wins over an earlier tap',
-    );
+    expect(repository.facetSorts.last, FacetSort.label);
+    expect(find.text('A to Z'), findsOneWidget);
+
+    await pumpApp(tester, books(BookDimension.narrators), container: container);
+    expect(repository.facetSorts.last, FacetSort.label);
+
+    await pumpApp(tester, books(BookDimension.authors), container: container);
+    expect(repository.facetSorts.last, FacetSort.count);
   });
 
   testWidgets('a listing opened cold names itself from what it loads', (
@@ -1439,29 +1551,6 @@ void main() {
 
     expect(repository.facetStartsAt.last, isNull);
     expect(find.text('Abba'), findsOneWidget);
-  });
-
-  testWidgets('dragging the sort chips does not fetch a page', (tester) async {
-    // The paging listener wraps the whole screen and the chips are a
-    // horizontal scroller inside it, sitting at pixel zero of a very
-    // short extent - which reads as "near the end" to anything that only
-    // looks at the numbers.
-    final repository = FakeRepository()
-      ..facets['artist'] = <FacetBucket>[
-        for (var i = 0; i < 3; i++) _artist('Artist $i'),
-      ];
-    await _pump(
-      tester,
-      const MusicIndexScreen(dimension: MusicDimension.artists),
-      repository,
-      size: const Size(400, 800),
-    );
-    final before = repository.facetSorts.length;
-
-    await tester.drag(find.byType(FilterChipRow), const Offset(-120, 0));
-    await tester.pumpAndSettle();
-
-    expect(repository.facetSorts, hasLength(before));
   });
 
   test('a bucket listing pages at the queue cap, not under it', () {
@@ -2269,5 +2358,49 @@ void main() {
       expect(find.text('[Unknown Author]'), findsNothing);
       expect(find.text('Unknown author'), findsOneWidget);
     });
+  });
+
+  // Last: the faces it loads stay loaded.
+  testWidgets('the longest order fits a narrow phone in Spanish', (
+    tester,
+  ) async {
+    await tester.runAsync(loadBundledType);
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpApp(
+      tester,
+      const MusicIndexScreen(dimension: MusicDimension.albums),
+      locale: const Locale('es'),
+      container: appContainer(
+        repo: _signedIn(listOrders: const {'albums': 'released'})
+          ..facets['album'] = <FacetBucket>[
+            for (var i = 0; i < 501; i++)
+              FacetBucket(
+                key: '$i',
+                label: 'Grandes éxitos $i',
+                count: 17,
+                entityPid: 'al-$i',
+                artist: 'Orquesta Filarmónica de la Ciudad de México',
+                year: 1981,
+              ),
+          ],
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('Lanzamiento más reciente'), findsOneWidget);
+    final count = find.text('500+ álbumes');
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: count, matching: find.byType(RichText)),
+    );
+    expect(
+      paragraph.size.width,
+      greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(double.infinity)),
+      reason: 'the count is whole, on one line',
+    );
+    expect(
+      tester.getRect(count).right,
+      lessThan(tester.getRect(find.byType(WaxChoice<ListOrder>)).left),
+    );
   });
 }

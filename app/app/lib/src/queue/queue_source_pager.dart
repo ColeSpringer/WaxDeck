@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
+import '../library/list_order.dart' show ListOrder;
 import '../music/music_controllers.dart';
 import '../providers.dart';
 import 'queue_drag.dart';
@@ -188,7 +189,7 @@ class RepositoryQueueSourcePager implements QueueSourcePager {
         final libraryScope = source.mediaType ?? MediaType.music;
         // A seeded window is walking a permutation, and the seed is what
         // keeps the pages of it from overlapping. Without one the
-        // library lists in its own order.
+        // library lists in the order the source names.
         final seed = source.seed;
         if (seed != null) {
           // Scoped in the request, not filtered after it, so a draw of
@@ -201,6 +202,16 @@ class RepositoryQueueSourcePager implements QueueSourcePager {
                 cursor: cursor,
                 limit: limit,
                 seed: seed,
+              )
+              .then((page) => _pageOf(page, null));
+        }
+        if (source.order == ListOrder.added) {
+          return (cursor, limit) => _repository
+              .browse(
+                DiscoveryList.recentlyAdded,
+                mediaType: libraryScope,
+                cursor: cursor,
+                limit: limit,
               )
               .then((page) => _pageOf(page, null));
         }

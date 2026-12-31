@@ -1163,24 +1163,37 @@ components:
             Absent means shown. A presentation preference, not a server
             filter: the bucket stays enumerated and drillable whatever
             this says.
-        browseSorts:
+        listOrders:
           type: object
           description: >
-            The order each browse index opens in, keyed by the dimension
-            name `GET /library/browse` spells (`genre`, `artist`,
-            `credit-artist`, `album-artist`, `album`, `release-group`,
-            `year`, `kind`, `author`, `narrator`, or
-            a `tag.<KEY>` dimension); values are that endpoint's `sort`
-            values. Sparse: a dimension with no entry opens in the
-            client's own default, so a write must merge rather than
-            replace. Capped at 32 entries.
+            The order this user last put each list in, by list. Every
+            list that offers a choice, its orders, and the one it opens in
+            without a choice (the first) are in `x-list-orders`; a list
+            that is not there has one order and no choice. Sparse, so a
+            write must merge rather than replace. A pair the table does
+            not hold is left out, on a write as on a read, and never
+            refused.
+
+
+            `label` is A to Z, `count` the most tracks or books first,
+            `added` what the library took in last, `released` the newest
+            release, `author` A to Z by author, `published` the show with
+            the newest episode, `followed` the show followed last, and
+            `updated` the playlist changed last. The order of a show's
+            episodes is kept with the show, in
+            `SubscriptionSettings.episodeOrder`.
           additionalProperties:
             type: string
-            description: >
-              A `sort` value (`count`, `label`, ...). A string, not a closed
-              enum, so a client keeps an order it does not know.
-          maxProperties: 32
-          example: { genre: label, year: count }
+          x-list-orders:
+            artists: [label, count]
+            albums: [label, added, released]
+            tracks: [label, added]
+            authors: [label, count]
+            narrators: [label, count]
+            books: [added, label, author]
+            podcasts: [published, label, followed]
+            playlists: [label, updated]
+          example: { artists: count, books: author }
         autoplay:
           type: boolean
           description: >

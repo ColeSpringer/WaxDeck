@@ -7,6 +7,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../artwork/art_source_label.dart';
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
+import '../library/list_order.dart';
 import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
@@ -89,7 +90,16 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
   @override
   Widget build(BuildContext context) {
     final detail = ref.watch(podcastDetailProvider(widget.pid));
-    final episodes = ref.watch(episodesProvider(widget.pid));
+    final order = ref.watch(episodeOrderProvider(widget.pid));
+    final read = ref.watch(episodesProvider(widget.pid));
+    // The rows of the order before are not this one's: their read is a
+    // load, not a refresh of what is drawn.
+    final turned =
+        read.isLoading &&
+        !read.hasError &&
+        read.value != null &&
+        read.value!.order != order;
+    final episodes = turned ? const AsyncLoading<EpisodeListState>() : read;
     final loaded = episodes.value?.items ?? const <EpisodeSummary>[];
     final view = watchPlayProgress(ref, loaded);
     final visible = _visible(loaded, view);
@@ -124,6 +134,7 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
                 pid: widget.pid,
                 detail: value,
                 onOpenSettings: () => _openSettings(context),
+                onFollowed: () => unawaited(_keepOrder()),
               ),
             ),
           ),
@@ -132,7 +143,7 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
           // full-viewport error card would be the working half of a
           // screen that says it is broken.
           if (!detail.hasError && detail.hasValue) ...<Widget>[
-            SliverToBoxAdapter(child: _toolbar(loaded)),
+            SliverToBoxAdapter(child: _toolbar(loaded, order)),
             _list(episodes, visible, view),
           ],
         ],
@@ -164,10 +175,13 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
     ];
   }
 
-  Widget _toolbar(List<EpisodeSummary> loaded) {
+  Widget _toolbar(List<EpisodeSummary> loaded, EpisodeOrder order) {
     final sizeClass = WaxSizeClass.of(context);
     final l10n = context.l10n;
     final seasons = <int>{
+      // The chosen one too, or a list started over from its other end takes
+      // away the chip that leaves it.
+      ?_season,
       for (final episode in loaded)
         if (episode.season != null) episode.season!,
     }.toList()..sort();
@@ -179,11 +193,39 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          SearchField(
-            label: l10n.podcastSearchShow,
-            hint: l10n.podcastSearchShow,
-            semanticsId: SemanticsIds.showEpisodeSearch,
-            onChanged: (value) => setState(() => _query = value),
+          // One row for both, so the order costs a phone no height.
+          LayoutBuilder(
+            builder: (context, constraints) => Row(
+              children: <Widget>[
+                Expanded(
+                  child: SearchField(
+                    label: l10n.podcastSearchShow,
+                    hint: l10n.podcastSearchShow,
+                    semanticsId: SemanticsIds.showEpisodeSearch,
+                    onChanged: (value) => setState(() => _query = value),
+                  ),
+                ),
+                const SizedBox(width: WaxSpace.s12),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth / 2,
+                  ),
+                  child: SortChoice<EpisodeOrder>(
+                    list: 'episodes',
+                    value: order,
+                    options: EpisodeOrder.values,
+                    nameOf: (order) => order.wireName,
+                    wordFor: (order) => switch (order) {
+                      EpisodeOrder.newest =>
+                        l10n.libraryListOrderNewestEpisodes,
+                      EpisodeOrder.oldest =>
+                        l10n.libraryListOrderOldestEpisodes,
+                    },
+                    onChanged: (order) => unawaited(_reorder(order)),
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: WaxSpace.s12),
           FilterChipRow(
@@ -226,6 +268,40 @@ class _ShowScreenState extends ConsumerState<ShowScreen> {
         ],
       ),
     );
+  }
+
+  /// Keeps an order chosen before the show was followed, now that it is.
+  Future<void> _keepOrder() async {
+    if (!mounted) return;
+    // The page hears of the follow a moment after it lands.
+    final followed = await ref.read(podcastDetailProvider(widget.pid).future);
+    if (!mounted) return;
+    final order = ref.read(episodeOrderProvider(widget.pid));
+    if (order != (followed.settings?.episodeOrder ?? EpisodeOrder.newest)) {
+      await _reorder(order);
+    }
+  }
+
+  Future<void> _reorder(EpisodeOrder order) async {
+    final asked = AskedFrom.of(context);
+    final l10n = context.l10n;
+    final title = ref.read(podcastDetailProvider(widget.pid)).value?.show.title;
+    final subject = 'order:${widget.pid}';
+    // Picked from rows the list no longer holds.
+    setState(_selected.clear);
+    try {
+      await ref.read(episodeOrderProvider(widget.pid).notifier).choose(order);
+      asked.settled(ShellChannel.podcasts, subject);
+    } on WaxDeckApiException catch (e) {
+      asked.failed(
+        explainError(l10n, e),
+        about: NotificationKind.podcasts,
+        location: WaxRoute.show(widget.pid),
+        channel: ShellChannel.podcasts,
+        subject: subject,
+        name: title,
+      );
+    }
   }
 
   Widget _selectionBar(List<EpisodeSummary> loaded) {
@@ -594,11 +670,15 @@ class _ShowHeader extends ConsumerWidget {
     required this.pid,
     required this.detail,
     required this.onOpenSettings,
+    required this.onFollowed,
   });
 
   final String pid;
   final PodcastDetail detail;
   final VoidCallback onOpenSettings;
+
+  /// Run once a follow made here has landed.
+  final VoidCallback onFollowed;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -701,10 +781,10 @@ class _ShowHeader extends ConsumerWidget {
                     name: show.title,
                   ),
                   final url => () => unawaited(
-                    guarded(
-                      notifier.subscribe,
-                      (asked) => settleFollowed(asked, url, pid),
-                    ),
+                    guarded(notifier.subscribe, (asked) {
+                      settleFollowed(asked, url, pid);
+                      onFollowed();
+                    }),
                   ),
                 },
               ),
@@ -782,10 +862,11 @@ class _ShowHeader extends ConsumerWidget {
     final episodes =
         ref.read(episodesProvider(pid)).value?.items ??
         const <EpisodeSummary>[];
-    final hasDownloads = episodes.any((e) => e.downloaded);
     final notifier = ref.read(podcastDetailProvider(pid).notifier);
     void settle(AskedFrom asked) => settleUnfollowed(asked, pid, episodes);
-    if (!hasDownloads) {
+    // Those loaded may be the end of the show with nothing fetched.
+    if ((detail.show.downloadedCount ?? 0) == 0 &&
+        !episodes.any((e) => e.downloaded)) {
       await guarded(notifier.unsubscribe, settle);
       return;
     }

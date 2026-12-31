@@ -12,6 +12,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/service"
 )
 
 // Subsonic bookmarks hold for every kind of item. A track's is its own,
@@ -151,7 +152,7 @@ func TestSubsonicBookmarkCapOnTheWire(t *testing.T) {
 	sub := decodeStatus[Subscription](t, h.postJSON(t, "/api/v1/podcasts", map[string]any{"url": feed.URL + "/feed.xml"}), 201, "subscribe")
 	filled := 0
 	for cursor := ""; ; {
-		eps, next, err := h.svc.Podcasts.Episodes(ctx, uc, sub.Show.Pid, cursor, 100)
+		eps, next, err := h.svc.Podcasts.Episodes(ctx, uc, sub.Show.Pid, service.EpisodesNewest, cursor, 100)
 		if err != nil {
 			t.Fatal(err)
 		}

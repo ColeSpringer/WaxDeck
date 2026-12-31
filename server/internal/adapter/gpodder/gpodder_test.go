@@ -563,7 +563,7 @@ func TestEpisodeActions(t *testing.T) {
 	if err != nil || len(subs) != 1 {
 		t.Fatalf("subscriptions = %d (%v), want 1", len(subs), err)
 	}
-	eps, _, err := e.svc.Podcasts.Episodes(e.ctx, e.uc, subs[0].Show.PID, "", 10)
+	eps, _, err := e.svc.Podcasts.Episodes(e.ctx, e.uc, subs[0].Show.PID, service.EpisodesNewest, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

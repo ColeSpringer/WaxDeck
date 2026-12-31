@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/player/play_progress.dart';
 import 'package:waxdeck/src/podcasts/add_podcast.dart';
 import 'package:waxdeck/src/podcasts/podcasts_controller.dart';
@@ -48,6 +49,24 @@ Future<void> _pump(
 Future<void> _openUrlPath(WidgetTester tester) async {
   await tester.tap(find.bySemanticsIdentifier(SemanticsIds.podcastAddByUrl));
   await tester.pumpAndSettle();
+}
+
+/// Follows a show that sorts first as the second page is asked for, which
+/// moves the last row of the page before into it.
+class _FollowedMeanwhile extends FakeRepository {
+  @override
+  Future<SubscriptionPage> listSubscriptions({String? cursor, int? limit}) {
+    if (cursor != null) addSubscription(testShow('pc-new', title: 'Aardvark'));
+    return super.listSubscriptions(cursor: cursor, limit: limit);
+  }
+}
+
+FakeRepository _follows(FakeRepository repo, int shows) {
+  for (var i = 1; i <= shows; i++) {
+    final at = '$i'.padLeft(3, '0');
+    repo.addSubscription(testShow('pc-$at', title: 'Show $at'));
+  }
+  return repo;
 }
 
 void main() {
@@ -135,8 +154,50 @@ void main() {
     await _pump(tester, repo);
 
     final page = await repo.listSubscriptions();
-    final sorted = sortSubscriptions(page.items, SubscriptionSort.recent);
+    final sorted = sortSubscriptions(page.items, ListOrder.published);
     expect(sorted.first.show.title, 'Zebra Daily');
+  });
+
+  testWidgets('its shelves say where they could not be read', (tester) async {
+    final repo = _follows(FakeRepository(), 1)
+      ..subscribedEpisodesError = const WaxDeckApiException(
+        code: 'internal',
+        message: 'boom',
+        statusCode: 500,
+      );
+    await _pump(tester, repo);
+    expect(find.text('Up next'), findsOneWidget);
+    expect(find.text('Latest episodes'), findsOneWidget);
+
+    repo.subscribedEpisodesError = null;
+    await tester.tap(find.text('Try again').first);
+    await tester.tap(find.text('Try again').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Try again'), findsNothing);
+  });
+
+  testWidgets('a list past one page shows every row', (tester) async {
+    await _pump(tester, _follows(FakeRepository(), 101));
+
+    expect(find.text('101 shows'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Show 101'),
+      600,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Show 101'), findsOneWidget);
+  });
+
+  testWidgets('a show followed while the list is read lists none twice', (
+    tester,
+  ) async {
+    final container = appContainer(repo: _follows(_FollowedMeanwhile(), 101));
+    addTearDown(container.dispose);
+    final rows = await container.read(subscriptionsProvider.future);
+
+    final pids = <String>[for (final row in rows) row.show.pid];
+    expect(pids, contains('pc-101'));
+    expect(pids.toSet(), hasLength(pids.length));
   });
 
   testWidgets('the shelves ask the podcast listing, not a discovery list', (
@@ -1164,6 +1225,20 @@ void main() {
     expect(find.text('Charlie Show'), findsOneWidget);
   });
 
+  testWidgets('an accented folder files under its letter', (tester) async {
+    final repo = FakeRepository();
+    for (final folder in <String>['Zeta', 'Ópera', 'Mornings']) {
+      repo.addSubscription(
+        testShow('pc-$folder', title: 'In $folder'),
+        settings: SubscriptionSettings(folder: folder),
+      );
+    }
+    await _pump(tester, repo);
+    double at(String name) => tester.getTopLeft(find.text(name)).dy;
+    expect(at('Mornings'), lessThan(at('Ópera')));
+    expect(at('Ópera'), lessThan(at('Zeta')));
+  });
+
   testWidgets('a folder points down while open and right once closed', (
     tester,
   ) async {
@@ -1219,7 +1294,7 @@ void main() {
       final sorted = sortSubscriptions(<Subscription>[
         sub('Older', published: DateTime.utc(2026, 1)),
         sub('Newer', published: DateTime.utc(2026, 7)),
-      ], SubscriptionSort.recent);
+      ], ListOrder.published);
       expect(sorted.map((s) => s.show.title), <String>['Newer', 'Older']);
     });
 
@@ -1229,16 +1304,31 @@ void main() {
       final sorted = sortSubscriptions(<Subscription>[
         sub('Silent'),
         sub('Loud', published: DateTime.utc(2026, 1)),
-      ], SubscriptionSort.recent);
+      ], ListOrder.published);
       expect(sorted.map((s) => s.show.title), <String>['Loud', 'Silent']);
     });
 
-    test('title sorts case-insensitively', () {
+    test('recently followed leads with the show followed last', () {
       final sorted = sortSubscriptions(<Subscription>[
-        sub('zebra'),
-        sub('Apple'),
-      ], SubscriptionSort.title);
-      expect(sorted.map((s) => s.show.title), <String>['Apple', 'zebra']);
+        sub('First', added: DateTime.utc(2026, 1)),
+        sub('Last', added: DateTime.utc(2026, 7)),
+      ], ListOrder.followed);
+      expect(sorted.map((s) => s.show.title), <String>['Last', 'First']);
+    });
+
+    test('by title they stay as the server has them, and so do ties', () {
+      final served = <Subscription>[
+        sub('Nadie sabe nada'),
+        sub('Órbita Laika'),
+        sub('Zeta'),
+      ];
+      for (final order in OrderedList.podcasts.orders) {
+        expect(
+          sortSubscriptions(served, order).map((s) => s.show.title),
+          <String>['Nadie sabe nada', 'Órbita Laika', 'Zeta'],
+          reason: order.name,
+        );
+      }
     });
   });
 

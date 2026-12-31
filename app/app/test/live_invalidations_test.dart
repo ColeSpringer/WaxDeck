@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/artwork/artwork_store.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
+import 'package:waxdeck/src/books/books_controller.dart';
 import 'package:waxdeck/src/connect/connect_bus.dart';
 import 'package:waxdeck/src/home/home_shelves.dart';
 import 'package:waxdeck/src/music/index_screen.dart';
@@ -27,6 +28,7 @@ import 'package:waxdeck/src/shell/router.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/stats/stats_controller.dart';
 import 'package:waxdeck/src/sync/catalog_cursor.dart';
+import 'package:waxdeck/src/sync/catalog_reads.dart';
 import 'package:waxdeck/src/sync/live_invalidations.dart';
 import 'package:waxdeck/src/sync/refresh_pacing.dart';
 import 'package:waxdeck/src/sync/server_event_bus.dart';
@@ -397,6 +399,39 @@ void main() {
       expect(detailReads(), details, reason: 'no rule reads a position');
       expect(b.repo.browseCalls.length, browses, reason: 'no shelf moved');
       expect(b.repo.prefsReads, prefs, reason: 'no user pass at all');
+      b.container.dispose();
+      await tester.pump();
+    });
+
+    testWidgets('the books hub\'s Continue listening is read again for a '
+        'position, a finish and a catalog change', (tester) async {
+      final b = await _bindWeb();
+      b.repo
+        ..libraryItems.add(testItem('bk-1', mediaType: MediaType.audiobook))
+        ..playPositions['bk-1'] = 1000;
+      b.container.listen(booksContinueProvider, (_, _) {});
+      final shelf = await b.container.read(booksContinueProvider.future);
+      expect(shelf.items.map((book) => book.pid), <String>['bk-1']);
+      int reads() => b.repo.browseCalls
+          .where((call) => call.mediaType == MediaType.audiobook)
+          .length;
+      b.bus.add(_report(1000, minute: 1));
+      await tester.pump(const Duration(seconds: 6));
+
+      var before = reads();
+      b.bus.add(_report(90000, minute: 2));
+      await tester.pump(const Duration(seconds: 6));
+      expect(reads(), before + 1);
+
+      before = reads();
+      b.bus.add(_report(214000, finished: true, minute: 3));
+      await tester.pump(const Duration(seconds: 6));
+      expect(reads(), before + 1);
+
+      before = reads();
+      b.container.read(catalogFanOutProvider).sweep(CatalogRefresh.head);
+      await tester.pump(const Duration(seconds: 1));
+      expect(reads(), before + 1);
       b.container.dispose();
       await tester.pump();
     });

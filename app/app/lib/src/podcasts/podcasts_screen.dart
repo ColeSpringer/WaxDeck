@@ -9,8 +9,10 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/artwork_providers.dart';
 import '../diagnostics/defect_log.dart';
+import '../home/item_shelf.dart' show FailedShelf;
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
+import '../library/list_order.dart';
 import '../notifications/notifications_controller.dart';
 import '../presenters/media_tiles.dart';
 import '../providers.dart';
@@ -39,7 +41,7 @@ class PodcastsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final subscriptions = ref.watch(subscriptionsProvider);
-    final sort = ref.watch(subscriptionSortProvider);
+    final order = ref.watch(listOrderProvider(OrderedList.podcasts));
     // A server whose podcasts are off refuses every subscribe, so none of
     // the doors to one is offered.
     final podcastsOn = ref.watch(podcastsOnProvider);
@@ -64,7 +66,9 @@ class PodcastsScreen extends ConsumerWidget {
       slivers: <Widget>[
         const SliverToBoxAdapter(child: _UpNextShelf()),
         AsyncSliverFace<List<Subscription>>(
-          state: subscriptions,
+          state: ref.watch(listOrdersKnownProvider)
+              ? subscriptions
+              : const AsyncLoading<List<Subscription>>(),
           skeleton: SkeletonShape.grid,
           errorTitle: l10n.podcastsLoadError,
           onRetry: () => ref.invalidate(subscriptionsProvider),
@@ -84,7 +88,7 @@ class PodcastsScreen extends ConsumerWidget {
             ),
           ),
           builder: (context, value) =>
-              _Subscriptions(subscriptions: sortSubscriptions(value, sort)),
+              _Subscriptions(subscriptions: sortSubscriptions(value, order)),
         ),
         const SliverToBoxAdapter(child: _LatestEpisodes()),
       ],
@@ -92,15 +96,14 @@ class PodcastsScreen extends ConsumerWidget {
   }
 }
 
-/// Sort and the OPML doors. In an overflow rather than on the bar: they
-/// are the things a listener reaches for twice a year, and the bar's room
-/// belongs to adding a show and to search.
+/// The OPML doors. In an overflow rather than on the bar: they are the
+/// things a listener reaches for twice a year, and the bar's room belongs to
+/// adding a show and to search.
 class _HubOverflow extends ConsumerWidget {
   const _HubOverflow();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sort = ref.watch(subscriptionSortProvider);
     final picker = ref.watch(filePickerProvider);
     final podcastsOn = ref.watch(podcastsOnProvider);
     final l10n = context.l10n;
@@ -109,15 +112,6 @@ class _HubOverflow extends ConsumerWidget {
       label: l10n.podcastMore,
       semanticsId: SemanticsIds.podcastOverflow,
       items: <WaxMenuItem<String>>[
-        for (final choice in SubscriptionSort.values)
-          WaxMenuItem<String>(
-            value: 'sort:${choice.name}',
-            // The whole row rather than a lower-cased noun dropped into
-            // a frame: the frame's shape is the language's business.
-            label: l10n.podcastSortRow(choice.name),
-            selected: choice == sort,
-            semanticsId: SemanticsIds.podcastSort(choice.name),
-          ),
         WaxMenuItem<String>(
           value: 'export',
           label: l10n.podcastOpmlExport,
@@ -135,15 +129,6 @@ class _HubOverflow extends ConsumerWidget {
           ),
       ],
       onSelected: (choice) {
-        if (choice.startsWith('sort:')) {
-          final name = choice.substring('sort:'.length);
-          final chosen = SubscriptionSort.values.firstWhere(
-            (s) => s.name == name,
-            orElse: () => SubscriptionSort.recent,
-          );
-          ref.read(subscriptionSortProvider.notifier).select(chosen);
-          return;
-        }
         switch (choice) {
           case 'export':
             unawaited(_exportOpml(context, ref));
@@ -290,13 +275,20 @@ class _UpNextShelf extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final read = ref.watch(upNextEpisodesProvider);
+    if (!read.hasValue && read.hasError) {
+      return FailedShelf(
+        shelf: 'podcasts-up-next',
+        title: context.l10n.podcastUpNextTitle,
+        onRetry: () => ref.invalidate(upNextEpisodesProvider),
+      );
+    }
     // A position the stream reported after the shelf was read: a
     // checkpoint moves the ring without the shelf being read again. This
     // shelf's own episodes only, since the reports are replaced whole on
     // every report, for any item.
     final rows = <ShelfEpisode>[
-      for (final row
-          in ref.watch(upNextEpisodesProvider).value ?? const <ShelfEpisode>[])
+      for (final row in read.value ?? const <ShelfEpisode>[])
         ShelfEpisode(
           episode: row.episode,
           progress: newerProgress(
@@ -381,23 +373,39 @@ class _Subscriptions extends ConsumerWidget {
     final sizeClass = WaxSizeClass.of(context);
     final groups = groupByFolder(subscriptions);
     final folders = groups.keys.where((name) => name.isNotEmpty).toList()
-      ..sort();
+      ..sort((a, b) => foldForSearch(a).compareTo(foldForSearch(b)));
     final loose = groups[''] ?? const <Subscription>[];
 
-    // No folders: one grid, and no section header over it either. The
-    // screen's own title already says what these are.
-    if (folders.isEmpty) {
-      return SliverPadding(
-        padding: sizeClass.gutter,
-        sliver: _ShowGrid(subscriptions: loose),
-      );
-    }
-    return SliverList.list(
-      children: <Widget>[
-        for (final folder in folders)
-          _FolderGroup(name: folder, subscriptions: groups[folder]!),
-        if (loose.isNotEmpty)
-          _FolderGroup(name: '', subscriptions: loose, expandable: false),
+    return SliverMainAxisGroup(
+      slivers: <Widget>[
+        SliverToBoxAdapter(
+          child: ListHeaderRow(
+            padding: sizeClass.gutter.copyWith(bottom: WaxSpace.s8),
+            leading: Text(
+              context.l10n.podcastsCount(subscriptions.length),
+              style: WaxType.caption.copyWith(
+                color: WaxColors.of(context).textTertiary,
+              ),
+            ),
+            sort: const ListOrderChoice(OrderedList.podcasts),
+          ),
+        ),
+        // No folders: one grid, and no section header over it either. The
+        // screen's own title already says what these are.
+        if (folders.isEmpty)
+          SliverPadding(
+            padding: sizeClass.gutter,
+            sliver: _ShowGrid(subscriptions: loose),
+          )
+        else
+          SliverList.list(
+            children: <Widget>[
+              for (final folder in folders)
+                _FolderGroup(name: folder, subscriptions: groups[folder]!),
+              if (loose.isNotEmpty)
+                _FolderGroup(name: '', subscriptions: loose, expandable: false),
+            ],
+          ),
       ],
     );
   }
@@ -594,8 +602,15 @@ class _LatestEpisodes extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final latest =
-        ref.watch(latestEpisodesProvider).value ?? const <ShelfEpisode>[];
+    final read = ref.watch(latestEpisodesProvider);
+    if (!read.hasValue && read.hasError) {
+      return FailedShelf(
+        shelf: 'podcasts-latest',
+        title: context.l10n.podcastLatestTitle,
+        onRetry: () => ref.invalidate(latestEpisodesProvider),
+      );
+    }
+    final latest = read.value ?? const <ShelfEpisode>[];
     if (latest.isEmpty) return const SizedBox(height: WaxSpace.s32);
     final sizeClass = WaxSizeClass.of(context);
     final store = ref.watch(artworkStoreProvider);

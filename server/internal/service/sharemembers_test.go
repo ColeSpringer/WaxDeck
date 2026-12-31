@@ -14,7 +14,7 @@ func showEpisodePIDs(t *testing.T, f stubFeedFixture, showPID string) []string {
 	var out []string
 	cursor := ""
 	for {
-		rows, next, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, showPID, cursor, 200)
+		rows, next, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, showPID, EpisodesNewest, cursor, 200)
 		if err != nil {
 			t.Fatal(err)
 		}

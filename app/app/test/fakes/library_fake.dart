@@ -169,6 +169,24 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
         return a.label.toLowerCase().compareTo(b.label.toLowerCase());
       });
     }
+    // The newest year first, those without one behind it, and the newest
+    // pid first, as the server has the two.
+    int yearOf(FacetBucket b) => b.year ?? int.tryParse(b.key) ?? 0;
+    if (sort == FacetSort.released) {
+      all.sort((a, b) {
+        if (a.unknown != b.unknown) return a.unknown ? 1 : -1;
+        final byYear = yearOf(b).compareTo(yearOf(a));
+        return byYear != 0
+            ? byYear
+            : a.label.toLowerCase().compareTo(b.label.toLowerCase());
+      });
+    }
+    if (sort == FacetSort.added) {
+      all.sort((a, b) {
+        if (a.unknown != b.unknown) return a.unknown ? 1 : -1;
+        return b.key.compareTo(a.key);
+      });
+    }
     var start = cursor == null ? 0 : int.parse(cursor);
     if (startsAt != null) {
       // The server's rule: at-or-after, real buckets only.
@@ -209,6 +227,9 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
   /// So a test can tell a bucket-wide shuffle from a page of it.
   final List<({String facet, String facetKey, int? seed})> scopedBrowses = [];
 
+  /// Thrown by [browse] for a list named here.
+  final Map<DiscoveryList, Object> browseErrors = {};
+
   /// When set, every [browse] waits on it before answering, so a shelf
   /// can be held loading while a test looks at what it draws meanwhile.
   Completer<void>? browseGate;
@@ -231,6 +252,7 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
   }) async {
     browseCalls.add((list: list, mediaType: mediaType));
     await browseGate?.future;
+    if (browseErrors[list] case final error?) throw error;
     if (facet != null) {
       scopedBrowses.add((facet: facet, facetKey: facetKey ?? '', seed: seed));
     }
@@ -254,11 +276,13 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
     }
     final scripted = browseLists[list];
     if (scripted != null) {
-      return ItemPage(
-        items: _visible(<ItemSummary>[
+      return _page(
+        <ItemSummary>[
           for (final item in scripted)
             if (mediaType == null || item.mediaType == mediaType) item,
-        ]),
+        ],
+        cursor: cursor,
+        limit: limit,
       );
     }
     final page = await listItems(

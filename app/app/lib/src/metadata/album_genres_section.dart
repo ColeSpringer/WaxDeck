@@ -172,6 +172,7 @@ class _AlbumGenresSectionState extends ConsumerState<AlbumGenresSection> {
             dimension: MusicDimension.albums,
             segment: pid,
             domain: BrowseDomain.wholeLibrary,
+            order: null,
           )),
         )
         .value

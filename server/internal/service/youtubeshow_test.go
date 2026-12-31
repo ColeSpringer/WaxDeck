@@ -275,7 +275,7 @@ func (f showArtFixture) pageOf(t *testing.T, limit int) []EpisodeSummary {
 	t.Helper()
 	var all []EpisodeSummary
 	for cursor := ""; ; {
-		eps, next, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, f.show, cursor, limit)
+		eps, next, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, f.show, EpisodesNewest, cursor, limit)
 		if err != nil {
 			t.Fatal(err)
 		}

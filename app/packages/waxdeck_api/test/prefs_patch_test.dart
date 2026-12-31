@@ -53,62 +53,62 @@ void main() {
     });
   });
 
-  group('the browse sorts', () {
-    // Merged per dimension rather than replaced, as setBrowseSort writes
-    // them: another device's sort for another dimension is not this
-    // change's to overwrite.
-    const sorted = Prefs(browseSorts: {'genre': 'count', 'year': 'name'});
+  group('the list orders', () {
+    // Merged per list rather than replaced, as setListOrder writes them:
+    // another device's order for another list is not this change's to
+    // overwrite.
+    const ordered = Prefs(listOrders: {'artists': 'count', 'albums': 'label'});
 
-    test('a patch names only the sort that changed', () {
-      final to = sorted.copyWith(
-        browseSorts: {'genre': 'count', 'year': 'added'},
+    test('a patch names only the order that changed', () {
+      final to = ordered.copyWith(
+        listOrders: {'artists': 'count', 'albums': 'added'},
       );
 
-      expect(prefsPatch(sorted, to), {
-        'browseSorts': {'year': 'added'},
+      expect(prefsPatch(ordered, to), {
+        'listOrders': {'albums': 'added'},
       });
     });
 
-    test('a patch names a sort that went as null', () {
-      final to = sorted.copyWith(browseSorts: {'genre': 'count'});
+    test('a patch names an order that went as null', () {
+      final to = ordered.copyWith(listOrders: {'artists': 'count'});
 
-      expect(prefsPatch(sorted, to), {
-        'browseSorts': {'year': null},
+      expect(prefsPatch(ordered, to), {
+        'listOrders': {'albums': null},
       });
     });
 
-    test('a sort patch merges into the sorts the document holds', () {
-      const elsewhere = Prefs(browseSorts: {'genre': 'count'});
+    test('an order merges into those the document holds', () {
+      const elsewhere = Prefs(listOrders: {'artists': 'count'});
 
       final patched = applyPrefsPatch(elsewhere, {
-        'browseSorts': {'year': 'added'},
+        'listOrders': {'albums': 'added'},
       });
 
-      expect(patched.browseSorts, {'genre': 'count', 'year': 'added'});
+      expect(patched.listOrders, {'artists': 'count', 'albums': 'added'});
     });
 
-    test('a null sort removes that sort alone', () {
-      final patched = applyPrefsPatch(sorted, {
-        'browseSorts': {'year': null},
+    test('a null order removes that order alone', () {
+      final patched = applyPrefsPatch(ordered, {
+        'listOrders': {'albums': null},
       });
 
-      expect(patched.browseSorts, {'genre': 'count'});
+      expect(patched.listOrders, {'artists': 'count'});
     });
 
-    test('two waiting patches keep both sorts', () {
+    test('two waiting patches keep both orders', () {
       expect(
         mergePrefsPatches(
           {
-            'browseSorts': {'year': 'name'},
+            'listOrders': {'albums': 'label'},
             'locale': 'es',
           },
           {
-            'browseSorts': {'genre': 'count'},
+            'listOrders': {'artists': 'count'},
             'pinned': ['AL-1'],
           },
         ),
         {
-          'browseSorts': {'year': 'name', 'genre': 'count'},
+          'listOrders': {'albums': 'label', 'artists': 'count'},
           'locale': 'es',
           'pinned': ['AL-1'],
         },
@@ -119,14 +119,14 @@ void main() {
       expect(
         unsettledPrefsPatch(
           {
-            'browseSorts': {'year': 'name', 'genre': 'count'},
+            'listOrders': {'albums': 'label', 'artists': 'count'},
           },
           {
-            'browseSorts': {'year': 'name'},
+            'listOrders': {'albums': 'label'},
           },
         ),
         {
-          'browseSorts': {'genre': 'count'},
+          'listOrders': {'artists': 'count'},
         },
       );
     });
@@ -184,11 +184,11 @@ void main() {
       expect(
         unsettledPrefsPatch(
           {
-            'browseSorts': {'year': 'name', 'genre': 'count'},
+            'listOrders': {'year': 'name', 'genre': 'count'},
             'locale': null,
           },
           {
-            'browseSorts': {'genre': 'count', 'year': 'name'},
+            'listOrders': {'genre': 'count', 'year': 'name'},
             'locale': null,
           },
         ),
@@ -236,7 +236,7 @@ void main() {
         radioScrobbleOptOut: false,
         identifyOptOut: true,
         browseShowUnknown: false,
-        browseSorts: {'genre': 'count', 'year': 'name'},
+        listOrders: {'genre': 'count', 'year': 'name'},
         autoplay: false,
       );
 
@@ -254,7 +254,7 @@ void main() {
       expect(patched.radioScrobbleOptOut, isFalse);
       expect(patched.identifyOptOut, isTrue);
       expect(patched.browseShowUnknown, isFalse);
-      expect(patched.browseSorts, {'genre': 'count', 'year': 'name'});
+      expect(patched.listOrders, {'genre': 'count', 'year': 'name'});
       expect(patched.autoplay, isFalse);
     });
   });

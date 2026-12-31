@@ -54,7 +54,7 @@ func newRetentionShow(t *testing.T) retentionShow {
 		t.Fatal(err)
 	}
 	s.show = sub.Show.PID
-	eps, _, err := svc.Podcasts.Episodes(ctx, admin, s.show, "", 10)
+	eps, _, err := svc.Podcasts.Episodes(ctx, admin, s.show, EpisodesNewest, "", 10)
 	if err != nil || len(eps) != 3 {
 		t.Fatalf("episodes = %+v (%v), want three", eps, err)
 	}
@@ -105,7 +105,7 @@ func (s retentionShow) keep(t *testing.T, uc *UserCtx, n int64) {
 // downloaded names the show's episodes on the server, newest first.
 func (s retentionShow) downloaded(t *testing.T) []string {
 	t.Helper()
-	eps, _, err := s.svc.Podcasts.Episodes(s.ctx, s.admin, s.show, "", 10)
+	eps, _, err := s.svc.Podcasts.Episodes(s.ctx, s.admin, s.show, EpisodesNewest, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

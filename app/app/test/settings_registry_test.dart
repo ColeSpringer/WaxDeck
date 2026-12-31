@@ -3,7 +3,7 @@ import 'package:waxdeck/src/desktop/desktop_ports.dart';
 import 'package:waxdeck/src/desktop/tray_binder.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
-import 'package:waxdeck/src/music/music_controllers.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/settings/setting_anchor.dart';
 import 'package:waxdeck/src/settings/settings_registry.dart';
@@ -39,8 +39,7 @@ void main() {
         'shared-stats',
         'spoken-transition',
         'timezone',
-        for (final dimension in MusicDimension.values)
-          'browse-sort-${dimension.segment}',
+        for (final list in OrderedList.values) list.setting,
         'pinned',
         'radioFavorites',
       ])
@@ -48,7 +47,7 @@ void main() {
     ];
     expect(names, isNot(contains(null)));
     expect(names.toSet(), hasLength(names.length));
-    expect(names, containsAll(['Crossfade length', 'Albums order']));
+    expect(names, containsAll(['Crossfade length', 'Order of albums']));
   });
 
   group('the fold both searches share', () {

@@ -6,9 +6,11 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/artwork_providers.dart';
+import '../home/item_shelf.dart' show FailedShelf;
 import '../l10n/l10n.dart';
 import '../library/hub_tiles.dart';
 import '../library/item_play.dart';
+import '../library/list_order.dart';
 import '../music/music_controllers.dart';
 import '../player/play_progress.dart';
 import '../presenters/media_tiles.dart';
@@ -18,6 +20,7 @@ import '../shell/paged_scroll.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/tab_root_actions.dart';
+import '../sync/streamed_play_states.dart';
 import '../uploads/add_to_library.dart';
 import 'book_dimension.dart';
 import 'books_controller.dart';
@@ -60,15 +63,26 @@ class _BooksScreenState extends ConsumerState<BooksScreen> with PagedScroll {
   double get pageAhead => 600;
 
   @override
-  void loadMore() => ref.read(booksProvider.notifier).loadMore();
+  void loadMore() {
+    if (!ref.read(listOrdersKnownProvider)) return;
+    ref.read(booksProvider.notifier).loadMore();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(booksProvider);
-    final view = ref.watch(bookViewProvider);
+    final read = ref.watch(listOrdersKnownProvider)
+        ? ref.watch(booksProvider)
+        : const AsyncLoading<BooksState>();
+    final filter = ref.watch(bookFilterProvider);
+    final order = ref.watch(listOrderProvider(OrderedList.books));
+    // What is held in another order is the wait for this one, not this
+    // one's books.
+    final state = read.hasError || read.value?.order == order
+        ? read
+        : const AsyncLoading<BooksState>();
     final loaded = state.value?.books ?? const <ItemSummary>[];
     final progress = watchPlayProgress(ref, loaded);
-    final shown = arrangeBooks(loaded, view, progress);
+    final shown = arrangeBooks(loaded, filter, progress);
     final l10n = context.l10n;
     final canUpload = canAddToLibrary(ref);
     // The chips narrow the loaded pages, so a shelf drawn shorter than
@@ -100,17 +114,17 @@ class _BooksScreenState extends ConsumerState<BooksScreen> with PagedScroll {
             onPressed: () =>
                 showAddToLibrarySheet(context, ref, fixed: MediaType.audiobook),
           ),
-        const _HubOverflow(),
         ...tabRootActions,
       ],
       slivers: <Widget>[
         HubTiles(tiles: _tiles(l10n), semanticsIdOf: SemanticsIds.bookTile),
         const SliverToBoxAdapter(child: SizedBox(height: WaxSpace.s16)),
-        SliverToBoxAdapter(
-          child: _ContinueShelf(books: loaded, progress: progress),
-        ),
+        const SliverToBoxAdapter(child: _ContinueShelf()),
         const SliverToBoxAdapter(child: _SeriesShelf()),
-        if (loaded.isNotEmpty) const SliverToBoxAdapter(child: _AllHeader()),
+        // Off what is held in any order, so the control stays through the
+        // change it made.
+        if (read.value?.books.isNotEmpty ?? false)
+          const SliverToBoxAdapter(child: _AllHeader()),
         AsyncSliverFace<BooksState>(
           state: state,
           skeleton: SkeletonShape.grid,
@@ -156,12 +170,12 @@ class _BooksScreenState extends ConsumerState<BooksScreen> with PagedScroll {
                 // The whole sentence per chip rather than the chip's own
                 // word lower-cased into a frame: the casing was an
                 // English rule, and the frame is the language's business.
-                message: l10n.booksFilterEmptyMessage(view.filter.name),
+                message: l10n.booksFilterEmptyMessage(filter.name),
                 glyph: WaxIcons.filter,
                 actionLabel: l10n.booksShowAll,
                 onAction: () => ref
-                    .read(bookViewProvider.notifier)
-                    .filterBy(BookFilter.all),
+                    .read(bookFilterProvider.notifier)
+                    .select(BookFilter.all),
               ),
             ),
           },
@@ -196,64 +210,44 @@ class _BooksScreenState extends ConsumerState<BooksScreen> with PagedScroll {
   }
 }
 
-/// Sort, in an overflow rather than on the bar: the bar's room belongs to
-/// search, and an order is something a listener sets once.
-class _HubOverflow extends ConsumerWidget {
-  const _HubOverflow();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final view = ref.watch(bookViewProvider);
-    final l10n = context.l10n;
-    return WaxMenuButton<String>(
-      glyph: WaxIcons.more,
-      label: l10n.booksMore,
-      semanticsId: SemanticsIds.booksHubOverflow,
-      items: <WaxMenuItem<String>>[
-        for (final sort in BookSort.values)
-          WaxMenuItem<String>(
-            value: sort.name,
-            label: l10n.booksSortRow(sort.name),
-            selected: sort == view.sort,
-            semanticsId: SemanticsIds.bookSort(sort.name),
-          ),
-      ],
-      onSelected: (name) =>
-          ref.read(bookViewProvider.notifier).sortBy(BookSort.byName(name)),
-    );
-  }
-}
-
-/// The grid's heading, and the finished/unfinished chips under it.
+/// The grid's heading with its order, and the finished/unfinished chips
+/// under it.
 class _AllHeader extends ConsumerWidget {
   const _AllHeader();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final view = ref.watch(bookViewProvider);
+    final filter = ref.watch(bookFilterProvider);
     final sizeClass = WaxSizeClass.of(context);
     final l10n = context.l10n;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Padding(
+        ListHeaderRow(
           padding: sizeClass.gutter,
-          child: SectionHeader(title: l10n.booksAllTitle),
+          // The gap the heading keeps under itself, over it as well, so its
+          // words sit level with the control's.
+          leading: Padding(
+            padding: const EdgeInsets.only(top: WaxSpace.s12),
+            child: SectionHeader(title: l10n.booksAllTitle),
+          ),
+          sort: const ListOrderChoice(OrderedList.books),
         ),
+        const SizedBox(height: WaxSpace.s8),
         FilterChipRow(
           padding: sizeClass.gutter,
-          selected: view.filter.name,
+          selected: filter.name,
           chips: <WaxFilterChip>[
-            for (final filter in BookFilter.values)
+            for (final choice in BookFilter.values)
               WaxFilterChip(
-                name: filter.name,
-                label: filter.labelOf(l10n),
-                semanticsId: SemanticsIds.bookFinishedFilter(filter.name),
+                name: choice.name,
+                label: choice.labelOf(l10n),
+                semanticsId: SemanticsIds.bookFinishedFilter(choice.name),
               ),
           ],
           onSelect: (name) => ref
-              .read(bookViewProvider.notifier)
-              .filterBy(BookFilter.byName(name)),
+              .read(bookFilterProvider.notifier)
+              .select(BookFilter.byName(name)),
         ),
         const SizedBox(height: WaxSpace.s12),
       ],
@@ -263,14 +257,34 @@ class _AllHeader extends ConsumerWidget {
 
 /// What is part way through, with how much is left.
 class _ContinueShelf extends ConsumerWidget {
-  const _ContinueShelf({required this.books, required this.progress});
-
-  final List<ItemSummary> books;
-  final PlayProgressView progress;
+  const _ContinueShelf();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final reading = continueListening(books, progress);
+    final async = ref.watch(booksContinueProvider);
+    final read = async.value;
+    if (read == null) {
+      if (!async.hasError) return const SizedBox.shrink();
+      return FailedShelf(
+        shelf: 'books-continue',
+        title: context.l10n.booksContinueTitle,
+        onRetry: () => ref.invalidate(booksContinueProvider),
+      );
+    }
+    // With a position the stream reported after the shelf was read: a
+    // checkpoint moves the ring, and a book finished or started over
+    // leaves, without the shelf being read again.
+    final progress = <String, PlayProgress>{
+      for (final book in read.items)
+        book.pid: newerProgress(
+          read.progress[book.pid],
+          ref.watch(streamedPlayStatesProvider.select((all) => all[book.pid])),
+        ),
+    };
+    final reading = <ItemSummary>[
+      for (final book in read.items)
+        if (progress[book.pid]!.inProgress) book,
+    ];
     if (reading.isEmpty) return const SizedBox.shrink();
     final store = ref.watch(artworkStoreProvider);
     final l10n = context.l10n;
@@ -280,7 +294,7 @@ class _ContinueShelf extends ConsumerWidget {
     void resume(WidgetRef ref, int at) {
       if (at < 0) return;
       final book = reading[at];
-      playOrResumeItem(ref, book, progress[book.pid]);
+      playOrResumeItem(ref, book, progress[book.pid]!);
     }
 
     final tiles = <MediaTileData>[
@@ -290,7 +304,7 @@ class _ContinueShelf extends ConsumerWidget {
           l10n: l10n,
           wax: wax,
           store: store,
-          progress: progress[book.pid],
+          progress: progress[book.pid]!,
           // Its own handle, not the grid card's. A half-heard book is on
           // this shelf *and* in the grid below, so one handle would name
           // two controls and leave a spec picking by document order
@@ -311,7 +325,7 @@ class _ContinueShelf extends ConsumerWidget {
         playSemanticsIdAt: (at) =>
             SemanticsIds.bookContinuePlay(reading[at].pid),
         playLabelAt: (at) =>
-            resumeLabel(l10n, reading[at], progress[reading[at].pid]),
+            resumeLabel(l10n, reading[at], progress[reading[at].pid]!),
         onMoreItem: (tile) {
           final at = tiles.indexOf(tile);
           if (at < 0) return;
@@ -320,7 +334,7 @@ class _ContinueShelf extends ConsumerWidget {
               context,
               ref,
               reading[at],
-              progress[reading[at].pid],
+              progress[reading[at].pid]!,
               withOpen: true,
             ),
           );
@@ -343,8 +357,15 @@ class _SeriesShelf extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // The shelf's own read, which stops as soon as it has enough tiles;
     // the drained list is the index's and the merge picker's.
-    final series =
-        ref.watch(bookSeriesShelfProvider).value ?? const <BookSeries>[];
+    final read = ref.watch(bookSeriesShelfProvider);
+    if (!read.hasValue && read.hasError) {
+      return FailedShelf(
+        shelf: 'books-series',
+        title: context.l10n.bookSeriesTitle,
+        onRetry: () => ref.invalidate(bookSeriesShelfProvider),
+      );
+    }
+    final series = read.value ?? const <BookSeries>[];
     if (series.isEmpty) return const SizedBox.shrink();
     final l10n = context.l10n;
     final shown = series.take(kBookSeriesShelf).toList(growable: false);

@@ -434,6 +434,19 @@ MediaTileData bucketTile(
   semanticsId: semanticsId,
 );
 
+/// The line under a release: who it is by, its year and how many tracks,
+/// each where known.
+String releaseCaption(
+  AppLocalizations l10n, {
+  required int trackCount,
+  String? artist,
+  int? year,
+}) => <String>[
+  ?artist,
+  if (year != null) '$year',
+  l10n.musicTrackCount(trackCount),
+].join(' · ');
+
 /// One release on an artist's page, whether they head it or are only
 /// credited on it. A loose folder of tagged files has no entity, so it
 /// has no [artUrl]: it draws the monogram and carries no handle.
@@ -442,11 +455,12 @@ MediaTileData releaseTile(
   required int trackCount,
   required AppLocalizations l10n,
   required ArtworkStore store,
+  int? year,
   String? artUrl,
   String? semanticsId,
 }) => MediaTileData(
   title: title,
-  subtitle: l10n.musicTrackCount(trackCount),
+  subtitle: releaseCaption(l10n, trackCount: trackCount, year: year),
   artwork: waxArtwork(store, artUrl),
   semanticsId: semanticsId,
 );

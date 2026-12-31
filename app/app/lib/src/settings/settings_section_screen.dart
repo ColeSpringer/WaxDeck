@@ -9,7 +9,6 @@ import '../artwork/artwork_providers.dart';
 import '../connect/cast_preflight.dart';
 import '../connect/device_picker.dart';
 import '../l10n/l10n.dart';
-import '../music/music_controllers.dart';
 import '../player/smart_rewind.dart';
 import '../providers.dart';
 import '../shell/routes.dart';
@@ -775,42 +774,6 @@ class _LibraryBody extends ConsumerWidget {
                 ),
               ),
             ),
-          ],
-        ),
-        _Group(
-          title: l10n.settingsBrowseOrderTitle,
-          children: <Widget>[
-            for (final dimension in MusicDimension.values)
-              SettingAnchor(
-                id: 'browse-sort-${dimension.segment}',
-                child: WaxSettingRow(
-                  title: dimension.titleOf(l10n),
-                  control: WaxChoice<FacetSort>(
-                    value:
-                        prefs?.browseSortFor(dimension.wireName) ??
-                        defaultBrowseSort(dimension),
-                    options: FacetSort.values,
-                    labelFor: (sort) => browseSortLabel(l10n, sort),
-                    // Five controls in one group need telling apart.
-                    label: l10n.settingsBrowseOrderChoiceLabel(
-                      dimension.titleOf(l10n),
-                    ),
-                    semanticsId: SemanticsIds.setting(
-                      'browse-sort-${dimension.segment}',
-                    ),
-                    onChanged: prefs == null
-                        ? null
-                        : (value) => saveSetting(
-                            context,
-                            prefsController.setBrowseSort(
-                              dimension.wireName,
-                              value,
-                            ),
-                            setting: 'browse-sort-${dimension.segment}',
-                          ),
-                  ),
-                ),
-              ),
           ],
         ),
         _Group(

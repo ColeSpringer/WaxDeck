@@ -396,17 +396,27 @@ paths:
       operationId: listEpisodes
       summary: List a show's episodes
       description: >
-        Keyset-paginated episodes of one show, newest first (publication
-        date, then pid), those with no `publishedAt` last. Available to
-        any caller who can see the show, subscribed or not.
+        Keyset-paginated episodes of one show by publication date, then
+        pid, newest first unless `sort` says otherwise. Those with no
+        `publishedAt` come last under either order. Available to any
+        caller who can see the show, subscribed or not.
       tags: [podcasts]
       parameters:
         - $ref: "#/components/parameters/Pid"
+        - name: sort
+          in: query
+          description: >
+            Which end the list starts at. The order an account keeps for
+            a show is `SubscriptionSettings.episodeOrder`, which this
+            does not read.
+          schema:
+            $ref: "#/components/schemas/EpisodeOrder"
         - name: cursor
           in: query
           description: >
             Opaque keyset cursor from a previous page's `nextCursor`. Omit for
-            the first page.
+            the first page. Valid only with the `sort` it was issued
+            under.
           schema:
             type: string
         - name: limit
@@ -810,6 +820,12 @@ components:
         episodeCount:
           type: integer
           description: Number of cataloged episodes.
+        downloadedCount:
+          type: integer
+          description: >
+            How many of the episodes the caller sees have their audio on
+            the server. On an answer about one show, not in a list of
+            them, and absent where it is none.
         lastPublishedAt:
           type: string
           format: date-time
@@ -845,6 +861,16 @@ components:
             on subscription list rows.
           items:
             $ref: "#/components/schemas/FeedPerson"
+
+    EpisodeOrder:
+      type: string
+      description: >
+        How a show's episodes are listed: `newest` first, or `oldest`
+        first, which is how a serial is heard.
+      enum:
+        - newest
+        - oldest
+      default: newest
 
     SubscriptionSettings:
       type: object
@@ -893,6 +919,12 @@ components:
             not follow the show). Set automatically when subscribing
             with credentials or by an address that carries one. Setting
             this back to false does not un-private a show.
+        episodeOrder:
+          description: >
+            The order this user reads the show's episodes in. Absent is
+            `newest`.
+          allOf:
+            - $ref: "#/components/schemas/EpisodeOrder"
         speed:
           type: number
           format: double

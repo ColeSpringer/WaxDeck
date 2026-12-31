@@ -3972,6 +3972,8 @@ FacetBucket decodeFacetBucket(Map<String, Object?> json, WireContext ctx) {
     ),
     unknown: readOptional(json, 'unknown', type, wireBool) ?? false,
     letter: readOptional(json, 'letter', type, wireString),
+    artist: readOptional(json, 'artist', type, wireString),
+    year: readOptional(json, 'year', type, wireInt),
   );
 }
 
@@ -3983,6 +3985,8 @@ Map<String, Object?> encodeFacetBucket(FacetBucket value) => {
   'artUrl': ?value.artUrl,
   'unknown': value.unknown,
   'letter': ?value.letter,
+  'artist': ?value.artist,
+  'year': ?value.year,
 };
 
 FacetPage decodeFacetPage(Map<String, Object?> json, WireContext ctx) {
@@ -8393,6 +8397,7 @@ PodcastShow decodePodcastShow(Map<String, Object?> json, WireContext ctx) {
       (v, at) => decodeArtSource(wireObject(v, at), ctx),
     ),
     episodeCount: readOptional(json, 'episodeCount', type, wireInt),
+    downloadedCount: readOptional(json, 'downloadedCount', type, wireInt),
     lastPublishedAt: readOptional(json, 'lastPublishedAt', type, wireDateTime),
     lastPublishedPrecision: readOptional(
       json,
@@ -8436,6 +8441,7 @@ Map<String, Object?> encodePodcastShow(PodcastShow value) => {
   'artUrl': ?value.artUrl,
   if (value.artSource case final v?) 'artSource': encodeArtSource(v),
   'episodeCount': ?value.episodeCount,
+  'downloadedCount': ?value.downloadedCount,
   if (value.lastPublishedAt case final v?)
     'lastPublishedAt': v.toUtc().toIso8601String(),
   if (value.lastPublishedPrecision case final v?)
@@ -8551,9 +8557,9 @@ Prefs decodePrefs(Map<String, Object?> json, WireContext ctx) {
     ),
     replayGain: readOptional(json, 'replayGain', type, wireBool),
     browseShowUnknown: readOptional(json, 'browseShowUnknown', type, wireBool),
-    browseSorts: readOptional(
+    listOrders: readOptional(
       json,
-      'browseSorts',
+      'listOrders',
       type,
       (v, at) => wireMap(v, at, wireString),
     ),
@@ -8582,7 +8588,7 @@ Map<String, Object?> encodePrefs(Prefs value) => {
   if (value.spokenTransition case final v?) 'spokenTransition': v.wireName,
   'replayGain': ?value.replayGain,
   'browseShowUnknown': ?value.browseShowUnknown,
-  'browseSorts': ?value.browseSorts,
+  'listOrders': ?value.listOrders,
   'autoplay': ?value.autoplay,
   'radioScrobbleOptOut': ?value.radioScrobbleOptOut,
   'identifyOptOut': ?value.identifyOptOut,
@@ -10951,6 +10957,12 @@ SubscriptionSettings decodeSubscriptionSettings(
     ),
     folder: readOptional(json, 'folder', type, wireString),
     private: readOptional(json, 'private', type, wireBool) ?? false,
+    episodeOrder: readOptional(
+      json,
+      'episodeOrder',
+      type,
+      (v, at) => wireEnum(v, at, EpisodeOrder.fromWire),
+    ),
     speed: readOptional(json, 'speed', type, wireDouble),
     trimSilence: readOptional(json, 'trimSilence', type, wireBool),
     voiceBoost: readOptional(json, 'voiceBoost', type, wireBool),
@@ -10967,6 +10979,7 @@ Map<String, Object?> encodeSubscriptionSettings(SubscriptionSettings value) => {
       'autoDownloadFilter': e,
   'folder': ?value.folder,
   'private': value.private,
+  if (value.episodeOrder case final v?) 'episodeOrder': v.wireName,
   'speed': ?value.speed,
   'trimSilence': ?value.trimSilence,
   'voiceBoost': ?value.voiceBoost,

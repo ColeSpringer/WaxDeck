@@ -22,7 +22,7 @@ func TestM3UExportLeavesOutAnUnfetchedEpisode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eps, _, err := svc.Podcasts.Episodes(ctx, uc, sub.Show.PID, "", 10)
+	eps, _, err := svc.Podcasts.Episodes(ctx, uc, sub.Show.PID, EpisodesNewest, "", 10)
 	if err != nil || len(eps) != 1 {
 		t.Fatalf("episodes = %d (%v), want 1", len(eps), err)
 	}

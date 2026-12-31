@@ -23,7 +23,7 @@ func (e *env) episodePID(feed, title string) (show, episode string) {
 		if s.Show.FeedURL != feed {
 			continue
 		}
-		eps, _, err := e.svc.Podcasts.Episodes(e.ctx, e.uc, s.Show.PID, "", 50)
+		eps, _, err := e.svc.Podcasts.Episodes(e.ctx, e.uc, s.Show.PID, service.EpisodesNewest, "", 50)
 		if err != nil {
 			e.t.Fatal(err)
 		}

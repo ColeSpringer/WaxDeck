@@ -68,7 +68,7 @@ func newLandingShow(t *testing.T) landingShow {
 		t.Fatal(err)
 	}
 	s.show = sub.Show.PID
-	eps, _, err := svc.Podcasts.Episodes(ctx, admin, s.show, "", 10)
+	eps, _, err := svc.Podcasts.Episodes(ctx, admin, s.show, EpisodesNewest, "", 10)
 	if err != nil || len(eps) != 4 {
 		t.Fatalf("episodes = %+v (%v), want four", eps, err)
 	}
@@ -92,7 +92,7 @@ func newLandingShow(t *testing.T) landingShow {
 // downloaded names the show's episodes on the server, newest first.
 func (s landingShow) downloaded(t *testing.T) []string {
 	t.Helper()
-	eps, _, err := s.svc.Podcasts.Episodes(s.ctx, s.admin, s.show, "", 10)
+	eps, _, err := s.svc.Podcasts.Episodes(s.ctx, s.admin, s.show, EpisodesNewest, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestAHeardEpisodeAskedForAgainIsHeldUntilHeardAgain(t *testing.T) {
 	if got := s.downloaded(t); !slices.Contains(got, "Episode 1") {
 		t.Fatalf("downloads after a sweep past the requested landing = %v, want the episode asked for again kept", got)
 	}
-	eps, _, err := s.svc.Podcasts.Episodes(s.ctx, s.admin, s.show, "", 10)
+	eps, _, err := s.svc.Podcasts.Episodes(s.ctx, s.admin, s.show, EpisodesNewest, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

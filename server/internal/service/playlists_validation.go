@@ -83,8 +83,8 @@ func (l *Playlists) announcePlaylist(ctx context.Context, exceptID, barePID stri
 	}
 }
 
-// encodeOffsetCursor and decodeOffsetCursor page in-memory lists (a
-// playlist's members, the playlist listing itself). The offset counts
+// encodeOffsetCursor and decodeOffsetCursor page a playlist's members, whose
+// place in the list is what they are ordered by. The offset counts
 // the entries the caller has been shown, and is opaque on the wire;
 // positions inside one evaluation are what the contract promises.
 //
@@ -96,14 +96,6 @@ func (l *Playlists) announcePlaylist(ctx context.Context, exceptID, barePID stri
 // the evaluation, members hidden from the caller included, and started
 // counting what the caller was shown: a reader decoding it learned how
 // many members it cannot see sit between the ones it can.
-//
-// Two surfaces mint these, and only one of them changed: the member
-// listing above and the playlist listing itself. They share the prefix
-// deliberately, because a second version constant is a second thing to
-// remember to bump - but it means a bump for either 400s an in-flight
-// scroll of both. The blast radius is one scroll, which is why that is
-// the cheaper trade; whoever bumps it next should know they are
-// retiring both.
 const offsetCursorVersion = "o2:"
 
 func encodeOffsetCursor(off int) string {

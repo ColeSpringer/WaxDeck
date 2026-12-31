@@ -3,9 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/books/books_controller.dart';
 import 'package:waxdeck/src/connect/device_picker.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/podcasts/episode_screen.dart';
-import 'package:waxdeck/src/podcasts/podcasts_controller.dart';
 import 'package:waxdeck/src/review/review_controller.dart';
 import 'package:waxdeck/src/stats/share_cards.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -81,16 +81,20 @@ void main() {
         dimensions,
         (n) => l10n.musicIndexCountAtLeast(n, 3),
       );
-      covers('booksSortRow', BookSort.values, (n) => l10n.booksSortRow(n));
+      covers(
+        'libraryListOrderWord',
+        ListOrder.values,
+        (n) => l10n.libraryListOrderWord(n),
+      );
+      covers(
+        'libraryListOrderSetting',
+        OrderedList.values,
+        (n) => l10n.libraryListOrderSetting(n),
+      );
       covers(
         'devicesEndpointControl',
         EndpointControl.values,
         (n) => l10n.devicesEndpointControl(n),
-      );
-      covers(
-        'podcastSortRow',
-        SubscriptionSort.values,
-        (n) => l10n.podcastSortRow(n),
       );
 
       // BookFilter.all is worded as the fallback on purpose: no chip

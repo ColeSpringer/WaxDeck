@@ -47,7 +47,7 @@ func linkedFeeds(t *testing.T) string {
 // playEpisode moves the one episode of a show uc follows.
 func (e *env) playEpisode(uc *service.UserCtx, show string) {
 	e.t.Helper()
-	eps, _, err := e.svc.Podcasts.Episodes(e.ctx, uc, show, "", 1)
+	eps, _, err := e.svc.Podcasts.Episodes(e.ctx, uc, show, service.EpisodesNewest, "", 1)
 	if err != nil || len(eps) != 1 {
 		e.t.Fatalf("episodes = %+v (%v)", eps, err)
 	}

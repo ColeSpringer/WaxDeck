@@ -216,7 +216,7 @@ class _Shelves extends StatelessWidget {
         shelf: 'recent',
         title: context.l10n.homeRecentTitle,
         provider: recentlyAddedShelfProvider,
-        allLocation: WaxRoute.musicTracks,
+        allLocation: WaxRoute.recentlyAdded,
       ),
       ItemShelf(
         shelf: 'sealed',

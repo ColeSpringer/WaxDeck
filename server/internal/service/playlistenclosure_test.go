@@ -53,7 +53,7 @@ func newPlaylistShow(t *testing.T) playlistShow {
 		t.Fatal(err)
 	}
 	s.show = sub.Show.PID
-	eps, _, err := svc.Podcasts.Episodes(ctx, admin, s.show, "", 10)
+	eps, _, err := svc.Podcasts.Episodes(ctx, admin, s.show, EpisodesNewest, "", 10)
 	if err != nil || len(eps) != 2 {
 		t.Fatalf("episodes = %+v (%v), want two", eps, err)
 	}
@@ -98,7 +98,7 @@ func TestAPlaylistTheHostAnswersFailsTheFetchAtOnce(t *testing.T) {
 	if !s.svc.Podcasts.DrainFetchQueue(s.ctx) {
 		t.Fatal("the queued fetch did not run")
 	}
-	eps, _, err := s.svc.Podcasts.Episodes(s.ctx, s.admin, s.show, "", 10)
+	eps, _, err := s.svc.Podcasts.Episodes(s.ctx, s.admin, s.show, EpisodesNewest, "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}

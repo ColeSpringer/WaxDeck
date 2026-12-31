@@ -5,6 +5,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../library/list_order.dart';
 import '../library/page_walk.dart';
 import '../providers.dart';
 import '../queue/queue_state.dart';
@@ -34,9 +35,9 @@ abstract interface class IndexDimension implements Enum {
 
   bool get hasArtwork;
 
-  /// The music dimension whose stored order and built-in default this
-  /// index opens in.
-  MusicDimension get sortsLike;
+  /// The list whose order this index is in, null for one with a single
+  /// order and no control.
+  OrderedList? get ordered;
 
   String titleOf(AppLocalizations l10n);
 }
@@ -54,12 +55,14 @@ enum MusicDimension implements IndexDimension {
     glyph: WaxIcons.artists,
     entityPrefix: 'ar-',
     shape: ArtworkShape.circle,
+    ordered: OrderedList.artists,
   ),
   albums(
     segment: 'albums',
     wireName: 'album',
     glyph: WaxIcons.albums,
     entityPrefix: 'al-',
+    ordered: OrderedList.albums,
   ),
   releaseGroups(
     segment: 'release-groups',
@@ -76,6 +79,7 @@ enum MusicDimension implements IndexDimension {
     required this.glyph,
     this.entityPrefix,
     this.shape = ArtworkShape.square,
+    this.ordered,
   });
 
   /// The path segment under `/music`. Plural, because it names a list.
@@ -96,7 +100,7 @@ enum MusicDimension implements IndexDimension {
   String titleOf(AppLocalizations l10n) => l10n.musicDimensionTitle(name);
 
   @override
-  MusicDimension get sortsLike => this;
+  final OrderedList? ordered;
 
   /// The API type prefix a bucket's `entityPid` carries, for the
   /// dimensions whose buckets are catalog entities. The contract spells
@@ -175,9 +179,9 @@ enum BrowseDomain {
   ),
 
   /// No scope and no media type: the album page, its editor pane and the
-  /// release workbench, where an album holds what it holds, and the
+  /// release workbench, where an album holds what it holds, the
   /// release-group and genre listings opened with `?in=library`, where
-  /// the medium is unknown.
+  /// the medium is unknown, and what the library took in last.
   wholeLibrary();
 
   const BrowseDomain({this.scopeFacet, this.scopeKey, this.drillMediaType});
@@ -216,8 +220,8 @@ class MusicIndexState {
   bool get hasFloor => anchoredAt != null;
 }
 
-/// Pages one index's buckets. One instance per (dimension, order): the
-/// two orders are two listings with two cursor spaces, and the server
+/// Pages one index's buckets. One instance per (dimension, order): each
+/// order is a listing with a cursor space of its own, and the server
 /// refuses a cursor carried across them.
 ///
 /// A catalog change refreshes it in place: the window it has loaded and
@@ -358,75 +362,33 @@ final musicIndexProvider = AsyncNotifierProvider.autoDispose
       MusicIndexController.new,
     );
 
-/// What an index opens in with no stored order. A-to-Z where an alphabet
-/// is how anyone looks for a thing; biggest-first for genres and years,
-/// since an alphabet of years is the years again.
-FacetSort defaultBrowseSort(MusicDimension dimension) => switch (dimension) {
-  MusicDimension.artists ||
-  MusicDimension.albums ||
-  MusicDimension.releaseGroups => FacetSort.label,
-  MusicDimension.genres || MusicDimension.years => FacetSort.count,
-};
-
-String browseSortLabel(AppLocalizations l10n, FacetSort sort) => switch (sort) {
-  FacetSort.label => l10n.libraryBrowseSortAtoZ,
-  FacetSort.count => l10n.libraryBrowseSortMostFirst,
-};
-
 /// Which index: a dimension over a domain.
 typedef MusicIndexId = ({IndexDimension dimension, BrowseDomain domain});
 
-/// Which order an index is showing. Per index, because the choice is
-/// about the list in front of you: sorting Books > Authors leaves Music >
-/// Artists alone. Both start from the one stored default per dimension.
-class MusicIndexSort extends Notifier<FacetSort> {
-  MusicIndexSort(this.key);
-
-  final MusicIndexId key;
-
-  MusicDimension get dimension => key.dimension.sortsLike;
-
-  /// Outranks the stored default. Dropped when that value itself
-  /// changes: the provider outlives its screen, so a toolbar tap would
-  /// otherwise make the setting dead for the session.
-  FacetSort? _chosen;
-  FacetSort? _storedAtChoice;
-
-  @override
-  FacetSort build() {
-    // Watched: an index opened before the document landed would keep the
-    // built-in order for the rest of the session.
-    final stored = ref.watch(
-      prefsControllerProvider.select(
-        (prefs) => prefs.value?.browseSortFor(dimension.wireName),
-      ),
-    );
-    if (stored != _storedAtChoice) _chosen = null;
-    return _chosen ?? stored ?? defaultBrowseSort(dimension);
+/// The order an index is in: the one chosen for its list, else the one it
+/// has. Years lead with the newest, since an alphabet of years is the
+/// years again.
+final musicIndexSortProvider = Provider.family<FacetSort, IndexDimension>((
+  ref,
+  dimension,
+) {
+  final list = dimension.ordered;
+  if (list == null) {
+    return dimension == MusicDimension.years
+        ? FacetSort.released
+        : FacetSort.label;
   }
-
-  void select(FacetSort sort) {
-    _chosen = sort;
-    _storedAtChoice = ref.read(
-      prefsControllerProvider.select(
-        (prefs) => prefs.value?.browseSortFor(dimension.wireName),
-      ),
-    );
-    state = sort;
-  }
-}
-
-final musicIndexSortProvider =
-    NotifierProvider.family<MusicIndexSort, FacetSort, MusicIndexId>(
-      MusicIndexSort.new,
-    );
+  return FacetSort.fromWire(ref.watch(listOrderProvider(list)).name)!;
+});
 
 /// One drilled listing: a dimension bucket, or the whole tracks index
-/// when [dimension] is null.
+/// when [dimension] is null. The index has an [order], each a listing of
+/// its own with its own cursors; a bucket has the one, and it is null.
 typedef MusicListing = ({
   IndexDimension? dimension,
   String segment,
   BrowseDomain domain,
+  ListOrder? order,
 });
 
 /// Accumulated pages of a listing's items.
@@ -499,6 +461,14 @@ class MusicItemsController extends AsyncNotifier<MusicItemsState>
 
   Future<ItemPage> _page(WaxDeckRepository repository, String? cursor) {
     final dimension = listing.dimension;
+    if (listing.order == ListOrder.added) {
+      return repository.browse(
+        DiscoveryList.recentlyAdded,
+        mediaType: listing.domain.drillMediaType,
+        cursor: cursor,
+        limit: pageSize,
+      );
+    }
     return repository.listItems(
       // A bucket drills under its domain's media type, which is the
       // scope its count was taken over: a count that disagrees with the

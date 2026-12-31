@@ -135,7 +135,7 @@ export const DEST = {
   },
   artists: {
     path: '/music/artists',
-    arrival: at(SemanticsIds.indexSort),
+    arrival: at(SemanticsIds.listSort('artists')),
     walk: async (page) => {
       await clickThrough(
         page.locator(sem(SemanticsIds.navDestination('music'))),
@@ -143,13 +143,13 @@ export const DEST = {
       );
       await clickThrough(
         page.locator(sem(SemanticsIds.musicTile('artists'))),
-        page.locator(sem(SemanticsIds.indexSort)),
+        page.locator(sem(SemanticsIds.listSort('artists'))),
       );
     },
   },
   albums: {
     path: '/music/albums',
-    arrival: at(SemanticsIds.indexSort),
+    arrival: at(SemanticsIds.listSort('albums')),
     walk: async (page) => {
       await clickThrough(
         page.locator(sem(SemanticsIds.navDestination('music'))),
@@ -157,7 +157,7 @@ export const DEST = {
       );
       await clickThrough(
         page.locator(sem(SemanticsIds.musicTile('albums'))),
-        page.locator(sem(SemanticsIds.indexSort)),
+        page.locator(sem(SemanticsIds.listSort('albums'))),
       );
     },
   },

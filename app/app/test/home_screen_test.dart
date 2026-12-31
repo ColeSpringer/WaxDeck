@@ -10,6 +10,7 @@ import 'package:waxdeck/src/home/home_screen.dart';
 import 'package:waxdeck/src/home/home_shelves.dart';
 import 'package:waxdeck/src/home/item_shelf.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/library/page_walk.dart';
 import 'package:waxdeck/src/music/artist_screen.dart';
 import 'package:waxdeck/src/music/index_screen.dart';
@@ -1229,6 +1230,42 @@ void main() {
     // Disposed here rather than in a teardown: the framework verifies
     // handles before teardowns run.
     semantics.dispose();
+  });
+
+  testWidgets('Show all lists what the shelf holds, an audiobook too', (
+    tester,
+  ) async {
+    final repo = _repo()
+      ..browseLists[DiscoveryList.recentlyAdded] = <ItemSummary>[
+        const ItemSummary(
+          pid: 'bk-1',
+          mediaType: MediaType.audiobook,
+          title: 'The New Book',
+          durationMs: 1000,
+        ),
+        _track('tr-01JZX5N8QW3F4V9T2B7KDROW001', 'New Song'),
+      ];
+    await _pumpHome(tester, repo);
+
+    await tester.tap(_byId(SemanticsIds.shelfAll('recent')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MusicListingScreen), findsOneWidget);
+    expect(
+      routerOf(tester).routerDelegate.currentConfiguration.uri.toString(),
+      WaxRoute.recentlyAdded,
+    );
+    expect(pushesOn(routerOf(tester)), 0, reason: 'a place of its own');
+    final page = find.byType(MusicListingScreen);
+    for (final said in <String>['Recently added', 'The New Book', 'New Song']) {
+      expect(find.descendant(of: page, matching: find.text(said)), findsOne);
+    }
+    // One order, so nothing to choose, and no count that calls a book a track.
+    expect(find.byType(ListOrderChoice), findsNothing);
+    expect(repo.browseCalls.last, (
+      list: DiscoveryList.recentlyAdded,
+      mediaType: null,
+    ));
   });
 
   testWidgets('a shelf draws a card row, however long its list', (

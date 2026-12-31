@@ -6108,10 +6108,6 @@
   "@booksLoadMore": {
     "description": "Button fetching the next page of the shelf, for a filter that scrolling cannot reach."
   },
-  "booksMore": "More",
-  "@booksMore": {
-    "description": "Accessible name of the audiobook hub's overflow menu."
-  },
   "booksNothingMatches": "Nothing matches",
   "@booksNothingMatches": {
     "description": "Empty state where the chips left no book standing, which is different from an empty library."
@@ -6132,16 +6128,6 @@
   "booksShowAll": "Show all books",
   "@booksShowAll": {
     "description": "Button clearing the finished filter from the empty state it produced."
-  },
-  "booksSortRow": "{sort, select, recent{Sort by recently added} title{Sort by title} author{Sort by author} other{Sort by {sort}}}",
-  "@booksSortRow": {
-    "description": "Row in the hub overflow choosing what order the books are in.",
-    "placeholders": {
-      "sort": {
-        "type": "String",
-        "example": "recent"
-      }
-    }
   },
   "booksTimeLeft": "{time} left",
   "@booksTimeLeft": {
@@ -8564,14 +8550,6 @@
       }
     }
   },
-  "libraryBrowseSortAtoZ": "A to Z",
-  "@libraryBrowseSortAtoZ": {
-    "description": "Library index order: alphabetical by name."
-  },
-  "libraryBrowseSortMostFirst": "Most first",
-  "@libraryBrowseSortMostFirst": {
-    "description": "Library index order: the groups holding the most come first."
-  },
   "libraryDeleteAction": "Delete",
   "@libraryDeleteAction": {
     "description": "Confirming button of the dialog that deletes an item's files."
@@ -9114,6 +9092,42 @@
   "libraryKindWriteBackHelp": "Also writes the choice into the files, so a rebuilt catalog still reads a book as a book",
   "@libraryKindWriteBackHelp": {
     "description": "Info on the write-back switch in the dialog changing what items are."
+  },
+  "libraryListOrderLabel": "Sort",
+  "@libraryListOrderLabel": {
+    "description": "What the control that orders a list is called to a screen reader, which reads the order in force after it."
+  },
+  "libraryListOrderMostBooks": "Most books",
+  "@libraryListOrderMostBooks": {
+    "description": "Order of the authors or narrators: those with the most books first."
+  },
+  "libraryListOrderNewestEpisodes": "Newest first",
+  "@libraryListOrderNewestEpisodes": {
+    "description": "Order of a podcast show's episodes: the newest first."
+  },
+  "libraryListOrderOldestEpisodes": "Oldest first",
+  "@libraryListOrderOldestEpisodes": {
+    "description": "Order of a podcast show's episodes: the oldest first."
+  },
+  "libraryListOrderSetting": "{list, select, artists{Order of artists} albums{Order of albums} tracks{Order of tracks} authors{Order of authors} narrators{Order of narrators} books{Order of audiobooks} podcasts{Order of shows} playlists{Order of playlists} other{Order of a list}}",
+  "@libraryListOrderSetting": {
+    "description": "What a problem with saving a list's order is about.",
+    "placeholders": {
+      "list": {
+        "type": "String",
+        "example": "albums"
+      }
+    }
+  },
+  "libraryListOrderWord": "{order, select, label{A to Z} count{Most tracks} added{Recently added} released{Newest release first} author{Author A to Z} published{Newest episode first} followed{Recently followed} updated{Recently changed} other{{order}}}",
+  "@libraryListOrderWord": {
+    "description": "What the order a list is in is called, on the control that changes it.",
+    "placeholders": {
+      "order": {
+        "type": "String",
+        "example": "added"
+      }
+    }
   },
   "libraryMenuDetach": "Detach from release",
   "@libraryMenuDetach": {
@@ -10427,7 +10441,7 @@
   },
   "musicArtistTrackCountAtLeast": "{count, plural, =1{1+ track} other{{count}+ tracks}}",
   "@musicArtistTrackCountAtLeast": {
-    "description": "How many tracks an artist's page holds, in the line under their name, where the read runs past the page it read, so the number is a floor rather than a total. The whole count reads musicTrackCount.",
+    "description": "How many tracks an artist's page holds, in the line under their name, or the Tracks list, in the row above it, where the read runs past the page it read, so the number is a floor rather than a total. The whole count reads musicTrackCount.",
     "placeholders": {
       "count": {
         "type": "int"
@@ -14276,6 +14290,15 @@
   "@playlistSyncUrlLabel": {
     "description": "Label of the field naming the live source playlist to follow."
   },
+  "playlistsCount": "{count, plural, =1{1 playlist} other{{count} playlists}}",
+  "@playlistsCount": {
+    "description": "How many playlists there are, shared ones included, in the row above them.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "playlistsEmptyTitle": "No playlists yet",
   "@playlistsEmptyTitle": {
     "description": "Empty state of the playlists screen."
@@ -15022,16 +15045,6 @@
   "@podcastSkipOutro": {
     "description": "Field taking how much of the end of every episode to skip."
   },
-  "podcastSortRow": "{sort, select, recent{Sort by recent} title{Sort by title} added{Sort by added} other{Sort by {sort}}}",
-  "@podcastSortRow": {
-    "description": "Row in the hub overflow choosing what order the shows are in.",
-    "placeholders": {
-      "sort": {
-        "type": "String",
-        "example": "recent"
-      }
-    }
-  },
   "podcastSourceLabel": "Source",
   "@podcastSourceLabel": {
     "description": "Segmented control choosing what kind of address was typed. Not the smart-rule field of the same English, which means provenance."
@@ -15124,6 +15137,15 @@
   "podcastYoutubeUrlLabel": "Channel or playlist URL",
   "@podcastYoutubeUrlLabel": {
     "description": "URL field label while the YouTube source is selected in the add-by-URL form; the parser takes either address."
+  },
+  "podcastsCount": "{count, plural, =1{1 show} other{{count} shows}}",
+  "@podcastsCount": {
+    "description": "How many shows are followed, in the row above them.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "podcastsEmptyAction": "Add a show",
   "@podcastsEmptyAction": {
@@ -17409,24 +17431,6 @@
   "settingsBoostDefaultTitle": "Voice boost by default",
   "@settingsBoostDefaultTitle": {
     "description": "Name of the \"Voice boost by default\" setting, drawn on its own row and in settings search."
-  },
-  "settingsBrowseOrderChoiceLabel": "{dimension} order",
-  "@settingsBrowseOrderChoiceLabel": {
-    "description": "The accessible name of one library index's order picker, so a screen reader hears which index it belongs to. {dimension} is what the index lists.",
-    "placeholders": {
-      "dimension": {
-        "type": "String",
-        "example": "Artists"
-      }
-    }
-  },
-  "settingsBrowseOrderKeywords": "sort, order, alphabetical, browse, index",
-  "@settingsBrowseOrderKeywords": {
-    "description": "Comma-separated search keywords for the \"Default order\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
-  },
-  "settingsBrowseOrderTitle": "Default order",
-  "@settingsBrowseOrderTitle": {
-    "description": "Name of the \"Default order\" setting, drawn on its own row and in settings search."
   },
   "settingsBrowseUnknownKeywords": "unknown, untagged, missing, no genre, browse",
   "@settingsBrowseUnknownKeywords": {

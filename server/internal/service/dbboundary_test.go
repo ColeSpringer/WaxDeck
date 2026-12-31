@@ -50,6 +50,7 @@ var exportedFuncs = map[string]any{
 	"NotifyReadFor":         NotifyReadFor,
 	"NotifyTarget":          NotifyTarget,
 	"Open":                  Open,
+	"ParseEpisodeOrder":     ParseEpisodeOrder,
 	"ParseFacetSort":        ParseFacetSort,
 	"ParseFilePID":          ParseFilePID,
 	"PeekCatalogMints":      PeekCatalogMints,

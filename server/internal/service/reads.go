@@ -1,9 +1,11 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -177,6 +179,74 @@ var browseNarrowing = map[string]func() query.Node{
 	},
 }
 
+// listByAuthor is the discovery list that reads the books as a shelf. It is
+// the catalog's own query, whose ordering terms are its sort keys, since no
+// catalog list has the order.
+const listByAuthor = "by-author"
+
+// authorPlace is where a page of listByAuthor ended: the last book's keys, as
+// the catalog files it.
+type authorPlace struct {
+	Author string `json:"a,omitempty"`
+	Title  string `json:"t"`
+	PID    string `json:"p"`
+}
+
+// booksByAuthor reads a page of the books b selects, by author and then by
+// title, those that name no author behind the rest.
+func (l *Reads) booksByAuthor(ctx context.Context, uc *UserCtx, b *query.Builder, token string, limit int) (*read.Page, error) {
+	var after authorPlace
+	if token != "" {
+		if err := json.Unmarshal([]byte(token), &after); err != nil || after.PID == "" {
+			return nil, errInvalid("malformed cursor")
+		}
+	}
+	gt := func(field, value string) query.Node { return query.Cond{Field: field, Op: query.OpGt, Value: value} }
+	is := func(field, value string) query.Node { return query.Cond{Field: field, Op: query.OpIs, Value: value} }
+	all := func(nodes ...query.Node) query.Node { return query.And{Nodes: nodes} }
+	later := query.Or{Nodes: []query.Node{gt("sort_key", after.Title), all(is("sort_key", after.Title), gt("pid", after.PID))}}
+
+	b = b.Where("kind", query.OpIs, string(model.KindBook)).OrderBy("author_sort", false).OrderBy("sort_key", false)
+	base := b.Limit(limit + 1).Build()
+	page := &read.Page{}
+	take := func(nodes ...query.Node) error {
+		q := base
+		q.Where, q.Limit = all(append(nodes, base.Where)...), limit+1-len(page.Items)
+		items, err := l.lib.Query(ctx, q, model.PID(uc.CatalogPID))
+		page.Items = append(page.Items, items...)
+		return classify(err)
+	}
+	authored := query.Cond{Field: "author_sort", Op: query.OpIsPresent}
+	nobody := query.Cond{Field: "author_sort", Op: query.OpIsMissing}
+	var err error
+	switch {
+	case token == "":
+		err = take(authored)
+	case after.Author != "":
+		err = take(authored, query.Or{Nodes: []query.Node{gt("author_sort", after.Author), all(is("author_sort", after.Author), later)}})
+	}
+	if err == nil && len(page.Items) <= limit {
+		if token == "" || after.Author != "" {
+			err = take(nobody)
+		} else {
+			err = take(nobody, later)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(page.Items) > limit {
+		page.Items, page.HasMore = page.Items[:limit], true
+		last := page.Items[limit-1]
+		next, err := json.Marshal(authorPlace{Author: artistSortKey(last), Title: model.SortKey(cmp.Or(last.TitleSort, last.Title)), PID: string(last.PID)})
+		if err != nil {
+			return nil, &Error{Kind: KindInternal, Err: err}
+		}
+		page.Next = read.Cursor(next)
+	}
+	return page, nil
+}
+
 // rediscoverAfter is how long an item has to have gone unplayed to count
 // as forgotten. Six months, so a shelf redrawn in the spring does not
 // offer back what was on it in the winter.
@@ -244,6 +314,19 @@ func (l *Reads) Browse(ctx context.Context, uc *UserCtx, list string, filter Ite
 		page, err := l.lib.QueryPage(ctx, b.Build(), read.Cursor(token), limit, false, model.PID(uc.CatalogPID))
 		if err != nil {
 			return Page{}, classify(err)
+		}
+		return l.pageDTO(ctx, uc, subs, page, key)
+	}
+	if list == listByAuthor {
+		if named := cmp.Or(filter.MediaType, "audiobook"); named != "audiobook" {
+			return Page{}, errInvalid("the " + list + " list never contains " + named + " items")
+		}
+		if key := scope[scopeFacetKey]; scope[scopeFacet] == "kind" && key != string(model.KindBook) {
+			return Page{}, errInvalid("the " + list + " list never contains " + key + " items")
+		}
+		page, err := l.booksByAuthor(ctx, uc, b, token, limit)
+		if err != nil {
+			return Page{}, err
 		}
 		return l.pageDTO(ctx, uc, subs, page, key)
 	}

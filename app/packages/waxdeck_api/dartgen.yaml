@@ -529,6 +529,7 @@ enums:
   EntityCard.kind: {fallback: drop}
   EntityRenameResult.outcome: {as: EntityRenameOutcome, fallback: renamed}
   FacetSort: {}
+  EpisodeOrder: {}
   # An invite this build cannot tell the state of is not one to hand over.
   Invite.state: {as: InviteState, fallback: revoked}
   JoinRequestState: {fallback: waiting}

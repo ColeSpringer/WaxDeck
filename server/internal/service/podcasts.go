@@ -113,10 +113,13 @@ type PodcastShow struct {
 	// FeedURL is the address the caller follows the show by; for anyone
 	// else it is the catalog's, and empty for a private show: the
 	// emptiness is the privacy rule, not missing data.
-	FeedURL         string
-	Link            string
-	SourceType      string
-	EpisodeCount    int
+	FeedURL      string
+	Link         string
+	SourceType   string
+	EpisodeCount int
+	// DownloadedCount is how many of them the server holds the audio of,
+	// filled where one show is answered and not in a list of them.
+	DownloadedCount int
 	LastPublishedNS int64
 	// LastPublishedPrecision is EpisodeSummary.PublishedPrecision for it.
 	LastPublishedPrecision string
@@ -169,11 +172,14 @@ type SubscriptionSettings struct {
 	AutoDownload  bool
 	Folder        string
 	Private       bool
-	Speed         *float64
-	TrimSilence   *bool
-	VoiceBoost    *bool
-	SkipIntroSec  *int64
-	SkipOutroSec  *int64
+	// EpisodeOrder is the order the account reads the show's episodes in,
+	// "" for the default.
+	EpisodeOrder EpisodeOrder
+	Speed        *float64
+	TrimSilence  *bool
+	VoiceBoost   *bool
+	SkipIntroSec *int64
+	SkipOutroSec *int64
 	// AutoDLFilter narrows what auto-download takes; the zero value
 	// takes everything.
 	AutoDLFilter EpisodeFilter

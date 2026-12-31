@@ -2,6 +2,8 @@ import 'package:waxdeck_api/waxdeck_api.dart'
     show ItemSummary, MediaType, PlaybackQueueSource;
 import 'package:waxdeck_data/waxdeck_data.dart';
 
+import '../library/list_order.dart' show ListOrder;
+
 /// The most items a local queue holds, mirroring the server's Connect
 /// session cap so a queue can always be handed to an endpoint whole.
 const int kQueueCap = 500;
@@ -99,6 +101,7 @@ class QueueSource {
     this.rolling = false,
     this.cursor = '',
     this.seed,
+    this.order = ListOrder.label,
     this.mediaType,
     this.listedThrough,
   });
@@ -163,6 +166,11 @@ class QueueSource {
   /// listings have no random order to ask for.
   final int? seed;
 
+  /// The order the source's listing was in as [cursor] was minted, which a
+  /// draw asks for again: a cursor and a place are one order's. A seed is
+  /// its own order, so this says nothing beside one.
+  final ListOrder order;
+
   /// The media type the source's listing was paged under, stamped by
   /// whoever minted [cursor]: the server binds a cursor to its scope, so a
   /// draw has to ask under the same one. Null is unscoped, which is also
@@ -189,6 +197,7 @@ class QueueSource {
     rolling: rolling ?? this.rolling,
     cursor: cursor ?? this.cursor,
     seed: clearSeed ? null : (seed ?? this.seed),
+    order: order,
     mediaType: mediaType ?? this.mediaType,
     listedThrough: listedThrough ?? this.listedThrough,
   );
@@ -202,6 +211,7 @@ class QueueSource {
       other.rolling == rolling &&
       other.cursor == cursor &&
       other.seed == seed &&
+      other.order == order &&
       other.mediaType == mediaType &&
       other.listedThrough == listedThrough;
 
@@ -213,6 +223,7 @@ class QueueSource {
     rolling,
     cursor,
     seed,
+    order,
     mediaType,
     listedThrough,
   );
@@ -229,24 +240,25 @@ bool continuesKind(MediaType anchor, ItemSummary item) =>
     item.mediaType == anchor;
 
 /// The separators in the one stored string a source's continuation
-/// travels in: its scope, then its seed, then its cursor, then the last
-/// listing item the queue took.
+/// travels in: its order, then its scope, then its seed, then its cursor,
+/// then the last listing item the queue took.
 ///
-/// All four are the same fact - where the source's listing stands - and
-/// a cursor issued under one seed or one scope is invalid under another,
-/// so they are stored together or not at all, and stored beside the
-/// cursor rather than in a column of their own. Safe as separators
-/// because a cursor is base64url, a seed is digits, a scope is a media
-/// type's wire name and a pid a prefix and a ULID, none of which contains
+/// All five are the same fact - where the source's listing stands - and
+/// a cursor issued under one order, seed or scope is invalid under
+/// another, so they are stored together or not at all, and stored beside
+/// the cursor rather than in a column of their own. Safe as separators
+/// because a cursor is base64url, a seed is digits, an order and a scope
+/// are plain names and a pid a prefix and a ULID, none of which contains
 /// any of them.
 const String _seedSeparator = '|';
 const String _scopeSeparator = '@';
 const String _listedSeparator = '~';
+const String _orderSeparator = ':';
 
 /// The stored form of a source's continuation: the cursor, with the seed
 /// in front of it when the draw has one, the scope in front of both when
-/// the source names one, and the last listing item taken behind it when
-/// the source holds one.
+/// the source names one, the order in front of all where it is not A to Z,
+/// and the last listing item taken behind it when the source holds one.
 String encodeQueueCursor(QueueSource source) {
   final seed = source.seed;
   final scope = source.mediaType;
@@ -255,21 +267,43 @@ String encodeQueueCursor(QueueSource source) {
       ? source.cursor
       : '$seed$_seedSeparator${source.cursor}';
   final placed = listed == null ? seeded : '$seeded$_listedSeparator$listed';
-  return scope == null ? placed : '${scope.wireName}$_scopeSeparator$placed';
+  final scoped = scope == null
+      ? placed
+      : '${scope.wireName}$_scopeSeparator$placed';
+  return source.order == ListOrder.label
+      ? scoped
+      : '${source.order.name}$_orderSeparator$scoped';
 }
 
-/// The reverse. A value with no scope reads back unscoped, one with no
-/// seed as a plain cursor and one with no last item taken without one,
-/// which is what everything written before each existed looks like.
-({String cursor, int? seed, MediaType? mediaType, String? listedThrough})
+/// The reverse. A value with no order reads back as A to Z, one with no
+/// scope unscoped, one with no seed as a plain cursor and one with no last
+/// item taken without one, which is what everything written before each
+/// existed looks like.
+({
+  String cursor,
+  int? seed,
+  ListOrder order,
+  MediaType? mediaType,
+  String? listedThrough,
+})
 decodeQueueCursor(String stored) {
-  MediaType? mediaType;
+  var order = ListOrder.label;
   var rest = stored;
-  final scopeAt = stored.indexOf(_scopeSeparator);
+  final orderAt = rest.indexOf(_orderSeparator);
+  if (orderAt >= 0) {
+    final name = rest.substring(0, orderAt);
+    if (ListOrder.values.where((o) => o.name == name).firstOrNull
+        case final named?) {
+      order = named;
+      rest = rest.substring(orderAt + 1);
+    }
+  }
+  MediaType? mediaType;
+  final scopeAt = rest.indexOf(_scopeSeparator);
   if (scopeAt >= 0) {
-    final wire = stored.substring(0, scopeAt);
+    final wire = rest.substring(0, scopeAt);
     mediaType = MediaType.values.where((t) => t.wireName == wire).firstOrNull;
-    if (mediaType != null) rest = stored.substring(scopeAt + 1);
+    if (mediaType != null) rest = rest.substring(scopeAt + 1);
   }
   String? listedThrough;
   final listedAt = rest.lastIndexOf(_listedSeparator);
@@ -282,6 +316,7 @@ decodeQueueCursor(String stored) {
   return (
     cursor: seed == null ? rest : rest.substring(at + 1),
     seed: seed,
+    order: order,
     mediaType: mediaType,
     listedThrough: listedThrough,
   );
@@ -520,6 +555,7 @@ class QueueState {
         rolling: stored.sourceRolling,
         cursor: continuation.cursor,
         seed: continuation.seed,
+        order: continuation.order,
         mediaType: continuation.mediaType,
         listedThrough: continuation.listedThrough,
       ),

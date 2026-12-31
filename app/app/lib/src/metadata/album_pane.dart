@@ -56,6 +56,7 @@ final _rewriteSeedProvider = FutureProvider.autoDispose
           dimension: MusicDimension.albums,
           segment: albumPid,
           domain: BrowseDomain.wholeLibrary,
+          order: null,
         )).future,
       );
       final first = albumOrder(members.items).firstOrNull;
@@ -827,6 +828,7 @@ class _AlbumSummary extends ConsumerWidget {
                   dimension: MusicDimension.albums,
                   segment: pid,
                   domain: BrowseDomain.wholeLibrary,
+                  order: null,
                 )),
               )
               .value
@@ -924,6 +926,7 @@ class _DerivedTotalTracks extends ConsumerWidget {
                 dimension: MusicDimension.albums,
                 segment: pid,
                 domain: BrowseDomain.wholeLibrary,
+                order: null,
               )),
             )
             .value

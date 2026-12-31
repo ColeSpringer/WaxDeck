@@ -4761,24 +4761,34 @@ mixin _PodcastsCalls on _WaxDeckTransport implements PodcastsApi {
 
   Future<Response<Object?>> _listEpisodes(
     String pid, {
+    EpisodeOrder? sort = EpisodeOrder.newest,
     String? cursor,
     int? limit = 100,
   }) => _send(
     'GET',
     '/podcasts/${Uri.encodeComponent(pid)}/episodes',
-    query: {'cursor': ?cursor, 'limit': ?limit},
+    query: {'sort': ?sort?.wireName, 'cursor': ?cursor, 'limit': ?limit},
   );
 
   @override
-  Future<EpisodePage> listEpisodes(String pid, {String? cursor, int? limit}) =>
-      _guard(() async {
-        final response = await _listEpisodes(pid, cursor: cursor, limit: limit);
-        return _decode(
-          response,
-          'listEpisodes',
-          (v, at) => decodeEpisodePage(wireObject(v, at), _wire),
-        );
-      });
+  Future<EpisodePage> listEpisodes(
+    String pid, {
+    EpisodeOrder? sort,
+    String? cursor,
+    int? limit,
+  }) => _guard(() async {
+    final response = await _listEpisodes(
+      pid,
+      sort: sort,
+      cursor: cursor,
+      limit: limit,
+    );
+    return _decode(
+      response,
+      'listEpisodes',
+      (v, at) => decodeEpisodePage(wireObject(v, at), _wire),
+    );
+  });
 
   Future<Response<Object?>> _refreshPodcast(String pid) => _send(
     'POST',

@@ -971,9 +971,9 @@ func (d *DB) attachSubscription(ctx context.Context, s Subscription, holder, fee
 	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO podcast_subscriptions (`+subscriptionCols+`, feed_url)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id, show_pid) DO NOTHING`,
-		s.UserID, s.ShowPID, s.Folder, boolInt(s.Private), s.RetentionKeep,
+		s.UserID, s.ShowPID, s.Folder, boolInt(s.Private), s.EpisodeOrder, s.RetentionKeep,
 		boolInt(s.AutoDownload), s.Speed, nullBool(s.TrimSilence),
 		nullBool(s.VoiceBoost), s.SkipIntroSec, s.SkipOutroSec,
 		encodeTerms(s.AutoDLInclude), encodeTerms(s.AutoDLExclude),

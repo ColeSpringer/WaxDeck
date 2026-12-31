@@ -12,6 +12,7 @@ import {
   clickUntilRequested,
   rectAtRest,
   requestSeen,
+  sortList,
   wheelIntoReach,
 } from '../gestures';
 
@@ -124,20 +125,9 @@ export class Books extends Surface {
     await clickUntilRequested(page, card, startOf(pid), { aim: 'caption' });
   }
 
-  /// Sort is a standing choice in the hub's overflow.
-  ///
-  /// `chooseFromMenu`, not `clickThrough` plus a bare click. That
-  /// gesture re-clicks its trigger while it waits, which for a menu
-  /// lands on the modal barrier and closes the one it just opened; and
-  /// the bare click that followed skipped the rect-at-rest check whose
-  /// absence is recorded in gestures.ts as choosing the row beneath the
-  /// one aimed at.
-  async sortBy(name: string): Promise<void> {
-    const page = this.ctx.page;
-    await chooseFromMenu(
-      page.locator(sem(SemanticsIds.booksHubOverflow)),
-      page.locator(sem(SemanticsIds.bookSort(name))),
-    );
+  /// Put the hub's books in another order, which the account keeps.
+  async sortBy(order: string): Promise<void> {
+    await sortList(this.ctx.page, 'books', order);
   }
 
   /// Narrow the hub to finished or unfinished books.

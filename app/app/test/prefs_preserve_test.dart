@@ -30,7 +30,7 @@ const _stored = Prefs(
   identifyOptOut: true,
   acceptBestMatch: true,
   browseShowUnknown: false,
-  browseSorts: <String, String>{'artist': 'label'},
+  listOrders: <String, String>{'artists': 'count'},
   autoplay: false,
 );
 
@@ -76,16 +76,19 @@ void main() {
   );
 
   test('an order only a newer server knows survives another write', () async {
-    const sorts = <String, String>{'album': 'hologram-order', 'genre': 'count'};
+    const orders = <String, String>{
+      'albums': 'hologram-order',
+      'artists': 'count',
+    };
     final repo = FakeRepository()
       ..sessionState = const SessionState(authenticated: true, user: _user)
-      ..prefs = const Prefs(browseSorts: sorts);
+      ..prefs = const Prefs(listOrders: orders);
     final container = appContainer(repo: repo);
 
     await container.read(prefsControllerProvider.notifier).setAutoplay(false);
 
     expect(repo.prefs.autoplay, isFalse);
-    expect(repo.prefs.browseSorts, sorts);
+    expect(repo.prefs.listOrders, orders);
   });
 
   // The clears are the one kind of write that rebuilds the document by
@@ -126,7 +129,7 @@ void main() {
         expect(kept.identifyOptOut, isTrue);
         expect(kept.acceptBestMatch, isTrue);
         expect(kept.browseShowUnknown, isFalse);
-        expect(kept.browseSorts, <String, String>{'artist': 'label'});
+        expect(kept.listOrders, <String, String>{'artists': 'count'});
         expect(kept.autoplay, isFalse);
       },
     );

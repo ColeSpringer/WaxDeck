@@ -262,7 +262,7 @@ func newStatsFixture(t *testing.T) *statsFixture {
 			pids = append(pids, bare)
 		}
 	}
-	eps, _, err := svc.Podcasts.Episodes(ctx, admin, sub.Show.PID, "", 10)
+	eps, _, err := svc.Podcasts.Episodes(ctx, admin, sub.Show.PID, EpisodesNewest, "", 10)
 	if err != nil || len(eps) != 2 {
 		t.Fatalf("episodes = %+v (%v), want two", eps, err)
 	}
@@ -926,7 +926,7 @@ func TestTopEntriesFollowTheExplicitToggle(t *testing.T) {
 			t.Fatal(err)
 		}
 		shows[sub.Show.Title] = sub.Show.PID
-		eps, _, err := svc.Podcasts.Episodes(ctx, admin, sub.Show.PID, "", 10)
+		eps, _, err := svc.Podcasts.Episodes(ctx, admin, sub.Show.PID, EpisodesNewest, "", 10)
 		if err != nil {
 			t.Fatal(err)
 		}

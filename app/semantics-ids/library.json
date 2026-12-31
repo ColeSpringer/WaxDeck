@@ -40,6 +40,8 @@
     "itemMenuSheet": "item-menu-sheet-{pid}",
     "kindConfirm": "kind-confirm",
     "kindWriteBack": "kind-write-back",
+    "listSort": "list-sort-{list}",
+    "listSortOption": "list-order-{order}",
     "offlineBanner": "offline-banner"
   }
 }

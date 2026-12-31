@@ -10,6 +10,7 @@ import '../artwork/artwork_providers.dart';
 import '../artwork/artwork_store.dart';
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
+import '../library/list_order.dart';
 import '../notifications/notifications_controller.dart';
 import '../player/now_playing_controller.dart';
 import '../player/play_progress.dart';
@@ -41,6 +42,7 @@ class MusicListingScreen extends ConsumerStatefulWidget {
     this.segment = '',
     this.label,
     this.domain = BrowseDomain.music,
+    this.order,
     super.key,
   });
 
@@ -57,10 +59,15 @@ class MusicListingScreen extends ConsumerStatefulWidget {
   /// names the bucket over it.
   final String? label;
 
-  /// What the bucket drills over: music, or the whole library where the
-  /// location says so. The router reads it off the location, and the
-  /// queue source this listing mints carries it on.
+  /// What the listing is over: music, or the whole library where the
+  /// location says so, which the tracks index does by [ListOrder.added]
+  /// alone ([WaxRoute.recentlyAdded]). The router reads it off the
+  /// location, and the queue source this listing mints carries it on.
   final BrowseDomain domain;
+
+  /// The order the tracks index's location names, ahead of the one the
+  /// account keeps. Null where it names none, and for a bucket.
+  final ListOrder? order;
 
   @override
   ConsumerState<MusicListingScreen> createState() => _MusicListingScreenState();
@@ -68,11 +75,25 @@ class MusicListingScreen extends ConsumerStatefulWidget {
 
 class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
     with PagedScroll {
-  MusicListing get _listing => (
+  /// The listing on screen, given the order the account [stored].
+  MusicListing _listingBy(ListOrder stored) => (
     dimension: widget.dimension,
     segment: widget.segment,
     domain: widget.domain,
+    order: widget.dimension == null ? widget.order ?? stored : null,
   );
+
+  MusicListing get _listing =>
+      _listingBy(ref.read(listOrderProvider(OrderedList.tracks)));
+
+  /// Whether this listing has an order without the account being asked: a
+  /// bucket has one, and the location may name one.
+  bool get _ownOrder => widget.dimension != null || widget.order != null;
+
+  /// What the library took in last, books among the tracks: a list with
+  /// the one order, called by it.
+  bool get _recent =>
+      widget.dimension == null && widget.domain == BrowseDomain.wholeLibrary;
 
   /// This screen's own precacher, released with the screen.
   final ArtworkPrecacher _precacher = ArtworkPrecacher();
@@ -87,7 +108,10 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
   double get pageAhead => 600;
 
   @override
-  void loadMore() => ref.read(musicItemsProvider(_listing).notifier).loadMore();
+  void loadMore() {
+    if (!_ownOrder && !ref.read(listOrdersKnownProvider)) return;
+    ref.read(musicItemsProvider(_listing).notifier).loadMore();
+  }
 
   /// What to call this list: the name in hand ([_given]), else one
   /// worked out here.
@@ -102,7 +126,9 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
     if (given != null) return given;
     final l10n = context.l10n;
     final dimension = widget.dimension;
-    if (dimension == null) return l10n.musicTracksTitle;
+    if (dimension == null) {
+      return _recent ? l10n.homeRecentTitle : l10n.musicTracksTitle;
+    }
     if (widget.segment == musicUnknownSegment) {
       return l10n.musicBucketUnknownTitle(dimension.name);
     }
@@ -181,7 +207,11 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
         rolling: cursor != null,
         cursor: cursor ?? '',
         seed: seed,
-        mediaType: MediaType.music,
+        order: seed == null ? _listing.order! : ListOrder.label,
+        // A shuffle draws music, whatever is listed.
+        mediaType: seed == null
+            ? widget.domain.drillMediaType
+            : MediaType.music,
       );
     }
     return QueueSource(
@@ -204,8 +234,8 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
 
   void _play(MusicItemsState state, int index) {
     final items = state.items;
-    // A whole-library listing (a release group or genre opened with
-    // `?in=library`) holds books too; a music one holds none. Books resume
+    // A whole-library listing (one opened with `?in=library`) holds books
+    // too; a music one holds none. Books resume
     // on their own screen - chapters, speed, position - so a row that is
     // one opens it rather than dropping a twelve-hour file into the queue.
     if (items[index].mediaType == MediaType.audiobook) {
@@ -304,7 +334,12 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(musicItemsProvider(_listing));
+    final listing = _listingBy(
+      ref.watch(listOrderProvider(OrderedList.tracks)),
+    );
+    final state = _ownOrder || ref.watch(listOrdersKnownProvider)
+        ? ref.watch(musicItemsProvider(listing))
+        : const AsyncLoading<MusicItemsState>();
     final store = ref.watch(artworkStoreProvider);
     final dimension = widget.dimension;
     final items = state.value?.items ?? const <ItemSummary>[];
@@ -378,6 +413,10 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
           const SearchAction(),
         ],
         slivers: <Widget>[
+          if (dimension == null && !_recent)
+            SliverToBoxAdapter(
+              child: _TracksHeader(state: state.value, named: widget.order),
+            ),
           if (unproven != null)
             unproven
           else
@@ -385,7 +424,7 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
               state: state,
               skeletonFills: true,
               errorTitle: context.l10n.musicListingLoadError,
-              onRetry: () => ref.invalidate(musicItemsProvider(_listing)),
+              onRetry: () => ref.invalidate(musicItemsProvider(listing)),
               // The list draws its own empty row, which names the bucket
               // it is empty for, so there is no empty face here.
               builder: (context, value) => _list(value, store),
@@ -453,6 +492,52 @@ class _MusicListingScreenState extends ConsumerState<MusicListingScreen>
           ),
         );
       },
+    );
+  }
+}
+
+/// The row above the tracks index: how many are loaded, and their order.
+class _TracksHeader extends StatelessWidget {
+  const _TracksHeader({required this.state, required this.named});
+
+  final MusicItemsState? state;
+
+  /// The order the location names (see [MusicListingScreen.order]).
+  final ListOrder? named;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final gutter = WaxSizeClass.of(context).gutter.horizontal / 2;
+    return ListHeaderRow(
+      padding: EdgeInsetsDirectional.only(
+        start: gutter,
+        end: gutter,
+        bottom: WaxSpace.s4,
+      ),
+      leading: switch (state) {
+        null => null,
+        MusicItemsState(:final items, :final hasMore) => Semantics(
+          identifier: SemanticsIds.indexCount,
+          child: Text(
+            hasMore
+                ? l10n.musicArtistTrackCountAtLeast(items.length)
+                : l10n.musicTrackCount(items.length),
+            style: WaxType.caption.copyWith(
+              color: WaxColors.of(context).textTertiary,
+            ),
+          ),
+        ),
+      },
+      sort: ListOrderChoice(
+        OrderedList.tracks,
+        named: named,
+        // The bare location shows what is kept, which is this choice. The
+        // same page in another order, so back leaves it.
+        onChosen: named == null
+            ? null
+            : () => context.goOver(WaxRoute.musicTracks),
+      ),
     );
   }
 }

@@ -7,6 +7,7 @@ import '../home/item_shelf.dart';
 import '../home/mix_shelf.dart';
 import '../l10n/l10n.dart';
 import '../library/hub_tiles.dart';
+import '../library/list_order.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/tab_root_actions.dart';
@@ -93,7 +94,7 @@ class MusicHubScreen extends ConsumerWidget {
           shelf: 'music-recent',
           title: l10n.musicShelfRecentTitle,
           provider: musicRecentlyAddedShelfProvider,
-          allLocation: WaxRoute.musicTracks,
+          allLocation: WaxRoute.musicTracksIn(ListOrder.added),
         ),
         ItemShelf(
           shelf: 'music-most-played',

@@ -309,7 +309,73 @@ class _PlayCard extends ConsumerWidget {
   );
 }
 
+/// A list of the caller's own, or one shared with them.
+Playlist _named(String pid, String name, {int day = 1, bool mine = true}) =>
+    Playlist(
+      pid: pid,
+      name: name,
+      kind: 'static',
+      visibility: mine ? 'private' : 'shared',
+      ownerName: mine ? 'me' : 'Rosie',
+      isOwner: mine,
+      itemCount: 1,
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026, 1, day),
+    );
+
 void main() {
+  testWidgets('a list past one page shows every row', (tester) async {
+    final repo = FakeRepository();
+    for (var i = 1; i <= 201; i++) {
+      final at = '$i'.padLeft(3, '0');
+      repo.playlistsByPid['pl-$at'] = _named('pl-$at', 'List $at');
+    }
+    await _pump(tester, repo, const PlaylistsScreen());
+
+    expect(find.text('201 playlists'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('List 201'),
+      600,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('List 201'), findsOneWidget);
+  });
+
+  testWidgets('Recently changed leads with the playlist changed last', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = FakeRepository();
+    for (final list in <Playlist>[
+      _named('pl-a', 'Ale'),
+      _named('pl-b', 'Barley', day: 9),
+      _named('pl-c', 'Cellar', day: 5, mine: false),
+      _named('pl-d', 'Dregs', day: 20, mine: false),
+    ]) {
+      repo.playlistsByPid[list.pid] = list;
+    }
+    await _pump(tester, repo, const PlaylistsScreen());
+    List<String> drawn() => <String>[
+      for (final card in tester.widgetList<MediaCard>(find.byType(MediaCard)))
+        card.data.title,
+    ];
+    expect(drawn(), <String>['Ale', 'Barley', 'Cellar', 'Dregs']);
+
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.listSort('playlists')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.listSortOption('updated')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(drawn(), <String>['Barley', 'Ale', 'Dregs', 'Cellar']);
+    expect(repo.prefs.listOrders, <String, String>{'playlists': 'updated'});
+  });
+
   for (final road in const ['its Play', 'a row']) {
     testWidgets('a play refused from a card is settled by $road on the page '
         'its row leads to', (tester) async {

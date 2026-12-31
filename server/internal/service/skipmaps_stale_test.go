@@ -71,7 +71,7 @@ func newRefetchShow(t *testing.T, audio ...[]byte) refetchShow {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eps, _, err := svc.Podcasts.Episodes(ctx, admin, sub.Show.PID, "", 10)
+	eps, _, err := svc.Podcasts.Episodes(ctx, admin, sub.Show.PID, EpisodesNewest, "", 10)
 	if err != nil || len(eps) != 1 {
 		t.Fatalf("episodes = %+v (%v), want one", eps, err)
 	}
@@ -115,7 +115,7 @@ func (s refetchShow) unfetch(t *testing.T) {
 
 func (s refetchShow) downloaded(t *testing.T) bool {
 	t.Helper()
-	eps, _, err := s.svc.Podcasts.Episodes(s.ctx, s.admin, s.show, "", 10)
+	eps, _, err := s.svc.Podcasts.Episodes(s.ctx, s.admin, s.show, EpisodesNewest, "", 10)
 	if err != nil || len(eps) != 1 {
 		t.Fatalf("episodes = %+v (%v), want one", eps, err)
 	}

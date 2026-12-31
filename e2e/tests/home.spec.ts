@@ -104,6 +104,10 @@ test("a shelf's Show all opens the enumeration behind it", async ({ app }) => {
   // control is above it. Two tests, each failing for one reason.
   await app.home.showAll('recent', 'tracks');
   await app.nav.expectAt('tracks');
+  // In the shelf's own order, whatever the account keeps for the list, and
+  // over the whole library as the shelf is.
+  expect(app.nav.location()).toContain('sort=added');
+  expect(app.nav.location()).toContain('in=library');
 });
 
 test('the account menu is in the app bar and still reaches settings', async ({

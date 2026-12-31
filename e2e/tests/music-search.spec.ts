@@ -1,8 +1,10 @@
 import { test, expect } from './fixtures';
+import { T } from './driver';
 import type { App } from './driver';
+import { SemanticsIds } from './semantics-ids';
 
 // The music domain over the real stack: the hub's ways in, an index in
-// both of its orders with the alphabet rail beside the A-to-Z one, a
+// another order with the alphabet rail beside the A-to-Z one alone, a
 // bucket opening its own shareable location, and the search screen
 // answering a query typed into the real field.
 
@@ -29,7 +31,7 @@ test('the music hub opens an index, and a bucket is its own location', async ({ 
   expect(app.nav.location()).toBe(shared);
 });
 
-test('the sort toggle swaps the index order and the rail with it', async ({ app, page }) => {
+test('an order of its own swaps the index and drops the rail', async ({ app, page }) => {
   await app.nav.enter('artists');
   await expect(app.music.rail()).toBeVisible();
 
@@ -38,17 +40,28 @@ test('the sort toggle swaps the index order and the rail with it', async ({ app,
     if (r.url().includes('/library/facets')) sorted.push(r.url());
   });
 
-  // Biggest-first is a listing of its own with its own cursor space -
-  // the server refuses one carried across the toggle - and the rail goes
-  // with it, because in count order the letters are scattered down the
+  // Each order is a listing of its own with its own cursor space, and the
+  // rail goes with A to Z: in any other the letters are scattered down the
   // list.
-  await app.music.sortByCount();
+  await app.music.sortBy('artists', 'count');
   await expect(app.music.rail()).toHaveCount(0);
   await expect
-    .poll(() => sorted.some((u) => !u.includes('sort=label')), {
-      message: 'the toggle should ask the server for the other order',
+    .poll(() => sorted.some((u) => u.includes('sort=count')), {
+      message: 'the choice should ask the server for the other order',
     })
     .toBeTruthy();
+
+  // The account keeps it, so the list opens in it from a cold start.
+  await expect
+    .poll(async () => (await app.api.get('/users/me/prefs')).listOrders?.artists, {
+      message: 'the choice should be kept on the account',
+      timeout: T.fetch,
+    })
+    .toBe('count');
+  const order = app.music.control(SemanticsIds.listSort('artists'));
+  await app.nav.open('/music/artists', order);
+  await expect(order).toHaveAccessibleName(/Most tracks/);
+  await expect(app.music.rail()).toHaveCount(0);
 });
 
 const searchJourney = async ({ app }: { app: App }) => {

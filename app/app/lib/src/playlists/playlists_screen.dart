@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show mergeSort;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
@@ -7,6 +8,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../artwork/artwork_providers.dart';
 import '../l10n/l10n.dart';
+import '../library/list_order.dart';
 import '../presenters/media_tiles.dart';
 import '../search/search_chrome.dart';
 import '../settings/client_prefs.dart';
@@ -28,7 +30,12 @@ class PlaylistsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(playlistsProvider);
-    final all = state.value ?? const <Playlist>[];
+    final all = <Playlist>[...?state.value];
+    // The server answers by name, so that order takes no sort here.
+    if (ref.watch(listOrderProvider(OrderedList.playlists)) ==
+        ListOrder.updated) {
+      mergeSort(all, compare: (a, b) => b.updatedAt.compareTo(a.updatedAt));
+    }
     final mine = <Playlist>[
       for (final pl in all)
         if (pl.isOwner) pl,
@@ -54,7 +61,9 @@ class PlaylistsScreen extends ConsumerWidget {
       ],
       slivers: <Widget>[
         AsyncSliverFace<List<Playlist>>(
-          state: state,
+          state: ref.watch(listOrdersKnownProvider)
+              ? state
+              : const AsyncLoading<List<Playlist>>(),
           skeleton: SkeletonShape.grid,
           errorTitle: l10n.playlistsLoadError,
           onRetry: () => ref.invalidate(playlistsProvider),
@@ -99,6 +108,18 @@ class _Sections extends StatelessWidget {
       padding: sizeClass.gutter,
       sliver: SliverMainAxisGroup(
         slivers: <Widget>[
+          SliverToBoxAdapter(
+            child: ListHeaderRow(
+              padding: const EdgeInsets.only(bottom: WaxSpace.s8),
+              leading: Text(
+                l10n.playlistsCount(mine.length + shared.length),
+                style: WaxType.caption.copyWith(
+                  color: WaxColors.of(context).textTertiary,
+                ),
+              ),
+              sort: const ListOrderChoice(OrderedList.playlists),
+            ),
+          ),
           if (split)
             SliverToBoxAdapter(
               child: SectionHeader(title: l10n.playlistsSectionYours),

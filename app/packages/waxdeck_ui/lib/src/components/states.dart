@@ -6,11 +6,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../icons/wax_icon.dart';
 import '../l10n/wax_l10n.dart';
+import '../tokens/breakpoints.dart';
 import '../tokens/colors.dart';
 import '../tokens/motion.dart';
 import '../tokens/radii.dart';
 import '../tokens/spacing.dart';
 import '../tokens/typography.dart';
+import 'cards.dart';
 import 'controls.dart';
 import 'prose.dart';
 
@@ -446,7 +448,7 @@ class _SkeletonShapesState extends State<SkeletonShapes>
               minHeight: 0,
               maxHeight: double.infinity,
               child: switch (widget.shape) {
-                SkeletonShape.shelf => _row(tint, 168, 168 + 40),
+                SkeletonShape.shelf => _shelf(context, tint),
                 SkeletonShape.grid => _grid(tint),
                 SkeletonShape.list => _list(tint),
                 SkeletonShape.detail => _detail(tint),
@@ -468,23 +470,30 @@ class _SkeletonShapesState extends State<SkeletonShapes>
         ),
       );
 
-  Widget _row(Color tint, double size, double height) => SizedBox(
-    height: height,
-    child: ListView.separated(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s16),
-      itemCount: widget.count,
-      separatorBuilder: (_, _) => const SizedBox(width: WaxSpace.s12),
-      itemBuilder: (_, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          _block(tint, size, size),
-          const SizedBox(height: WaxSpace.s8),
-          _block(tint, size * 0.7, 12, WaxRadius.chip),
-        ],
+  /// The cards of a [ShelfRow], at its size, so what is under it stays put
+  /// as they land.
+  Widget _shelf(BuildContext context, Color tint) {
+    final sizeClass = WaxSizeClass.of(context);
+    final width = sizeClass.gridExtent;
+    return SizedBox(
+      height: MediaCard.heightFor(context, width: width),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: sizeClass.gutter,
+        itemCount: widget.count,
+        separatorBuilder: (_, _) =>
+            const SizedBox(width: WaxShellMetrics.gridGap),
+        itemBuilder: (_, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            _block(tint, width, width),
+            const SizedBox(height: WaxSpace.s8),
+            _block(tint, width * 0.7, 12, WaxRadius.chip),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _grid(Color tint) => GridView.builder(
     shrinkWrap: true,

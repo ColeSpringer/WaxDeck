@@ -49,6 +49,7 @@ class _BookBucketScreenState extends ConsumerState<BookBucketScreen>
     dimension: widget.dimension,
     segment: widget.segment,
     domain: BrowseDomain.books,
+    order: null,
   );
 
   bool get _unknown => widget.segment == musicUnknownSegment;

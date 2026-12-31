@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:waxdeck/src/l10n/l10n.dart' show foldForSearch;
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import 'state.dart';
@@ -17,6 +18,9 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
 
   /// Every show whose episode list was read, in order.
   final List<String> listEpisodesCalls = [];
+
+  /// The order each of [listEpisodesCalls] asked for.
+  final List<EpisodeOrder?> listEpisodesSorts = [];
 
   /// Held open, an episode's detail read waits on it.
   Completer<void>? getEpisodeGate;
@@ -117,11 +121,15 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
     }
   }
 
+  /// How many pages of follows were asked for.
+  var listSubscriptionsCalls = 0;
+
   @override
   Future<SubscriptionPage> listSubscriptions({
     String? cursor,
     int? limit,
   }) async {
+    listSubscriptionsCalls++;
     final error = listError;
     if (error != null) throw error;
     // Applied on read rather than at registration, so a test can set a
@@ -132,17 +140,36 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
     // subscription row carrying a backlog and no size, or a size and no
     // publication date, is a shape the endpoint never sends, and a test
     // built on one would be testing nothing.
-    final items = <Subscription>[
-      for (final sub in subscriptions.values)
-        Subscription(
-          show: _countedShow(sub.show),
-          settings: sub.settings,
-          subscribedAt: sub.subscribedAt,
-          unplayedCount:
-              unplayedCounts[sub.show.pid] ?? _unplayed(sub.show.pid),
-        ),
-    ]..sort((a, b) => a.show.title.compareTo(b.show.title));
-    return SubscriptionPage(items: items);
+    final items =
+        <Subscription>[
+          for (final sub in subscriptions.values)
+            Subscription(
+              show: _countedShow(sub.show),
+              settings: sub.settings,
+              subscribedAt: sub.subscribedAt,
+              unplayedCount:
+                  unplayedCounts[sub.show.pid] ?? _unplayed(sub.show.pid),
+            ),
+        ]..sort((a, b) {
+          final at = foldForSearch(a.show.title)
+              .compareTo(foldForSearch(b.show.title));
+          return at != 0 ? at : a.show.pid.compareTo(b.show.pid);
+        });
+    final start = cursor == null ? 0 : int.parse(cursor);
+    final end = (start + (limit ?? 100)).clamp(0, items.length);
+    return SubscriptionPage(
+      items: items.sublist(start.clamp(0, items.length), end),
+      nextCursor: end < items.length ? '$end' : null,
+    );
+  }
+
+  /// The show as its own read carries it: with how many episodes the server
+  /// holds, absent for none.
+  PodcastShow _heldShow(PodcastShow show) {
+    final held = (episodesByShow[show.pid] ?? const <EpisodeSummary>[])
+        .where((ep) => ep.downloaded)
+        .length;
+    return held == 0 ? show : _with(show, downloadedCount: held);
   }
 
   /// The show as a subscription row carries it: with the size and the
@@ -151,25 +178,38 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
     final eps = episodesByShow[show.pid] ?? const <EpisodeSummary>[];
     if (eps.isEmpty) return show;
     final dates = [for (final ep in eps) ?ep.publishedAt]..sort();
-    final latest = dates.lastOrNull;
-    return PodcastShow(
-      pid: show.pid,
-      title: show.title,
-      author: show.author,
-      descriptionHtml: show.descriptionHtml,
-      feedUrl: show.feedUrl,
-      link: show.link,
-      sourceType: show.sourceType,
-      artUrl: show.artUrl,
+    return _with(
+      show,
       episodeCount: show.episodeCount ?? eps.length,
-      lastPublishedAt: show.lastPublishedAt ?? latest,
-      refreshDisabled: show.refreshDisabled,
-      explicit: show.explicit,
-      funding: show.funding,
-      medium: show.medium,
-      persons: show.persons,
+      lastPublishedAt: show.lastPublishedAt ?? dates.lastOrNull,
     );
   }
+
+  static PodcastShow _with(
+    PodcastShow show, {
+    int? episodeCount,
+    DateTime? lastPublishedAt,
+    int? downloadedCount,
+  }) => PodcastShow(
+    pid: show.pid,
+    title: show.title,
+    author: show.author,
+    descriptionHtml: show.descriptionHtml,
+    feedUrl: show.feedUrl,
+    link: show.link,
+    sourceType: show.sourceType,
+    artUrl: show.artUrl,
+    episodeCount: episodeCount ?? show.episodeCount,
+    lastPublishedAt: lastPublishedAt ?? show.lastPublishedAt,
+    lastPublishedPrecision: show.lastPublishedPrecision,
+    artSource: show.artSource,
+    downloadedCount: downloadedCount,
+    refreshDisabled: show.refreshDisabled,
+    explicit: show.explicit,
+    funding: show.funding,
+    medium: show.medium,
+    persons: show.persons,
+  );
 
   int? _unplayed(String showPid) {
     final eps = episodesByShow[showPid];
@@ -220,7 +260,7 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
       );
     }
     return PodcastDetail(
-      show: show,
+      show: _heldShow(show),
       subscribed: subscriptions.containsKey(pid),
       settings: subscriptions[pid]?.settings,
     );
@@ -276,14 +316,25 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
   @override
   Future<EpisodePage> listEpisodes(
     String pid, {
+    EpisodeOrder? sort,
     String? cursor,
     int? limit,
   }) async {
     listEpisodesCalls.add(pid);
+    listEpisodesSorts.add(sort);
     final error = listError;
     if (error != null) throw error;
     await listEpisodesGate?.future;
-    final episodes = episodesByShow[pid] ?? const [];
+    // Seeded newest first. Those with no date stay last in either order.
+    final seeded = episodesByShow[pid] ?? const <EpisodeSummary>[];
+    final episodes = sort != EpisodeOrder.oldest
+        ? seeded
+        : <EpisodeSummary>[
+            for (final ep in seeded.reversed)
+              if (ep.publishedAt != null) ep,
+            for (final ep in seeded)
+              if (ep.publishedAt == null) ep,
+          ];
     final start = cursor == null ? 0 : int.parse(cursor);
     final pageSize = limit ?? 100;
     final end = (start + pageSize).clamp(0, episodes.length);
@@ -411,6 +462,9 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
 
   final List<SubscribedEpisodes> subscribedEpisodeCalls = [];
 
+  /// Thrown by [listSubscribedEpisodes] alone, when set.
+  Object? subscribedEpisodesError;
+
   @override
   Future<EpisodePage> listSubscribedEpisodes({
     SubscribedEpisodes filter = SubscribedEpisodes.latest,
@@ -418,7 +472,7 @@ mixin FakePodcasts on FakeRepositoryState implements PodcastsApi {
     int? limit,
   }) async {
     subscribedEpisodeCalls.add(filter);
-    final error = listError;
+    final error = listError ?? subscribedEpisodesError;
     if (error != null) throw error;
     // Every episode of every subscribed show, filtered and ordered the
     // way the endpoint documents, so a test that sets a position sees

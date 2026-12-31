@@ -74,7 +74,7 @@ func newDormantFollower(t *testing.T) dormantFollower {
 		t.Fatal(err)
 	}
 	d.show = sub.Show.PID
-	eps, _, err := svc.Podcasts.Episodes(ctx, admin, d.show, "", 10)
+	eps, _, err := svc.Podcasts.Episodes(ctx, admin, d.show, EpisodesNewest, "", 10)
 	if err != nil || len(eps) != 2 {
 		t.Fatalf("episodes = %+v (%v), want two", eps, err)
 	}

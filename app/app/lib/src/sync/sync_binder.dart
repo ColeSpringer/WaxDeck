@@ -11,6 +11,7 @@ import '../admin/people_providers.dart';
 import '../artwork/artwork_providers.dart';
 import '../auth/auth_controller.dart';
 import '../books/book_screen.dart';
+import '../books/books_controller.dart';
 import '../connect/connect_providers.dart';
 import '../downloads/downloads_controller.dart';
 import '../downloads/held_covers.dart';
@@ -153,6 +154,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
       // (this device or another) is what makes them stale.
       subscriptionsProvider,
       upNextEpisodesProvider,
+      booksContinueProvider,
       latestEpisodesProvider,
       // Playlist rows ride the user stream, and a play-state change
       // other than a position can shift a user-state smart rule's
@@ -229,15 +231,15 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
   );
 
   // A report that moves only a position still reorders what is ordered
-  // by progress: the podcast hub's Up next is the episodes most recently
-  // progressed first. Home's resume shelf is ordered so too, and reorders
-  // itself from the report without a read. No playlist rule reads a
-  // position, and an open unseeded random list would reshuffle on every
-  // re-read.
+  // by progress: the podcast hub's Up next and the books hub's Continue
+  // listening are most recently progressed first. Home's resume shelf is
+  // ordered so too, and reorders itself from the report without a read.
+  // No playlist rule reads a position, and an open unseeded random list
+  // would reshuffle on every re-read.
   final positionFanOut = InvalidationFanOut(
     container: ref.container,
     firstBuilds: firstBuilds,
-    providers: [upNextEpisodesProvider],
+    providers: [upNextEpisodesProvider, booksContinueProvider],
   );
 
   // The catalog's job and health news have fan-outs of their own: a

@@ -485,7 +485,7 @@ func (h *Handler) channelEpisodes(ctx context.Context, uc *service.UserCtx, show
 	eps := []service.EpisodeSummary{}
 	cursor := ""
 	for len(eps) < cap {
-		page, next, err := h.svc.Podcasts.Episodes(ctx, uc, showPID, cursor, min(cap, 100))
+		page, next, err := h.svc.Podcasts.Episodes(ctx, uc, showPID, service.EpisodesNewest, cursor, min(cap, 100))
 		if err != nil {
 			return nil, err
 		}

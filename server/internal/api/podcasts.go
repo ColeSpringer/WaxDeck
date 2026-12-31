@@ -172,7 +172,15 @@ func (s *Server) ListEpisodes(ctx context.Context, req ListEpisodesRequestObject
 	if req.Params.Cursor != nil {
 		cursor = *req.Params.Cursor
 	}
-	eps, next, err := s.svc.Podcasts.Episodes(ctx, uc, req.Pid, cursor, limit)
+	sort := ""
+	if req.Params.Sort != nil {
+		sort = string(*req.Params.Sort)
+	}
+	order, err := service.ParseEpisodeOrder(sort)
+	if err != nil {
+		return nil, err
+	}
+	eps, next, err := s.svc.Podcasts.Episodes(ctx, uc, req.Pid, order, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -727,6 +735,9 @@ func (s *Server) showJSON(show service.PodcastShow) PodcastShow {
 		n := show.EpisodeCount
 		out.EpisodeCount = &n
 	}
+	if show.DownloadedCount > 0 {
+		out.DownloadedCount = new(show.DownloadedCount)
+	}
 	if show.LastPublishedNS > 0 {
 		t := time.Unix(0, show.LastPublishedNS).UTC()
 		out.LastPublishedAt = &t
@@ -801,6 +812,9 @@ func settingsJSON(st service.SubscriptionSettings) SubscriptionSettings {
 		out.AutoDownload = &v
 	}
 	setOpt(&out.Folder, st.Folder)
+	if st.EpisodeOrder != "" {
+		out.EpisodeOrder = new(EpisodeOrder(st.EpisodeOrder))
+	}
 	if st.Private {
 		v := true
 		out.Private = &v
@@ -851,6 +865,9 @@ func settingsFromJSON(in SubscriptionSettings) service.SubscriptionSettings {
 	}
 	if in.Private != nil {
 		out.Private = *in.Private
+	}
+	if in.EpisodeOrder != nil {
+		out.EpisodeOrder = service.EpisodeOrder(*in.EpisodeOrder)
 	}
 	if in.SkipIntroSeconds != nil {
 		n := int64(*in.SkipIntroSeconds)

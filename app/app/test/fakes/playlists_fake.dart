@@ -123,7 +123,12 @@ mixin FakePlaylists on FakeRepositoryState implements PlaylistsApi {
           )
           .toList();
     }
-    return PlaylistPage(playlists: rows);
+    final start = cursor == null ? 0 : int.parse(cursor);
+    final end = (start + (limit ?? 100)).clamp(0, rows.length);
+    return PlaylistPage(
+      playlists: rows.sublist(start.clamp(0, rows.length), end),
+      nextCursor: end < rows.length ? '$end' : null,
+    );
   }
 
   /// Holds [createPlaylist] until completed.

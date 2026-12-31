@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/review/review_controller.dart';
 import 'package:waxdeck/src/review/review_entry_screen.dart';
@@ -25,6 +26,7 @@ const MusicListing _tracks = (
   dimension: null,
   segment: '',
   domain: BrowseDomain.music,
+  order: ListOrder.label,
 );
 
 const _page = MusicItemsController.pageSize;

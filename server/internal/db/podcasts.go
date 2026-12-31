@@ -16,6 +16,7 @@ type Subscription struct {
 	ShowPID       string
 	Folder        string
 	Private       bool
+	EpisodeOrder  string
 	RetentionKeep *int64
 	AutoDownload  bool
 	Speed         *float64
@@ -41,7 +42,7 @@ type Subscription struct {
 	FeedHolder bool
 }
 
-const subscriptionCols = `user_id, show_pid, folder, private, retention_keep,
+const subscriptionCols = `user_id, show_pid, folder, private, episode_order, retention_keep,
 	auto_download, speed, trim_silence, voice_boost, skip_intro_secs,
 	skip_outro_secs, auto_dl_include, auto_dl_exclude,
 	created_at_ns, updated_at_ns`
@@ -54,7 +55,7 @@ func scanSubscription(row interface{ Scan(...any) error }) (Subscription, error)
 	var private, autoDownload, holder int64
 	var trim, boost sql.NullInt64
 	var include, exclude sql.NullString
-	err := row.Scan(&s.UserID, &s.ShowPID, &s.Folder, &private, &s.RetentionKeep,
+	err := row.Scan(&s.UserID, &s.ShowPID, &s.Folder, &private, &s.EpisodeOrder, &s.RetentionKeep,
 		&autoDownload, &s.Speed, &trim, &boost, &s.SkipIntroSec,
 		&s.SkipOutroSec, &include, &exclude, &s.CreatedAtNS, &s.UpdatedAtNS, &s.FeedURL,
 		&s.FeedLogin, &holder)
@@ -125,11 +126,11 @@ func nullBool(b *bool) any {
 func (d *DB) UpdateSubscriptionSettings(ctx context.Context, s Subscription) (bool, error) {
 	res, err := d.w.ExecContext(ctx, `
 		UPDATE podcast_subscriptions SET
-			folder = ?, private = ?, retention_keep = ?, auto_download = ?, speed = ?,
+			folder = ?, private = ?, episode_order = ?, retention_keep = ?, auto_download = ?, speed = ?,
 			trim_silence = ?, voice_boost = ?, skip_intro_secs = ?, skip_outro_secs = ?,
 			auto_dl_include = ?, auto_dl_exclude = ?, updated_at_ns = ?
 		WHERE user_id = ? AND show_pid = ?`,
-		s.Folder, boolInt(s.Private), s.RetentionKeep,
+		s.Folder, boolInt(s.Private), s.EpisodeOrder, s.RetentionKeep,
 		boolInt(s.AutoDownload), s.Speed, nullBool(s.TrimSilence),
 		nullBool(s.VoiceBoost), s.SkipIntroSec, s.SkipOutroSec,
 		encodeTerms(s.AutoDLInclude), encodeTerms(s.AutoDLExclude),

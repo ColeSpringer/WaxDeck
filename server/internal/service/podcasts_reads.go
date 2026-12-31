@@ -174,11 +174,14 @@ func (l *Podcasts) subscriptionFor(ctx context.Context, uc *UserCtx, pod *model.
 	if err != nil {
 		return Subscription{}, &Error{Kind: KindInternal, Err: err}
 	}
-	return l.subscriptionRow(ctx, uc, pod, row)
+	return l.subscriptionRow(ctx, uc, pod, row, false)
 }
 
-func (l *Podcasts) subscriptionRow(ctx context.Context, uc *UserCtx, pod *model.Podcast, row wdb.Subscription) (Subscription, error) {
-	show, err := l.showDTO(ctx, uc, pod, false, row.FeedURL)
+// subscriptionRow is one follow as the API shows it. withCounts is showDTO's,
+// for the answer to a write made on the show's own page, which takes it as the
+// show.
+func (l *Podcasts) subscriptionRow(ctx context.Context, uc *UserCtx, pod *model.Podcast, row wdb.Subscription, withCounts bool) (Subscription, error) {
+	show, err := l.showDTO(ctx, uc, pod, withCounts, row.FeedURL)
 	if err != nil {
 		return Subscription{}, err
 	}
@@ -220,6 +223,7 @@ func settingsDTO(row wdb.Subscription) SubscriptionSettings {
 		AutoDownload:  row.AutoDownload,
 		Folder:        row.Folder,
 		Private:       row.Private,
+		EpisodeOrder:  EpisodeOrder(row.EpisodeOrder),
 		Speed:         row.Speed,
 		TrimSilence:   row.TrimSilence,
 		VoiceBoost:    row.VoiceBoost,
@@ -276,6 +280,10 @@ func (l *Podcasts) showDTO(ctx context.Context, uc *UserCtx, pod *model.Podcast,
 		// drops explicit rows for a restricted caller. Best effort.
 		if n, err := l.lib.Count(ctx, showEpisodeQueryFor(uc, pod).Build(), model.PID(uc.CatalogPID)); err == nil {
 			out.EpisodeCount = n
+		}
+		held := showEpisodeQueryFor(uc, pod).Where("state", query.OpIs, string(model.StatePresent)).WherePresence("path", query.OpIsPresent)
+		if n, err := l.lib.Count(ctx, held.Build(), model.PID(uc.CatalogPID)); err == nil {
+			out.DownloadedCount = n
 		}
 		if newest, err := l.newestVisibleEpisodeNS(ctx, uc, pod); err == nil {
 			out.LastPublishedNS, out.LastPublishedPrecision = newest, publishedPrecision(newest, pod.SourceType)
@@ -638,17 +646,35 @@ func publishedPrecision(pubNS int64, source model.SourceType) string {
 	return syncsource.PrecisionOf(time.Unix(0, pubNS)).String()
 }
 
-// listedBefore is the order of a show's page: newest first, those with no
-// date last in the order of their list, which the catalog mints pids in.
-func listedBefore(aNS int64, aPID string, bNS int64, bPID string) bool {
-	switch {
-	case aNS != bNS:
-		return aNS > bNS
-	case aNS == 0:
-		return aPID < bPID
-	default:
-		return aPID > bPID
+// EpisodeOrder is which end a show's episodes are listed from.
+type EpisodeOrder string
+
+const (
+	EpisodesNewest EpisodeOrder = "newest"
+	EpisodesOldest EpisodeOrder = "oldest"
+)
+
+// ParseEpisodeOrder reads an order's name, "" as the default.
+func ParseEpisodeOrder(s string) (EpisodeOrder, error) {
+	switch o := EpisodeOrder(s); o {
+	case "":
+		return EpisodesNewest, nil
+	case EpisodesNewest, EpisodesOldest:
+		return o, nil
 	}
+	return "", errInvalid("unknown episode order " + s)
+}
+
+// before is the order of a show's page. Those with no date come last in
+// either, in the order of their list, which the catalog mints pids in.
+func (o EpisodeOrder) before(aNS int64, aPID string, bNS int64, bPID string) bool {
+	if aNS == 0 || bNS == 0 {
+		return aNS != 0 || bNS == 0 && aPID < bPID
+	}
+	if o == EpisodesOldest {
+		aNS, aPID, bNS, bPID = bNS, bPID, aNS, aPID
+	}
+	return aNS > bNS || aNS == bNS && aPID > bPID
 }
 
 // encodeFilteredCursor stamps a cross-show listing cursor with the

@@ -4318,14 +4318,14 @@ void main() {
 
     test('two sort changes queued keep both', () async {
       await engine.queuePrefsPatch({
-        'browseSorts': {'year': 'name'},
+        'listOrders': {'year': 'name'},
       }, owner: _owner);
       await engine.queuePrefsPatch({
-        'browseSorts': {'genre': 'count'},
+        'listOrders': {'genre': 'count'},
       }, owner: _owner);
 
       expect(await engine.pendingPrefsPatch(_owner), {
-        'browseSorts': {'year': 'name', 'genre': 'count'},
+        'listOrders': {'year': 'name', 'genre': 'count'},
       });
     });
   });

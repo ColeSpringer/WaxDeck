@@ -1,14 +1,6 @@
 {
   "@@locale": "en",
   "@@x-template": "en.arb",
-  "libraryBrowseSortAtoZ": "A to Z",
-  "@libraryBrowseSortAtoZ": {
-    "description": "Library index order: alphabetical by name."
-  },
-  "libraryBrowseSortMostFirst": "Most first",
-  "@libraryBrowseSortMostFirst": {
-    "description": "Library index order: the groups holding the most come first."
-  },
   "libraryDeleteAction": "Delete",
   "@libraryDeleteAction": {
     "description": "Confirming button of the dialog that deletes an item's files."
@@ -551,6 +543,42 @@
   "libraryKindWriteBackHelp": "Also writes the choice into the files, so a rebuilt catalog still reads a book as a book",
   "@libraryKindWriteBackHelp": {
     "description": "Info on the write-back switch in the dialog changing what items are."
+  },
+  "libraryListOrderLabel": "Sort",
+  "@libraryListOrderLabel": {
+    "description": "What the control that orders a list is called to a screen reader, which reads the order in force after it."
+  },
+  "libraryListOrderMostBooks": "Most books",
+  "@libraryListOrderMostBooks": {
+    "description": "Order of the authors or narrators: those with the most books first."
+  },
+  "libraryListOrderNewestEpisodes": "Newest first",
+  "@libraryListOrderNewestEpisodes": {
+    "description": "Order of a podcast show's episodes: the newest first."
+  },
+  "libraryListOrderOldestEpisodes": "Oldest first",
+  "@libraryListOrderOldestEpisodes": {
+    "description": "Order of a podcast show's episodes: the oldest first."
+  },
+  "libraryListOrderSetting": "{list, select, artists{Order of artists} albums{Order of albums} tracks{Order of tracks} authors{Order of authors} narrators{Order of narrators} books{Order of audiobooks} podcasts{Order of shows} playlists{Order of playlists} other{Order of a list}}",
+  "@libraryListOrderSetting": {
+    "description": "What a problem with saving a list's order is about.",
+    "placeholders": {
+      "list": {
+        "type": "String",
+        "example": "albums"
+      }
+    }
+  },
+  "libraryListOrderWord": "{order, select, label{A to Z} count{Most tracks} added{Recently added} released{Newest release first} author{Author A to Z} published{Newest episode first} followed{Recently followed} updated{Recently changed} other{{order}}}",
+  "@libraryListOrderWord": {
+    "description": "What the order a list is in is called, on the control that changes it.",
+    "placeholders": {
+      "order": {
+        "type": "String",
+        "example": "added"
+      }
+    }
   },
   "libraryMenuDetach": "Detach from release",
   "@libraryMenuDetach": {

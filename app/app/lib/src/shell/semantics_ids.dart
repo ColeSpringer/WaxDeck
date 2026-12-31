@@ -306,7 +306,6 @@ abstract final class SemanticsIds {
   static const String bookSettingsOpen = 'book-settings-open';
   static const String bookSettingsSave = 'book-settings-save';
   static const String bookSettingsSpeed = 'book-settings-speed';
-  static String bookSort(Object name) => 'book-sort-$name';
   static const String bookSplit = 'book-split';
   static const String bookSplitConfirm = 'book-split-confirm';
   static const String bookSplitKeep = 'book-split-keep';
@@ -314,7 +313,6 @@ abstract final class SemanticsIds {
   static String bookTile(Object name) => 'book-tile-$name';
   static const String booksAdd = 'books-add';
   static const String booksHub = 'books-hub';
-  static const String booksHubOverflow = 'books-hub-overflow';
   static String chapter(Object index) => 'chapter-$index';
   static const String seriesMerge = 'series-merge';
   static const String seriesMergeSheet = 'series-merge-sheet';
@@ -546,6 +544,8 @@ abstract final class SemanticsIds {
   static String itemMenuSheet(Object pid) => 'item-menu-sheet-$pid';
   static const String kindConfirm = 'kind-confirm';
   static const String kindWriteBack = 'kind-write-back';
+  static String listSort(Object list) => 'list-sort-$list';
+  static String listSortOption(Object order) => 'list-order-$order';
   static const String offlineBanner = 'offline-banner';
 
   // metadata: The metadata editor: fields, locks, candidates, and artwork.
@@ -672,8 +672,6 @@ abstract final class SemanticsIds {
   static const String indexRail = 'index-rail';
   static String indexRailLetter(Object letter) => 'index-rail-$letter';
   static const String indexRailStart = 'index-rail-start';
-  static const String indexSort = 'index-sort';
-  static const String indexSortCount = 'index-sort-count';
   static String listingRowMore(Object pid) => 'listing-row-more-$pid';
   static const String listingShuffle = 'listing-shuffle';
   static const String musicAdd = 'music-add';
@@ -945,7 +943,6 @@ abstract final class SemanticsIds {
   static const String podcastSettingsRetention = 'podcast-settings-retention';
   static const String podcastSettingsSave = 'podcast-settings-save';
   static const String podcastSettingsSpeed = 'podcast-settings-speed';
-  static String podcastSort(Object name) => 'podcast-sort-$name';
   static const String podcastSubscribe = 'podcast-subscribe';
   static const String podcastSubscribeConfirm = 'podcast-subscribe-confirm';
   static const String podcastSupport = 'podcast-support';

@@ -301,6 +301,37 @@ void main() {
       );
     });
 
+    for (final width in <double>[360, 800, 1300]) {
+      testWidgets('a shelf at $width is as tall as the shelf it stands for', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const card = MediaTileData(title: 'Blue Train', subtitle: '1957');
+        await tester.pumpWidget(
+          _host(
+            const SingleChildScrollView(
+              child: Column(
+                children: <Widget>[
+                  SkeletonShapes(shape: SkeletonShape.shelf),
+                  ShelfRow(title: '', items: <MediaTileData>[card]),
+                ],
+              ),
+            ),
+          ),
+        );
+        final row = find.descendant(
+          of: find.byType(ShelfRow),
+          matching: find.byType(ListView),
+        );
+        expect(
+          tester.getSize(find.byType(SkeletonShapes)).height,
+          tester.getSize(row).height,
+        );
+      });
+    }
+
     testWidgets('under a flexible it takes the room a column leaves', (
       tester,
     ) async {

@@ -7,6 +7,7 @@ export 'enums.g.dart'
         DuplicateReason,
         EntityCardKind,
         EntityRenameOutcome,
+        EpisodeOrder,
         FacetSort,
         InviteState,
         JoinRequestState,

@@ -15,6 +15,7 @@ import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/playback_session.dart';
 import 'package:waxdeck/src/podcasts/episode_actions.dart';
+import 'package:waxdeck/src/podcasts/episode_row.dart';
 import 'package:waxdeck/src/podcasts/episode_screen.dart';
 import 'package:waxdeck/src/podcasts/podcasts_controller.dart';
 import 'package:waxdeck/src/podcasts/show_actions.dart';
@@ -74,6 +75,45 @@ Future<ProviderContainer> _pump(
   );
 }
 
+/// A show of [count] parts, the last one out the only one fetched.
+const _oldest = SubscriptionSettings(episodeOrder: EpisodeOrder.oldest);
+
+FakeRepository _serial({
+  int count = 60,
+  SubscriptionSettings? settings = const SubscriptionSettings(),
+  bool fetched = true,
+}) {
+  final show = testShow(showPid);
+  final repo = FakeRepository()..shows[showPid] = show;
+  if (settings != null) repo.addSubscription(show, settings: settings);
+  return repo
+    ..episodesByShow[showPid] = <EpisodeSummary>[
+      for (var part = count; part > 0; part--)
+        testEpisode(
+          'tr-part$part',
+          title: 'Part $part',
+          publishedAt: DateTime.utc(2026).add(Duration(days: part)),
+          downloaded: fetched && part == count,
+          season: part > count ~/ 2 ? 2 : 1,
+        ),
+    ];
+}
+
+/// Puts the show's episodes in [order], a wire name, from their control.
+Future<void> _order(WidgetTester tester, String order) async {
+  await tester.tap(
+    find.bySemanticsIdentifier(SemanticsIds.listSort('episodes')),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(
+    find.bySemanticsIdentifier(SemanticsIds.listSortOption(order)),
+  );
+  await tester.pumpAndSettle();
+}
+
+String _firstRow(WidgetTester tester) =>
+    tester.widget<EpisodeRow>(find.byType(EpisodeRow).first).episode.title;
+
 /// Stops what a test started: a playing engine keeps a ticker running,
 /// and a pending timer fails at teardown rather than where it began.
 Future<void> _stop(WidgetTester tester, ProviderContainer container) async {
@@ -97,6 +137,227 @@ class _RefusedFetches extends FakeRepository {
 }
 
 void main() {
+  group('the order of the episodes', () {
+    testWidgets('Oldest first is asked for and kept on the show', (
+      tester,
+    ) async {
+      final repo = _serial();
+      await _pump(tester, repo);
+      expect(_firstRow(tester), 'Part 60');
+
+      await _order(tester, 'oldest');
+
+      expect(repo.listEpisodesSorts.last, EpisodeOrder.oldest);
+      expect(_firstRow(tester), 'Part 1');
+      expect(find.text('Oldest first'), findsOneWidget);
+      expect(
+        repo.subscriptions[showPid]?.settings.episodeOrder,
+        EpisodeOrder.oldest,
+      );
+    });
+
+    testWidgets('a show kept oldest first opens in it and pages on in it', (
+      tester,
+    ) async {
+      final repo = _serial(
+        settings: const SubscriptionSettings(episodeOrder: EpisodeOrder.oldest),
+      );
+      await _pump(tester, repo);
+      expect(_firstRow(tester), 'Part 1');
+
+      await tester.scrollUntilVisible(
+        find.text('Part 60'),
+        600,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(repo.listEpisodesSorts.last, EpisodeOrder.oldest);
+    });
+
+    testWidgets('changes at once, drawing no row in the order before', (
+      tester,
+    ) async {
+      final repo = _serial();
+      await _pump(tester, repo);
+      final save = repo.putSubscriptionSettingsGate = Completer<void>();
+      final read = repo.listEpisodesGate = Completer<void>();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.listSort('episodes')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.listSortOption('oldest')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Oldest first'), findsOneWidget);
+      expect(find.byType(EpisodeRow), findsNothing);
+
+      read.complete();
+      await tester.pumpAndSettle();
+      expect(_firstRow(tester), 'Part 1');
+      expect(repo.subscriptions[showPid]?.settings.episodeOrder, isNull);
+      save.complete();
+      await tester.pumpAndSettle();
+      expect(_firstRow(tester), 'Part 1');
+    });
+
+    testWidgets('a change of the order leaves the show\'s other settings as '
+        'they are on the server', (tester) async {
+      final repo = _serial();
+      await _pump(tester, repo);
+      // Another device's, made since this page read the show.
+      await repo.putSubscriptionSettings(
+        showPid,
+        const SubscriptionSettings(
+          retentionKeep: 5,
+          autoDownload: true,
+          folder: 'Serials',
+          speed: 1.5,
+          skipIntroSeconds: 30,
+        ),
+      );
+
+      await _order(tester, 'oldest');
+
+      final kept = repo.subscriptions[showPid]!.settings;
+      expect(kept.episodeOrder, EpisodeOrder.oldest);
+      expect(kept.retentionKeep, 5);
+      expect(kept.autoDownload, isTrue);
+      expect(kept.folder, 'Serials');
+      expect(kept.speed, 1.5);
+      expect(kept.skipIntroSeconds, 30);
+    });
+
+    testWidgets('of a show that is not followed lasts the session', (
+      tester,
+    ) async {
+      final repo = _serial(settings: null);
+      final container = await _pump(tester, repo);
+      await _order(tester, 'oldest');
+      expect(_firstRow(tester), 'Part 1');
+      expect(repo.putSubscriptionSettingsCalls, isEmpty);
+
+      // Left, and opened again.
+      await pumpApp(tester, const SizedBox.shrink(), container: container);
+      await pumpApp(
+        tester,
+        const ShowScreen(pid: showPid),
+        container: container,
+      );
+      expect(_firstRow(tester), 'Part 1');
+
+      // Followed, it stays put and is kept with the follow.
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.podcastSubscribe),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.subscriptions, contains(showPid));
+      expect(_firstRow(tester), 'Part 1');
+      expect(repo.putSubscriptionSettingsCalls, hasLength(1));
+      expect(
+        repo.subscriptions[showPid]!.settings.episodeOrder,
+        EpisodeOrder.oldest,
+      );
+    });
+
+    testWidgets('an order that could not be saved goes back', (tester) async {
+      final repo = _serial()
+        ..putSubscriptionSettingsError = const WaxDeckApiException(
+          code: 'internal',
+          message: 'boom',
+          statusCode: 500,
+        );
+      tester.view.physicalSize = const Size(900, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = await openPushed(
+        tester,
+        const ShowScreen(pid: showPid),
+        repo,
+      );
+      await _order(tester, 'oldest');
+
+      expect(find.text('Newest first'), findsOneWidget);
+      expect(_firstRow(tester), 'Part 60');
+      expect(
+        shellMessageText(raisedMessage(tester)),
+        'The server ran into a problem it could not handle.',
+      );
+      expect(bellRows(container), hasLength(1));
+
+      repo.putSubscriptionSettingsError = null;
+      await _order(tester, 'oldest');
+      expect(_firstRow(tester), 'Part 1');
+      expect(bellRows(container), isEmpty);
+    });
+
+    testWidgets('unfollowing a show read from its oldest end still asks about '
+        'its downloads', (tester) async {
+      final repo = _serial(
+        settings: const SubscriptionSettings(episodeOrder: EpisodeOrder.oldest),
+      );
+      await _pump(tester, repo);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.podcastUnsubscribe),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.unsubscribeCalls, isEmpty);
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.unsubscribeRemoveFiles),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.unsubscribeRemoveDownloadsCalls, <String>[showPid]);
+    });
+
+    testWidgets('a season chosen before it changed can still be left', (
+      tester,
+    ) async {
+      await _pump(tester, _serial(count: 120));
+      final season = find.bySemanticsIdentifier(
+        SemanticsIds.showEpisodeFilter('season-2'),
+      );
+      await tester.tap(season);
+      await tester.pumpAndSettle();
+      await _order(tester, 'oldest');
+
+      // The oldest page is all season 1.
+      expect(find.byType(EpisodeRow), findsNothing);
+      await tester.tap(season);
+      await tester.pumpAndSettle();
+      expect(_firstRow(tester), 'Part 1');
+    });
+
+    testWidgets('its control and the search share one row on a phone', (
+      tester,
+    ) async {
+      await _pump(tester, _serial(), size: const Size(360, 780));
+      final sort = tester.getRect(
+        find.bySemanticsIdentifier(SemanticsIds.listSort('episodes')),
+      );
+      final search = tester.getRect(
+        find.bySemanticsIdentifier(SemanticsIds.showEpisodeSearch),
+      );
+      expect(sort.center.dy, closeTo(search.center.dy, 1));
+      expect(sort.right, lessThanOrEqualTo(360));
+      expect(sort.left, greaterThan(search.right));
+    });
+
+    testWidgets('the search has all of the row its control leaves', (
+      tester,
+    ) async {
+      await _pump(tester, _serial(), size: const Size(800, 1000));
+      final sort = tester.getRect(
+        find.bySemanticsIdentifier(SemanticsIds.listSort('episodes')),
+      );
+      final search = tester.getRect(
+        find.bySemanticsIdentifier(SemanticsIds.showEpisodeSearch),
+      );
+      // The field's own inset, then the gap.
+      expect(sort.left - search.right, lessThan(32));
+      expect(search.width, greaterThan(400));
+    });
+  });
+
   group('what was said of a show', () {
     Future<ProviderContainer> open(WidgetTester tester, FakeRepository repo) {
       tester.view.physicalSize = const Size(900, 1800);
@@ -1695,6 +1956,75 @@ void main() {
       find.bySemanticsIdentifier(SemanticsIds.podcastSubscribe),
       findsOneWidget,
     );
+  });
+
+  for (final fetched in <bool>[true, false]) {
+    testWidgets('unfollowing a long show asks for none of its episodes, '
+        '${fetched ? 'one fetched' : 'none fetched'}', (tester) async {
+      // The show says itself how many of them the server holds.
+      final repo = _serial(count: 1200, settings: _oldest, fetched: fetched);
+      await _pump(tester, repo);
+      final before = repo.listEpisodesCalls.length;
+
+      await tester.tap(
+        find.bySemanticsIdentifier(SemanticsIds.podcastUnsubscribe),
+      );
+      await tester.pumpAndSettle();
+
+      // An unfollow that landed has the page itself read again, once.
+      expect(repo.listEpisodesCalls, hasLength(before + (fetched ? 0 : 1)));
+      expect(repo.unsubscribeCalls, hasLength(fetched ? 0 : 1));
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.unsubscribeKeepFiles),
+        fetched ? findsOneWidget : findsNothing,
+      );
+    });
+  }
+
+  testWidgets('an unfollow only asked about leaves what the last one said', (
+    tester,
+  ) async {
+    final container = await openPushed(
+      tester,
+      const ShowScreen(pid: showPid),
+      _serial(settings: _oldest),
+    );
+    keepProblems(container, ShellChannel.podcasts, ['follow:$showPid']);
+    await tester.tap(
+      find.bySemanticsIdentifier(SemanticsIds.podcastUnsubscribe),
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Following'), findsOneWidget);
+    expect(bellRows(container), hasLength(1));
+  });
+
+  testWidgets('a show kept oldest first is read so at once from the hub', (
+    tester,
+  ) async {
+    final repo = _serial(settings: _oldest);
+    final container = appContainer(repo: repo);
+    await pumpApp(tester, const PodcastsScreen(), container: container);
+    repo.listEpisodesSorts.clear();
+    await pumpApp(tester, const ShowScreen(pid: showPid), container: container);
+
+    expect(_firstRow(tester), 'Part 1');
+    expect(repo.listEpisodesSorts, <EpisodeOrder>[EpisodeOrder.oldest]);
+  });
+
+  testWidgets('opening a show reads no list of follows again', (tester) async {
+    final repo = _serial(settings: _oldest);
+    final container = appContainer(repo: repo);
+    await container.read(subscriptionsProvider.future);
+    final reads = repo.listSubscriptionsCalls;
+    // As a play on another page leaves it, with nobody looking.
+    container.invalidate(subscriptionsProvider);
+    await pumpApp(tester, const ShowScreen(pid: showPid), container: container);
+    expect(_firstRow(tester), 'Part 1');
+    expect(repo.listEpisodesSorts, <EpisodeOrder>[EpisodeOrder.oldest]);
+    expect(repo.listSubscriptionsCalls, reads);
   });
 
   testWidgets('explicit shows and episodes say so', (tester) async {

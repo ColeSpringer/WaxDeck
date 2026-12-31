@@ -5,12 +5,12 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../auth/auth_controller.dart';
 import '../home/pinned_controller.dart';
+import '../library/page_walk.dart';
 import '../providers.dart';
 import '../sync/catalog_writes.dart';
 
 /// The playlists visible to the caller: their own plus every shared
-/// one. The listing is small (a household's playlists), so one generous
-/// page covers it; refresh re-fetches from the top.
+/// one, read to the listing's end and kept in the server's order, by name.
 class PlaylistsController extends AsyncNotifier<List<Playlist>> {
   static const pageSize = 200;
 
@@ -18,10 +18,20 @@ class PlaylistsController extends AsyncNotifier<List<Playlist>> {
   Future<List<Playlist>> build() async {
     // Keyed on the account: the repository moves only with the server.
     ref.watch(signedInAccountProvider);
-    final page = await ref
-        .watch(repositoryProvider)
-        .listPlaylists(limit: pageSize);
-    return page.playlists;
+    final repository = ref.watch(repositoryProvider);
+    var live = true;
+    ref.onDispose(() => live = false);
+    return readEveryRow(
+      (cursor) async {
+        final page = await repository.listPlaylists(
+          cursor: cursor,
+          limit: pageSize,
+        );
+        return (rows: page.playlists, nextCursor: page.nextCursor);
+      },
+      keyOf: (playlist) => playlist.pid,
+      stop: () => !live,
+    );
   }
 
   /// Creates a playlist and reloads the list. Errors propagate so the

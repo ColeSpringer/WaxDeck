@@ -44,6 +44,15 @@ func (l *Playlists) resolveOwnedPlaylist(ctx context.Context, uc *UserCtx, apiPl
 	return pl, nil
 }
 
+// comesBefore is the order of a list by name: under the fold the browse
+// indexes file by, so an accented name stands under its letter, then by pid.
+func comesBefore(aName, aPID, bName, bPID string) bool {
+	if a, b := model.Fold(aName), model.Fold(bName); a != b {
+		return a < b
+	}
+	return aPID < bPID
+}
+
 // List pages the caller's own playlists plus every shared one,
 // ordered by name then pid. containsItem restricts to static playlists
 // holding that item.
@@ -52,12 +61,8 @@ func (l *Playlists) List(ctx context.Context, uc *UserCtx, containsItem, cursor 
 	if err != nil {
 		return PlaylistPage{}, classify(err)
 	}
-	sort.SliceStable(all, func(i, j int) bool {
-		ni, nj := strings.ToLower(all[i].Name), strings.ToLower(all[j].Name)
-		if ni != nj {
-			return ni < nj
-		}
-		return all[i].PID < all[j].PID
+	sort.Slice(all, func(i, j int) bool {
+		return comesBefore(all[i].Name, string(all[i].PID), all[j].Name, string(all[j].PID))
 	})
 	if containsItem != "" {
 		filtered, err := l.filterPlaylistsByMember(ctx, uc, all, containsItem)
@@ -66,17 +71,23 @@ func (l *Playlists) List(ctx context.Context, uc *UserCtx, containsItem, cursor 
 		}
 		all = filtered
 	}
-	off, err := decodeOffsetCursor(cursor)
-	if err != nil {
-		return PlaylistPage{}, err
+	from := 0
+	if cursor != "" {
+		name, pid, ok := decodeTitleCursor(cursor)
+		if !ok {
+			return PlaylistPage{}, errInvalid("malformed cursor")
+		}
+		from = sort.Search(len(all), func(i int) bool {
+			return comesBefore(name, pid, all[i].Name, string(all[i].PID))
+		})
 	}
 	out := PlaylistPage{Playlists: []Playlist{}}
 	// Once for the page: the node depends only on the caller, and every
 	// static row's count rides it.
 	narrow := l.staticMemberNarrow(ctx, uc)
-	for i := off; i < len(all); i++ {
+	for i := from; i < len(all); i++ {
 		if len(out.Playlists) == limit {
-			out.Next = encodeOffsetCursor(i)
+			out.Next = encodeTitleCursor(all[i-1].Name, string(all[i-1].PID))
 			break
 		}
 		out.Playlists = append(out.Playlists, l.dto(ctx, uc, all[i], false, narrow))

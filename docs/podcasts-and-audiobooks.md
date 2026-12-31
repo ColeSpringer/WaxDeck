@@ -45,6 +45,8 @@ settings and never interfere. Per subscription you can set:
   skip seconds for the show
 - automatic download of new episodes
 - a folder for organizing your subscription list
+- whether its page lists the newest episode first or the oldest, which
+  is how a serial is heard
 - how many downloaded episodes to keep (see retention below)
 
 The show itself - unlike the settings above - is shared, and so is its
@@ -425,6 +427,10 @@ the sidebar. A book is filed under every author and every narrator it
 credits, so a co-author's page lists the book as the first author's
 does. A book screen links each author and each narrator to their page,
 and **Go to author** in a book's menu opens the first author's.
+
+The hub's books are in the order the control beside **All books**
+names: the ones added last first, by title, or shelved by author, where
+a book that names no author comes last.
 
 A book's cover play, and a card on **Continue listening** here and on
 home, carry the book on where it was left without leaving the page.

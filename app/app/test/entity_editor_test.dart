@@ -346,6 +346,7 @@ List<String?> _credits(WidgetTester tester, String pid) {
     dimension: MusicDimension.artists,
     segment: pid,
     domain: BrowseDomain.music,
+    order: null,
   );
   return [
     for (final item in container.read(musicItemsProvider(listing)).value!.items)

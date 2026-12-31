@@ -200,7 +200,7 @@ func TestAnAccountRefusalIsSaidOnce(t *testing.T) {
 // which is what makes the catalog create its podcast library.
 func fetchOneEpisode(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, showPID string) {
 	t.Helper()
-	eps, _, err := svc.Podcasts.Episodes(ctx, uc, showPID, "", 1)
+	eps, _, err := svc.Podcasts.Episodes(ctx, uc, showPID, EpisodesNewest, "", 1)
 	if err != nil || len(eps) == 0 {
 		t.Fatalf("the show's episodes = %+v, %v", eps, err)
 	}

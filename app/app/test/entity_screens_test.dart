@@ -409,6 +409,7 @@ void main() {
         dimension: MusicDimension.albums,
         segment: 'al-1',
         domain: BrowseDomain.wholeLibrary,
+        order: null,
       ));
     });
 
@@ -762,6 +763,7 @@ void main() {
               dimension: MusicDimension.albums,
               segment: 'al-1',
               domain: BrowseDomain.wholeLibrary,
+              order: null,
             )),
           )
           .requireValue;
@@ -945,6 +947,7 @@ void main() {
             dimension: MusicDimension.albums,
             segment: 'al-1',
             domain: BrowseDomain.wholeLibrary,
+            order: null,
           )),
         )
         ..invalidate(albumDetailProvider('al-1'));
@@ -2109,6 +2112,7 @@ void main() {
         dimension: MusicDimension.genres,
         segment: 'ge-1',
         domain: BrowseDomain.music,
+        order: null,
       ));
     });
 
@@ -2120,6 +2124,7 @@ void main() {
         dimension: MusicDimension.genres,
         segment: 'ge-1',
         domain: BrowseDomain.music,
+        order: null,
       );
       final tracks = <ItemSummary>[
         for (var i = 0; i < MusicItemsController.pageSize + 20; i++)
@@ -2193,6 +2198,7 @@ void main() {
         dimension: MusicDimension.genres,
         segment: 'ge-1',
         domain: BrowseDomain.music,
+        order: null,
       );
       final repository = FakeRepository()
         ..facetItems['genre ge-1'] = <ItemSummary>[
@@ -2396,6 +2402,7 @@ void main() {
         dimension: MusicDimension.artists,
         segment: 'ar-1',
         domain: BrowseDomain.music,
+        order: null,
       ));
     });
 
@@ -2889,6 +2896,138 @@ void main() {
         reason: 'an own release outside the loaded window is still own',
       );
       expect(find.text('[Non-Album]'), findsNothing);
+    });
+
+    /// Albums of the artist's own whose tracks loaded in title order: the
+    /// oldest first, then a tape with no entity, then the newest.
+    FakeRepository discography() => FakeRepository()
+      ..facetItems['artist 1'] = <ItemSummary>[
+        _track('Air', album: 'First', albumPid: 'al-first'),
+        const ItemSummary(
+          pid: 'tr-loose',
+          mediaType: MediaType.music,
+          title: 'Basement',
+          artist: 'Nightjar',
+          album: 'Tape Box',
+          artistPid: 'ar-1',
+          durationMs: 200000,
+        ),
+        _track('Coda', album: 'Undated', albumPid: 'al-undated'),
+        _track('Dusk', album: 'Latest', albumPid: 'al-latest'),
+        _track('Echo', album: 'Latest', albumPid: 'al-latest'),
+      ]
+      ..facets['album|artist|1'] = const <FacetBucket>[
+        FacetBucket(
+          key: 'first',
+          label: 'First',
+          count: 1,
+          entityPid: 'al-first',
+          year: 1998,
+        ),
+        FacetBucket(
+          key: 'undated',
+          label: 'Undated',
+          count: 1,
+          entityPid: 'al-undated',
+        ),
+        FacetBucket(
+          key: 'latest',
+          label: 'Latest',
+          count: 2,
+          entityPid: 'al-latest',
+          year: 2024,
+        ),
+      ];
+
+    List<(String, String?)> cards(WidgetTester tester) => [
+      for (final card in tester.widgetList<MediaCard>(find.byType(MediaCard)))
+        (card.data.title, card.data.subtitle),
+    ];
+
+    testWidgets('Releases lead with the newest', (tester) async {
+      final repository = discography();
+      await _pump(tester, const ArtistScreen(pid: 'ar-1'), repository);
+
+      expect(cards(tester), <(String, String?)>[
+        ('Latest', '2024 · 2 tracks'),
+        ('First', '1998 · 1 track'),
+        ('Undated', '1 track'),
+        ('Tape Box', '1 track'),
+      ]);
+    });
+
+    testWidgets('Releases are drawn once, in their order', (tester) async {
+      final repository = discography();
+      repository.facetGate = Completer<void>();
+      await _mount(tester, const ArtistScreen(pid: 'ar-1'), repository);
+
+      expect(find.text('Air'), findsOneWidget);
+      expect(find.text('Releases'), findsOneWidget);
+      expect(cards(tester), isEmpty, reason: 'their order is not known yet');
+
+      repository.facetGate!.complete();
+      await tester.pumpAndSettle();
+      expect(cards(tester).first.$1, 'Latest');
+    });
+
+    testWidgets('Releases whose order cannot be read keep the tracks\' own, '
+        'a later answer included', (tester) async {
+      final repository = discography()
+        ..facetGate = (Completer<void>()..complete())
+        ..facetErrorAfterGate = const WaxDeckApiException(
+          code: 'transport',
+          message: 'network unreachable',
+        );
+      await _mount(tester, const ArtistScreen(pid: 'ar-1'), repository);
+      const listed = <String>['First', 'Tape Box', 'Undated', 'Latest'];
+      expect(cards(tester).map((card) => card.$1), listed);
+
+      repository.facetErrorAfterGate = null;
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(cards(tester).map((card) => card.$1), listed);
+      expect(cards(tester).last.$2, '2024 · 2 tracks');
+    });
+
+    testWidgets('Appears on leads with the newest', (tester) async {
+      const credited = <FacetBucket>[
+        FacetBucket(
+          key: 'old',
+          label: 'Big Compilation',
+          count: 9,
+          entityPid: 'al-old',
+          year: 1990,
+        ),
+        FacetBucket(
+          key: 'new',
+          label: 'Guest Spot',
+          count: 1,
+          entityPid: 'al-new',
+          year: 2020,
+        ),
+      ];
+      final repository = FakeRepository()
+        ..facetItems['artist 1'] = <ItemSummary>[
+          _track('Own', album: 'Own', albumPid: 'al-own'),
+        ]
+        ..facets['album|credit-artist|1'] = credited;
+      await _pump(tester, const ArtistScreen(pid: 'ar-1'), repository);
+      expect(cards(tester).skip(1), <(String, String?)>[
+        ('Guest Spot', '2020 · 1 track'),
+        ('Big Compilation', '1990 · 9 tracks'),
+      ]);
+
+      // Heading releases with no track of their own: that shelf as well.
+      final headed = FakeRepository()
+        ..facetItems['album-artist 1'] = <ItemSummary>[
+          _track('Overture', artist: 'Ola Strings', album: 'Big Compilation'),
+        ]
+        ..facets['album|album-artist|1'] = credited;
+      await _pump(tester, const ArtistScreen(pid: 'ar-1'), headed);
+      expect(cards(tester).map((card) => card.$1), <String>[
+        'Guest Spot',
+        'Big Compilation',
+      ]);
     });
 
     testWidgets('a release card opens the release sheet, a loose one none', (
@@ -3392,7 +3531,7 @@ void main() {
       );
       final shelf = container.read(headedReleasesProvider('ar-1')).value;
       expect(shelf?.length, 600);
-      expect(shelf?.last.entityPid, 'al-c599');
+      expect(shelf?.map((album) => album.entityPid), contains('al-c599'));
     });
 
     testWidgets('an artist bigger than a page is a window over it', (

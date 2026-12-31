@@ -67,7 +67,7 @@ func newPlacesFixture(t *testing.T) placesFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eps, _, err := p.svc.Podcasts.Episodes(ctx, p.uc, sub.Show.PID, "", 10)
+	eps, _, err := p.svc.Podcasts.Episodes(ctx, p.uc, sub.Show.PID, EpisodesNewest, "", 10)
 	if err != nil || len(eps) != 1 {
 		t.Fatalf("episodes = %+v (%v), want the feed's one", eps, err)
 	}

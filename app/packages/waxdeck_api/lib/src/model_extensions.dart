@@ -20,11 +20,6 @@ extension DeviceSessionX on DeviceSession {
 }
 
 extension PrefsX on Prefs {
-  /// The stored order for one dimension, or null when there is none and
-  /// when this build does not know the one stored.
-  FacetSort? browseSortFor(String dimension) =>
-      FacetSort.fromWire(browseSorts?[dimension]);
-
   /// Copy with individual fields replaced. Passing null keeps the current
   /// value; clearing a stored field is not something the UI needs yet.
   Prefs copyWith({
@@ -43,7 +38,7 @@ extension PrefsX on Prefs {
     bool? identifyOptOut,
     bool? acceptBestMatch,
     bool? browseShowUnknown,
-    Map<String, String>? browseSorts,
+    Map<String, String>? listOrders,
     bool? autoplay,
   }) {
     return Prefs(
@@ -63,7 +58,7 @@ extension PrefsX on Prefs {
       identifyOptOut: identifyOptOut ?? this.identifyOptOut,
       acceptBestMatch: acceptBestMatch ?? this.acceptBestMatch,
       browseShowUnknown: browseShowUnknown ?? this.browseShowUnknown,
-      browseSorts: browseSorts ?? this.browseSorts,
+      listOrders: listOrders ?? this.listOrders,
       autoplay: autoplay ?? this.autoplay,
     );
   }
@@ -75,17 +70,6 @@ extension ItemSummaryX on ItemSummary {
   String get titleOrderKey {
     final key = sortKey;
     return key != null && key.isNotEmpty ? key : title.toLowerCase();
-  }
-
-  /// What a list orders [artist] by: the catalog's [artistSortKey], or for
-  /// a row that carries none the sort spelling where one is stated, else
-  /// the name as drawn, lowercase; empty with neither.
-  String get artistOrderKey {
-    final key = artistSortKey;
-    if (key != null && key.isNotEmpty) return key;
-    final spelling = artistSort;
-    if (spelling != null && spelling.isNotEmpty) return spelling.toLowerCase();
-    return (artist ?? '').toLowerCase();
   }
 }
 
@@ -187,6 +171,7 @@ extension SubscriptionSettingsX on SubscriptionSettings {
     EpisodeFilter? Function()? autoDownloadFilter,
     String? Function()? folder,
     bool? private,
+    EpisodeOrder? Function()? episodeOrder,
     double? Function()? speed,
     bool? Function()? trimSilence,
     bool? Function()? voiceBoost,
@@ -200,6 +185,7 @@ extension SubscriptionSettingsX on SubscriptionSettings {
         : autoDownloadFilter(),
     folder: folder == null ? this.folder : folder(),
     private: private ?? this.private,
+    episodeOrder: episodeOrder == null ? this.episodeOrder : episodeOrder(),
     speed: speed == null ? this.speed : speed(),
     trimSilence: trimSilence == null ? this.trimSilence : trimSilence(),
     voiceBoost: voiceBoost == null ? this.voiceBoost : voiceBoost(),

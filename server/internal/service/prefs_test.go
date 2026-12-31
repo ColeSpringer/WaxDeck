@@ -1,8 +1,13 @@
 package service
 
 import (
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Prefs holds a slice, so it is not comparable; this is every field
@@ -12,7 +17,7 @@ func isZeroPrefs(p Prefs) bool {
 		!p.SharedStatsOptOut && len(p.RadioFavorites) == 0 && len(p.Pinned) == 0 &&
 		p.MusicTransition == "" && p.SpokenTransition == "" &&
 		p.CrossfadeSeconds == 0 && !p.ReplayGain && !p.RadioScrobbleOptOut &&
-		p.BrowseShowUnknown == nil && len(p.BrowseSorts) == 0 && p.Autoplay == nil
+		p.BrowseShowUnknown == nil && len(p.ListOrders) == 0 && p.Autoplay == nil
 }
 
 // TestPutPrefsCanonicalizesPins covers the shared pid-list validator on
@@ -204,50 +209,64 @@ func TestPrefsSurviveACorruptDocument(t *testing.T) {
 	}
 }
 
-// Validated against the same two tables the browse endpoint parses with,
-// so a stored default can never name something it would refuse.
-func TestPutPrefsValidatesBrowseSorts(t *testing.T) {
+// A client writes the document whole, so an order the table holds no more,
+// stored or sent, is left out and the rest of the document lands.
+func TestAnOrderNoLongerOfferedNeverBlocksASave(t *testing.T) {
 	t.Parallel()
 	ctx, svc, admin := newAdminFixture(t)
 
-	stored, err := svc.Identity.PutPrefs(ctx, admin, Prefs{
-		BrowseSorts: map[string]string{
-			"genre":    string(FacetSortLabel),
-			"year":     string(FacetSortCount),
-			"tag.MOOD": string(FacetSortLabel),
-		},
-	})
+	stored, err := svc.Identity.PutPrefs(ctx, admin, Prefs{Theme: "dark", ListOrders: map[string]string{
+		"albums": "released", "artists": "sideways", "books": "", "genres": "label",
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.BrowseSorts["genre"] != string(FacetSortLabel) || len(stored.BrowseSorts) != 3 {
-		t.Fatalf("stored = %+v", stored.BrowseSorts)
+	if want := map[string]string{"albums": "released"}; !maps.Equal(stored.ListOrders, want) || stored.Theme != "dark" {
+		t.Fatalf("stored = %+v, want %v and the theme", stored, want)
 	}
 
-	if _, err := svc.Identity.PutPrefs(ctx, admin, Prefs{
-		BrowseSorts: map[string]string{"invented": string(FacetSortLabel)},
-	}); KindOf(err) != KindInvalid {
-		t.Fatalf("an unknown dimension answered %v, want invalid-request", err)
+	if err := svc.db.PutPrefsJSON(ctx, admin.ID, `{"theme":"light","listOrders":{"albums":"gone","tracks":"added"}}`); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := svc.Identity.PutPrefs(ctx, admin, Prefs{
-		BrowseSorts: map[string]string{"genre": "sideways"},
-	}); KindOf(err) != KindInvalid {
-		t.Fatalf("an unknown order answered %v, want invalid-request", err)
+	read, err := svc.Identity.Prefs(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// "" is the absent query parameter, not a storable value: stored, it
-	// would answer outside the response enum and throw in the generated
-	// client on every later prefs read.
-	if _, err := svc.Identity.PutPrefs(ctx, admin, Prefs{
-		BrowseSorts: map[string]string{"genre": ""},
-	}); KindOf(err) != KindInvalid {
-		t.Fatalf("an empty order answered %v, want invalid-request", err)
+	if want := map[string]string{"tracks": "added"}; !maps.Equal(read.ListOrders, want) || read.Theme != "light" {
+		t.Fatalf("read = %+v, want %v and the theme", read, want)
 	}
-	// A tag dimension goes through the catalog's own key rules rather
-	// than a prefix check, so "tag." plus anything is refused.
-	if _, err := svc.Identity.PutPrefs(ctx, admin, Prefs{
-		BrowseSorts: map[string]string{"tag.": string(FacetSortLabel)},
-	}); KindOf(err) != KindInvalid {
-		t.Fatalf("an empty tag key answered %v, want invalid-request", err)
+}
+
+// The app draws its menus from the contract's table and this server keeps
+// by its own copy, so the two are one.
+func TestListOrdersMatchTheContract(t *testing.T) {
+	t.Parallel()
+	path, ok := repoFile("api/openapi.yaml")
+	if !ok {
+		t.Skip("no api/openapi.yaml above the test's working directory")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Components struct {
+			Schemas struct {
+				Prefs struct {
+					Properties struct {
+						ListOrders struct {
+							Table map[string][]string `yaml:"x-list-orders"`
+						} `yaml:"listOrders"`
+					}
+				} `yaml:"Prefs"`
+			}
+		}
+	}
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := spec.Components.Schemas.Prefs.Properties.ListOrders.Table; !maps.EqualFunc(got, listOrders, slices.Equal) {
+		t.Errorf("the contract offers %v, this server keeps %v", got, listOrders)
 	}
 }
 

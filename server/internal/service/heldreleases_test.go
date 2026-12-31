@@ -35,8 +35,10 @@ func sameHeld(t *testing.T, when string, got, want *heldMap) {
 		t.Fatalf("%s: the map has %d albums, the catalog %d, and they differ", when, len(got.albums), len(want.albums))
 	case !maps.Equal(got.groups, want.groups):
 		t.Fatalf("%s: the map's groups are %v, the catalog's %v", when, got.groups, want.groups)
+	case !maps.Equal(got.artists, want.artists):
+		t.Fatalf("%s: the map's artists are %v, the catalog's %v", when, got.artists, want.artists)
 	case !maps.EqualFunc(got.byRelease, want.byRelease, pids), !maps.EqualFunc(got.byGroupID, want.byGroupID, pids),
-		!maps.EqualFunc(got.members, want.members, pids):
+		!maps.EqualFunc(got.members, want.members, pids), !maps.EqualFunc(got.byArtist, want.byArtist, pids):
 		t.Fatalf("%s: what holds each id differs:\n%v\n%v\n%v\n%v", when, got.byRelease, want.byRelease, got.members, want.members)
 	}
 }

@@ -56,7 +56,7 @@ func transcriptShow(t *testing.T, docs ...transcriptDoc) (context.Context, *Libr
 	if err != nil {
 		t.Fatal(err)
 	}
-	eps, _, err := svc.Podcasts.Episodes(ctx, uc, sub.Show.PID, "", 50)
+	eps, _, err := svc.Podcasts.Episodes(ctx, uc, sub.Show.PID, EpisodesNewest, "", 50)
 	if err != nil || len(eps) != len(docs) {
 		t.Fatalf("episodes = %d (%v), want %d", len(eps), err, len(docs))
 	}

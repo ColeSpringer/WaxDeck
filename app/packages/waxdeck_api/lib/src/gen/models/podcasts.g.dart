@@ -380,6 +380,7 @@ class PodcastShow {
     this.artUrl,
     this.artSource,
     this.episodeCount,
+    this.downloadedCount,
     this.lastPublishedAt,
     this.lastPublishedPrecision,
     this.refreshDisabled = false,
@@ -423,6 +424,11 @@ class PodcastShow {
 
   /// Number of cataloged episodes.
   final int? episodeCount;
+
+  /// How many of the episodes the caller sees have their audio on the server.
+  /// On an answer about one show, not in a list of them, and absent where it is
+  /// none.
+  final int? downloadedCount;
 
   /// Publication time of the newest cataloged episode.
   final DateTime? lastPublishedAt;
@@ -563,6 +569,7 @@ class SubscriptionSettings {
     this.autoDownloadFilter,
     this.folder,
     this.private = false,
+    this.episodeOrder,
     this.speed,
     this.trimSilence,
     this.voiceBoost,
@@ -597,6 +604,9 @@ class SubscriptionSettings {
   /// automatically when subscribing with credentials or by an address that
   /// carries one. Setting this back to false does not un-private a show.
   final bool private;
+
+  /// The order this user reads the show's episodes in. Absent is `newest`.
+  final EpisodeOrder? episodeOrder;
 
   /// Playback speed override for this show.
   final double? speed;

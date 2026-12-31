@@ -314,7 +314,7 @@ func (l *Podcasts) attachSubscription(ctx context.Context, uc *UserCtx, pod *mod
 	}(); err != nil {
 		return Subscription{}, false, err
 	}
-	out, err := l.subscriptionRow(ctx, uc, pod, row)
+	out, err := l.subscriptionRow(ctx, uc, pod, row, true)
 	if err != nil {
 		return Subscription{}, false, err
 	}
@@ -576,7 +576,7 @@ func (l *Podcasts) Subscriptions(ctx context.Context, uc *UserCtx, cursor string
 			// dangling reference; tolerate and skip.
 			continue
 		}
-		s, err := l.subscriptionRow(ctx, uc, pod, row)
+		s, err := l.subscriptionRow(ctx, uc, pod, row, false)
 		if err != nil {
 			return nil, "", err
 		}
@@ -584,10 +584,7 @@ func (l *Podcasts) Subscriptions(ctx context.Context, uc *UserCtx, cursor string
 		subs = append(subs, s)
 	}
 	sort.Slice(subs, func(i, j int) bool {
-		if subs[i].Show.Title != subs[j].Show.Title {
-			return subs[i].Show.Title < subs[j].Show.Title
-		}
-		return subs[i].Show.PID < subs[j].Show.PID
+		return comesBefore(subs[i].Show.Title, subs[i].Show.PID, subs[j].Show.Title, subs[j].Show.PID)
 	})
 
 	start := 0
@@ -597,10 +594,7 @@ func (l *Podcasts) Subscriptions(ctx context.Context, uc *UserCtx, cursor string
 			return nil, "", errInvalid("malformed cursor")
 		}
 		start = sort.Search(len(subs), func(i int) bool {
-			if subs[i].Show.Title != title {
-				return subs[i].Show.Title > title
-			}
-			return subs[i].Show.PID > pid
+			return comesBefore(title, pid, subs[i].Show.Title, subs[i].Show.PID)
 		})
 	}
 	end := min(start+limit, len(subs))
@@ -774,10 +768,17 @@ func (l *Podcasts) PutSubscriptionSettings(ctx context.Context, uc *UserCtx, api
 		if err != nil {
 			return err
 		}
+		order := s.EpisodeOrder
+		if order != "" {
+			if order, err = ParseEpisodeOrder(string(order)); err != nil {
+				return err
+			}
+		}
 		found, err := l.db.UpdateSubscriptionSettings(ctx, wdb.Subscription{
 			UserID: uc.ID, ShowPID: show,
 			Folder:        folder,
 			Private:       s.Private,
+			EpisodeOrder:  string(order),
 			RetentionKeep: s.RetentionKeep,
 			AutoDownload:  s.AutoDownload,
 			Speed:         s.Speed,
@@ -811,13 +812,13 @@ func (l *Podcasts) PutSubscriptionSettings(ctx context.Context, uc *UserCtx, api
 	if err := l.db.EnqueueRetention(ctx, show, time.Now().UnixNano()); err != nil {
 		l.log.Warn("queuing retention", "show", show, "err", err)
 	}
-	return l.subscriptionRow(ctx, uc, pod, row)
+	return l.subscriptionRow(ctx, uc, pod, row, true)
 }
 
-// Episodes lists one show's episodes newest first, keyset-paged on
-// (ordering time, pid): publication, or first-seen where the feed declares
-// none. A YouTube show's videos with no date come last (listedBefore).
-func (l *Podcasts) Episodes(ctx context.Context, uc *UserCtx, apiShowPID, cursor string, limit int) ([]EpisodeSummary, string, error) {
+// Episodes lists one show's episodes in order, keyset-paged on (ordering
+// time, pid): publication, or first-seen where the feed declares none. A
+// YouTube show's videos with no date come last (EpisodeOrder.before).
+func (l *Podcasts) Episodes(ctx context.Context, uc *UserCtx, apiShowPID string, order EpisodeOrder, cursor string, limit int) ([]EpisodeSummary, string, error) {
 	pod, err := l.getShow(ctx, apiShowPID)
 	if err != nil {
 		return nil, "", err
@@ -843,17 +844,20 @@ func (l *Podcasts) Episodes(ctx context.Context, uc *UserCtx, apiShowPID, cursor
 	// Ordered and cut before a row is built: a row costs reads beyond the
 	// catalog's episode, and only the page's rows go back.
 	sort.Slice(kept, func(i, j int) bool {
-		return listedBefore(at(kept[i]), string(kept[i].PID), at(kept[j]), string(kept[j].PID))
+		return order.before(at(kept[i]), string(kept[i].PID), at(kept[j]), string(kept[j].PID))
 	})
 
 	start := 0
 	if cursor != "" {
-		pubNS, pid, ok := decodePubCursor(cursor)
+		of, pubNS, pid, ok := decodePubCursor(cursor)
 		if !ok {
 			return nil, "", errInvalid("malformed cursor")
 		}
+		if of != order {
+			return nil, "", errInvalid("cursor was issued for sort " + string(of))
+		}
 		start = sort.Search(len(kept), func(i int) bool {
-			return listedBefore(pubNS, pid, at(kept[i]), apiPID(PrefixEpisode, kept[i].PID))
+			return order.before(pubNS, pid, at(kept[i]), apiPID(PrefixEpisode, kept[i].PID))
 		})
 	}
 	end := min(start+limit, len(kept))
@@ -864,7 +868,7 @@ func (l *Podcasts) Episodes(ctx context.Context, uc *UserCtx, apiShowPID, cursor
 	}
 	next := ""
 	if end < len(kept) && len(page) > 0 {
-		next = encodePubCursor(at(kept[end-1]), page[len(page)-1].PID)
+		next = encodePubCursor(order, at(kept[end-1]), page[len(page)-1].PID)
 	}
 	return page, next, nil
 }

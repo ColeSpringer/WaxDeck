@@ -36,6 +36,7 @@ import 'package:waxdeck/src/downloads/downloads_screen.dart';
 import 'package:waxdeck/src/health/diagnostics_screen.dart';
 import 'package:waxdeck/src/health/health_screen.dart';
 import 'package:waxdeck/src/home/home_screen.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/metadata/entity_editor_screen.dart';
 import 'package:waxdeck/src/metadata/metadata_screen.dart';
 import 'package:waxdeck/src/metadata/release_workbench.dart';
@@ -104,6 +105,8 @@ final _locations = <String, Type>{
   WaxRoute.searchFor('nightjar'): SearchScreen,
   WaxRoute.music: MusicHubScreen,
   WaxRoute.musicTracks: MusicListingScreen,
+  WaxRoute.musicTracksIn(ListOrder.added): MusicListingScreen,
+  WaxRoute.recentlyAdded: MusicListingScreen,
   for (final dimension in MusicDimension.values) ...<String, Type>{
     WaxRoute.musicIndex(dimension): MusicIndexScreen,
     // A bucket of an entity dimension opens the entity itself; the two
@@ -259,6 +262,8 @@ final _payloadRoutes = <String, String>{
 /// stack, and a shell that offered "back" from one would be lying.
 final _stackedInShell = <String>{
   WaxRoute.musicTracks,
+  WaxRoute.musicTracksIn(ListOrder.added),
+  WaxRoute.recentlyAdded,
   for (final dimension in MusicDimension.values) ...<String>{
     WaxRoute.musicIndex(dimension),
     WaxRoute.musicBucket(dimension, _entityHandle(dimension)),

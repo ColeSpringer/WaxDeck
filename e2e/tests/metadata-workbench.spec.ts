@@ -445,7 +445,7 @@ const artistRename = async ({ app }: { app: App }) => {
   await expect(app.music.text(artist)).toHaveCount(0, { timeout: T.assert });
 
   // And the index behind it lists them under the new name.
-  await app.nav.arrow(app.music.control(SemanticsIds.indexSort));
+  await app.nav.arrow(app.music.control(SemanticsIds.listSort('artists')));
   await expect(
     app.music.indexRow(artistRenamed),
     'the index row should take the new name',

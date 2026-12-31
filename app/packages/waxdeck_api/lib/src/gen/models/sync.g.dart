@@ -116,7 +116,7 @@ class Prefs {
     this.spokenTransition,
     this.replayGain,
     this.browseShowUnknown,
-    this.browseSorts,
+    this.listOrders,
     this.autoplay,
     this.radioScrobbleOptOut,
     this.identifyOptOut,
@@ -256,13 +256,20 @@ class Prefs {
   /// and drillable whatever this says.
   final bool? browseShowUnknown;
 
-  /// The order each browse index opens in, keyed by the dimension name
-  /// `GET /library/browse` spells (`genre`, `artist`, `credit-artist`,
-  /// `album-artist`, `album`, `release-group`, `year`, `kind`, `author`,
-  /// `narrator`, or a `tag.<KEY>` dimension); values are that endpoint's `sort`
-  /// values. Sparse: a dimension with no entry opens in the client's own
-  /// default, so a write must merge rather than replace. Capped at 32 entries.
-  final Map<String, String>? browseSorts;
+  /// The order this user last put each list in, by list. Every list that offers
+  /// a choice, its orders, and the one it opens in without a choice (the first)
+  /// are in `x-list-orders`; a list that is not there has one order and no
+  /// choice. Sparse, so a write must merge rather than replace. A pair the
+  /// table does not hold is left out, on a write as on a read, and never
+  /// refused.
+  ///
+  /// `label` is A to Z, `count` the most tracks or books first, `added` what
+  /// the library took in last, `released` the newest release, `author` A to Z
+  /// by author, `published` the show with the newest episode, `followed` the
+  /// show followed last, and `updated` the playlist changed last. The order of
+  /// a show's episodes is kept with the show, in
+  /// `SubscriptionSettings.episodeOrder`.
+  final Map<String, String>? listOrders;
 
   /// Whether playback may start with no gesture behind it - a queue another
   /// device hands over through Connect. Absent means allowed. Off means the

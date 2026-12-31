@@ -13,16 +13,19 @@ import (
 )
 
 // heldMap is which albums and release groups of the catalog hold which
-// MusicBrainz ids, with each album's year and group. It says nothing of songs:
+// MusicBrainz ids, with each album's year and group and who the group is by. It
+// says nothing of songs:
 // an album's row outlives its songs in the trash, and one put on an album, or
 // moved to another library, moves no row of the album's.
 type heldMap struct {
 	albums map[model.PID]recordedAlbum
-	groups map[model.PID]string // each release group's own id
-	// The same the other way round: by release id, by release group id, and a
-	// release group's albums.
+	groups map[model.PID]recordedGroup
+	// artists is the names of those a group is by.
+	artists map[model.PID]string
+	// The same the other way round: by release id, by release group id, a
+	// release group's albums and an artist's release groups.
 	byRelease, byGroupID map[string][]model.PID
-	members              map[model.PID][]model.PID
+	members, byArtist    map[model.PID][]model.PID
 }
 
 // recordedAlbum is one album of a heldMap: the release it is recorded as, "" for
@@ -33,9 +36,17 @@ type recordedAlbum struct {
 	year    int
 }
 
+// recordedGroup is one release group of a heldMap: its own id and who it is by,
+// "" for none.
+type recordedGroup struct {
+	mbid   string
+	artist model.PID
+}
+
 func newHeldMap() *heldMap {
-	return &heldMap{albums: map[model.PID]recordedAlbum{}, groups: map[model.PID]string{},
-		byRelease: map[string][]model.PID{}, byGroupID: map[string][]model.PID{}, members: map[model.PID][]model.PID{}}
+	return &heldMap{albums: map[model.PID]recordedAlbum{}, groups: map[model.PID]recordedGroup{}, artists: map[model.PID]string{},
+		byRelease: map[string][]model.PID{}, byGroupID: map[string][]model.PID{},
+		members: map[model.PID][]model.PID{}, byArtist: map[model.PID][]model.PID{}}
 }
 
 // setAlbum files an album as the catalog has it now, nil for one it has no
@@ -55,12 +66,22 @@ func (m *heldMap) setAlbum(pid model.PID, e *read.EntityInfo) {
 
 // setGroup is setAlbum for a release group.
 func (m *heldMap) setGroup(pid model.PID, e *read.EntityInfo) {
-	takeOff(m.byGroupID, m.groups[pid], pid)
+	was := m.groups[pid]
 	delete(m.groups, pid)
-	if e != nil && e.MBID != "" {
-		m.groups[pid] = e.MBID
-		putUnder(m.byGroupID, e.MBID, pid)
+	takeOff(m.byGroupID, was.mbid, pid)
+	takeOff(m.byArtist, was.artist, pid)
+	if e == nil {
+		return
 	}
+	m.groups[pid] = recordedGroup{mbid: e.MBID, artist: e.ArtistPID}
+	putUnder(m.byGroupID, e.MBID, pid)
+	putUnder(m.byArtist, e.ArtistPID, pid)
+}
+
+// artistOf names who an album is by, as its page heads it: its release group's
+// artist.
+func (m *heldMap) artistOf(album recordedAlbum) string {
+	return m.artists[m.groups[album.group].artist]
 }
 
 // putUnder adds pid to what by holds under key, where there is one.
@@ -89,11 +110,11 @@ func (m *heldMap) ofGroup(groupMBID string) []model.PID {
 }
 
 // heldReleases keeps a heldMap in step with the catalog's change log, read as
-// catalogWatch reads it: an album or release group a row names is read again,
-// and a group's albums with it, since merging two groups moves the albums of
-// one without a row for each. A log pruned past the last look or too far ahead
-// of it, and a catalog replaced since, have the map read whole again. A look
-// that fails moves nothing.
+// catalogWatch reads it: an album, release group or artist a row names is read
+// again, a group's albums and an artist's groups with it, since merging two
+// moves what one of them had without a row for each. A log pruned past the last
+// look or too far ahead of it, and a catalog replaced since, have the map read
+// whole again. A look that fails moves nothing.
 type heldReleases struct {
 	mu  sync.Mutex
 	m   *heldMap // nil before the first look
@@ -132,7 +153,7 @@ func (l *Reads) lookHeld(ctx context.Context, h *heldReleases) error {
 	if h.m == nil || h.gen != gen || head < h.seq {
 		return l.buildHeld(ctx, h, gen, head)
 	}
-	seq, albums, groups := h.seq, map[model.PID]bool{}, map[model.PID]bool{}
+	seq, albums, groups, artists := h.seq, map[model.PID]bool{}, map[model.PID]bool{}, map[model.PID]bool{}
 	for pages := 0; seq < head; pages++ {
 		if pages == catalogWatchPages {
 			return l.buildHeld(ctx, h, gen, head)
@@ -158,6 +179,11 @@ func (l *Reads) lookHeld(ctx context.Context, h *heldReleases) error {
 				for _, pid := range h.m.members[ch.EntityPID] {
 					albums[pid] = true
 				}
+			case string(read.EntityArtist):
+				artists[ch.EntityPID] = true
+				for _, pid := range h.m.byArtist[ch.EntityPID] {
+					groups[pid] = true
+				}
 			}
 			seq = ch.Seq
 		}
@@ -170,14 +196,35 @@ func (l *Reads) lookHeld(ctx context.Context, h *heldReleases) error {
 	if err != nil {
 		return err
 	}
+	for _, g := range groupsNow {
+		if _, named := h.m.artists[g.ArtistPID]; !named && g.ArtistPID != "" {
+			artists[g.ArtistPID] = true
+		}
+	}
+	artistsNow, err := l.lib.EntityByPIDs(ctx, read.EntityArtist, slices.Collect(maps.Keys(artists)))
+	if err != nil {
+		return err
+	}
 	for pid := range albums {
 		h.m.setAlbum(pid, albumsNow[pid])
 	}
 	for pid := range groups {
 		h.m.setGroup(pid, groupsNow[pid])
 	}
+	h.m.setArtists(artistsNow)
 	h.seq = seq
 	return nil
+}
+
+// setArtists takes the names just read, and lets go of an artist no group is by
+// any more.
+func (m *heldMap) setArtists(now map[model.PID]*read.EntityInfo) {
+	for pid, e := range now {
+		if e != nil {
+			m.artists[pid] = e.Name
+		}
+	}
+	maps.DeleteFunc(m.artists, func(pid model.PID, _ string) bool { return len(m.byArtist[pid]) == 0 })
 }
 
 // buildHeld reads the map whole. head was read before it, so what is written
@@ -201,6 +248,11 @@ func (l *Reads) buildHeld(ctx context.Context, h *heldReleases, gen, head int64)
 			cursor = page.Next
 		}
 	}
+	artists, err := l.lib.EntityByPIDs(ctx, read.EntityArtist, slices.Collect(maps.Keys(m.byArtist)))
+	if err != nil {
+		return err
+	}
+	m.setArtists(artists)
 	h.m, h.gen, h.seq = m, gen, head
 	return nil
 }

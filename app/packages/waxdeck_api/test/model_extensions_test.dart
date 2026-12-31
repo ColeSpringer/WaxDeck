@@ -5,14 +5,6 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 /// copies that replace one field keep.
 void main() {
   group('a derived value read through an extends chain', () {
-    const summary = ItemSummary(
-      pid: 'tr-1',
-      mediaType: MediaType.music,
-      title: 'Long Division',
-      durationMs: 1000,
-      artist: 'The Band',
-      artistSort: 'Band, The',
-    );
     const keyed = ItemSummary(
       pid: 'tr-2',
       mediaType: MediaType.music,
@@ -23,7 +15,7 @@ void main() {
       artistSortKey: 'band',
     );
 
-    test('titleOrderKey and artistOrderKey read an item detail', () {
+    test('titleOrderKey reads an item detail', () {
       const detail = ItemDetail(
         pid: 'tr-3',
         mediaType: MediaType.music,
@@ -35,11 +27,10 @@ void main() {
       );
 
       expect(detail.titleOrderKey, 'long division');
-      expect(detail.artistOrderKey, 'band');
       expect(keyed.titleOrderKey, 'long division');
     });
 
-    test('they fall back to the lowercase title and the sort spelling', () {
+    test('it falls back to the lowercase title', () {
       final episode = EpisodeSummary(
         pid: 'ep-1',
         mediaType: MediaType.podcast,
@@ -52,11 +43,9 @@ void main() {
       );
 
       expect(episode.titleOrderKey, 'pilot');
-      expect(episode.artistOrderKey, 'the show');
-      expect(summary.artistOrderKey, 'band, the');
     });
 
-    test('they read an episode detail, one level further down', () {
+    test('it reads an episode detail, one level further down', () {
       final episode = EpisodeDetail(
         pid: 'ep-2',
         mediaType: MediaType.podcast,
@@ -68,7 +57,6 @@ void main() {
       );
 
       expect(episode.titleOrderKey, 'finale');
-      expect(episode.artistOrderKey, '');
     });
 
     test('label reads a user account', () {
@@ -100,7 +88,7 @@ void main() {
         radioFavorites: ['RS-1'],
         pinned: ['AL-1'],
         crossfadeSeconds: 3,
-        browseSorts: {'genre': 'alphabetical'},
+        listOrders: {'genre': 'alphabetical'},
         autoplay: true,
       );
 
@@ -112,7 +100,7 @@ void main() {
       expect(next.radioFavorites, ['RS-1']);
       expect(next.pinned, ['AL-1']);
       expect(next.crossfadeSeconds, 3);
-      expect(next.browseSorts, {'genre': 'alphabetical'});
+      expect(next.listOrders, {'genre': 'alphabetical'});
       expect(next.autoplay, isTrue);
     });
 
@@ -353,19 +341,4 @@ void main() {
       },
     );
   });
-
-  test(
-    'Prefs.browseSortFor reads a stored order and ignores an unknown one',
-    () {
-      const facet = FacetSort.label;
-      final prefs = Prefs(
-        browseSorts: {'genre': facet.wireName, 'decade': 'sideways'},
-      );
-
-      expect(prefs.browseSortFor('genre'), facet);
-      expect(prefs.browseSortFor('decade'), isNull);
-      expect(prefs.browseSortFor('year'), isNull);
-      expect(const Prefs().browseSortFor('genre'), isNull);
-    },
-  );
 }

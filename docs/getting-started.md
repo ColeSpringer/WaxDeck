@@ -199,6 +199,34 @@ Links from before this changed carried the location in a `#` fragment
 (`/#/music/albums`). Those still work: the page rewrites them into the
 path before the app starts.
 
+## The order of a list
+
+A list with more than one sensible order has a control at the end of the
+row above it, which names the order the list is in. Your choice is kept
+for that list, on your account, so it follows you to every device. The
+first order here is the one a list opens in until you choose:
+
+| List | Orders |
+|---|---|
+| Artists | A to Z, Most tracks |
+| Albums | A to Z, Recently added, Newest release first |
+| Tracks | A to Z, Recently added |
+| Authors, narrators | A to Z, Most books |
+| Audiobooks | Recently added, A to Z, Author A to Z |
+| Podcast shows | Newest episode first, A to Z, Recently followed |
+| A show's episodes | Newest first, Oldest first, kept for each show you follow |
+| Playlists | A to Z, Recently changed |
+
+The other lists have one order and no control: genres and release groups
+are A to Z, years and an artist's releases have the newest first.
+Whatever has no year comes after what has one.
+
+An album counts as added when the library first held it. One that gains
+a song later keeps its place under Recently added, and the song itself
+leads Tracks in that order. **Show all** on the Recently added shelf in
+Music opens Tracks there. The one on Home opens what the library took in
+last, audiobooks too.
+
 ## Between one item and the next
 
 **Transitions**, under Settings, Playback, sets what is heard when one

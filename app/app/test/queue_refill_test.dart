@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_refiller.dart';
 import 'package:waxdeck/src/queue/queue_source_pager.dart';
@@ -698,6 +699,88 @@ void main() {
         expect(draw, isNull);
       },
     );
+
+    group('a queue from Recently added refills in that order', () {
+      // Newest first is the other way round from the A to Z listing.
+      FakeRepository newestFirst() {
+        final tracks = [for (var i = 0; i < 900; i++) testItem('tr-$i')];
+        return FakeRepository(items: tracks)
+          ..browseLists[DiscoveryList.recentlyAdded] = tracks.reversed.toList();
+      }
+
+      QueueSource source({String cursor = '', String? listedThrough}) =>
+          QueueSource(
+            kind: QueueSourceKind.library,
+            label: '',
+            rolling: true,
+            cursor: cursor,
+            order: ListOrder.added,
+            mediaType: MediaType.music,
+            listedThrough: listedThrough,
+          );
+
+      test('from its cursor', () async {
+        final repository = newestFirst();
+        final draw = await pagerOver(repository).draw(source(cursor: '500'));
+
+        expect(draw!.pids.first, 'tr-399');
+        expect(draw.pids, hasLength(kQueueDrawSize));
+        expect(repository.listItemsCalls, isEmpty);
+      });
+
+      test('placed again where its cursor is refused', () async {
+        final repository = newestFirst()..rejectedCursors.add('stale');
+        final draw = await pagerOver(repository)
+            .draw(source(cursor: 'stale', listedThrough: 'tr-450'));
+
+        expect(draw!.pids.first, 'tr-449');
+        expect(repository.listItemsCalls, isEmpty);
+      });
+
+      test('after it was stored and read back', () {
+        QueueState holding(QueueSource source) => QueueState.empty.copyWith(
+          entries: const [QueueEntry(queueId: 'q0', pid: 'tr-400')],
+          sourceOrder: const ['q0'],
+          source: source,
+        );
+        QueueSource again(QueueSource source) => QueueState.fromStored(
+          holding(source).toStored(updatedAt: DateTime.utc(2026)),
+        ).source;
+
+        for (final one in <QueueSource>[
+          source(cursor: 'c-1', listedThrough: 'tr-400'),
+          source(listedThrough: 'tr-400'),
+          source(cursor: 'c-1'),
+        ]) {
+          expect(again(one), one);
+        }
+        // What was stored before a source named its order.
+        final before = decodeQueueCursor('music@c-1~tr-400');
+        expect(before.order, ListOrder.label);
+        expect(before.cursor, 'c-1');
+        expect(before.mediaType, MediaType.music);
+        expect(before.listedThrough, 'tr-400');
+      });
+
+      test('through every draw of its window', () async {
+        final repository = newestFirst();
+        final container = harness(pagerOver(repository));
+        final queue = container.read(queueControllerProvider.notifier);
+
+        queue.playNow([
+          for (var i = 899; i >= 400; i--) 'tr-$i',
+        ], source: source(cursor: '500'));
+        queue.jumpTo(kQueueCap - 1);
+        await pumpEventQueue();
+        queue.jumpTo(container.read(queueControllerProvider).length - 1);
+        await pumpEventQueue();
+
+        final state = container.read(queueControllerProvider);
+        expect(state.pids.last, 'tr-200');
+        expect(state.source.order, ListOrder.added);
+        expect(repository.listItemsCalls, isEmpty);
+      });
+    });
 
     test('any other failure still throws', () async {
       // Only a rejected cursor is recoverable. Swallowing a transport

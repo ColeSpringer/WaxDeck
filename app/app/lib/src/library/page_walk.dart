@@ -116,6 +116,21 @@ Future<PageWalk> _walk(
 /// the listing's end was read.
 typedef PagedRows<RowT> = ({List<RowT> rows, String? nextCursor});
 
+/// Every row of a listing, each once: a row whose place moves between two
+/// page reads comes back in both. [stop] is [walkPages]'s.
+Future<List<RowT>> readEveryRow<RowT>(
+  Future<PagedRows<RowT>> Function(String? cursor) page, {
+  required Object Function(RowT row) keyOf,
+  bool Function()? stop,
+}) async {
+  final walk = await walkRows(page, want: kEveryRow, stop: stop);
+  final seen = <Object>{};
+  return <RowT>[
+    for (final row in walk.rows)
+      if (seen.add(keyOf(row))) row,
+  ];
+}
+
 /// The walk under [walkPages] and [readPages], for a listing of any row:
 /// pages from [from] until [want] rows are in hand, the listing ends, or
 /// [maxPages] were read (no budget when null). [stop] and [keepOnFailure]

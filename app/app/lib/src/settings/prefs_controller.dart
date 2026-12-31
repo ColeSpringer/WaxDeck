@@ -8,7 +8,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
 import '../l10n/off_tree.dart';
-import '../music/music_controllers.dart' show MusicDimension;
+import '../library/list_order.dart';
 import '../notifications/notifications_controller.dart';
 import '../providers.dart';
 import '../shell/shell_messages.dart';
@@ -76,6 +76,11 @@ class PrefsController extends AsyncNotifier<Prefs> {
   /// account change, until that account's first read lands: the state
   /// still holds the last account's until then.
   bool _stateOwned = false;
+
+  /// Whether the state holds [account]'s own document, one that is being
+  /// read again included.
+  bool holdsOwn(String? account) =>
+      _stateOwned && account != null && account == _storedFor;
 
   @override
   Future<Prefs> build() async {
@@ -211,11 +216,11 @@ class PrefsController extends AsyncNotifier<Prefs> {
         'identifyOptOut' => const ['identify-uploads'],
         'acceptBestMatch' => const ['accept-best-match'],
         'browseShowUnknown' => const ['browse-unknown'],
-        'browseSorts' => [
-          for (final dimension in MusicDimension.values)
-            if (value case final Map<Object?, Object?> sorts
-                when sorts.containsKey(dimension.wireName))
-              'browse-sort-${dimension.segment}',
+        'listOrders' => [
+          for (final list in OrderedList.values)
+            if (value case final Map<Object?, Object?> orders
+                when orders.containsKey(list.name))
+              list.setting,
         ],
         _ => [key],
       },
@@ -494,7 +499,7 @@ class PrefsController extends AsyncNotifier<Prefs> {
     identifyOptOut: current.identifyOptOut,
     acceptBestMatch: current.acceptBestMatch,
     browseShowUnknown: current.browseShowUnknown,
-    browseSorts: current.browseSorts,
+    listOrders: current.listOrders,
     autoplay: current.autoplay,
   );
 
@@ -596,13 +601,12 @@ class PrefsController extends AsyncNotifier<Prefs> {
   Future<void> setBrowseShowUnknown(bool show) =>
       _write((current) => current.copyWith(browseShowUnknown: show));
 
-  /// Merged rather than replaced: a build that draws five dimensions
-  /// must not drop a sixth one's stored order on the way past.
-  Future<void> setBrowseSort(String dimension, FacetSort sort) => _write(
+  /// Stores the order [list] was last put in, beside those of the others.
+  Future<void> setListOrder(OrderedList list, ListOrder order) => _write(
     (current) => current.copyWith(
-      browseSorts: <String, String>{
-        ...?current.browseSorts,
-        dimension: sort.wireName,
+      listOrders: <String, String>{
+        ...?current.listOrders,
+        list.name: order.name,
       },
     ),
   );

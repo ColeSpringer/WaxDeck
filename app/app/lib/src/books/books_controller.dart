@@ -2,7 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../auth/auth_controller.dart';
+import '../home/home_shelves.dart';
 import '../l10n/l10n.dart';
+import '../library/list_order.dart';
 import '../library/page_walk.dart';
 import '../player/play_progress.dart';
 import '../providers.dart';
@@ -15,20 +17,6 @@ final bookDetailProvider = FutureProvider.autoDispose
       (ref, pid) => ref.watch(repositoryProvider).getBook(pid),
       retry: retryUnlessRefused,
     );
-
-/// How the hub orders the shelf of books.
-enum BookSort {
-  /// What the catalog added most recently, which is where a listener
-  /// looks for the book they just imported.
-  recent,
-  title,
-  author;
-
-  /// The enum's own `name` is the wire value the menu reports back, so a
-  /// miss is a programming error rather than input. What each order is
-  /// called is copy, and lives in the row that draws it.
-  static BookSort byName(String name) => values.asNameMap()[name] ?? recent;
-}
 
 /// Which books the grid shows.
 enum BookFilter {
@@ -45,43 +33,30 @@ enum BookFilter {
   };
 }
 
-/// What the hub is showing, and in what order.
-///
-/// Screen-local rather than a stored preference, the same answer the
-/// podcast hub's sort gives: the settings registry that would own a
-/// durable one lands with the settings phase.
-class BookView {
-  const BookView({this.sort = BookSort.recent, this.filter = BookFilter.all});
-
-  final BookSort sort;
-  final BookFilter filter;
-
-  BookView copyWith({BookSort? sort, BookFilter? filter}) =>
-      BookView(sort: sort ?? this.sort, filter: filter ?? this.filter);
-}
-
-class BookViewController extends Notifier<BookView> {
+/// Which books the hub is showing. For the session: a narrowed shelf found
+/// again tomorrow would read as books gone missing.
+class BookFilterController extends Notifier<BookFilter> {
   @override
-  BookView build() => const BookView();
+  BookFilter build() => BookFilter.all;
 
-  void sortBy(BookSort sort) => state = state.copyWith(sort: sort);
-
-  void filterBy(BookFilter filter) => state = state.copyWith(filter: filter);
+  void select(BookFilter filter) => state = filter;
 }
 
-final bookViewProvider = NotifierProvider<BookViewController, BookView>(
-  BookViewController.new,
+final bookFilterProvider = NotifierProvider<BookFilterController, BookFilter>(
+  BookFilterController.new,
 );
 
-/// Accumulated pages of the audiobook listing.
+/// Accumulated pages of the audiobook listing, in [order].
 class BooksState {
   const BooksState({
     required this.books,
+    required this.order,
     this.nextCursor,
     this.loadingMore = false,
   });
 
   final List<ItemSummary> books;
+  final ListOrder order;
   final String? nextCursor;
   final bool loadingMore;
 
@@ -89,19 +64,18 @@ class BooksState {
 
   BooksState copyWith({bool? loadingMore}) => BooksState(
     books: books,
+    order: order,
     nextCursor: nextCursor,
     loadingMore: loadingMore ?? this.loadingMore,
   );
 }
 
-/// Pages every audiobook the caller can see.
+/// Pages every audiobook the caller can see, in the order the account
+/// keeps for the shelf. Each order is a listing of the server's own, so
+/// another one is read from its head.
 ///
-/// One listing for the whole hub, sorted and filtered client-side. The
-/// endpoint orders by title and offers no author or finished predicate,
-/// and a library holds tens or hundreds of books rather than the tens of
-/// thousands of tracks the music indexes page through - so the honest
-/// shape is to load them and answer every arrangement from what is held,
-/// instead of minting a cursor space per chip.
+/// The finished chips narrow what is held: no listing offers a finished
+/// predicate.
 class BooksController extends AsyncNotifier<BooksState> {
   /// The queue cap, for the same reason the music listings use it:
   /// playing from the grid plays what the screen has.
@@ -115,9 +89,20 @@ class BooksController extends AsyncNotifier<BooksState> {
 
   /// A page reader over the repository as it is now, so a walk reads its
   /// pages through one repository rather than through the ref each time.
-  Future<ItemPage> Function(String? cursor) _pages() {
+  Future<ItemPage> Function(String? cursor) _pages(ListOrder order) {
     final repository = ref.read(repositoryProvider);
-    return (cursor) => repository.listItems(
+    if (order == ListOrder.label) {
+      return (cursor) => repository.listItems(
+        mediaType: MediaType.audiobook,
+        cursor: cursor,
+        limit: pageSize,
+      );
+    }
+    final list = order == ListOrder.author
+        ? DiscoveryList.byAuthor
+        : DiscoveryList.recentlyAdded;
+    return (cursor) => repository.browse(
+      list,
       mediaType: MediaType.audiobook,
       cursor: cursor,
       limit: pageSize,
@@ -130,6 +115,7 @@ class BooksController extends AsyncNotifier<BooksState> {
     // Watched rather than read so a sign-in swap rebuilds the listing.
     ref.watch(repositoryProvider);
     ref.watch(signedInAccountProvider);
+    final order = ref.watch(listOrderProvider(OrderedList.books));
     // To the first page with books on it, past pages the listing emptied,
     // which the contract allows with books behind them: never "no
     // audiobooks" over books a page further on. No further, so a later
@@ -137,14 +123,21 @@ class BooksController extends AsyncNotifier<BooksState> {
     // pages is not walked to fill a quota; the hub asks for more as it
     // needs it, a grid too short to scroll included.
     final walk = await readPages(
-      _pages(),
+      _pages(order),
       want: 1,
       stop: () => _gone(generation),
     );
-    return BooksState(books: walk.items, nextCursor: walk.nextCursor);
+    return BooksState(
+      books: walk.items,
+      order: order,
+      nextCursor: walk.nextCursor,
+    );
   }
 
   Future<void> loadMore() async {
+    // Being read again, or failed at it, it holds the rows from before:
+    // their next page would stand in for the new ones.
+    if (state.isLoading || state.hasError) return;
     final current = state.value;
     if (current == null || !current.hasMore || current.loadingMore) return;
     final generation = _generation;
@@ -154,7 +147,7 @@ class BooksController extends AsyncNotifier<BooksState> {
       // emptied: one that adds nothing to the grid gives the hub nothing
       // to ask again from.
       final walk = await readPages(
-        _pages(),
+        _pages(current.order),
         from: current.nextCursor,
         want: 1,
         stop: () => _gone(generation),
@@ -163,6 +156,7 @@ class BooksController extends AsyncNotifier<BooksState> {
       state = AsyncData(
         BooksState(
           books: <ItemSummary>[...current.books, ...walk.items],
+          order: current.order,
           nextCursor: walk.nextCursor,
         ),
       );
@@ -185,85 +179,32 @@ final booksProvider = AsyncNotifierProvider<BooksController, BooksState>(
   retry: retryUnlessRefused,
 );
 
-/// [books] as [view] asks for them: narrowed, then ordered.
+/// [books] narrowed to [filter], in the order they came.
 ///
 /// [progress] answers the finished filter, so a hub whose play states
-/// have not landed yet shows everything rather than guessing. The
-/// listing arrives in title order, which is what makes `recent` the only
-/// arrangement that needs a key of its own - and the catalog gives a
-/// listing no added-at, so recency reads off the pid, whose ULID prefix
-/// is its mint time.
+/// have not landed yet shows everything rather than guessing.
 List<ItemSummary> arrangeBooks(
   List<ItemSummary> books,
-  BookView view,
+  BookFilter filter,
   PlayProgressView progress,
-) {
-  final out = <ItemSummary>[
-    for (final book in books)
-      if (switch (view.filter) {
-        BookFilter.all => true,
-        BookFilter.finished => progress[book.pid].finished,
-        BookFilter.unfinished => !progress[book.pid].finished,
-      })
-        book,
-  ];
-  // The pid last, so books the catalog files under one key (it folds "The
-  // Hobbit" and "Hobbit" together) keep one order however pages arrived.
-  int byTitle(ItemSummary a, ItemSummary b) {
-    final byKey = a.titleOrderKey.compareTo(b.titleOrderKey);
-    return byKey != 0 ? byKey : a.pid.compareTo(b.pid);
-  }
+) => <ItemSummary>[
+  for (final book in books)
+    if (switch (filter) {
+      BookFilter.all => true,
+      BookFilter.finished => progress[book.pid].finished,
+      BookFilter.unfinished => !progress[book.pid].finished,
+    })
+      book,
+];
 
-  switch (view.sort) {
-    case BookSort.title:
-      out.sort(byTitle);
-    case BookSort.author:
-      out.sort((a, b) {
-        final left = a.artistOrderKey;
-        final right = b.artistOrderKey;
-        // An unattributed book sorts last rather than first: an empty
-        // string would win every comparison and lead the list.
-        if (left.isEmpty != right.isEmpty) return left.isEmpty ? 1 : -1;
-        final byAuthor = left.compareTo(right);
-        return byAuthor != 0 ? byAuthor : byTitle(a, b);
-      });
-    case BookSort.recent:
-      // Descending pid: a ULID sorts lexicographically by mint time, so
-      // this is the order the catalog took them in without a field for
-      // it. Ties are impossible (a pid is unique), so no fallback.
-      out.sort((a, b) => b.pid.compareTo(a.pid));
-  }
-  return out;
-}
-
-/// The books a listener is part way through, most recently touched
-/// first: the continue-listening shelf.
-///
-/// Ordered by the position write the server recorded, which is the
-/// cross-device answer - a book left off on a phone leads the shelf on
-/// the desktop. Books whose state carries no timestamp sort after the
-/// ones that do rather than jumbling with them.
-List<ItemSummary> continueListening(
-  List<ItemSummary> books,
-  PlayProgressView progress, {
-  int limit = 12,
-}) {
-  final started =
-      <ItemSummary>[
-        for (final book in books)
-          if (progress[book.pid].inProgress) book,
-      ]..sort((a, b) {
-        final left = progress[a.pid].updatedAt;
-        final right = progress[b.pid].updatedAt;
-        // With no timestamps to go on, newest-added leads: a ULID sorts by
-        // mint time, so this is the direction `BookSort.recent` runs and
-        // the direction every other recency order in the app runs. A state
-        // row for a book with a position ought to carry a stamp; this is
-        // the answer for a server that gave one without.
-        if (left == null && right == null) return b.pid.compareTo(a.pid);
-        if (left == null) return 1;
-        if (right == null) return -1;
-        return right.compareTo(left);
-      });
-  return started.take(limit).toList();
-}
+/// The books the caller is part way through, most recently progressed
+/// first, with how far: the continue-listening shelf. A listing of its
+/// own, so it holds whatever the grid's order and pages are.
+final booksContinueProvider = FutureProvider.autoDispose<HomeShelfItems>(
+  (ref) => readShelf(
+    ref,
+    DiscoveryList.inProgress,
+    mediaType: MediaType.audiobook,
+    withProgress: true,
+  ),
+);

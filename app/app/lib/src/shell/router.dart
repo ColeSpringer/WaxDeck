@@ -48,6 +48,7 @@ import '../health/diagnostics_screen.dart';
 import '../health/health_screen.dart';
 import '../home/home_screen.dart';
 import '../l10n/l10n.dart';
+import '../library/list_order.dart' show ListOrder, OrderedList;
 import '../metadata/entity_editor_screen.dart';
 import '../metadata/metadata_screen.dart';
 import '../metadata/release_workbench.dart';
@@ -454,6 +455,20 @@ Widget _bucketScreen(MusicDimension dimension, GoRouterState state) {
   );
 }
 
+/// The tracks index in the order its location names, or in the one kept.
+/// Over the whole library it is what came in last, and nothing else.
+Widget _tracksScreen(BuildContext context, GoRouterState state) {
+  final order = OrderedList.tracks.orderNamed(
+    state.uri.queryParameters[WaxRoute.sortParam],
+  );
+  return MusicListingScreen(
+    order: order,
+    domain: order == ListOrder.added
+        ? _listingDomain(state)
+        : BrowseDomain.music,
+  );
+}
+
 /// The scope a `/music` listing's location states: music, unless it says
 /// the whole library.
 BrowseDomain _listingDomain(GoRouterState state) =>
@@ -628,10 +643,7 @@ List<RouteBase> shellRoutes() => <RouteBase>[
             path: WaxRoute.music,
             builder: (context, state) => const MusicHubScreen(),
             routes: <RouteBase>[
-              GoRoute(
-                path: 'tracks',
-                builder: (context, state) => const MusicListingScreen(),
-              ),
+              GoRoute(path: 'tracks', builder: _tracksScreen),
               for (final dimension in MusicDimension.values)
                 _musicIndexRoute(dimension),
             ],

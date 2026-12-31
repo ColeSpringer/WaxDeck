@@ -129,8 +129,8 @@ func TestFacetedBrowseOverHTTP(t *testing.T) {
 
 	// Fail-closed on both halves: an unknown dimension is a bad request
 	// wherever it appears, never a silently unfiltered listing. A cursor
-	// carried across the sort toggle is the same kind of error: the two
-	// orders interleave differently, so honouring it would skip buckets.
+	// carried into another order is the same kind of error: the two
+	// interleave differently, so honouring it would skip buckets.
 	resp := get(t, h.ts, "/api/v1/library/facets?dimension=artists", h.token)
 	wantStatus(t, resp, 400, "unknown dimension")
 	resp = get(t, h.ts, "/api/v1/library/facets?dimension=artist&sort=popularity", h.token)

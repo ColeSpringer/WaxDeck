@@ -148,7 +148,7 @@ func TestAnEpisodeCarriesTheKeyItsTitleIsFiledUnder(t *testing.T) {
 	t.Parallel()
 	f := openStubFeeds(t, &stubFeed{kind: model.SourceRSS, n: 3, prefix: "The Drift"})
 	sub := f.subscribe(t, "https://feeds.example/drift", "rss")
-	rows, _, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, sub.Show.PID, "", 10)
+	rows, _, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, sub.Show.PID, EpisodesNewest, "", 10)
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("episodes = %d (%v), want 3", len(rows), err)
 	}

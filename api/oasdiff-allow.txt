@@ -59,3 +59,5 @@ POST /review/queue/{entryId}/revert removed the required property `mediaType` fr
 POST /review/queue/{entryId}/revert removed the required property `origin` from the response with the `200` status
 POST /review/queue/{entryId}/revert removed the required property `status` from the response with the `200` status
 POST /review/queue/{entryId}/revert removed the required property `trackCount` from the response with the `200` status
+# The order of every list that offers a choice is one map, by list.
+PUT /users/me/prefs removed the request property `browseSorts`

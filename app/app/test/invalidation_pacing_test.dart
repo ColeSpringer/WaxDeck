@@ -17,6 +17,7 @@ import 'package:waxdeck/src/discovery/track_list_screen.dart';
 import 'package:waxdeck/src/health/health_controller.dart';
 import 'package:waxdeck/src/home/home_shelves.dart';
 import 'package:waxdeck/src/home/pinned_controller.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/metadata/entity_editor_screen.dart';
 import 'package:waxdeck/src/metadata/metadata_controller.dart';
 import 'package:waxdeck/src/music/album_detail.dart';
@@ -129,6 +130,7 @@ const MusicListing _tracks = (
   dimension: null,
   segment: '',
   domain: BrowseDomain.music,
+  order: ListOrder.label,
 );
 
 const _page = MusicItemsController.pageSize;

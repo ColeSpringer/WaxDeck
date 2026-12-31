@@ -138,6 +138,7 @@ class _ReleaseWorkbenchState extends ConsumerState<ReleaseWorkbench> {
     dimension: MusicDimension.albums,
     segment: widget.pid,
     domain: BrowseDomain.wholeLibrary,
+    order: null,
   );
 
   List<ItemSummary> get _tracks => albumOrder(

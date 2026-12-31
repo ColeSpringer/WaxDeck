@@ -515,6 +515,12 @@ func (s *Server) ListFacets(ctx context.Context, req ListFacetsRequestObject) (L
 			unknown := true
 			bucket.Unknown = &unknown
 		}
+		if b.Artist != "" {
+			bucket.Artist = &b.Artist
+		}
+		if b.Year != 0 {
+			bucket.Year = &b.Year
+		}
 		// Empty only on the unknown bucket, which has no rail row.
 		if b.Letter != "" {
 			bucket.Letter = &b.Letter

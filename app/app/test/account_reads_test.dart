@@ -159,6 +159,7 @@ class _PerCaller extends FakeRepository {
   @override
   Future<EpisodePage> listEpisodes(
     String pid, {
+    EpisodeOrder? sort,
     String? cursor,
     int? limit,
   }) async => EpisodePage(items: [testEpisode('ep-$_who', showPid: pid)]);

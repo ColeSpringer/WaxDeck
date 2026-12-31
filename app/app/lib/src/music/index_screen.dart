@@ -11,6 +11,7 @@ import '../books/book_dimension.dart';
 import '../home/pin_action.dart';
 import '../l10n/l10n.dart';
 import '../library/item_menu.dart';
+import '../library/list_order.dart';
 import '../presenters/media_tiles.dart';
 import '../providers.dart';
 import '../queue/queue_drag.dart';
@@ -75,8 +76,16 @@ class _IndexCopy {
     null => l10n.musicIndexLoadError(dimension.name),
   };
 
-  String bucketCaption(int count) =>
-      book == null ? l10n.musicTrackCount(count) : l10n.bookCount(count);
+  /// An album's row says whose it is and when it came out as well, since
+  /// two can share a title. No other bucket names either.
+  String bucketCaption(FacetBucket bucket) => book == null
+      ? releaseCaption(
+          l10n,
+          trackCount: bucket.count,
+          artist: bucket.artist,
+          year: bucket.year,
+        )
+      : l10n.bookCount(bucket.count);
 
   /// The bucket a dimension is absent from, named in the reader's
   /// language rather than in the server's sentinel.
@@ -90,11 +99,9 @@ class _IndexCopy {
 
 /// A complete, fast enumeration of one dimension.
 ///
-/// Artists and albums lead with an alphabet, because that is how anyone
-/// looks for one; genres and years lead with the biggest buckets, because
-/// an alphabet of years is just the years again and a genre with two
-/// tracks in it is not where a visitor starts. Either way the toggle is
-/// there.
+/// The order it is in is the list's own where the list offers a choice,
+/// and the row above the buckets names it. The letter rail stands beside an
+/// alphabet alone.
 class MusicIndexScreen extends ConsumerStatefulWidget {
   const MusicIndexScreen({
     required this.dimension,
@@ -120,6 +127,9 @@ class _MusicIndexScreenState extends ConsumerState<MusicIndexScreen> {
   /// row's height, and the rows are not fixed-extent.
   String? _letter;
 
+  /// The order [_letter] was jumped to in. Another starts at its top.
+  FacetSort? _letterIn;
+
   /// A jump in flight, so a drag across the rail cannot start a second
   /// paging loop on top of the first.
   bool _jumping = false;
@@ -134,24 +144,21 @@ class _MusicIndexScreenState extends ConsumerState<MusicIndexScreen> {
     super.dispose();
   }
 
+  /// Whether this index has an order without the account being asked.
+  bool get _ownOrder => widget.dimension.ordered == null;
+
   MusicIndexKey get _key => (
     dimension: widget.dimension,
-    sort: ref.read(
-      musicIndexSortProvider((
-        dimension: widget.dimension,
-        domain: widget.domain,
-      )),
-    ),
+    sort: ref.read(musicIndexSortProvider(widget.dimension)),
     domain: widget.domain,
   );
 
   void _onScroll(ScrollNotification notification) {
     final metrics = notification.metrics;
-    // The listener wraps the whole screen, and the toolbar's sort chips
-    // are a horizontal scroller inside it. A drag on those sits at pixel
-    // zero of a very short extent, which satisfies any "near the end"
-    // test and would fetch a 500-bucket page nobody asked for.
+    // A horizontal scroller inside the page sits at pixel zero of a very
+    // short extent, which reads as "near the end".
     if (metrics.axis != Axis.vertical) return;
+    if (!_ownOrder && !ref.read(listOrdersKnownProvider)) return;
     if (metrics.pixels >= metrics.maxScrollExtent - 600) {
       ref.read(musicIndexProvider(_key).notifier).loadMore();
     }
@@ -280,17 +287,23 @@ class _MusicIndexScreenState extends ConsumerState<MusicIndexScreen> {
   Widget build(BuildContext context) {
     final dimension = widget.dimension;
     final copy = _copy;
-    final sortKey = (dimension: dimension, domain: widget.domain);
-    final sort = ref.watch(musicIndexSortProvider(sortKey));
+    final sort = ref.watch(musicIndexSortProvider(dimension));
+    if (sort != _letterIn) {
+      _letterIn = sort;
+      _letter = null;
+    }
     final key = (dimension: dimension, sort: sort, domain: widget.domain);
-    final state = ref.watch(musicIndexProvider(key));
+    final state = _ownOrder || ref.watch(listOrdersKnownProvider)
+        ? ref.watch(musicIndexProvider(key))
+        : const AsyncLoading<MusicIndexState>();
 
-    // The rail only means anything over an alphabet. In biggest-first
-    // order the letters are scattered down the list, and a rail that
-    // jumped to the first S-shaped bucket in count order would be lying
-    // about what it does.
+    // The rail only means anything over an alphabet. In any other order
+    // the letters are scattered down the list.
     final buckets = state.value?.buckets ?? const <FacetBucket>[];
     final alphabetical = sort == FacetSort.label && buckets.isNotEmpty;
+    // Whether an order of this index draws the rail: every list that offers
+    // a choice has A to Z among its orders.
+    final hasRail = sort == FacetSort.label || dimension.ordered != null;
     // The scaffold holds the rows inside the window's insets; the rail,
     // laid over it, stands inside them as well. A panel over the page's end
     // counts as one: the rail and the scrollbar are at that edge, and under
@@ -349,14 +362,9 @@ class _MusicIndexScreenState extends ConsumerState<MusicIndexScreen> {
                       SliverToBoxAdapter(
                         child: _Toolbar(
                           dimension: dimension,
-                          domain: widget.domain,
-                          sort: sort,
                           count: state.value?.buckets.length,
                           hasMore: state.value?.hasMore ?? false,
-                          railWidth: fits ? WaxSpace.s24 + lane : 0,
-                          onSort: (value) => ref
-                              .read(musicIndexSortProvider(sortKey).notifier)
-                              .select(value),
+                          railWidth: hasRail && fits ? WaxSpace.s24 + lane : 0,
                         ),
                       ),
                       SliverPadding(
@@ -493,41 +501,35 @@ class _StartOfIndex extends StatelessWidget {
 class _Toolbar extends StatelessWidget {
   const _Toolbar({
     required this.dimension,
-    required this.domain,
-    required this.sort,
     required this.count,
     required this.hasMore,
     required this.railWidth,
-    required this.onSort,
   });
 
   final IndexDimension dimension;
-  final BrowseDomain domain;
-  final FacetSort sort;
   final int? count;
   final bool hasMore;
 
   /// The room the letter rail takes at the end, over the gutter there. In
-  /// every order, or the chips would move under the pointer that changes it.
+  /// every order of an index that has a rail in one, or the control would
+  /// move as it changes the order.
   final double railWidth;
-  final ValueChanged<FacetSort> onSort;
 
   @override
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
     final loaded = count;
+    final ordered = dimension.ordered;
     final gutter = WaxSizeClass.of(context).gutter.horizontal / 2;
-    return Padding(
+    return ListHeaderRow(
       padding: EdgeInsetsDirectional.only(
         start: gutter,
         end: math.max(gutter, railWidth),
-        top: WaxSpace.s4,
-        bottom: WaxSpace.s8,
+        bottom: WaxSpace.s4,
       ),
-      child: Row(
-        children: <Widget>[
-          if (loaded != null)
-            Semantics(
+      leading: loaded == null
+          ? null
+          : Semantics(
               identifier: SemanticsIds.indexCount,
               child: Text(
                 // "of the ones loaded" is what a keyset list can honestly
@@ -536,39 +538,7 @@ class _Toolbar extends StatelessWidget {
                 style: WaxType.caption.copyWith(color: colors.textTertiary),
               ),
             ),
-          const Spacer(),
-          // Flexible, not free-standing: the chip row is a horizontal
-          // scroller and takes its full intrinsic width given the chance,
-          // which on a phone is wider than what the caption leaves it.
-          // Loose, so it keeps its natural width wherever there is room.
-          Flexible(
-            child: FilterChipRow(
-              chips: <WaxFilterChip>[
-                // The settings picker's vocabulary: two spellings meant
-                // the order somebody set arrived called something else.
-                WaxFilterChip(
-                  name: FacetSort.label.wireName,
-                  label: browseSortLabel(context.l10n, FacetSort.label),
-                  glyph: WaxIcons.sort,
-                  semanticsId: SemanticsIds.indexSort,
-                ),
-                WaxFilterChip(
-                  name: FacetSort.count.wireName,
-                  label: browseSortLabel(context.l10n, FacetSort.count),
-                  glyph: WaxIcons.stats,
-                  semanticsId: SemanticsIds.indexSortCount,
-                ),
-              ],
-              selected: sort.wireName,
-              onSelect: (name) => onSort(
-                name == FacetSort.label.wireName
-                    ? FacetSort.label
-                    : FacetSort.count,
-              ),
-            ),
-          ),
-        ],
-      ),
+      sort: ordered == null ? null : ListOrderChoice(ordered),
     );
   }
 }
@@ -602,7 +572,7 @@ class _BucketRow extends ConsumerWidget {
     final tile = bucketTile(
       bucket,
       unknownTitle: copy.unknownName,
-      caption: copy.bucketCaption(bucket.count),
+      caption: copy.bucketCaption(bucket),
       artwork: artwork,
       shape: dimension.shape,
       semanticsId: SemanticsIds.indexBucket(index),

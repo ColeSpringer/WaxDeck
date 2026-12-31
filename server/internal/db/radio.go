@@ -23,11 +23,11 @@ type RadioStation struct {
 	CreatedAtNS int64
 }
 
-// ListRadioStations returns the whole station library ordered by name.
+// ListRadioStations returns the whole station library.
 func (d *DB) ListRadioStations(ctx context.Context) ([]RadioStation, error) {
 	rows, err := d.r.QueryContext(ctx, `
 		SELECT id, name, stream_url, homepage_url, logo_url, created_by, created_at_ns
-		FROM radio_stations ORDER BY name COLLATE NOCASE, id`)
+		FROM radio_stations ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("db: listing radio stations: %w", err)
 	}

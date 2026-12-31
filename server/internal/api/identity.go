@@ -619,8 +619,8 @@ func (s *Server) PutPrefs(ctx context.Context, req PutPrefsRequestObject) (PutPr
 	if req.Body.Pinned != nil {
 		in.Pinned = *req.Body.Pinned
 	}
-	if req.Body.BrowseSorts != nil {
-		in.BrowseSorts = *req.Body.BrowseSorts
+	if req.Body.ListOrders != nil {
+		in.ListOrders = *req.Body.ListOrders
 	}
 	stored, err := s.svc.Identity.PutPrefs(ctx, uc, in)
 	if err != nil {
@@ -676,8 +676,8 @@ func prefsJSON(p service.Prefs) Prefs {
 	}
 	out.BrowseShowUnknown = p.BrowseShowUnknown
 	out.Autoplay = p.Autoplay
-	if len(p.BrowseSorts) > 0 {
-		out.BrowseSorts = &p.BrowseSorts
+	if len(p.ListOrders) > 0 {
+		out.ListOrders = &p.ListOrders
 	}
 	return out
 }

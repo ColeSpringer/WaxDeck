@@ -8,6 +8,7 @@
 // check instead.
 
 import { expect, Locator, Page, Request, Response } from '@playwright/test';
+import { SemanticsIds, sem } from '../semantics-ids';
 import { T } from './budgets';
 
 // No click, keystroke or scroll under a nested deadline: a `toPass` attempt
@@ -654,6 +655,15 @@ export async function chooseFromMenu(
     if (restore) await restore();
     await chooseOnce(trigger, item, { settled, press });
   }).toPass({ timeout: MENU_UNIT });
+}
+
+// Put a list in another of its orders, through the control in its header row
+// (`app/app/lib/src/library/list_order.dart`). The account keeps the choice.
+export async function sortList(page: Page, list: string, order: string) {
+  await chooseFromMenu(
+    page.locator(sem(SemanticsIds.listSort(list))),
+    page.locator(sem(SemanticsIds.listSortOption(order))),
+  );
 }
 
 // One attempt of `chooseFromMenu`, for a caller whose own loop proves the

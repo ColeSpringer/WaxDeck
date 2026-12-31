@@ -6,6 +6,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../books/book_dimension.dart';
+import '../library/list_order.dart' show ListOrder;
 import '../music/music_controllers.dart';
 import '../settings/settings_registry.dart';
 import 'navigation_history.dart';
@@ -63,6 +64,20 @@ abstract final class WaxRoute {
   /// bucket. Every one of them is a place a stranger can open.
   static const music = '/music';
   static const musicTracks = '$music/tracks';
+
+  /// [musicTracks] in [order] whatever the account keeps for the list,
+  /// which opening it leaves alone. The same page under a query, so it is
+  /// gone to like the bare one.
+  static String musicTracksIn(ListOrder order) =>
+      '$musicTracks?$sortParam=${order.name}';
+
+  /// The query parameter [musicTracksIn] carries the order in.
+  static const sortParam = 'sort';
+
+  /// What the library took in last, audiobooks among it: what stands behind
+  /// Home's shelf of that, where [musicTracksIn] stands behind Music's.
+  static const recentlyAdded =
+      '$musicTracks?$sortParam=added&$scopeParam=$wholeLibraryScope';
 
   static String musicIndex(MusicDimension dimension) =>
       '$music/${dimension.segment}';
@@ -558,6 +573,15 @@ extension WaxBack on BuildContext {
     this,
     () => unawaited(GoRouter.of(this).replace<void>(location)),
   );
+
+  /// The same for a page declared beneath another, which go_router reports a
+  /// `replace` of at the other's address: a `go` that takes the place of the
+  /// visit on screen, so back passes neither. The page is not asked.
+  void goOver(String location) => Router.neglect(this, () {
+    final router = GoRouter.of(this);
+    final history = WaxHistory.of(router);
+    history == null ? router.goUnasked(location) : history.goOver(location);
+  });
 }
 
 /// Where a location sits in the route table.

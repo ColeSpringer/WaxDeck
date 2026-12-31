@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
@@ -49,6 +50,7 @@ const MusicListing _tracks = (
   dimension: null,
   segment: '',
   domain: BrowseDomain.music,
+  order: ListOrder.label,
 );
 
 /// One page and a bit, so there is a second page to race against.

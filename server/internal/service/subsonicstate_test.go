@@ -685,7 +685,7 @@ func followedFeed(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, 
 	}
 	var pids []string
 	for cursor := ""; ; {
-		eps, next, err := svc.Podcasts.Episodes(ctx, uc, sub.Show.PID, cursor, 500)
+		eps, next, err := svc.Podcasts.Episodes(ctx, uc, sub.Show.PID, EpisodesNewest, cursor, 500)
 		if err != nil {
 			t.Fatal(err)
 		}

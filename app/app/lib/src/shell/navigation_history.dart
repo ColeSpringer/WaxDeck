@@ -15,9 +15,9 @@ import 'routes.dart';
 /// that only takes pages off the top of the visit on screen (a pop, the
 /// player collapsing, an up `go`) and keeps its root's query and extra is
 /// not a new visit: it steps back to the visit it lands on, or rewrites the
-/// one it left. A `replace` rewrites it too. The list is bounded and keeps
-/// a cursor, so the visits ahead of a step back survive until the next
-/// visit is recorded.
+/// one it left. A `replace` rewrites it too, as does [goOver]. The list is
+/// bounded and keeps a cursor, so the visits ahead of a step back survive
+/// until the next visit is recorded.
 ///
 /// On web the browser keeps the same list, so back walks it: a step back
 /// is the browser's own, and a browser back or forward moves the cursor to
@@ -2951,11 +2951,28 @@ class WaxHistory {
     }
   }
 
+  /// Goes to [location] in place of the visit on screen. In a browser the
+  /// caller has the router write over the entry too (see [WaxBack.goOver]).
+  void goOver(String location) {
+    _goingOver = true;
+    _router.goUnasked(location);
+    _goingOver = false;
+    _wentOver = _router.routeInformationProvider.value.state;
+  }
+
+  /// While [goOver] asks the router, and the state its go left there, which
+  /// the next move replaces.
+  var _goingOver = false;
+  Object? _wentOver;
+
+  /// Whether the router's last move takes the place of the visit before it.
   bool get _replacing {
     final state = _router.routeInformationProvider.value.state;
-    return state is RouteInformationState &&
-        (state.type == NavigatingType.replace ||
-            state.type == NavigatingType.pushReplacement);
+    return _goingOver ||
+        state is RouteInformationState &&
+            (identical(state, _wentOver) ||
+                state.type == NavigatingType.replace ||
+                state.type == NavigatingType.pushReplacement);
   }
 
   /// [visit]'s match list as the table matches it now, each push with the

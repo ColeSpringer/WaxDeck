@@ -11,6 +11,7 @@ import 'package:waxdeck/src/connectivity/connectivity_port.dart';
 import 'package:waxdeck/src/health/health_controller.dart';
 import 'package:waxdeck/src/home/home_screen.dart';
 import 'package:waxdeck/src/home/home_shelves.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/playlists/playlists_controller.dart';
 import 'package:waxdeck/src/providers.dart' show connectivityProvider;
@@ -249,6 +250,7 @@ const MusicListing _tracks = (
   dimension: null,
   segment: '',
   domain: BrowseDomain.music,
+  order: ListOrder.label,
 );
 
 /// How many times the tracks index was read and answered.

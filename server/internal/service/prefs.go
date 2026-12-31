@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,9 +60,9 @@ type Prefs struct {
 	// from. A presentation choice, not a server filter. Pointer here and
 	// on Autoplay because absent means on and false is a choice.
 	BrowseShowUnknown *bool `json:"browseShowUnknown,omitempty"`
-	// BrowseSorts is the order each browse index opens in, by dimension
-	// name. Sparse: an absent dimension opens in the client's default.
-	BrowseSorts map[string]string `json:"browseSorts,omitempty"`
+	// ListOrders is the order each list was last put in, by the names of
+	// listOrders. Sparse: a list with no entry is in its first order.
+	ListOrders map[string]string `json:"listOrders,omitempty"`
 	// Autoplay lets playback start with no gesture behind it: a queue
 	// handed over through Connect. A head-unit tap is a gesture.
 	Autoplay *bool `json:"autoplay,omitempty"`
@@ -132,9 +133,34 @@ var pinnablePrefixes = map[string]bool{
 	PrefixBook:         true,
 }
 
-// maxBrowseSorts bounds the document, like maxRadioFavorites: the named
-// dimensions plus room for custom-tag ones.
-const maxBrowseSorts = 32
+// listOrders is the contract's `x-list-orders`: each list that offers a
+// choice of order and its orders, the one it opens in first.
+var listOrders = map[string][]string{
+	"artists":   {"label", "count"},
+	"albums":    {"label", "added", "released"},
+	"tracks":    {"label", "added"},
+	"authors":   {"label", "count"},
+	"narrators": {"label", "count"},
+	"books":     {"added", "label", "author"},
+	"podcasts":  {"published", "label", "followed"},
+	"playlists": {"label", "updated"},
+}
+
+// offeredOrders is the pairs of orders the table holds. The rest is left
+// out rather than refused: a client writes the document whole, so one order
+// a later version took away would refuse every other change it makes.
+func offeredOrders(orders map[string]string) map[string]string {
+	var out map[string]string
+	for list, order := range orders {
+		if slices.Contains(listOrders[list], order) {
+			if out == nil {
+				out = make(map[string]string, len(orders))
+			}
+			out[list] = order
+		}
+	}
+	return out
+}
 
 // canonicalPIDList validates one of the document's ordered pid lists and
 // returns it in the canonical form the contract's pattern declares.
@@ -206,6 +232,7 @@ func (l *Identity) decodePrefs(doc, userID string) Prefs {
 		l.log.Warn("corrupt prefs document", "user", userID, "err", err)
 		return Prefs{}
 	}
+	p.ListOrders = offeredOrders(p.ListOrders)
 	return p
 }
 
@@ -243,33 +270,7 @@ func (l *Identity) PutPrefs(ctx context.Context, uc *UserCtx, p Prefs) (Prefs, e
 	if p.SpokenTransition != "" && !validSpokenTransitions[p.SpokenTransition] {
 		return Prefs{}, errInvalid("unknown spoken transition " + p.SpokenTransition)
 	}
-	if len(p.BrowseSorts) > maxBrowseSorts {
-		return Prefs{}, errInvalid(fmt.Sprintf("at most %d browse sorts", maxBrowseSorts))
-	}
-	if len(p.BrowseSorts) > 0 {
-		// Through facetGroupFor, which is what the browse endpoint itself
-		// parses with: a prefix check would take "tag." followed by
-		// anything, and the canonical form is what keeps two spellings of
-		// one tag key from becoming two entries.
-		sorts := make(map[string]string, len(p.BrowseSorts))
-		for dim, sort := range p.BrowseSorts {
-			_, canonical, err := facetGroupFor(dim)
-			if err != nil {
-				return Prefs{}, err
-			}
-			if _, dup := sorts[canonical]; dup {
-				return Prefs{}, errInvalid("duplicate browse dimension " + canonical)
-			}
-			// Not through ParseFacetSort alone: it reads "" as the default
-			// because the query parameter is optional, and storing that
-			// would put a value outside the response enum in the document.
-			if _, ok := validFacetSorts[FacetSort(sort)]; !ok {
-				return Prefs{}, errInvalid("unknown facet sort " + sort)
-			}
-			sorts[canonical] = sort
-		}
-		p.BrowseSorts = sorts
-	}
+	p.ListOrders = offeredOrders(p.ListOrders)
 	favorites, err := canonicalPIDList(
 		p.RadioFavorites,
 		map[string]bool{PrefixRadioStation: true},

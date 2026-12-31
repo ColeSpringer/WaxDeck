@@ -119,54 +119,22 @@ void main() {
   });
 
   group('what a list orders an item by', () {
-    ItemSummary item({
-      String title = 'The Zebra Song',
-      String? artist,
-      String? sortKey,
-      String? artistSort,
-      String? artistSortKey,
-    }) => ItemSummary(
-      pid: 'tr-1',
-      mediaType: MediaType.music,
-      title: title,
-      artist: artist,
-      sortKey: sortKey,
-      artistSort: artistSort,
-      artistSortKey: artistSortKey,
-      durationMs: 1000,
-    );
+    ItemSummary item({String title = 'The Zebra Song', String? sortKey}) =>
+        ItemSummary(
+          pid: 'tr-1',
+          mediaType: MediaType.music,
+          title: title,
+          sortKey: sortKey,
+          durationMs: 1000,
+        );
 
     test('is the catalog\'s key, and the lowercase title without one', () {
       expect(item(sortKey: 'zebra song').titleOrderKey, 'zebra song');
       expect(item().titleOrderKey, 'the zebra song');
     });
 
-    test(
-      'for an artist is the catalog\'s key, then the spelling, then the name',
-      () {
-        expect(
-          item(
-            artist: 'The Stripes',
-            artistSort: 'Stripes, The',
-            artistSortKey: 'stripes, the',
-          ).artistOrderKey,
-          'stripes, the',
-        );
-        expect(
-          item(
-            artist: 'The Stripes',
-            artistSort: 'Stripes, The',
-          ).artistOrderKey,
-          'stripes, the',
-        );
-        expect(item(artist: 'The Stripes').artistOrderKey, 'the stripes');
-        expect(item().artistOrderKey, isEmpty);
-      },
-    );
-
     test('an empty key is no key', () {
       expect(item(sortKey: '').titleOrderKey, isNotEmpty);
-      expect(item(artist: 'Zed', artistSortKey: '').artistOrderKey, 'zed');
     });
   });
 }

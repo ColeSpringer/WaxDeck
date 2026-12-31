@@ -2033,6 +2033,15 @@
   "@playlistSyncUrlLabel": {
     "description": "Label of the field naming the live source playlist to follow."
   },
+  "playlistsCount": "{count, plural, =1{1 playlist} other{{count} playlists}}",
+  "@playlistsCount": {
+    "description": "How many playlists there are, shared ones included, in the row above them.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "playlistsEmptyTitle": "No playlists yet",
   "@playlistsEmptyTitle": {
     "description": "Empty state of the playlists screen."

@@ -57,6 +57,7 @@ class AlbumScreen extends ConsumerWidget {
     dimension: MusicDimension.albums,
     segment: pid,
     domain: BrowseDomain.wholeLibrary,
+    order: null,
   );
 
   @override
@@ -288,6 +289,7 @@ class _Header extends ConsumerWidget {
               dimension: MusicDimension.albums,
               segment: pid,
               domain: BrowseDomain.wholeLibrary,
+              order: null,
             )).notifier,
           )
           .readThrough(atMost: kindChangeMaxItems);
@@ -330,6 +332,7 @@ class _Header extends ConsumerWidget {
               dimension: MusicDimension.albums,
               segment: pid,
               domain: BrowseDomain.wholeLibrary,
+              order: null,
             )).notifier,
           )
           .readThrough(atMost: itemDeleteMaxItems);

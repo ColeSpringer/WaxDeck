@@ -34,22 +34,22 @@ func decodeTitleCursor(s string) (title, pid string, ok bool) {
 	return title, rest[i+1+n+1:], true
 }
 
-func encodePubCursor(pubNS int64, pid string) string {
-	return encodeOpaqueCursor(fmt.Sprintf("p1|%d|%s", pubNS, pid))
+func encodePubCursor(order EpisodeOrder, pubNS int64, pid string) string {
+	return encodeOpaqueCursor(fmt.Sprintf("p2|%s|%d|%s", order, pubNS, pid))
 }
 
-func decodePubCursor(s string) (pubNS int64, pid string, ok bool) {
+func decodePubCursor(s string) (order EpisodeOrder, pubNS int64, pid string, ok bool) {
 	raw, ok := decodeOpaqueCursor(s)
 	if !ok {
-		return 0, "", false
+		return "", 0, "", false
 	}
-	parts := strings.SplitN(raw, "|", 3)
-	if len(parts) != 3 || parts[0] != "p1" {
-		return 0, "", false
+	parts := strings.SplitN(raw, "|", 4)
+	if len(parts) != 4 || parts[0] != "p2" {
+		return "", 0, "", false
 	}
-	pubNS, err := strconv.ParseInt(parts[1], 10, 64)
+	pubNS, err := strconv.ParseInt(parts[2], 10, 64)
 	if err != nil {
-		return 0, "", false
+		return "", 0, "", false
 	}
-	return pubNS, parts[2], true
+	return EpisodeOrder(parts[1]), pubNS, parts[3], true
 }

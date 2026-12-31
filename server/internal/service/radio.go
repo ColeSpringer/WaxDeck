@@ -168,7 +168,7 @@ type RadioDirectoryEntry struct {
 // defaultRadioDirectoryBase is the public radio-browser instance.
 const defaultRadioDirectoryBase = "https://all.api.radio-browser.info"
 
-// Stations lists the shared station library.
+// Stations lists the shared station library by name.
 func (l *Radio) Stations(ctx context.Context) ([]RadioStation, error) {
 	rows, err := l.db.ListRadioStations(ctx)
 	if err != nil {
@@ -178,6 +178,7 @@ func (l *Radio) Stations(ctx context.Context) ([]RadioStation, error) {
 	for _, r := range rows {
 		out = append(out, radioStationDTO(r))
 	}
+	sort.Slice(out, func(i, j int) bool { return comesBefore(out[i].Name, out[i].PID, out[j].Name, out[j].PID) })
 	return out, nil
 }
 

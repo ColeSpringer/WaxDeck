@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -10,12 +11,13 @@ import 'package:waxdeck/src/books/books_screen.dart';
 import 'package:waxdeck/src/books/series_index_screen.dart';
 import 'package:waxdeck/src/books/series_screen.dart';
 import 'package:waxdeck/src/l10n/l10n.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/music/index_screen.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
-import 'package:waxdeck/src/player/play_progress.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
+import 'package:waxdeck/src/settings/prefs_controller.dart';
 import 'package:waxdeck/src/shell/async_sliver_face.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
@@ -31,8 +33,6 @@ import 'player_host.dart';
 import 'secondary_click.dart';
 import 'wax_finders.dart';
 
-/// Pids sort by ULID, which is what "recently added" reads off, so these
-/// are ordered oldest to newest deliberately.
 const _hobbit = 'bk-01JZX5N8QW3F4V9T2B7KDBOOK01';
 const _dune = 'bk-01JZX5N8QW3F4V9T2B7KDBOOK02';
 const _foundation = 'bk-01JZX5N8QW3F4V9T2B7KDBOOK03';
@@ -50,16 +50,28 @@ ItemSummary _book(
   durationMs: durationMs,
 );
 
-FakeRepository _repo() => FakeRepository(
-  items: <ItemSummary>[
-    _book(_hobbit, title: 'There And Back Again', author: 'B. Baggins'),
-    _book(_dune, title: 'Arrakis', author: 'F. Herbert'),
-    _book(_foundation, title: 'Trantor', author: 'B. Baggins'),
-    // A track, to prove the hub asks for audiobooks and not for
-    // everything: a library is mostly music.
-    testItem('tr-01JZX5N8QW3F4V9T2B7KDTRACK1'),
-  ],
-);
+/// Each order as the server has it, none of them one the app could make
+/// from another's rows: the shelf draws what it is handed.
+FakeRepository _repo() {
+  final hobbit = _book(
+    _hobbit,
+    title: 'There And Back Again',
+    author: 'B. Baggins',
+  );
+  final dune = _book(_dune, title: 'Arrakis', author: 'F. Herbert');
+  final foundation = _book(_foundation, title: 'Trantor', author: 'I. Asimov');
+  // A track, to prove the hub asks for audiobooks and not for
+  // everything: a library is mostly music.
+  final track = testItem('tr-01JZX5N8QW3F4V9T2B7KDTRACK1');
+  return FakeRepository(items: <ItemSummary>[dune, hobbit, foundation, track])
+    ..browseLists[DiscoveryList.recentlyAdded] = [
+      track,
+      hobbit,
+      foundation,
+      dune,
+    ]
+    ..browseLists[DiscoveryList.byAuthor] = [foundation, hobbit, dune, track];
+}
 
 String _volume(int i) =>
     'bk-01JZX5N8QW3F4V9T2B7KDV${i.toString().padLeft(5, '0')}';
@@ -76,12 +88,18 @@ Future<ProviderContainer> _mount(
   WidgetTester tester,
   FakeRepository repo, {
   bool offline = false,
+  Locale locale = const Locale('en'),
 }) async {
   final container = appContainer(
     repo: repo,
     extra: [if (offline) offlineProvider.overrideWithValue(true)],
   );
-  await mountApp(tester, const BooksScreen(), container: container);
+  await mountApp(
+    tester,
+    const BooksScreen(),
+    container: container,
+    locale: locale,
+  );
   return container;
 }
 
@@ -161,7 +179,7 @@ void main() {
     expect(before, isNotEmpty);
 
     final gate = Completer<void>();
-    repo.listItemsGate = gate;
+    repo.browseGate = gate;
     ProviderScope.containerOf(tester.element(find.byType(WaxScaffold).first))
         .invalidate(booksProvider);
     await tester.pump();
@@ -169,7 +187,7 @@ void main() {
 
     expect(_order(tester), before);
     gate.complete();
-    repo.listItemsGate = null;
+    repo.browseGate = null;
     await tester.pumpAndSettle();
   });
 
@@ -668,31 +686,239 @@ void main() {
   });
 
   group('order', () {
-    testWidgets('leads with what the catalog took most recently', (
-      tester,
-    ) async {
-      await _mount(tester, _repo());
+    Future<void> choose(WidgetTester tester, ListOrder order) async {
+      await _tap(tester, SemanticsIds.listSort('books'));
+      await _tap(tester, SemanticsIds.listSortOption(order.name));
+    }
+
+    List<({DiscoveryList list, MediaType? mediaType})> asked(
+      FakeRepository repo,
+      DiscoveryList list,
+    ) => [
+      for (final call in repo.browseCalls)
+        if (call.list == list) call,
+    ];
+
+    testWidgets('Recently added asks the server, a page as the shelf is '
+        'scrolled', (tester) async {
+      final books = <ItemSummary>[
+        for (var i = 0; i < 60; i++)
+          _book(_volume((i * 7) % 60), title: 'Volume ${(i * 7) % 60}'),
+      ];
+      final repo = FakeRepository(items: books)
+        ..browsePages[DiscoveryList.recentlyAdded] = <ItemPage>[
+          ItemPage(items: books.sublist(0, 40), nextCursor: '1'),
+          ItemPage(items: books.sublist(40)),
+        ];
+      final container = await _mount(tester, repo);
       await tester.pumpAndSettle();
-      // Descending pid, which is descending mint time.
-      expect(_order(tester), ['Trantor', 'Arrakis', 'There And Back Again']);
+      List<String> held() => [
+        for (final book in container.read(booksProvider).value!.books) book.pid,
+      ];
+      expect(held(), [for (final book in books.take(40)) book.pid]);
+      expect(_order(tester).take(3), [
+        'Volume 0',
+        'Volume 7',
+        'Volume 14',
+      ], reason: 'drawn as the server has them');
+
+      tester.state<ScrollableState>(find.byType(Scrollable).first).position
+        ..jumpTo(1)
+        ..jumpTo(100000);
+      await tester.pumpAndSettle();
+      expect(held(), [for (final book in books) book.pid]);
+      expect(
+        asked(repo, DiscoveryList.recentlyAdded),
+        everyElement((
+          list: DiscoveryList.recentlyAdded,
+          mediaType: MediaType.audiobook,
+        )),
+      );
+      expect(asked(repo, DiscoveryList.recentlyAdded), hasLength(2));
     });
 
-    testWidgets('sorts by title and by author', (tester) async {
-      await _mount(tester, _repo());
+    testWidgets('Author A to Z asks the server', (tester) async {
+      final repo = _repo();
+      await _mount(tester, repo);
+      await tester.pumpAndSettle();
+      expect(_order(tester), ['There And Back Again', 'Trantor', 'Arrakis']);
+
+      await choose(tester, ListOrder.author);
+      expect(asked(repo, DiscoveryList.byAuthor), [
+        (list: DiscoveryList.byAuthor, mediaType: MediaType.audiobook),
+      ]);
+      expect(_order(tester), ['Trantor', 'There And Back Again', 'Arrakis']);
+    });
+
+    testWidgets('A to Z is the listing itself', (tester) async {
+      final repo = _repo();
+      await _mount(tester, repo);
       await tester.pumpAndSettle();
 
-      await _tap(tester, SemanticsIds.booksHubOverflow);
-      await _tap(tester, SemanticsIds.bookSort(BookSort.title.name));
+      await choose(tester, ListOrder.label);
+      expect(repo.listItemsCalls.single.mediaType, MediaType.audiobook);
       expect(_order(tester), ['Arrakis', 'There And Back Again', 'Trantor']);
+    });
 
-      await _tap(tester, SemanticsIds.booksHubOverflow);
-      await _tap(tester, SemanticsIds.bookSort(BookSort.author.name));
-      expect(_order(tester), [
-        // Both Baggins books, alphabetical within the author.
-        'There And Back Again',
-        'Trantor',
-        'Arrakis',
+    testWidgets('a change of order draws the wait, its control kept', (
+      tester,
+    ) async {
+      final repo = _repo();
+      await _mount(tester, repo);
+      await tester.pumpAndSettle();
+
+      final gate = Completer<void>();
+      repo.browseGate = gate;
+      await _tap(tester, SemanticsIds.listSort('books'));
+      await tester.tap(_byId(SemanticsIds.listSortOption('author')).first);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      // The old order's books under the new order's name would be a lie.
+      expect(_order(tester), isEmpty);
+      expect(find.byType(SkeletonShapes), findsOneWidget);
+      expect(find.text('Author A to Z'), findsOneWidget);
+      gate.complete();
+      repo.browseGate = null;
+      await tester.pumpAndSettle();
+      expect(_order(tester), ['Trantor', 'There And Back Again', 'Arrakis']);
+    });
+
+    test('a change of order drops the page still loading', () async {
+      final repo = _paged()
+        ..browseLists[DiscoveryList.byAuthor] = [
+          _book(_hobbit, title: 'There And Back Again'),
+        ];
+      final container = appContainer(repo: repo);
+      await container.read(prefsControllerProvider.future);
+      final keep = container.listen(booksProvider, (_, _) {});
+      addTearDown(keep.close);
+      expect((await container.read(booksProvider.future)).hasMore, isTrue);
+
+      final gate = Completer<void>();
+      repo.browseGate = gate;
+      final paging = container.read(booksProvider.notifier).loadMore();
+      await pumpEventQueue();
+      repo.browseGate = null;
+      await container
+          .read(prefsControllerProvider.notifier)
+          .setListOrder(OrderedList.books, ListOrder.author);
+      final ordered = await container.read(booksProvider.future);
+      gate.complete();
+      await paging;
+      await pumpEventQueue();
+
+      expect(ordered.books.map((b) => b.pid), [_hobbit]);
+      final held = container.read(booksProvider).requireValue;
+      expect(held.books.map((b) => b.pid), [_hobbit]);
+      expect(held.hasMore, isFalse);
+    });
+
+    test('no page is read for a shelf that is being read again', () async {
+      // It would be the old listing's page, laid over the new one.
+      final repo = _paged()
+        ..browseLists[DiscoveryList.byAuthor] = [
+          _book(_hobbit, title: 'There And Back Again'),
+        ];
+      final container = appContainer(repo: repo);
+      await container.read(prefsControllerProvider.future);
+      final keep = container.listen(booksProvider, (_, _) {});
+      addTearDown(keep.close);
+      await container.read(booksProvider.future);
+
+      final gate = Completer<void>();
+      repo.browseGate = gate;
+      await container
+          .read(prefsControllerProvider.notifier)
+          .setListOrder(OrderedList.books, ListOrder.author);
+      await pumpEventQueue();
+      expect(asked(repo, DiscoveryList.byAuthor), hasLength(1));
+      await Future.any([
+        container.read(booksProvider.notifier).loadMore(),
+        pumpEventQueue(),
       ]);
+      expect(asked(repo, DiscoveryList.recentlyAdded), hasLength(1));
+      expect(asked(repo, DiscoveryList.byAuthor), hasLength(1));
+      repo.browseGate = null;
+      gate.complete();
+      await pumpEventQueue();
+      expect(
+        container.read(booksProvider).requireValue.books.map((b) => b.pid),
+        [_hobbit],
+      );
+    });
+
+    test('a change of order that failed stays failed when the shelf asks for '
+        'more', () async {
+      final repo = _paged();
+      final container = appContainer(repo: repo);
+      await container.read(prefsControllerProvider.future);
+      final keep = container.listen(booksProvider, (_, _) {});
+      addTearDown(keep.close);
+      await container.read(booksProvider.future);
+
+      repo.listError = const WaxDeckApiException(
+        statusCode: 400,
+        code: 'invalid-request',
+        message: 'refused',
+      );
+      await container
+          .read(prefsControllerProvider.notifier)
+          .setListOrder(OrderedList.books, ListOrder.label);
+      await pumpEventQueue();
+      expect(container.read(booksProvider).hasError, isTrue);
+      repo.listError = null;
+      await container.read(booksProvider.notifier).loadMore();
+      expect(container.read(booksProvider).hasError, isTrue);
+    });
+
+    testWidgets('the order is kept on the account', (tester) async {
+      final repo = _repo()..sessionState = testListenerSession();
+      await _mount(tester, repo);
+      await tester.pumpAndSettle();
+      await choose(tester, ListOrder.author);
+      expect(repo.prefs.listOrders, {'books': 'author'});
+
+      // Another start, on the same account.
+      final read = asked(repo, DiscoveryList.byAuthor).length;
+      await _mount(tester, repo);
+      await tester.pumpAndSettle();
+      expect(find.text('Author A to Z'), findsOneWidget);
+      expect(asked(repo, DiscoveryList.byAuthor), hasLength(read + 1));
+      expect(_order(tester), ['Trantor', 'There And Back Again', 'Arrakis']);
+    });
+
+    testWidgets('its row holds the longest order in Spanish on a small phone', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _mount(tester, _repo(), locale: const Locale('es'));
+      await tester.pumpAndSettle();
+
+      final row = find.byType(ListHeaderRow);
+      await tester.ensureVisible(row);
+      final heading = find.descendant(
+        of: row,
+        matching: find.text('Todos los libros'),
+      );
+      final control = _byId(SemanticsIds.listSort('books'));
+      expect(heading, findsOneWidget);
+      expect(
+        tester.getRect(heading).right,
+        lessThanOrEqualTo(tester.getRect(control).left),
+      );
+      expect(tester.getRect(control).right, lessThanOrEqualTo(320));
+      expect(
+        tester.getCenter(heading).dy,
+        moreOrLessEquals(tester.getCenter(control).dy, epsilon: 1),
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(heading).didExceedMaxLines,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -712,7 +938,7 @@ void main() {
         tester,
         SemanticsIds.bookFinishedFilter(BookFilter.unfinished.name),
       );
-      expect(_order(tester), ['Trantor', 'There And Back Again']);
+      expect(_order(tester), ['There And Back Again', 'Trantor']);
     });
 
     testWidgets('a filter that matches nothing offers the way out', (
@@ -1115,6 +1341,41 @@ void main() {
       );
     });
 
+    testWidgets('finds a book past the first page', (tester) async {
+      final far = _volume(BooksController.pageSize);
+      final repo = _paged()..playPositions[far] = 900000;
+      await _mount(tester, repo);
+      await tester.pumpAndSettle();
+
+      expect(_byId(SemanticsIds.bookContinue(far)), findsOneWidget);
+      expect(
+        repo.browseCalls,
+        contains((
+          list: DiscoveryList.inProgress,
+          mediaType: MediaType.audiobook,
+        )),
+      );
+    });
+
+    testWidgets('a book marked finished on its page leaves it', (tester) async {
+      final repo = _repo()
+        ..playPositions[_hobbit] = 900000
+        ..books[_hobbit] = testBook(_hobbit, durationMs: 3600000);
+      await _mount(tester, repo);
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.bookContinue(_hobbit)), findsOneWidget);
+      await _tap(tester, SemanticsIds.book(_hobbit));
+
+      await _tap(tester, SemanticsIds.bookOverflow);
+      // The server derives it from the write, which the fake only records.
+      repo.finishedPids.add(_hobbit);
+      await _tap(tester, SemanticsIds.bookMarkFinished);
+      GoRouter.of(tester.element(find.byType(BookScreen))).go(WaxRoute.books);
+      await tester.pumpAndSettle();
+      expect(find.byType(BooksScreen), findsOneWidget);
+      expect(_byId(SemanticsIds.bookContinue(_hobbit)), findsNothing);
+    });
+
     testWidgets('says what is left of a book, not where it is', (tester) async {
       final repo = _repo()..playPositions[_hobbit] = 900000;
       await _mount(tester, repo);
@@ -1162,6 +1423,27 @@ void main() {
       expect(_byId(SemanticsIds.itemMenuOpenBook), findsNothing);
     });
 
+    testWidgets('says so where it could not be read, and is asked for again', (
+      tester,
+    ) async {
+      final repo = _repo()
+        ..playPositions[_hobbit] = 900000
+        ..browseErrors[DiscoveryList.inProgress] = const WaxDeckApiException(
+          code: 'internal',
+          message: 'boom',
+          statusCode: 500,
+        );
+      await _mount(tester, repo);
+      await tester.pumpAndSettle();
+      expect(find.text('Continue listening'), findsOneWidget);
+
+      repo.browseErrors.clear();
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(_byId(SemanticsIds.bookContinue(_hobbit)), findsWidgets);
+      expect(find.text('Try again'), findsNothing);
+    });
+
     testWidgets('is absent until something has been started', (tester) async {
       await _mount(tester, _repo());
       await tester.pumpAndSettle();
@@ -1181,21 +1463,6 @@ void main() {
           .widgetList<MediaCard>(find.byType(MediaCard))
           .firstWhere((c) => c.data.title == 'There And Back Again');
       expect(card.data.trailingText, 'Finished');
-    });
-  });
-
-  group('arrangement', () {
-    test('an unattributed book sorts last by author, not first', () {
-      final books = <ItemSummary>[
-        _book('bk-1', title: 'Anon'),
-        _book('bk-2', title: 'Arrakis', author: 'F. Herbert'),
-      ];
-      final sorted = arrangeBooks(
-        books,
-        const BookView(sort: BookSort.author),
-        PlayProgressView.empty,
-      );
-      expect(sorted.map((b) => b.title), ['Arrakis', 'Anon']);
     });
   });
 }

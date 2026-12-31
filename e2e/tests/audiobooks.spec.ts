@@ -102,9 +102,8 @@ test('the hub sorts, filters, and marks a book finished', async ({ app }) => {
   const card = app.books.card(book.pid);
   await card.waitFor({ timeout: T.nav });
 
-  // Sort is a standing choice in the overflow, and the shelf redraws
-  // under it rather than reloading.
-  await app.books.sortBy('title');
+  // The order is chosen in the shelf's own header row.
+  await app.books.sortBy('label');
   await expect(card).toBeVisible();
 
   // Marking it finished is a position write at the book's own end,

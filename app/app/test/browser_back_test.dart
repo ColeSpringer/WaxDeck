@@ -24,6 +24,7 @@ import 'package:waxdeck/src/home/mix_shelf.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/library/item_delete.dart';
 import 'package:waxdeck/src/library/item_kind.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/metadata/entity_editor_screen.dart';
 import 'package:waxdeck/src/metadata/metadata_screen.dart';
 import 'package:waxdeck/src/metadata/rename_section.dart';
@@ -1695,6 +1696,40 @@ void main() {
     await _browserBack(tester, browser);
     expect(find.byType(JoinScreen), findsNothing);
   });
+
+  for (final native in <bool>[false, true]) {
+    testWidgets('a go over the page on screen takes its place, so back passes '
+        'neither ${native ? 'natively' : 'in a browser'}', (tester) async {
+      final (container, browser) = await _pumpTab(tester, native: native);
+      await _go(tester, container, WaxRoute.podcasts);
+      await _go(tester, container, WaxRoute.musicTracksIn(ListOrder.added));
+      final entries = browser.entries.length;
+
+      tester
+          .element(find.byType(MusicListingScreen))
+          .goOver(WaxRoute.musicTracks);
+      await tester.pumpAndSettle();
+      expect(_location(container), WaxRoute.musicTracks);
+      if (!native) {
+        expect(browser.location, WaxRoute.musicTracks);
+        expect(browser.entries, hasLength(entries), reason: 'in its place');
+      }
+
+      await _back(tester);
+      expect(_location(container), WaxRoute.podcasts);
+      if (native) return;
+      await _browserForward(tester, browser);
+      expect(_location(container), WaxRoute.musicTracks);
+      await _browserBack(tester, browser);
+      expect(_location(container), WaxRoute.podcasts);
+
+      // The next go is a visit of its own again.
+      await _go(tester, container, WaxRoute.musicTracks);
+      await _go(tester, container, WaxRoute.radio);
+      await _back(tester, hub: true);
+      expect(_location(container), WaxRoute.musicTracks);
+    });
+  }
 
   testWidgets('a back asked while a pop lands does not step past it', (
     tester,

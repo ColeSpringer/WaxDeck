@@ -28,7 +28,7 @@ func TestAYouTubeEpisodeIsNotRelayed(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			sub := f.subscribe(t, c.url, c.kind)
-			eps, _, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, sub.Show.PID, "", 10)
+			eps, _, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, sub.Show.PID, EpisodesNewest, "", 10)
 			if err != nil || len(eps) != 1 {
 				t.Fatalf("episodes = %v (%v), want one", eps, err)
 			}

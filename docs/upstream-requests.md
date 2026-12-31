@@ -493,10 +493,13 @@ note.
   kept to one library says nothing of a song in another, and the album's
   year, 0 where it has none, as `EntityInfo.Year` gives it. The bucket
   for items with no album needs neither, and no new `FacetOrder` is
-  needed. Shipped workaround: none in the app, whose Albums index is
-  ordered by name or by number of tracks. The Subsonic lists `newest`
-  and `byYear` are made from an index of every track the server keeps
-  for that API.
+  needed. Shipped workaround: the app's Albums index takes the years from
+  a map of every album that the server keeps in step with the change log,
+  and orders by arrival on the album's pid, which holds the time the
+  catalog first saw the album. So an album that gains a song keeps its
+  place, and one a retag files anew reads as new. The Subsonic lists
+  `newest` and `byYear` are made from an index of every track the server
+  keeps for that API.
 - **An artist's id the enrichment pass finds records no source.**
   `ApplyArtistEnrichment` fills `artist.mbid` and writes no
   `entity_curation` row, where a release group's and an album's id each

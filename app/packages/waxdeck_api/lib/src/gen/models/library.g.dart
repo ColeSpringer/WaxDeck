@@ -553,6 +553,8 @@ class FacetBucket {
     this.artUrl,
     this.unknown = false,
     this.letter,
+    this.artist,
+    this.year,
   });
 
   /// The bucket's stable handle: pass it back as `listItems`' `facetKey` to
@@ -591,10 +593,18 @@ class FacetBucket {
   /// Latin letter (accents fold, so "Édith" answers `E`), `#` for everything
   /// else. The `#` row has members on both sides of the alphabet: digits and
   /// most punctuation sort before A, while `{`, `|`, `}`, `~` and every script
-  /// beyond Latin sort after Z. Present on every real bucket under either sort;
+  /// beyond Latin sort after Z. Present on every real bucket under every sort;
   /// absent on the unknown bucket, which has no rail row. A client talking to
   /// an older server that omits it derives a letter from `label` itself.
   final String? letter;
+
+  /// Who the album is by, as its own page heads it. On `album` buckets alone,
+  /// absent where the album names nobody.
+  final String? artist;
+
+  /// The album's release year, on `album` buckets alone. Absent where the album
+  /// has none.
+  final int? year;
 }
 
 /// One keyset-paginated page of a browse dimension's buckets.

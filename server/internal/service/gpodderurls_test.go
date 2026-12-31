@@ -549,7 +549,7 @@ func TestYouTubeShowsStayOffTheGpodderSurface(t *testing.T) {
 	channel, feed := "https://www.youtube.com/@stubchannel", "https://feeds.example/stub.xml"
 	for _, s := range []struct{ url, kind string }{{channel, "youtube"}, {feed, "rss"}} {
 		sub := f.subscribe(t, s.url, s.kind)
-		eps, _, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, sub.Show.PID, "", 1)
+		eps, _, err := f.svc.Podcasts.Episodes(f.ctx, f.uc, sub.Show.PID, EpisodesNewest, "", 1)
 		if err != nil || len(eps) != 1 {
 			t.Fatalf("episodes of %s = %+v (%v)", s.url, eps, err)
 		}

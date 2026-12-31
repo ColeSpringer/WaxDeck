@@ -638,7 +638,7 @@ func TestFacetLabelOrderPagesTheWholeDimension(t *testing.T) {
 	}
 }
 
-// TestFacetCursorBelongsToItsOrder: the two orders interleave
+// TestFacetCursorBelongsToItsOrder: two orders interleave
 // differently, so a cursor carried across a sort toggle would silently
 // skip or repeat buckets. It is refused instead.
 func TestFacetCursorBelongsToItsOrder(t *testing.T) {

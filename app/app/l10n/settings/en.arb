@@ -201,24 +201,6 @@
   "@settingsBoostDefaultTitle": {
     "description": "Name of the \"Voice boost by default\" setting, drawn on its own row and in settings search."
   },
-  "settingsBrowseOrderChoiceLabel": "{dimension} order",
-  "@settingsBrowseOrderChoiceLabel": {
-    "description": "The accessible name of one library index's order picker, so a screen reader hears which index it belongs to. {dimension} is what the index lists.",
-    "placeholders": {
-      "dimension": {
-        "type": "String",
-        "example": "Artists"
-      }
-    }
-  },
-  "settingsBrowseOrderKeywords": "sort, order, alphabetical, browse, index",
-  "@settingsBrowseOrderKeywords": {
-    "description": "Comma-separated search keywords for the \"Default order\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."
-  },
-  "settingsBrowseOrderTitle": "Default order",
-  "@settingsBrowseOrderTitle": {
-    "description": "Name of the \"Default order\" setting, drawn on its own row and in settings search."
-  },
   "settingsBrowseUnknownKeywords": "unknown, untagged, missing, no genre, browse",
   "@settingsBrowseUnknownKeywords": {
     "description": "Comma-separated search keywords for the \"Show unknown groups\" setting - the words somebody would search by that are not in its name. Translate each word and keep the commas."

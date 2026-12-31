@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show mergeSort;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../library/list_order.dart';
+import '../library/page_walk.dart';
 import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/shell_messages.dart';
@@ -22,19 +25,45 @@ final canManagePodcastsProvider = Provider<bool>((ref) {
   return user?.managePodcasts ?? false;
 });
 
-/// The caller's podcast subscriptions, first page. The subscription list
-/// is small (it is the user's own follows), so one generous page covers
-/// it; refresh re-fetches from the top.
+/// The episode order kept with each follow, as [subscriptionsProvider] was
+/// last answered. Apart from it: reading that one where it is stale would
+/// have every page of it asked for again.
+final _listedOrders = Provider<Map<String, EpisodeOrder>>((ref) {
+  ref.watch(signedInAccountProvider);
+  return <String, EpisodeOrder>{};
+});
+
+/// Every show the caller follows, read to the listing's end: the hub
+/// sorts them itself, which over one page would leave shows out.
 class SubscriptionsController extends AsyncNotifier<List<Subscription>> {
   static const pageSize = 100;
 
   @override
   Future<List<Subscription>> build() async {
     ref.watch(signedInAccountProvider);
-    final page = await ref
-        .watch(repositoryProvider)
-        .listSubscriptions(limit: pageSize);
-    return page.items;
+    final repository = ref.watch(repositoryProvider);
+    final orders = ref.watch(_listedOrders);
+    var live = true;
+    ref.onDispose(() => live = false);
+    final rows = await readEveryRow(
+      (cursor) async {
+        final page = await repository.listSubscriptions(
+          cursor: cursor,
+          limit: pageSize,
+        );
+        return (rows: page.items, nextCursor: page.nextCursor);
+      },
+      keyOf: (row) => row.show.pid,
+      stop: () => !live,
+    );
+    if (live) {
+      orders
+        ..clear()
+        ..addAll({
+          for (final row in rows) row.show.pid: ?row.settings.episodeOrder,
+        });
+    }
+    return rows;
   }
 
   /// Subscribes and reloads the list. Errors propagate to the caller so
@@ -123,67 +152,37 @@ String? describePodcastDirectoryEntry(
   return parts.isEmpty ? null : parts.join(' · ');
 }
 
-/// How the hub orders the subscription grid.
-enum SubscriptionSort {
-  /// Newest episode first: what a listener opening the app wants.
-  recent('recent'),
-  title('title'),
-  added('added');
-
-  const SubscriptionSort(this.name);
-
-  /// The wire-ish handle the menu row selects on. What each order is
-  /// called is copy, and lives in the row that draws it.
-  final String name;
-}
-
-/// The chosen order. Screen-local state rather than a stored preference:
-/// the settings registry that would own a durable one lands with the
-/// settings phase, and a sort nobody can find again is worse than one
-/// that resets.
-class SubscriptionSortController extends Notifier<SubscriptionSort> {
-  @override
-  SubscriptionSort build() => SubscriptionSort.recent;
-
-  void select(SubscriptionSort sort) => state = sort;
-}
-
-final subscriptionSortProvider =
-    NotifierProvider<SubscriptionSortController, SubscriptionSort>(
-      SubscriptionSortController.new,
-    );
-
 /// The subscriptions in the chosen order.
 ///
-/// Sorted here rather than in the grid so the folder groups and the flat
-/// list order the same way, and so a show with no publication date on
-/// record still lands somewhere stable (last, by title) instead of
-/// wherever a comparator on a null happened to put it.
+/// The server answers by title, so that order takes no sort here, and
+/// where two shows tie they keep it. Sorted here rather than in the grid so
+/// the folder groups and the flat list order the same way, and so a show
+/// with no publication date on record still lands somewhere stable (last, by
+/// title) instead of wherever a comparator on a null happened to put it.
 List<Subscription> sortSubscriptions(
   List<Subscription> items,
-  SubscriptionSort sort,
+  ListOrder order,
 ) {
   final sorted = List<Subscription>.of(items);
-  int byTitle(Subscription a, Subscription b) =>
-      a.show.title.toLowerCase().compareTo(b.show.title.toLowerCase());
-  switch (sort) {
-    case SubscriptionSort.title:
-      sorted.sort(byTitle);
-    case SubscriptionSort.added:
-      sorted.sort((a, b) {
-        final at = b.subscribedAt.compareTo(a.subscribedAt);
-        return at != 0 ? at : byTitle(a, b);
-      });
-    case SubscriptionSort.recent:
-      sorted.sort((a, b) {
-        final left = a.show.lastPublishedAt;
-        final right = b.show.lastPublishedAt;
-        if (left == null && right == null) return byTitle(a, b);
-        if (left == null) return 1;
-        if (right == null) return -1;
-        final at = right.compareTo(left);
-        return at != 0 ? at : byTitle(a, b);
-      });
+  switch (order) {
+    case ListOrder.label:
+      break;
+    case ListOrder.followed:
+      mergeSort(
+        sorted,
+        compare: (a, b) => b.subscribedAt.compareTo(a.subscribedAt),
+      );
+    case _:
+      mergeSort(
+        sorted,
+        compare: (a, b) =>
+            switch ((a.show.lastPublishedAt, b.show.lastPublishedAt)) {
+              (null, null) => 0,
+              (null, _) => 1,
+              (_, null) => -1,
+              (final left?, final right?) => right.compareTo(left),
+            },
+      );
   }
   return sorted;
 }
@@ -297,15 +296,92 @@ final podcastDetailProvider =
       String
     >(PodcastDetailController.new, retry: retryUnlessRefused);
 
+/// The order a show's episodes are read in: the one kept with the follow,
+/// under a choice made here that is being saved or, for a show the account
+/// does not follow, stands for the session.
+class EpisodeOrderController extends Notifier<EpisodeOrder> {
+  EpisodeOrderController(this.showPid);
+
+  final String showPid;
+
+  EpisodeOrder? _chosen;
+  String? _account;
+
+  /// Moves with every choice: the last one made is the one that stands.
+  var _turn = 0;
+  Future<void> _saving = Future.value();
+
+  @override
+  EpisodeOrder build() {
+    final account = ref.watch(signedInAccountProvider);
+    if (account != _account) {
+      _account = account;
+      _chosen = null;
+    }
+    final (read, kept) = ref.watch(
+      podcastDetailProvider(showPid).select(
+        (detail) => (detail.hasValue, detail.value?.settings?.episodeOrder),
+      ),
+    );
+    // The show's own read is still to come, and its episodes do not wait.
+    final follow = read ? null : ref.read(_listedOrders)[showPid];
+    return _chosen ?? kept ?? follow ?? EpisodeOrder.newest;
+  }
+
+  /// Puts the list in [order] at once and, on a show the account follows,
+  /// keeps it there. A save that fails puts the kept order back and throws,
+  /// unless a later choice has taken its place.
+  Future<void> choose(EpisodeOrder order) async {
+    final turn = ++_turn;
+    _chosen = order;
+    state = order;
+    final detail = podcastDetailProvider(showPid);
+    if (!(ref.read(detail).value?.subscribed ?? false)) return;
+    final before = _saving;
+    final done = Completer<void>();
+    _saving = done.future;
+    try {
+      await before;
+      if (turn != _turn || !ref.mounted) return;
+      // The write replaces every setting, so it goes over what is stored
+      // now rather than over what this page read.
+      final stored =
+          (await ref.read(repositoryProvider).getPodcast(showPid)).settings ??
+          const SubscriptionSettings();
+      if (turn != _turn || !ref.mounted) return;
+      await ref
+          .read(detail.notifier)
+          .saveSettings(stored.copyWith(episodeOrder: () => order));
+    } on WaxDeckApiException {
+      if (turn == _turn) rethrow;
+    } finally {
+      done.complete();
+      if (turn == _turn && ref.mounted) {
+        _chosen = null;
+        ref.invalidateSelf();
+      }
+    }
+  }
+}
+
+final episodeOrderProvider =
+    NotifierProvider.family<EpisodeOrderController, EpisodeOrder, String>(
+      EpisodeOrderController.new,
+    );
+
 /// Accumulated pages of one show's episode listing.
 class EpisodeListState {
   const EpisodeListState({
     required this.items,
+    required this.order,
     this.nextCursor,
     this.loadingMore = false,
   });
 
   final List<EpisodeSummary> items;
+
+  /// The order [items] were read in, and [nextCursor] with them.
+  final EpisodeOrder order;
   final String? nextCursor;
   final bool loadingMore;
 
@@ -320,6 +396,8 @@ class EpisodesController extends AsyncNotifier<EpisodeListState>
 
   final String showPid;
   static const pageSize = 50;
+
+  var _order = EpisodeOrder.newest;
 
   @override
   ProviderBase<Object?> get self => episodesProvider(showPid);
@@ -339,6 +417,7 @@ class EpisodesController extends AsyncNotifier<EpisodeListState>
     required bool loadingMore,
   }) => EpisodeListState(
     items: held.rows,
+    order: _order,
     nextCursor: held.nextCursor,
     loadingMore: loadingMore,
   );
@@ -351,10 +430,12 @@ class EpisodesController extends AsyncNotifier<EpisodeListState>
     bool Function()? stop,
   }) {
     final repository = ref.read(repositoryProvider);
+    final order = _order;
     return walkRows(
       (cursor) async {
         final page = await repository.listEpisodes(
           showPid,
+          sort: order,
           cursor: cursor,
           limit: pageSize,
         );
@@ -372,7 +453,8 @@ class EpisodesController extends AsyncNotifier<EpisodeListState>
     // Keyed on the account: the repository moves only with the server.
     final account = ref.watch(signedInAccountProvider);
     final repository = ref.watch(repositoryProvider);
-    return buildInPlace(source: (account, repository));
+    _order = ref.watch(episodeOrderProvider(showPid));
+    return buildInPlace(source: (account, repository, _order));
   }
 
   /// Fetches the next page and appends it. No-op while a fetch is

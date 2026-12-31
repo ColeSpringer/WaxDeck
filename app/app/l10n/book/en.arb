@@ -545,10 +545,6 @@
   "@booksLoadMore": {
     "description": "Button fetching the next page of the shelf, for a filter that scrolling cannot reach."
   },
-  "booksMore": "More",
-  "@booksMore": {
-    "description": "Accessible name of the audiobook hub's overflow menu."
-  },
   "booksNothingMatches": "Nothing matches",
   "@booksNothingMatches": {
     "description": "Empty state where the chips left no book standing, which is different from an empty library."
@@ -569,16 +565,6 @@
   "booksShowAll": "Show all books",
   "@booksShowAll": {
     "description": "Button clearing the finished filter from the empty state it produced."
-  },
-  "booksSortRow": "{sort, select, recent{Sort by recently added} title{Sort by title} author{Sort by author} other{Sort by {sort}}}",
-  "@booksSortRow": {
-    "description": "Row in the hub overflow choosing what order the books are in.",
-    "placeholders": {
-      "sort": {
-        "type": "String",
-        "example": "recent"
-      }
-    }
   },
   "booksTimeLeft": "{time} left",
   "@booksTimeLeft": {

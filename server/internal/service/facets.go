@@ -32,6 +32,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,6 +98,9 @@ const facetTagPrefix = "tag."
 // it is the one an edit to that vocabulary has to evict.
 const facetDimensionGenre = "genre"
 
+// facetDimensionAlbum is the one dimension whose buckets say who and when.
+const facetDimensionAlbum = "album"
+
 // facetDefaultLimit matches the spec's default page size.
 const facetDefaultLimit = 100
 
@@ -109,11 +113,30 @@ const (
 	// FacetSortLabel is A to Z by display label: what an index with an
 	// alphabet rail scrolls through.
 	FacetSortLabel FacetSort = "label"
+	// FacetSortReleased leads with the newest year, for albums and years.
+	FacetSortReleased FacetSort = "released"
+	// FacetSortAdded leads with the album the library took in last.
+	FacetSortAdded FacetSort = "added"
 )
 
-// validFacetSorts is the closed set a stored sort may hold, unlike
-// ParseFacetSort's input, where "" is the absent query parameter.
-var validFacetSorts = map[FacetSort]bool{FacetSortCount: true, FacetSortLabel: true}
+// facetOrder is how one sort arranges buckets, and the dimensions it is for,
+// nil for every one.
+type facetOrder struct {
+	less func(a, b FacetBucket) bool
+	on   []string
+}
+
+var facetOrders = map[FacetSort]facetOrder{
+	FacetSortCount:    {less: facetLess},
+	FacetSortLabel:    {less: facetLabelLess},
+	FacetSortReleased: {less: facetReleasedLess, on: []string{facetDimensionAlbum, "year"}},
+	FacetSortAdded:    {less: facetAddedLess, on: []string{facetDimensionAlbum}},
+}
+
+// offeredOn reports whether a dimension can be put in the order.
+func (o facetOrder) offeredOn(dimension string) bool {
+	return o.on == nil || slices.Contains(o.on, dimension)
+}
 
 // ParseFacetSort validates a sort name, treating the empty string as the
 // default rather than as an error: the parameter is optional. Exported
@@ -121,14 +144,13 @@ var validFacetSorts = map[FacetSort]bool{FacetSortCount: true, FacetSortLabel: t
 // what keeps a dimension, a sort, and a cursor from being three adjacent
 // strings a call site can transpose in silence.
 func ParseFacetSort(s string) (FacetSort, error) {
-	switch FacetSort(s) {
-	case "", FacetSortCount:
+	if s == "" {
 		return FacetSortCount, nil
-	case FacetSortLabel:
-		return FacetSortLabel, nil
-	default:
+	}
+	if _, ok := facetOrders[FacetSort(s)]; !ok {
 		return "", errInvalid("unknown facet sort " + s)
 	}
+	return FacetSort(s), nil
 }
 
 // facetNoEpisodes names the dimensions the catalog computes with podcast
@@ -184,6 +206,14 @@ type FacetBucket struct {
 	// unknown bucket, which has no rail row; optional on the API, so an
 	// older client that derives its own is unaffected.
 	Letter string
+	// Artist and Year are who an album bucket's album is by, as its page
+	// heads it, and the year it came out. Empty and 0 on every other
+	// dimension.
+	Artist string
+	Year   int
+	// released is the year FacetSortReleased goes by: an album's, or the one
+	// a year bucket stands for. 0 for none.
+	released int
 	// fold is Label reduced by the catalog's own character fold, held
 	// rather than recomputed because the A-to-Z sort compares it across
 	// every pair of a dimension's buckets.
@@ -350,7 +380,7 @@ func (s facetScope) cacheKind() (string, bool) {
 }
 
 // Facets enumerates one browse dimension's buckets, paged: most items
-// first by default, A to Z under FacetSortLabel.
+// first by default, else as q.Order says.
 func (l *Reads) Facets(ctx context.Context, uc *UserCtx, q FacetQuery) (FacetPage, error) {
 	group, canonical, err := facetGroupFor(q.Dimension)
 	if err != nil {
@@ -365,6 +395,9 @@ func (l *Reads) Facets(ctx context.Context, uc *UserCtx, q FacetQuery) (FacetPag
 	if err != nil {
 		return FacetPage{}, err
 	}
+	if !facetOrders[order].offeredOn(canonical) {
+		return FacetPage{}, errInvalid("the " + canonical + " dimension has no " + string(order) + " order")
+	}
 	scope, err := facetScopeFor(q.Facet, q.FacetKey, canonical)
 	if err != nil {
 		return FacetPage{}, err
@@ -373,11 +406,10 @@ func (l *Reads) Facets(ctx context.Context, uc *UserCtx, q FacetQuery) (FacetPag
 	if err != nil {
 		return FacetPage{}, err
 	}
-	// The two orders interleave differently, so resuming one from the
-	// other's boundary would skip or repeat buckets rather than fail. A
-	// client that flips the sort toggle starts the listing over, which is
-	// what the toggle means; a mismatched pair is a bug, and saying so is
-	// cheaper than the page it would otherwise get.
+	// Two orders interleave differently, so resuming one from the other's
+	// boundary would skip or repeat buckets rather than fail. A client that
+	// changes the order starts the listing over; a mismatched pair is a bug,
+	// and saying so is cheaper than the page it would otherwise get.
 	if after != nil && after.order() != order {
 		return FacetPage{}, errInvalid("cursor was issued for sort " + string(after.order()))
 	}
@@ -573,29 +605,46 @@ func (l *Reads) facetBuckets(ctx context.Context, uc *UserCtx, dimension string,
 				bucket.ArtHash = b.ArtHash
 			}
 		}
+		if dimension == "year" {
+			// The unknown bucket's key is empty, which reads as no year.
+			bucket.released, _ = strconv.Atoi(b.Key)
+		}
 		out = append(out, facetFolded(bucket))
+	}
+	if dimension == facetDimensionAlbum {
+		// Read after gen, so a catalog that moved in between has the buckets
+		// computed again rather than kept.
+		if err := l.withHeld(ctx, func(m *heldMap) {
+			for i := range out {
+				album := m.albums[model.PID(out[i].Key)]
+				out[i].Artist, out[i].Year, out[i].released = m.artistOf(album), album.year, album.year
+			}
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	sortFacetBuckets(out, order)
 	if !cacheable {
 		// Nothing a restricted caller or an entity-scoped read computes
-		// is published, so the other order would be sorted for a cache it
-		// can never reach.
+		// is published, so the other orders would be sorted for a cache
+		// they can never reach.
 		return out, nil
 	}
 	l.publishFacetBuckets(ctx, gen, facetCacheKey{dimension, order, kind}, out)
 
-	// Both orders come out of the one aggregation. The catalog call is the
+	// Every order comes out of the one aggregation. The catalog call is the
 	// expensive half and the answers differ only in arrangement, so
 	// sorting a copy costs a fraction of a second aggregation and leaves
-	// the other order warm for the toggle that is about to ask for it.
-	other := FacetSortCount
-	if order == FacetSortCount {
-		other = FacetSortLabel
+	// the others warm for the choice that is about to ask for one.
+	for other, o := range facetOrders {
+		if other == order || !o.offeredOn(dimension) {
+			continue
+		}
+		alternate := slices.Clone(out)
+		sortFacetBuckets(alternate, other)
+		l.publishFacetBuckets(ctx, gen, facetCacheKey{dimension, other, kind}, alternate)
 	}
-	alternate := append([]FacetBucket(nil), out...)
-	sortFacetBuckets(alternate, other)
-	l.publishFacetBuckets(ctx, gen, facetCacheKey{dimension, other, kind}, alternate)
 	return out, nil
 }
 
@@ -715,13 +764,10 @@ func foldMatching(stored []string, value string) []string {
 	return out
 }
 
-// sortFacetBuckets arranges buckets in one of the two orders, stably, so
-// paging is reproducible across the cache boundary.
+// sortFacetBuckets arranges buckets in an order, stably, so paging is
+// reproducible across the cache boundary.
 func sortFacetBuckets(buckets []FacetBucket, order FacetSort) {
-	less := facetLess
-	if order == FacetSortLabel {
-		less = facetLabelLess
-	}
+	less := facetOrders[order].less
 	sort.SliceStable(buckets, func(i, j int) bool { return less(buckets[i], buckets[j]) })
 }
 
@@ -740,8 +786,10 @@ type facetCursor struct {
 	Count int    `json:"c"`
 	Label string `json:"l"`
 	Key   string `json:"k"`
-	// Unknown is part of the position because the label order sorts the
-	// sentinel bucket last rather than by its label; without it the
+	// Year is the released order's leading term, absent under the others.
+	Year int `json:"y,omitempty"`
+	// Unknown is part of the position because every order but the count sorts
+	// the sentinel bucket last rather than by its label; without it the
 	// boundary would be compared as an ordinary bucket and the seek would
 	// land in the wrong place at exactly that edge.
 	Unknown bool `json:"u,omitempty"`
@@ -778,6 +826,9 @@ func encodeFacetCursor(b FacetBucket, dimension string, order FacetSort, scope f
 	if order != FacetSortCount {
 		cur.Sort = string(order)
 	}
+	if order == FacetSortReleased {
+		cur.Year = b.released
+	}
 	raw, err := json.Marshal(cur)
 	if err != nil {
 		return ""
@@ -810,15 +861,13 @@ func facetSeek(buckets []FacetBucket, after *facetCursor, order FacetSort) int {
 	if after == nil {
 		return 0
 	}
-	less := facetLess
-	if order == FacetSortLabel {
-		less = facetLabelLess
-	}
+	less := facetOrders[order].less
 	boundary := facetFolded(FacetBucket{
-		Count:   after.Count,
-		Label:   after.Label,
-		Key:     after.Key,
-		Unknown: after.Unknown,
+		Count:    after.Count,
+		Label:    after.Label,
+		Key:      after.Key,
+		Unknown:  after.Unknown,
+		released: after.Year,
 	})
 	return sort.Search(len(buckets), func(i int) bool {
 		return less(boundary, buckets[i])
@@ -859,6 +908,25 @@ func facetLess(a, b FacetBucket) bool {
 		return a.Label < b.Label
 	}
 	return a.Key < b.Key
+}
+
+// facetReleasedLess is the newest year first, those with none behind the
+// rest and the unknown bucket behind them, A to Z within a year.
+func facetReleasedLess(a, b FacetBucket) bool {
+	if a.Unknown == b.Unknown && a.released != b.released {
+		return a.released > b.released
+	}
+	return facetLabelLess(a, b)
+}
+
+// facetAddedLess is the newest entity first, by its key: a pid is a ULID,
+// which leads with the time it was minted. The catalog's facet does not say
+// when a bucket's newest song came, so an album that gains one stays put.
+func facetAddedLess(a, b FacetBucket) bool {
+	if a.Unknown != b.Unknown {
+		return b.Unknown
+	}
+	return a.Key > b.Key
 }
 
 // facetScopeBuilder is the enumeration's base query: everything for a

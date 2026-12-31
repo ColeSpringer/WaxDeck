@@ -756,6 +756,11 @@ const Map<String, String> _unswept = {
   'lib/src/books/book_screen.dart: _BookSettingsSheetState._save: getBook':
       'the book\'s settings read at a save, for the sheet to write back '
       'with only its own changes over them: used at once, and never shown',
+  'lib/src/podcasts/podcasts_controller.dart: '
+          'EpisodeOrderController.choose: getPodcast':
+      'the caller\'s settings for the show, read as an order is chosen to '
+      'write back with only the order over them: used at once, and never '
+      'shown',
   'lib/src/podcasts/subscription_settings_sheet.dart: '
           '_SubscriptionSettingsSheetState._save: getPodcast':
       'the caller\'s settings for the show, read at a save for the sheet to '

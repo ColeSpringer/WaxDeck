@@ -36,12 +36,13 @@ enum DatePrecision {
 /// Z, since neither is ordered by anything a listener would recognize: there is
 /// no play stamp to sort a never-played item by, and sorting the other by how
 /// stale it is would put the most forgotten thing first every time the shelf is
-/// drawn. The others keep the orders their names describe. `in-progress` is
-/// what the caller is part way through: episodes, audiobooks, and tracks of 30
-/// minutes or more with a saved position and not finished, from their first
-/// saved position, most recently progressed first. Shorter tracks are never on
-/// it: what a listener carries on with there is the queue, which
-/// `/player/sessions/history` holds.
+/// drawn. The others keep the orders their names describe. `by-author` is every
+/// audiobook A to Z by its author, then by title, those that name no author
+/// last. `in-progress` is what the caller is part way through: episodes,
+/// audiobooks, and tracks of 30 minutes or more with a saved position and not
+/// finished, from their first saved position, most recently progressed first.
+/// Shorter tracks are never on it: what a listener carries on with there is the
+/// queue, which `/player/sessions/history` holds.
 enum DiscoveryList {
   newest('newest'),
   recentlyAdded('recently-added'),
@@ -50,6 +51,7 @@ enum DiscoveryList {
   random('random'),
   starred('starred'),
   alphabetical('alphabetical'),
+  byAuthor('by-author'),
   neverPlayed('never-played'),
   rediscover('rediscover'),
   inProgress('in-progress');
@@ -141,12 +143,35 @@ enum EntityRenameOutcome {
   }
 }
 
+/// How a show's episodes are listed: `newest` first, or `oldest` first, which
+/// is how a serial is heard.
+enum EpisodeOrder {
+  newest('newest'),
+  oldest('oldest');
+
+  const EpisodeOrder(this.wireName);
+
+  /// The value as the wire spells it.
+  final String wireName;
+
+  /// The member [wire] spells, or null for one this build does not know.
+  static EpisodeOrder? fromWire(String? wire) {
+    for (final value in values) {
+      if (value.wireName == wire) return value;
+    }
+    return null;
+  }
+}
+
 /// How a browse dimension's buckets are ordered. `count` leads with the biggest
 /// buckets, which is what a hub wants; `label` is the A-to-Z order an index
-/// with an alphabet rail scrolls through.
+/// with an alphabet rail scrolls through; `released` leads with the newest
+/// release and `added` with the newest arrival.
 enum FacetSort {
   count('count'),
-  label('label');
+  label('label'),
+  released('released'),
+  added('added');
 
   const FacetSort(this.wireName);
 

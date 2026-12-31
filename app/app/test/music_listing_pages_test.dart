@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/metadata/metadata_controller.dart';
 import 'package:waxdeck/src/metadata/metadata_form.dart';
 import 'package:waxdeck/src/metadata/metadata_screen.dart';
@@ -71,6 +72,7 @@ void main() {
     dimension: null,
     segment: '',
     domain: BrowseDomain.music,
+    order: ListOrder.label,
   );
   const page = MusicItemsController.pageSize;
 

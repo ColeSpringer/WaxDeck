@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/home/pinned_controller.dart';
 import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
+import 'package:waxdeck/src/library/list_order.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/settings/prefs_controller.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
@@ -549,7 +550,7 @@ void main() {
         h.container.listen(prefsControllerProvider, (_, _) {});
         await _pinOffline(repo, h.container);
         final prefs = h.container.read(prefsControllerProvider.notifier);
-        await prefs.setBrowseSort('artist', FacetSort.count);
+        await prefs.setListOrder(OrderedList.artists, ListOrder.count);
         await prefs.setReplayGain(true);
         repo.putPrefsError = _refused;
         // A change made while the one before it is being sent waits for the
@@ -565,15 +566,15 @@ void main() {
           unorderedEquals([
             startsWith(said),
             'Home: Pinned',
-            'Artists order',
+            _l10n.libraryListOrderSetting('artists'),
             _l10n.settingsReplayGainTitle,
           ]),
         );
 
-        // As the two rows on the settings page say a save.
+        // As the control and the settings row say a save.
         repo.putPrefsError = null;
         h.container.read(shellMessengerProvider)
-          ..withdraw(ShellChannel.settings, 'browse-sort-artists')
+          ..withdraw(ShellChannel.settings, OrderedList.artists.setting)
           ..withdraw(ShellChannel.settings, 'replay-gain');
         expect(bell(), [startsWith(said), 'Home: Pinned']);
         await prefs.setPinned(const ['AL-1', 'AL-3']);

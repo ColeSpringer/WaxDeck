@@ -171,10 +171,16 @@ abstract interface class PodcastsApi {
 
   /// `GET /podcasts/{pid}/episodes`: List a show's episodes.
   ///
-  /// Keyset-paginated episodes of one show, newest first (publication date,
-  /// then pid), those with no `publishedAt` last. Available to any caller who
-  /// can see the show, subscribed or not.
-  Future<EpisodePage> listEpisodes(String pid, {String? cursor, int? limit});
+  /// Keyset-paginated episodes of one show by publication date, then pid,
+  /// newest first unless `sort` says otherwise. Those with no `publishedAt`
+  /// come last under either order. Available to any caller who can see the
+  /// show, subscribed or not.
+  Future<EpisodePage> listEpisodes(
+    String pid, {
+    EpisodeOrder? sort,
+    String? cursor,
+    int? limit,
+  });
 
   /// `POST /podcasts/{pid}/refresh`: Refresh a show's feed now.
   ///
