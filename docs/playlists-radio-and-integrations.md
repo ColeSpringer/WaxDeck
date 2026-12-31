@@ -640,8 +640,11 @@ stream, its own cap or the account's ceiling, as MP3, which every
 client decodes. `format=raw` beats a cap outright and serves
 the file as it is, which is what that value means everywhere else in the
 protocol; a book in parts has no one file, and gets the joined stream
-described below. A `format` on its own, with no cap beside it, changes
-nothing: there is no encode for it to aim.
+described below. A `format` on its own, with no cap beside it, leaves a
+track that plays as its file alone: there is no encode for it to aim. A
+cue track of an MP3 rip has to be encoded whatever the client asks, so
+it arrives in the format named, or as MP3 when that is `raw` or none, at
+the rip's own bitrate (Opus at the engine's default).
 
 `timeOffset` starts the stream that many seconds in, fractions to the
 millisecond, through the streaming engine. A track that would otherwise

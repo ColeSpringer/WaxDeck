@@ -113,7 +113,8 @@ class CandidateSummary {
   /// Release artist.
   final String artist;
 
-  /// Release year, 0 when unknown.
+  /// The release's year, or the year its release group first came out where it
+  /// has no date of its own. 0 when unknown.
   final int? year;
 
   /// Match quality in percent (0 to 100).
@@ -272,6 +273,7 @@ class ReviewCandidate {
     this.pairings = const [],
     this.releaseGroupMbid,
     this.year,
+    this.groupYear = false,
     this.mediaCount,
     this.trackCount,
     this.country,
@@ -302,8 +304,13 @@ class ReviewCandidate {
   /// Release artist.
   final String artist;
 
-  /// Release year, 0 when unknown.
+  /// The release's year, or the first of its release group's where `groupYear`
+  /// is true. 0 when unknown.
   final int? year;
+
+  /// True when the release has no date of its own and `year` is the year its
+  /// release group first came out. An approval writes no year then.
+  final bool groupYear;
 
   /// Disc count, 0 when unknown.
   final int? mediaCount;
@@ -420,12 +427,12 @@ class ReviewDecision {
   /// accept the medium, and when the entry stages no files (a `scan` or
   /// `rematch` entry, whose items are already in the library: changing their
   /// kind is the kind-change call's job) and the value differs from the entry's
-  /// own. Once any of the entry's files has entered the library or was already
-  /// in it (`mediumFixed` on the entry), a decide naming a different medium is
-  /// refused with `conflict`; naming the entry's own is not. Where two refusals
-  /// apply, an already decided entry answers `conflict` as every decide does,
-  /// and otherwise these `invalid-request` refusals come before the `conflict`
-  /// over imported files. `skip` and `discard` import nothing and ignore it.
+  /// own. While any of the entry's files is in the library (`mediumFixed` on
+  /// the entry), a decide naming a different medium is refused with `conflict`;
+  /// naming the entry's own is not. Where two refusals apply, an already
+  /// decided entry answers `conflict` as every decide does, and otherwise these
+  /// `invalid-request` refusals come before the `conflict` over imported files.
+  /// `skip` and `discard` import nothing and ignore it.
   final String? mediaType;
 
   /// Whether an import as music files the tracks under the suggested name once
@@ -722,9 +729,10 @@ class ReviewEntryDetail extends ReviewEntry {
   /// duplicate or the library's matching mode, and once the entry is decided.
   final String? acceptBestWithheld;
 
-  /// True once any of the unit's files has entered the library, or was already
-  /// in it: a decide naming a `mediaType` other than the entry's own is then
-  /// refused with `conflict`. Absent while every file is staged.
+  /// True while any of the unit's files is in the library, one that was there
+  /// before the entry included: a decide naming a `mediaType` other than the
+  /// entry's own is then refused with `conflict`. Absent while none is, a file
+  /// that entered it and was deleted since included.
   final bool mediumFixed;
 
   /// What the last search of the entry asked and what came of it. Absent before

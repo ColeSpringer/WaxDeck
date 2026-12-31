@@ -169,6 +169,9 @@ func TestMusicBrainzCompilationDetection(t *testing.T) {
 	if rel.Year != 2001 {
 		t.Fatalf("Year = %d, want 2001 (release-group first-release-date fallback)", rel.Year)
 	}
+	if !rel.GroupYear {
+		t.Error("GroupYear = false, want the year marked as the group's")
+	}
 	if rel.Tracks[0].Artist != "Artist A" {
 		t.Fatalf("track Artist = %q, want Artist A", rel.Tracks[0].Artist)
 	}

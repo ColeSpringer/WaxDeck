@@ -337,7 +337,9 @@ void main() {
               mbid: 'mb-2',
               title: 'Long Dive',
               artist: 'Mono Tides',
+              // Its group's, the release having no date.
               year: 2019,
+              groupYear: true,
               status: 'Promotion',
               similarityPct: 80,
             ),
@@ -370,7 +372,7 @@ void main() {
     expect(
       find.descendant(
         of: row(mb2),
-        matching: find.text('Promotional release, 2019'),
+        matching: find.text('Promotional release, first released 2019'),
       ),
       findsOneWidget,
     );

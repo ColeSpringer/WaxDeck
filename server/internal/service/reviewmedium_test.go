@@ -169,6 +169,35 @@ func TestADifferentMediumAfterAFileLandedIsRefused(t *testing.T) {
 	}
 }
 
+// Deleting what a stopped decision landed leaves none of the unit in the
+// library, so its medium is open again and the rest lands as the other.
+func TestDeletingTheLandedFileOpensTheMediumAgain(t *testing.T) {
+	ctx, svc, uc := managedUploadFixture(t)
+	dir := t.TempDir()
+	id := pendingUnitIn(t, ctx, svc, uc, "music", "Ann Author/Unit Book",
+		chapterPart(t, dir, "freed-1", "Chapter One"), chapterPart(t, dir, "freed-2", "Chapter Two"))
+	landingFirstOnly(svc)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err == nil {
+		t.Fatal("the first attempt stood, want it stopped by the failing move")
+	}
+	svc.Ingest.applyImportHook = nil
+	partLanded(t, ctx, svc, id)
+	_, p := decidedEntry(t, ctx, svc, id)
+	if _, err := svc.Tools.DeleteItems(ctx, uc, []string{apiPID(PrefixTrack, model.PID(p.Tracks[0].PID))}, "permanent", false); err != nil {
+		t.Fatal(err)
+	}
+	if mediumFixed(t, ctx, svc, uc, id) {
+		t.Error("with the landed file deleted the medium reads fixed, want it open")
+	}
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "audiobook", nil); err != nil {
+		t.Fatalf("decision as audiobook = %v, want it to stand", err)
+	}
+	_, p = decidedEntry(t, ctx, svc, id)
+	if it, err := svc.lib.Get(ctx, model.PID(p.Tracks[1].PID)); err != nil || it.Kind != model.KindBook {
+		t.Errorf("the rest landed as %+v (%v), want a book", it, err)
+	}
+}
+
 // An approval would apply a music release, so it is refused for a unit
 // imported as an audiobook, and for a value no upload takes.
 func TestADecisionRefusesAMediumItCannotImportAs(t *testing.T) {

@@ -92,9 +92,9 @@
       }
     }
   },
-  "metadataCreditNames": "Names, comma separated",
+  "metadataCreditNames": "Names, separated by semicolons",
   "@metadataCreditNames": {
-    "description": "Field for the people in one credit role."
+    "description": "Field for the people in one credit role. Several names are parted by semicolons, because one name may hold a comma."
   },
   "metadataCreditRole": "Credit role",
   "@metadataCreditRole": {
@@ -877,7 +877,7 @@
   "@metadataTagStagedRemove": {
     "description": "Marker on a custom tag whose removal is staged but not yet committed by the save bar."
   },
-  "metadataTagValues": "Values, comma separated",
+  "metadataTagValues": "Values, separated by semicolons",
   "@metadataTagValues": {
     "description": "Field for a custom tag's values."
   },

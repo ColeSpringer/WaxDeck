@@ -225,6 +225,9 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 		if c.Year > 0 {
 			rc.Year = new(c.Year)
 		}
+		if c.GroupYear {
+			rc.GroupYear = new(true)
+		}
 		if c.MediaCount > 0 {
 			rc.MediaCount = new(c.MediaCount)
 		}

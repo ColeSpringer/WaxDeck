@@ -198,7 +198,11 @@ func (r *rootReach) land(news *reachNews, pid model.PID, name string, next reach
 }
 
 // noteScanReach keeps what a finished scan job found of each library it
-// walked.
+// walked. A cancel or failure cuts the last one short, before what it did
+// not find is counted, so that run says no more than that the folder is
+// there, and only once it read a file, or that it is out of reach. One that
+// came at the next library's folder leaves no run, and the last is whole:
+// its library's scan ended within the job then.
 func (l *Roots) noteScanReach(ctx context.Context, j *model.Job) {
 	if j.Kind != "scan" || j.State == model.JobRunning || j.Result == "" {
 		return
@@ -207,7 +211,20 @@ func (l *Roots) noteScanReach(ctx context.Context, j *model.Job) {
 	if json.Unmarshal([]byte(j.Result), &r) != nil {
 		return
 	}
-	l.noteReach(ctx, l.rootReach.note(r.Runs, j.StartedAt, j.FinishedAt, !l.scopedScans.scoped(j)))
+	runs, whole := r.Runs, !l.scopedScans.scoped(j)
+	var news reachNews
+	ended := func(run scan.Result) bool {
+		at := l.lib.Scanned(run.LibraryPID).UnixNano()
+		return j.StartedAt <= at && at <= j.FinishedAt
+	}
+	if last := len(runs) - 1; j.State != model.JobDone && last >= 0 && !runs[last].RootUnreachable && !ended(runs[last]) {
+		if cut := runs[last]; cut.AudioFiles > cut.Errored {
+			news = l.rootReach.note(runs[last:], j.StartedAt, j.FinishedAt, false)
+		}
+		runs = runs[:last]
+	}
+	news.add(l.rootReach.note(runs, j.StartedAt, j.FinishedAt, whole))
+	l.noteReach(ctx, news)
 }
 
 // noteReach tells what words of the libraries' reach moved: it logs a

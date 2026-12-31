@@ -31,6 +31,7 @@
   "reviewCandidateBarcode": "código de barras {barcode}",
   "reviewCandidateBootleg": "Bootleg",
   "reviewCandidateExtra": "{count, plural, =1{1 archivo de más} other{{count} archivos de más}}",
+  "reviewCandidateFirstReleased": "primera edición de {year}",
   "reviewCandidateLine": "{percent} {title}, {artist}",
   "reviewCandidateLineYear": "{percent} {title}, {artist} ({year})",
   "reviewCandidateMissing": "{count, plural, =1{Falta 1 pista} other{Faltan {count} pistas}}",

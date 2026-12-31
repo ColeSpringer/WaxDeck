@@ -110,6 +110,10 @@ const _systemFolderNames = {
   '.temporaryitems',
 };
 
+/// The folder a WaxDeck library keeps its deleted files in, at its root
+/// (WaxBin's `model.TrashDirName`), lowercase.
+const _libraryTrashName = '.waxbin-trash';
+
 final _userTrash = RegExp(r'^\.trash-[0-9]+$');
 
 /// Whether a folder name is one of [_systemFolderNames] or a Linux
@@ -120,10 +124,13 @@ bool isSystemFolderName(String name) {
 }
 
 /// Whether a walk passes over the folder [name] with everything under
-/// it: litter ([isLitterName], WaxBin's `fsx.IsJunk`) or a system folder
-/// (`fsx.IsSystemFolder`). A file is passed over for litter only.
+/// it: litter ([isLitterName], WaxBin's `fsx.IsJunk`), a system folder
+/// (`fsx.IsSystemFolder`) or a library's trash (`model.IsTrashName`). A
+/// file is passed over for litter only.
 bool isPassedOverFolder(String name) =>
-    isLitterName(name) || isSystemFolderName(name);
+    isLitterName(name) ||
+    isSystemFolderName(name) ||
+    name.toLowerCase() == _libraryTrashName;
 
 /// Whether a file or folder name is system litter: any name starting
 /// `._` (an AppleDouble fork), or one of [_litterNames] compared

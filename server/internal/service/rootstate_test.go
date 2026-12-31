@@ -1,7 +1,13 @@
 package service
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/scan"
@@ -205,4 +211,120 @@ func TestAReachableWordDoesNotLiftAScansEmpty(t *testing.T) {
 			t.Fatal("a library with no word is held")
 		}
 	})
+}
+
+// A rescan canceled midway counted nothing of what it did not find, so the
+// library keeps the count of its last whole scan, and with it the action
+// that marks those files missing. The next scan to end moves it. A canceled
+// scan's earlier libraries were scanned whole, and one it found empty was.
+func TestACanceledRescanLeavesTheHeldCount(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	ctx, svc, _, _ := openServiceAt(t, dataDir, nil)
+	root := filepath.Join(dataDir, "configured")
+	for i := range 4 {
+		dropTrack(t, filepath.Join(root, fmt.Sprintf("Album %d", i)), fmt.Sprintf("Kept %d", i))
+	}
+	pid := tablePID(t, svc, root)
+	read := make(chan model.PID, 16)
+	hook := func(j *model.Job, done bool) {
+		if j.Kind == "scan" && !done {
+			read <- j.PID
+		}
+	}
+	svc.Jobs.jobFinishedHook.Store(&hook)
+	t.Cleanup(func() { svc.Jobs.jobFinishedHook.Store(nil) })
+	start := func() model.PID {
+		t.Helper()
+		job, err := svc.Rescan(ctx, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, bare, _ := parseAPIPID(job.PID)
+		return bare
+	}
+	ended := func(job model.PID) *model.Job {
+		t.Helper()
+		for {
+			select {
+			case got := <-read:
+				if got != job {
+					continue
+				}
+				j, err := svc.lib.Job(ctx, job)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return j
+			case <-time.After(watchWait):
+				t.Fatal("the scan's end was not read")
+			}
+		}
+	}
+	ended(start())
+	for i := range 3 {
+		if err := os.RemoveAll(filepath.Join(root, fmt.Sprintf("Album %d", i+1))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ended(start())
+	if got := reachOf(svc, pid).missingHeld; got != 3 {
+		t.Fatalf("the library keeps %d files listed, want 3", got)
+	}
+
+	writeBulk(t, filepath.Join(root, "Bulk"))
+	rescan := start()
+	waitForTitle(t, ctx, svc, "Bulk 0000")
+	if err := svc.lib.CancelJob(ctx, rescan); err != nil {
+		t.Fatal(err)
+	}
+	if j := ended(rescan); j.State != model.JobCanceled || !strings.Contains(j.Result, pid) {
+		t.Fatalf("the rescan = %s %s, want it canceled with what it did in the library", j.State, j.Result)
+	}
+	if got := reachOf(svc, pid).missingHeld; got != 3 {
+		t.Errorf("after a canceled rescan the library keeps %d files listed, want still 3", got)
+	}
+	ended(start())
+	if got := reachOf(svc, pid).missingHeld; got != 0 {
+		t.Errorf("after a finished rescan the library keeps %d files listed, want none", got)
+	}
+
+	// Canceled at the next library's folder, which leaves no run: this one's is
+	// whole.
+	began := time.Now().UnixNano()
+	ended(start())
+	result, err := json.Marshal(struct{ Runs []scan.Result }{[]scan.Result{{LibraryPID: model.PID(pid), AudioFiles: 1, MissingHeld: 7}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Roots.noteScanReach(ctx, &model.Job{Kind: "scan", State: model.JobCanceled, Result: string(result), StartedAt: began, FinishedAt: time.Now().UnixNano()})
+	if got := reachOf(svc, pid).missingHeld; got != 7 {
+		t.Errorf("a library scanned whole before the cancel keeps %d files listed, want the 7 its run counted", got)
+	}
+
+	canceled := func(runs ...scan.Result) {
+		t.Helper()
+		result, err := json.Marshal(struct{ Runs []scan.Result }{runs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().UnixNano()
+		svc.Roots.noteScanReach(ctx, &model.Job{Kind: "scan", State: model.JobCanceled, Result: string(result), StartedAt: at, FinishedAt: at})
+	}
+	canceled(scan.Result{LibraryPID: model.PID(pid), MissingHeld: 2}, scan.Result{LibraryPID: "next"})
+	if got := reachOf(svc, pid).missingHeld; got != 2 {
+		t.Errorf("a library scanned before the cancel keeps %d files listed, want the 2 its run counted", got)
+	}
+	canceled(scan.Result{LibraryPID: model.PID(pid), RootUnreachable: true, RootReason: scan.RootEmpty, MissingHeld: 5})
+	if got := reachOf(svc, pid); got.reason != scan.RootEmpty || got.missingHeld != 5 {
+		t.Errorf("a library found empty before the cancel = %+v, want it empty with 5 files listed", got)
+	}
+	canceled(scan.Result{LibraryPID: model.PID(pid)})
+	if got := reachOf(svc, pid); got.reason != scan.RootEmpty {
+		t.Errorf("after a cancel before any file was read = %+v, want it empty still", got)
+	}
+	canceled(scan.Result{LibraryPID: model.PID(pid), FilesSeen: 500, AudioFiles: 500})
+	if got := reachOf(svc, pid); got.unreachable || got.missingHeld != 5 {
+		t.Errorf("after a canceled scan read its files = %+v, want it reached, with 5 files listed still", got)
+	}
 }

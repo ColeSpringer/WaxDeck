@@ -9308,9 +9308,9 @@
       }
     }
   },
-  "metadataCreditNames": "Names, comma separated",
+  "metadataCreditNames": "Names, separated by semicolons",
   "@metadataCreditNames": {
-    "description": "Field for the people in one credit role."
+    "description": "Field for the people in one credit role. Several names are parted by semicolons, because one name may hold a comma."
   },
   "metadataCreditRole": "Credit role",
   "@metadataCreditRole": {
@@ -10093,7 +10093,7 @@
   "@metadataTagStagedRemove": {
     "description": "Marker on a custom tag whose removal is staged but not yet committed by the save bar."
   },
-  "metadataTagValues": "Values, comma separated",
+  "metadataTagValues": "Values, separated by semicolons",
   "@metadataTagValues": {
     "description": "Field for a custom tag's values."
   },
@@ -16005,6 +16005,16 @@
       "count": {
         "type": "int",
         "example": "1"
+      }
+    }
+  },
+  "reviewCandidateFirstReleased": "first released {year}",
+  "@reviewCandidateFirstReleased": {
+    "description": "On a candidate's detail line, in place of the year, where the release has no date of its own: the year its release group first came out. Lower case: it sits in a comma-separated run of facts.",
+    "placeholders": {
+      "year": {
+        "type": "String",
+        "example": "1973"
       }
     }
   },

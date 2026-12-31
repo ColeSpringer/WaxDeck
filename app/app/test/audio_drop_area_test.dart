@@ -170,6 +170,42 @@ void main() {
       expect(drop.skippedUnsupported, 0);
     });
 
+    test("an old library's contents leave its trash behind", () async {
+      final root = await tree();
+      await write(root, 'Album/real.mp3');
+      await write(root, '.waxbin-trash/deleted.mp3');
+      await write(root, '#recycle/binned.mp3');
+      // Everything in the folder, selected and dragged, not the folder.
+      final drop = await normalizeDrop([
+        for (final name in ['Album', '.waxbin-trash', '#recycle'])
+          DropItemFile('${root.path}/$name'),
+      ], const UploadFormatSets());
+      expect(drop.files.map((p) => p.name), ['real.mp3']);
+      expect(drop.skippedUnsupported, 0);
+
+      final web = await normalizeDrop([
+        for (final (dir, name) in [
+          ('Album', 'real.mp3'),
+          ('.waxbin-trash', 'deleted.mp3'),
+        ])
+          DropItemDirectory('/drop-fake/$dir', [
+            DropItemFile.fromData(
+              Uint8List(4),
+              name: name,
+              length: 4,
+              path: '/drop-fake/$dir/$name',
+            ),
+          ], name: dir),
+      ], const UploadFormatSets());
+      expect(web.files.map((p) => p.name), ['real.mp3']);
+
+      // Dropped alone, it is what somebody chose.
+      final alone = await normalizeDrop([
+        DropItemFile('${root.path}/.waxbin-trash'),
+      ], const UploadFormatSets());
+      expect(alone.files.map((p) => p.name), ['deleted.mp3']);
+    });
+
     test('litter does not hide the real skips beside it', () async {
       final root = await tree();
       await write(root, 'real.mp3');

@@ -72,8 +72,11 @@ type Release struct {
 	// Title and Artist are the release title and album artist.
 	Title  string
 	Artist string
-	// Year is the original release year (0 = unknown).
-	Year int
+	// Year is the release's year (0 = unknown). GroupYear says the release
+	// has no date and Year is the first of its group's: right to compare and
+	// show, wrong to write.
+	Year      int
+	GroupYear bool
 	// Media is the number of discs (0 = unknown).
 	Media int
 	// Country, Label, CatalogNumber and Barcode disambiguate editions.

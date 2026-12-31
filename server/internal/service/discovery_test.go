@@ -631,6 +631,40 @@ func TestAnAlbumMixFollowsMostOfItsTracks(t *testing.T) {
 	}
 }
 
+// A mix from a song with a guest draws on the artist's other songs, with the
+// guest or without.
+func TestAMixFromASongWithAGuestDrawsOnTheArtist(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{extra: func(t *testing.T, dir string) {
+		songs := bulkTracks("Queen", 0, 4)
+		for i, credit := range []string{"Queen feat. David Bowie", "Queen", "Queen", "Queen feat. Annie Lennox"} {
+			songs[i].Tags["ARTIST"] = credit
+		}
+		if _, err := fixtures.Generate(dir, append(songs, bulkTracks("Other", 100, 40)...)...); err != nil {
+			t.Fatal(err)
+		}
+	}})
+	held, err := svc.lib.Query(ctx, visibleTracks().Where("title", query.OpIs, "Queen 0000").Build(), "")
+	if err != nil || len(held) != 1 {
+		t.Fatalf("the seed: %v (%v)", held, err)
+	}
+	exclude := newExclusionSet(map[string]bool{})
+	exclude.addSeed(string(held[0].PID))
+	// Below zero the knob draws on the artist alone while they last.
+	items, err := svc.Similarity.metadataMix(ctx, uc, "", held[0].ArtistPID, -2, 3, exclude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, it := range items {
+		titles = append(titles, it.Title)
+	}
+	slices.Sort(titles)
+	if want := []string{"Queen 0001", "Queen 0002", "Queen 0003"}; !slices.Equal(titles, want) {
+		t.Errorf("the mix draws %v first, want %v", titles, want)
+	}
+}
+
 // A track of several genres is in the mix of each, and seeds one drawing on
 // all of them. A name finds its genre under any spelling the vocabulary
 // knows it by.

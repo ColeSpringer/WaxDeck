@@ -1080,18 +1080,24 @@ func (l *Podcasts) userCatalogPID(ctx context.Context, userID string) (model.PID
 // setEpisodePinned re-upserts the episode with only the pinned flag
 // changed. The upsert path preserves state and identity when every
 // field round-trips, which feedEpisodeOf guarantees by copying them
-// all.
+// all. It reads the episode's detail, since a listed one lacks its
+// people and clips.
 func (l *Podcasts) setEpisodePinned(ctx context.Context, showPID model.PID, ep *model.Episode, pinned bool) error {
 	if l.pinHook != nil {
 		return l.pinHook(ctx, showPID, ep, pinned)
 	}
-	_, err := l.lib.Podcasts().AddEpisode(ctx, showPID, feedEpisodeOf(ep), pinned)
+	detail, err := l.lib.Podcasts().Episode(ctx, ep.PID)
+	if err != nil {
+		return classify(err)
+	}
+	_, err = l.lib.Podcasts().AddEpisode(ctx, showPID, feedEpisodeOf(detail), pinned)
 	return classify(err)
 }
 
 // feedEpisodeOf mirrors a cataloged episode back into its feed shape,
 // field for field, so a pin-only upsert changes nothing else.
-func feedEpisodeOf(ep *model.Episode) model.FeedEpisode {
+func feedEpisodeOf(d *model.EpisodeDetail) model.FeedEpisode {
+	ep := d.Episode
 	return model.FeedEpisode{
 		GUID:           ep.GUID,
 		Title:          ep.Title,
@@ -1111,6 +1117,8 @@ func feedEpisodeOf(ep *model.Episode) model.FeedEpisode {
 		TranscriptType: ep.TranscriptType,
 		ChaptersURL:    ep.ChaptersURL,
 		ImageURL:       ep.ImageURL,
+		Persons:        d.Persons,
+		Soundbites:     d.Soundbites,
 	}
 }
 

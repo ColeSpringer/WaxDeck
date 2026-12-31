@@ -185,6 +185,7 @@ type reviewCandidateDoc struct {
 	Title            string               `json:"title"`
 	Artist           string               `json:"artist"`
 	Year             int                  `json:"year,omitempty"`
+	GroupYear        bool                 `json:"groupYear,omitempty"` // the release has no date, and Year is its group's first
 	MediaCount       int                  `json:"mediaCount,omitempty"`
 	TrackCount       int                  `json:"trackCount"`
 	Country          string               `json:"country,omitempty"`
@@ -446,8 +447,9 @@ type reviewSnapshot struct {
 
 // artistIDAttr is the attribution an artist's MusicBrainz id carried
 // before a decision: its source, the provider that supplied it, and
-// whether it was locked.
+// whether it was locked. Name is what the artist was called then.
 type artistIDAttr struct {
+	Name     string `json:"name,omitempty"`
 	Source   string `json:"source,omitempty"`
 	Provider string `json:"provider,omitempty"`
 	Locked   bool   `json:"locked,omitempty"`
@@ -3028,6 +3030,7 @@ func releaseDoc(r *match.Release) reviewCandidateDoc {
 		Title:            r.Title,
 		Artist:           r.Artist,
 		Year:             r.Year,
+		GroupYear:        r.GroupYear,
 		MediaCount:       r.Media,
 		TrackCount:       len(r.Tracks),
 		Country:          r.Country,
@@ -3213,6 +3216,9 @@ func (l *Ingest) applyOnce(ctx context.Context, entry *wdb.ReviewEntry, payload 
 		for f, v := range fields {
 			snapshot.record(string(pid), f, was[f], v)
 		}
+		if y, ok := edits.years[pid]; ok {
+			snapshot.record(string(pid), "year", was["year"], y.Value)
+		}
 		stale := edits.stale[pid]
 		if stale.genre != "" {
 			snapshot.record(string(pid), "genre", stale.genre, "")
@@ -3363,6 +3369,17 @@ func (l *Ingest) applyOnce(ctx context.Context, entry *wdb.ReviewEntry, payload 
 					warnings = append(warnings, everyones(edits.name(e.ItemPID)+": "+heldRecordingWords))
 				}
 			}
+		}
+		for _, pid := range order {
+			y, ok := edits.years[pid]
+			if !ok {
+				continue
+			}
+			w, err := l.tagWarnings(ctx, readers, l.setYearBack(ctx, pid, y, opts.WriteBack))
+			if err != nil {
+				return stop(classify(err))
+			}
+			warn(w...)
 		}
 		// Before the artist ids are planned, so each artist of a
 		// collaboration is its own entity by then.

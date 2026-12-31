@@ -810,6 +810,62 @@ func TestADiscardAfterAPartialLandingKeepsWhatLanded(t *testing.T) {
 	}
 }
 
+// Once the song a stopped decision landed is deleted, nothing of the unit
+// is in the library: a discard says nothing stays, and the staged rest can
+// be deleted as any upload.
+func TestAPartialLandingSinceDeletedCountsAsNothingLanded(t *testing.T) {
+	stopped := func(t *testing.T) (context.Context, *Library, *UserCtx, string, string) {
+		t.Helper()
+		ctx, svc, uc := managedUploadFixture(t)
+		dir := t.TempDir()
+		id := pendingUnit(t, ctx, svc, uc, unitTrack(t, dir, "part-a", "Part A", "1"), unitTrack(t, dir, "part-b", "Part B", "2"))
+		landingFirstOnly(svc)
+		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err == nil {
+			t.Fatal("the decision stood, want it stopped by the failing move")
+		}
+		svc.Ingest.applyImportHook = nil
+		partLanded(t, ctx, svc, id)
+		_, p := decidedEntry(t, ctx, svc, id)
+		landed := apiPID(PrefixTrack, model.PID(p.Tracks[0].PID))
+		if _, err := svc.Tools.DeleteItems(ctx, uc, []string{landed}, "permanent", false); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := svc.db.ListUploadsByReviewEntry(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range rows {
+			if u.State == uploadStaged {
+				return ctx, svc, uc, id, u.ID
+			}
+		}
+		t.Fatalf("uploads = %+v, want one still staged", rows)
+		return nil, nil, nil, "", ""
+	}
+	t.Run("discard", func(t *testing.T) {
+		ctx, svc, uc, id, upload := stopped(t)
+		_, said, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "discard", "", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(said.Warnings) > 0 {
+			t.Errorf("discard warnings = %q, want none", said.Warnings)
+		}
+		if row, err := svc.db.UploadByID(ctx, upload); err != nil || row.State != uploadDiscarded {
+			t.Errorf("staged half = %+v (%v), want discarded", row, err)
+		}
+	})
+	t.Run("delete the upload", func(t *testing.T) {
+		ctx, svc, uc, id, upload := stopped(t)
+		if err := svc.Ingest.DeleteUpload(ctx, uc, upload); err != nil {
+			t.Fatalf("deleting the staged half = %v, want it gone", err)
+		}
+		if status, _ := decidedEntry(t, ctx, svc, id); status != reviewDiscarded {
+			t.Errorf("entry = %s, want discarded", status)
+		}
+	})
+}
+
 // Marking an entry unofficial says which of its files it left unmarked
 // because the library held them before, as an approval says which it
 // left alone, even when an earlier attempt is what found them held.

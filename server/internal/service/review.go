@@ -389,7 +389,7 @@ func (l *Ingest) GetReviewEntry(ctx context.Context, uc *UserCtx, id string) (Re
 		Tracks:           payload.Tracks,
 		Candidates:       payload.Candidates,
 		IdentifyDeclined: payload.IdentifyDeclined,
-		MediumFixed:      anyLanded(payload.Tracks),
+		MediumFixed:      l.mediumFixed(ctx, &payload),
 		// Decorated here, never written to the payload: identification
 		// and auto-apply compare its text.
 		CandidateArt: l.candidateArt(payload.Candidates),
@@ -1409,7 +1409,7 @@ func (l *Ingest) chooseMedium(ctx context.Context, e *wdb.ReviewEntry, payload *
 			}
 		}
 	}
-	if anyLanded(payload.Tracks) {
+	if l.mediumFixed(ctx, payload) {
 		return &Error{Kind: KindConflict, Msg: "part of the entry is already in the library as " + e.MediaType}
 	}
 	e.MediaType = medium

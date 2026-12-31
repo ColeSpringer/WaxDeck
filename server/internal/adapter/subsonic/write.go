@@ -225,7 +225,7 @@ func (h *Handler) createPlaylist(w http.ResponseWriter, r *http.Request, uc *ser
 	songIDs := r.Form["songId"]
 	if existing := r.Form.Get("playlistId"); existing != "" {
 		// The protocol's replace form: the playlist keeps its identity,
-		// the member list becomes exactly the given songs.
+		// the member list becomes the given songs.
 		if err := h.svc.Playlists.ReplacePlaylistItems(r.Context(), uc, existing, songIDs, nil); err != nil {
 			h.failFromService(w, r, err, "no such playlist")
 			return

@@ -253,7 +253,8 @@ String? _edition(AppLocalizations l10n, ReviewCandidate c) {
       'Promotion' => l10n.reviewCandidatePromotional,
       _ => null,
     },
-    if (c.year case final year? when year > 0) '$year',
+    if (c.year case final year? when year > 0)
+      c.groupYear ? l10n.reviewCandidateFirstReleased('$year') : '$year',
     ?_present(c.disambiguation),
     ?_present(c.label),
     ?_present(c.catalogNumber),

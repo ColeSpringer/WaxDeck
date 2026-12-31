@@ -27,6 +27,7 @@ import (
 
 	"github.com/colespringer/waxdeck/fixtures"
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
+	"github.com/colespringer/waxdeck/server/internal/match"
 	"github.com/colespringer/waxdeck/server/internal/providers"
 )
 
@@ -2025,6 +2026,103 @@ func TestARevertKeepsTheOwnIDOfAnArtistTheApprovalRenamed(t *testing.T) {
 	}
 }
 
+// A song approved onto the wrong artist, then, with no Revert between, onto
+// the right one renames that artist again. The id the first approval gave
+// goes with its name: the artist takes the second release's, or none where
+// that names none or another artist holds it. Each Revert gives back the
+// name and the id of its own step.
+func TestASecondApprovalLeavesTheFirstOnesArtistIDBehind(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, credited, want, other string
+	}{
+		{"the release's id", kanyeID, kanyeID, ""},
+		{"no id", "", "", ""},
+		{"an id another artist holds", kanyeID, "", kanyeID},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, &fakeReleaseCovers{},
+				approvalTrack{title: "The Song", album: "The Song"},
+				approvalTrack{title: "Another", album: "Another", tags: map[string]string{"ARTIST": "Another Artist"}})
+			give := func(artist model.PID, id string) {
+				t.Helper()
+				if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeArtist, artist, map[string]string{"mbid": id},
+					waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOff}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			give(creditedArtist(t, f.ctx, f.svc, f.items[0].PID, "Test Ensemble"), trackArtistID)
+			if c.other != "" {
+				give(creditedArtist(t, f.ctx, f.svc, f.items[1].PID, "Another Artist"), c.other)
+			}
+			onto := func(release, group, artist, id string) string {
+				t.Helper()
+				cand := candidateOver(release, group, "The Song")
+				cand.Artist, cand.Credits = artist, []reviewCreditDoc{{Name: artist, MBID: id}}
+				entry, _ := f.approve(t, cand, 0)
+				return entry
+			}
+			credited := func(name string) (string, *model.EntityCuration) {
+				t.Helper()
+				return artistID(t, f.ctx, f.svc, creditedArtist(t, f.ctx, f.svc, f.items[0].PID, name))
+			}
+			first := onto(approvedRelease, approvedGroup, "Alpha", releaseArtistID)
+			second := onto(rematchRelease, rematchGroup, "Beta", c.credited)
+			if got, row := credited("Beta"); got != c.want || c.want != "" && !approvedArtistID(got, row, c.want) || c.want == "" && row != nil && row.Locked {
+				t.Fatalf("Beta's id = %q (%+v), want %q", got, row, c.want)
+			}
+			f.revert(t, second)
+			if got, row := credited("Alpha"); !approvedArtistID(got, row, releaseArtistID) {
+				t.Errorf("Alpha's id after one Revert = %q (%+v), want the first approval's, %s", got, row, releaseArtistID)
+			}
+			f.revert(t, first)
+			if got, row := credited("Test Ensemble"); got != trackArtistID || row == nil || row.Locked {
+				t.Errorf("Test Ensemble's id after both = %q (%+v), want its own, %s, unlocked", got, row, trackArtistID)
+			}
+		})
+	}
+}
+
+// An id a person gave the artist an approval filed a song under stays when
+// a second approval renames the artist, and an artist other songs credit
+// keeps its name and its id, the song going to one of its own.
+func TestASecondApprovalKeepsAnArtistIDThatIsNotTheFirstOnes(t *testing.T) {
+	t.Parallel()
+	approve := func(t *testing.T, f tracksFixture, release, group, artist, id string) {
+		t.Helper()
+		cand := candidateOver(release, group, "The Song")
+		cand.Artist, cand.Credits = artist, []reviewCreditDoc{{Name: artist, MBID: id}}
+		f.approve(t, cand, 0)
+	}
+	t.Run("a person's", func(t *testing.T) {
+		t.Parallel()
+		f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "The Song", album: "The Song"})
+		approve(t, f, approvedRelease, approvedGroup, "Alpha", releaseArtistID)
+		if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeArtist, creditedArtist(t, f.ctx, f.svc, f.items[0].PID, "Alpha"),
+			map[string]string{"mbid": trackArtistID}, waxbin.EntityEditOptions{Lock: model.LockOn, Force: true}); err != nil {
+			t.Fatal(err)
+		}
+		approve(t, f, rematchRelease, rematchGroup, "Beta", kanyeID)
+		if got, row := artistID(t, f.ctx, f.svc, creditedArtist(t, f.ctx, f.svc, f.items[0].PID, "Beta")); got != trackArtistID || row == nil || row.Source != model.SourceUser {
+			t.Errorf("Beta's id = %q (%+v), want the person's, %s", got, row, trackArtistID)
+		}
+	})
+	t.Run("of an artist others credit", func(t *testing.T) {
+		t.Parallel()
+		f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "The Song", album: "The Song"},
+			approvalTrack{title: "Another", album: "Another", tags: map[string]string{"ARTIST": "Alpha"}})
+		approve(t, f, approvedRelease, approvedGroup, "Alpha", releaseArtistID)
+		approve(t, f, rematchRelease, rematchGroup, "Beta", kanyeID)
+		if got, row := artistID(t, f.ctx, f.svc, creditedArtist(t, f.ctx, f.svc, f.items[0].PID, "Beta")); !approvedArtistID(got, row, kanyeID) {
+			t.Errorf("Beta's id = %q (%+v), want its own, %s", got, row, kanyeID)
+		}
+		if got, row := artistID(t, f.ctx, f.svc, creditedArtist(t, f.ctx, f.svc, f.items[1].PID, "Alpha")); !approvedArtistID(got, row, releaseArtistID) {
+			t.Errorf("Alpha's id = %q (%+v), want it kept, %s", got, row, releaseArtistID)
+		}
+	})
+}
+
 // An artist id a person set or cleared in the artist editor after the
 // approval renamed the artist stays as they left it when the approval is
 // undone: the revert gives back no id the nightly pass gave it before.
@@ -2290,6 +2388,83 @@ func approvedFacts(titles ...string) reviewCandidateDoc {
 		p.ISRCs = []string{"not a code", "gb-aye-67-00048"}
 	}
 	return c
+}
+
+// A release with no date leaves a track the year its file has: the year
+// shown for it is its group's first, another pressing's.
+func TestApprovingAnUndatedReleaseKeepsTheFilesYear(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before", tags: map[string]string{"DATE": "2011"}})
+	cand, doc := approvedFacts("Approved One"), releaseDoc(&match.Release{Year: 1973, GroupYear: true})
+	cand.Year, cand.GroupYear = doc.Year, doc.GroupYear
+	f.approve(t, cand, 0)
+	if it := f.item(t, 0); it.Title != "Approved One" || it.Year != 2011 {
+		t.Errorf("track = %q of %d, want the approved title and the file's 2011", it.Title, it.Year)
+	}
+	if title, date := fileTag(t, f.paths[0], tag.Title), fileTag(t, f.paths[0], tag.RecordingDate); title != "Approved One" || date != "2011" {
+		t.Errorf("the file = %q of %q, want the approved title and its own 2011", title, date)
+	}
+}
+
+// A song approved onto the wrong release and then, with no Revert between,
+// onto one with no date goes back to the year its file came with, or to none.
+func TestAnUndatedReleaseTakesBackAnEarlierApprovalsYear(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string]string{"a dated file": "2011", "an undated file": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tags := map[string]string{}
+			if own != "" {
+				tags["DATE"] = own
+			}
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "The Song", album: "The Song", tags: tags})
+			reads := func(when, want string) {
+				t.Helper()
+				if year, date := zeroableInt(f.item(t, 0).Year), fileTag(t, f.paths[0], tag.RecordingDate); year != want || date != want {
+					t.Errorf("%s: the catalog has the year %q and the file %q, want %q", when, year, date, want)
+				}
+			}
+			wrong := candidateOver(approvedRelease, approvedGroup, "The Song")
+			wrong.Year = 1995
+			first, _ := f.approve(t, wrong, 0)
+			reads("the wrong release", "1995")
+			right := candidateOver(rematchRelease, rematchGroup, "The Song")
+			right.Year, right.GroupYear = 1973, true
+			second, _ := f.approve(t, right, 0)
+			reads("the right one, undated", own)
+			// The file's own, a retag of it is read again.
+			if rows, err := f.svc.Ingest.itemRowsOf(f.ctx, f.items[0].PID); err != nil || rows.rows["year"].Locked || rows.approvals("year") {
+				t.Errorf("the year's row = %+v (%v), want the file's, unlocked", rows.rows["year"], err)
+			}
+			f.revert(t, second)
+			reads("one Revert", "1995")
+			f.revert(t, first)
+			reads("both", own)
+		})
+	}
+}
+
+// A year somebody typed and locked comes back as theirs, locked, when a
+// release with no date takes back the one a wrong approval wrote over it.
+func TestAnUndatedReleaseGivesBackALockedYear(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "The Song", album: "The Song", tags: map[string]string{"DATE": "2011"}})
+	if err := f.svc.lib.EditFields(f.ctx, f.items[0].PID, map[string]string{"year": "2010"}, waxbin.EditOptions{Lock: model.LockOn}); err != nil {
+		t.Fatal(err)
+	}
+	wrong := candidateOver(approvedRelease, approvedGroup, "The Song")
+	wrong.Year = 1995
+	f.approve(t, wrong, 0)
+	right := candidateOver(rematchRelease, rematchGroup, "The Song")
+	right.Year, right.GroupYear = 1973, true
+	f.approve(t, right, 0)
+	rows, err := f.svc.Ingest.itemRowsOf(f.ctx, f.items[0].PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if year := f.item(t, 0).Year; year != 2010 || !rows.held["year"] {
+		t.Errorf("the year = %d, %+v, want 2010, held by who locked it", year, rows.rows["year"])
+	}
 }
 
 // albumFacts is what an album holds.

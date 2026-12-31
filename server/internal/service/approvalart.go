@@ -1192,32 +1192,36 @@ func (l *Ingest) fileFacts(ctx context.Context, et model.MergeEntity, pid model.
 // credit where its pairing has one, else the release's (an album artist
 // always the release's). Only an artist with no id of its own takes one,
 // so nothing is relabelled, and a person's lock on its empty id stands.
-// One an earlier attempt gave an id takes this one's. An artist named
+// One an earlier attempt gave an id takes this one's. One this approval
+// renamed, which an earlier approval gave an id, loses it with the name,
+// whatever the release has for it. An artist named
 // for a joint credit (an album artist "A & B") matches no single credit,
 // and an artist whose name two credits share with two ids takes neither.
 func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDoc, trackCredits map[model.PID][]reviewCreditDoc, order []model.PID, snap *reviewSnapshot) []entityWrite {
-	// A candidate identified before releases carried their credits.
-	if len(cand.Credits) == 0 && !slices.ContainsFunc(order, func(pid model.PID) bool { return len(trackCredits[pid]) > 0 }) {
-		return nil
+	type credited struct {
+		name    string
+		ids     []string
+		renamed bool
 	}
-	type credited struct{ name, id string }
 	found := map[model.PID]*credited{}
 	var artists []model.PID
 	note := func(pid model.PID, name string, credits []reviewCreditDoc) {
-		key := identity.MatchKey(name)
-		if pid == "" || key == "" {
+		if pid == "" {
+			return
+		}
+		c, key := found[pid], identity.MatchKey(name)
+		if c == nil {
+			was := snap.CreditedAttr[string(pid)].Name
+			c = &credited{name: name, renamed: was != "" && identity.MatchKey(was) != key}
+			found[pid] = c
+			artists = append(artists, pid)
+		}
+		if key == "" {
 			return
 		}
 		i := slices.IndexFunc(credits, func(c reviewCreditDoc) bool { return identity.MatchKey(c.Name) == key })
-		if i < 0 || !isUUID(credits[i].MBID) {
-			return
-		}
-		switch c := found[pid]; {
-		case c == nil:
-			found[pid] = &credited{name: name, id: credits[i].MBID}
-			artists = append(artists, pid)
-		case c.id != credits[i].MBID:
-			c.id = ""
+		if i >= 0 && isUUID(credits[i].MBID) && !slices.Contains(c.ids, credits[i].MBID) {
+			c.ids = append(c.ids, credits[i].MBID)
 		}
 	}
 	for _, pid := range order {
@@ -1245,7 +1249,7 @@ func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDo
 	var writes []entityWrite
 	for _, pid := range artists {
 		c := found[pid]
-		if c.id == "" {
+		if len(c.ids) != 1 && !c.renamed {
 			continue
 		}
 		facts, err := l.entityFacts(ctx, model.MergeArtist, pid)
@@ -1258,10 +1262,17 @@ func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDo
 		earlier := slices.ContainsFunc(snap.Entities, func(e reviewEntityDoc) bool {
 			return e.Type == model.MergeArtist && e.PID == string(pid)
 		})
-		if have.Value == c.id || !earlier && (have.Value != "" || have.Locked) {
+		if len(c.ids) == 1 && have.Value == c.ids[0] {
 			continue
 		}
-		writes = append(writes, snap.planEntity(model.MergeArtist, pid, c.name, facts, map[string]string{"mbid": c.id}, nil))
+		if c.renamed && have.Value != "" && have.approvals() {
+			// First and apart: the release's own can be another artist's.
+			writes = append(writes, snap.planEntity(model.MergeArtist, pid, c.name, facts, nil, map[string]entityFact{"mbid": {Source: model.SourceTag}}))
+			have = entityFact{}
+		}
+		if len(c.ids) == 1 && (earlier || have.Value == "" && !have.Locked) {
+			writes = append(writes, snap.planEntity(model.MergeArtist, pid, c.name, facts, map[string]string{"mbid": c.ids[0]}, nil))
+		}
 	}
 	return writes
 }
@@ -1383,6 +1394,9 @@ func (l *Ingest) artistIDAttrs(ctx context.Context, artists map[string]string) m
 		if facts, err := l.entityFacts(ctx, model.MergeArtist, model.PID(a)); err == nil {
 			f := facts["mbid"]
 			attr = artistIDAttr{Source: string(f.Source), Provider: f.Provider, Locked: f.Locked}
+		}
+		if info, err := l.lib.EntityByPID(ctx, read.EntityArtist, model.PID(a)); err == nil && info != nil {
+			attr.Name = info.Name
 		}
 		out[a] = attr
 	}

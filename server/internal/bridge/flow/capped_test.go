@@ -339,3 +339,52 @@ func TestNoGateRefusesMediaTokens(t *testing.T) {
 		t.Errorf("a fetch with no gate wired = %d, want 500", rec.Code)
 	}
 }
+
+// A cue track the engine has to encode lossily is served in the format its
+// client decodes at the rip's own bitrate, with no limit on that either, and
+// what is fetched is what the answer says. A lossless rip and one the engine
+// cuts without an encode stay as they are.
+func TestACueTrackIsEncodedToTheClientsFormat(t *testing.T) {
+	for name, c := range map[string]struct {
+		codec, asked string
+		kbps         int
+		format, mime string
+		rate         string
+	}{
+		"an MP3 rip, MP3":                 {"mp3", "mp3", 256, "mp3", "audio/mpeg", "256"},
+		"an MP3 rip, MP3, rate not known": {"mp3", "mp3", 0, "mp3", "audio/mpeg", "320"},
+		"an MP3 rip, Opus":                {"mp3", "opus", 256, "opus", "audio/ogg", ""},
+		"an MP3 rip, AAC":                 {"mp3", "aac", 256, "aac", "audio/mp4", "256"},
+		"an MP3 rip, none":                {"mp3", "", 256, "opus", "audio/ogg", ""},
+		"an MP3 rip, not an output":       {"mp3", "wma", 256, "opus", "audio/ogg", ""},
+		"an MP3 rip, lossless":            {"mp3", "flac", 256, "opus", "audio/ogg", ""},
+		"a FLAC rip":                      {"flac", "mp3", 900, "flac", "audio/flac", ""},
+		"an AAC rip the engine cuts":      {"aac", "mp3", 256, "aac", "audio/mp4", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rip."+c.codec)
+			if err := os.WriteFile(path, []byte("bytes"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var got url.Values
+			b := newTestBridge(t, func(w http.ResponseWriter, r *http.Request) {
+				got = r.URL.Query()
+				io.WriteString(w, "audio")
+			}, Source{Path: path, Size: 5, MTimeNS: 1, Codec: c.codec, Container: c.codec, DurationMS: 60_000,
+				BitrateKbps: c.kbps, Virtual: true, FromSample: 44100, ToSample: 44100 * 61})
+			info, err := b.PlayInfoFor(context.Background(), "us-1", "tr-X", PlayOptions{CapFormat: c.asked, StartMS: 5000, CutOriginal: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.MimeType != c.mime || info.AppliedBitrateKbps != 0 || info.StartOffsetMS != 5000 {
+				t.Errorf("answered %q, held to %d kbps, from %d ms, want %q, held to nothing, from 5000",
+					info.MimeType, info.AppliedBitrateKbps, info.StartOffsetMS, c.mime)
+			}
+			rec := httptest.NewRecorder()
+			b.ServeStream(rec, httptest.NewRequest(http.MethodGet, info.URL, nil))
+			if rec.Code != 200 || got.Get("format") != c.format || got.Get("bitrate") != c.rate || got.Get("from") != "44100" || got.Get("t") != "5" {
+				t.Errorf("fetch = %d, the engine asked for %v; want the window as %s at %q kbps from 5 s", rec.Code, got, c.format, c.rate)
+			}
+		})
+	}
+}

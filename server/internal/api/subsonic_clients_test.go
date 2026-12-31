@@ -11,6 +11,8 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -1018,6 +1020,44 @@ func TestSubsonicStreamHonoursMaxBitRate(t *testing.T) {
 				t.Fatalf("capped stream status = %d bytes = %d", resp.StatusCode, len(audio))
 			}
 		})
+	}
+}
+
+// A cue track of an MP3 rip has to be encoded, and a client that names no
+// format, as DSub and most others without a limit set do not, gets it as MP3,
+// the type its song says.
+func TestSubsonicStreamServesACueTrackInAFormatTheClientPlays(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	secret := newSubsonicSecret(t, h)
+	paths, err := fixtures.Generate(h.library, fixtures.Spec{
+		Name: "rip", Codec: fixtures.CodecMP3, Container: fixtures.ContainerMP3, Duration: 4 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cue := fmt.Sprintf("PERFORMER \"Rip Artist\"\nTITLE \"Rip Album\"\nFILE %q MP3\n"+
+		"  TRACK 01 AUDIO\n    TITLE \"Ripped One\"\n    INDEX 01 00:00:00\n"+
+		"  TRACK 02 AUDIO\n    TITLE \"Ripped Two\"\n    INDEX 01 00:02:00\n", filepath.Base(paths[0]))
+	if err := os.WriteFile(filepath.Join(h.library, "rip.cue"), []byte(cue), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.rescanAndWait(t)
+	env := mustOK(t, h, secret, "test", "search3.view", "&query=Ripped+Two")
+	song := jmap(jlist(jmap(env["searchResult3"])["song"])[0])
+	if song["title"] != "Ripped Two" || song["contentType"] != "audio/mpeg" {
+		t.Fatalf("song = %v, want the rip's second track, of audio/mpeg", song)
+	}
+	for hint, want := range map[string]string{"": "mp3", "&format=mp3": "mp3", "&format=opus": "opus", "&format=raw": "mp3"} {
+		loc := streamRedirect(t, h, fmt.Sprintf("/rest/stream.view?apiKey=%s&id=%s%s", secret, song["id"], hint))
+		resp, err := http.Get(h.ts.URL + loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 || h.flowReq.format != want {
+			t.Errorf("stream%s = %d as %q, want %q", hint, resp.StatusCode, h.flowReq.format, want)
+		}
 	}
 }
 

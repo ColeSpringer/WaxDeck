@@ -717,6 +717,7 @@ func mapMBRelease(rel *mbRelease, groupMBID string) *match.Release {
 		}
 		if out.Year == 0 {
 			out.Year = yearFromDate(rel.ReleaseGroup.FirstReleaseDate)
+			out.GroupYear = out.Year > 0
 		}
 		out.GroupType = groupType(rel.ReleaseGroup)
 		out.Compilation = isCompilation(rel.ReleaseGroup.SecondaryTypes)

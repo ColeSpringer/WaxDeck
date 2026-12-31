@@ -486,6 +486,19 @@ func (r *approvalRecords) fact(ctx context.Context, edits approvalEdits, release
 	}, entityFact.approvals, entityFact.empty)
 }
 
+// field is what an item's field held before the approvals that gave it f.
+func (r *approvalRecords) field(ctx context.Context, release string, pid model.PID, field string, f entityFact) (entityFact, bool) {
+	return beforeApprovals(ctx, r, release, string(pid), []model.PID{pid}, f, func(s reviewSnapshot, f entityFact) (entityFact, bool) {
+		was, ok := s.Items[string(pid)][field]
+		if !ok || s.Applying[string(pid)][field] != f.Value {
+			return f, false
+		}
+		// An approval's own was locked, which kept where it came from.
+		from := s.Provided[string(pid)][field]
+		return entityFact{Value: was, Source: from.Source, Provider: from.Provider, Locked: slices.Contains(s.Locked[string(pid)], field)}, true
+	}, entityFact.approvals, entityFact.empty)
+}
+
 // tag is what an item's custom tag held before the approvals that gave it t.
 func (r *approvalRecords) tag(ctx context.Context, release string, pid model.PID, key string, t reviewTagDoc) (reviewTagDoc, bool) {
 	return beforeApprovals(ctx, r, release, string(pid), []model.PID{pid}, t, func(s reviewSnapshot, t reviewTagDoc) (reviewTagDoc, bool) {
@@ -583,6 +596,12 @@ func (r itemRows) persons(field, value string) bool {
 func (r itemRows) approvals(field string) bool {
 	p := r.rows[field]
 	return p.Source == model.SourceEnrichment && p.Provider == reviewMatchProvider
+}
+
+// fact is a field of an item holding value, with where it came from.
+func (r itemRows) fact(field, value string) entityFact {
+	p := r.rows[field]
+	return entityFact{Value: value, Source: p.Source, Provider: p.Provider}
 }
 
 // genreGiven reports a genre a provider gave, by an approval or a pass, and no

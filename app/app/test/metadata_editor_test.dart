@@ -2882,6 +2882,60 @@ void main() {
     expect(artist.names, ['The Bree Trio']);
   });
 
+  testWidgets('a typed credit keeps its comma; semicolons part names', (
+    tester,
+  ) async {
+    final repo = _repo();
+    await _pump(tester, _container(repo));
+
+    final names = find.bySemanticsIdentifier(SemanticsIds.creditsNames);
+    await tester.ensureVisible(names);
+    await tester.pumpAndSettle();
+    await tester.enterText(names, 'Tyler, The Creator; Ann Lee');
+    final add = find.bySemanticsIdentifier(SemanticsIds.creditAdd);
+    await tester.ensureVisible(add);
+    await tester.pumpAndSettle();
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await _saveNow(tester);
+
+    expect(repo.creditsByPid['tr-1']!.single.names, [
+      'Tyler, The Creator',
+      'Ann Lee',
+    ]);
+  });
+
+  testWidgets('a typed tag value keeps its comma; semicolons part values', (
+    tester,
+  ) async {
+    final repo = _repo();
+    await _pump(tester, _container(repo));
+
+    await tester.ensureVisible(
+      find.bySemanticsIdentifier(SemanticsIds.tagValues),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.tagKey),
+      'OWNER',
+    );
+    await tester.enterText(
+      find.bySemanticsIdentifier(SemanticsIds.tagValues),
+      '2011 Sony Music, Inc.; Legacy',
+    );
+    final add = find.bySemanticsIdentifier(SemanticsIds.tagAdd);
+    await tester.ensureVisible(add);
+    await tester.pumpAndSettle();
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await _saveNow(tester);
+
+    expect(repo.tagsByPid['tr-1']!['OWNER'], [
+      '2011 Sony Music, Inc.',
+      'Legacy',
+    ]);
+  });
+
   testWidgets('tag edits stage, and one save commits them all', (tester) async {
     final repo = _repo();
     repo.tagsByPid['tr-1'] = {

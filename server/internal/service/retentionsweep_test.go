@@ -39,9 +39,11 @@ func newRetentionShow(t *testing.T) retentionShow {
 	})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/rss+xml")
-		fmt.Fprint(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>Kept Show</title>`)
+		fmt.Fprint(w, `<?xml version="1.0"?><rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel><title>Kept Show</title>`)
 		for n := 1; n <= 3; n++ {
 			fmt.Fprintf(w, `<item><title>Episode %d</title><guid>kept-%d</guid><pubDate>%s</pubDate>`+
+				`<podcast:person role="guest" href="https://example.com/guest">Guest Star</podcast:person>`+
+				`<podcast:soundbite startTime="1.5" duration="1.0">A great moment</podcast:soundbite>`+
 				`<enclosure url="http://%s/%d.mp3" type="audio/mpeg" length="1"/></item>`,
 				n, n, time.Date(2026, 6, n, 8, 0, 0, 0, time.UTC).Format(time.RFC1123Z), r.Host, n)
 		}
@@ -249,6 +251,42 @@ func TestARetentionSweepWaitsForEveryGuard(t *testing.T) {
 	}
 	if s.waiting(t) {
 		t.Error("the show still waits after a sweep that read every guard")
+	}
+}
+
+// An episode a sweep pins, and one it unpins later, keeps the people and
+// clips its feed credits it with.
+func TestAPinnedEpisodeKeepsItsPeopleAndClips(t *testing.T) {
+	s := newRetentionShow(t)
+	starred := s.episodes["Episode 1"]
+	_, bare, _ := parseAPIPID(starred)
+	check := func(when string, pinned bool) {
+		t.Helper()
+		d, err := s.svc.lib.Podcasts().Episode(s.ctx, bare)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Episode.Pinned != pinned {
+			t.Fatalf("%s: pinned = %v, want %v", when, d.Episode.Pinned, pinned)
+		}
+		if len(d.Persons) != 1 || d.Persons[0].Name != "Guest Star" || d.Persons[0].Href == "" {
+			t.Errorf("%s: people = %+v, want the guest the feed credits", when, d.Persons)
+		}
+		if len(d.Soundbites) != 1 || d.Soundbites[0].Title != "A great moment" {
+			t.Errorf("%s: clips = %+v, want the feed's one", when, d.Soundbites)
+		}
+	}
+	for _, step := range []struct {
+		when string
+		star bool
+	}{{"starred", true}, {"no longer starred", false}} {
+		if _, err := s.svc.Playback.SetStar(s.ctx, s.listener, starred, step.star, nil); err != nil {
+			t.Fatal(err)
+		}
+		s.keep(t, s.admin, 2)
+		s.keep(t, s.listener, 2)
+		s.svc.Podcasts.SweepRetention(s.ctx)
+		check(step.when, step.star)
 	}
 }
 

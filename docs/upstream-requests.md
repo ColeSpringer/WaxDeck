@@ -1,15 +1,71 @@
 # Upstream requests
 
 The standing list of things WaxDeck wants from the sibling Wax repos.
-Every entry is a candidate for whenever upstream work is next
-scheduled; nothing here implies timing, and none of it is a WaxDeck
-prerequisite (each entry notes the shipped workaround WaxDeck runs on
-today). Agents: when you defer something because it needs upstream
-support, add it here in the same change; do not bury it in a progress
-note.
 
 ## WaxBin
 
+- **Undoing an approval that renamed an artist makes a new artist where
+  the file states no album artist.** At `353d513` an edit that gives a
+  song's artist and album artist back, the second as empty, does not
+  rename the artist in place. The credit row the approval wrote under
+  `album_artist` counts as one the batch leaves behind, since the batch
+  names no album artist for that song (`artistRenameCoveredTx`, the
+  `RoleAlbumArtist` case, in `store/sqlite/editrename.go`), so the old
+  name gets a new artist. The one it was before keeps nothing of its own:
+  its pid, star and MusicBrainz id are gone. At `378ad58` all three
+  survive. Real use: a download, whose files seldom state an album
+  artist, approved to the wrong artist in the review queue and undone.
+  Wanted: a song whose album artist the edit leaves empty counts as moved
+  where the name it is filed under then is the new one. Shipped
+  workaround: none, WaxDeck stays on `378ad58` until then. A host can
+  write the id again, but neither the pid nor the star.
+- **The last song an album has of its own cannot leave it alone.** At
+  `353d513` a song put on an album (`AlbumTarget{On}`) stays there only
+  while a song that is there by its own names or ids does. When the last
+  of those is taken off by `Detach` or `AlbumTarget{Off}`, the album goes
+  along with it and gives up its release id, and the songs put there lose
+  the release too, out of their files as well with write-back
+  (`takeAlongTx`, `guestsGiveUpTx`). When its album title is edited
+  instead, the album is renamed under them and keeps the id. Real use:
+  two downloads of one release approved one by one in the review queue.
+  The first began the album and the second was put on it. The first turns
+  out wrong and is undone, detached from the item menu, or retitled by
+  hand, and the second loses its release, or is on an album of another
+  name. Wanted: in all three the song that leaves goes to an album of its
+  own names, and the songs put there stay on the album, which keeps its
+  pid, id, facts and cover. Shipped workaround: none, WaxDeck stays on
+  `378ad58` until then, where an approval joins albums by a merge.
+- **An album cannot be given the facts of its release by a host that has
+  them.** What the pass finds by an album's release id is recorded as the
+  release's: no file owes it, and it goes when the id does
+  (`ApplyAlbumFacts` on the store, new after `378ad58`). `Library` does
+  not offer that call. A host has `EditEntity` alone, which records an
+  edit whatever source it names: it outlives the id, stands over the
+  files, and every file that lacks it owes it. The pass itself looks up
+  an album's release only where a MusicBrainz contact is set. Real use: a
+  download approved onto an album of somebody else's files, on a server
+  with no contact set, which is the default. The approval has the release
+  in hand, and either the album goes without its label and barcode, or
+  every other file on it is listed as out of sync. Wanted:
+  `ApplyAlbumFacts` on `Library`, by the album's pid and the release id,
+  with the pass's own rules. Shipped workaround: none, WaxDeck stays on
+  `378ad58` until then, where filling a shared album's facts leaves its
+  files owing nothing.
+- **A music track cannot be marked explicit.** `explicit` is an episode's
+  field alone (`episodeEditFields`), and `ItemView.AdvisoryFlagged` is
+  always false for a track. What a file states, `ITUNESADVISORY` in a
+  tag or the rating atom of an MP4, reaches the catalog as a custom tag.
+  MusicBrainz does not give the flag, so for most songs a person has to
+  set it. Real use: a parent whose child's account may not play explicit
+  content. The setting hides explicit episodes and leaves every song, and
+  the editor has no switch to mark one. Wanted: `explicit` as a field
+  of a track, read from `ITUNESADVISORY` and MP4's rating (1 and the old
+  4 are explicit, 2 is clean), set and cleared by an item edit, locked
+  and written back as other fields are, queried by the same `explicit`
+  field, and counted by `AdvisoryFlagged`. Shipped workaround: the custom
+  tag, which a person can type under the editor's Tags. Subsonic clients
+  are told of it, and an administrator can deny it to an account by a tag
+  rule. The explicit setting does not read it.
 - **A file's artist ids a credit edit clears cannot be written back.**
   An item edit with write-back that moves a track's artist or album
   artist credit to other people drops the `MUSICBRAINZ_ARTISTID` or

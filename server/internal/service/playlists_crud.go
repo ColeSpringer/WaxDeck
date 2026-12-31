@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -513,21 +514,21 @@ func (l *Playlists) ReplacePlaylistItems(ctx context.Context, uc *UserCtx, apiPl
 		}
 	}
 	// A replace built by an owner who cannot currently see every stored
-	// member would silently drop the hidden ones; refuse instead. The
-	// member list hides on four dimensions - library visibility,
-	// unsubscribed shows' episodes, trashed members, and content rules -
-	// so the guard covers all four, and the middle two apply to
-	// full-visibility users too. This path is static-only (refused
-	// above), so pl.Rule is nil and no state-naming rule exempts the
-	// archived arm.
+	// member would silently drop the hidden ones. Deleted members keep
+	// their places instead, so a restore lands where it was; the other
+	// three the listing hides - library visibility, unsubscribed shows'
+	// episodes, and content rules - refuse, the show one for
+	// full-visibility users too.
 	stored, err := l.lib.Playlists().Items(ctx, pl.PID, pl.OwnerPID)
 	if err != nil {
 		return classify(err)
 	}
 	subs := l.Podcasts.newSubscriptionFilter(uc)
+	deleted := map[string]model.PID{}
 	for _, it := range stored {
 		if archived(it) {
-			return &Error{Kind: KindConflict, Msg: "the playlist holds members that are in the trash; a replace would drop them permanently"}
+			deleted[itemAPIPID(it)] = it.PID
+			continue
 		}
 		if !uc.AllLibraries && !l.Grants.viewVisible(ctx, uc, it) {
 			return &Error{Kind: KindConflict, Msg: "the playlist holds members outside your current library visibility; a replace would drop them"}
@@ -539,9 +540,25 @@ func (l *Playlists) ReplacePlaylistItems(ctx context.Context, uc *UserCtx, apiPl
 			return &Error{Kind: KindConflict, Msg: "the playlist holds members your content settings hide; a replace would drop them"}
 		}
 	}
-	items, err := l.resolveItemPIDs(ctx, uc, itemPIDs)
-	if err != nil {
-		return err
+	// A list built before a deletion places the deleted member itself, which
+	// has no library left for a limited account to be granted.
+	items, named := make([]model.PID, 0, len(itemPIDs)), map[model.PID]bool{}
+	for _, p := range itemPIDs {
+		pid, member := deleted[p]
+		if !member {
+			it, err := l.Grants.getVisibleItem(ctx, uc, p)
+			if err != nil {
+				return err
+			}
+			pid = it.PID
+		}
+		items = append(items, pid)
+		named[pid] = true
+	}
+	for i, it := range stored {
+		if archived(it) && !named[it.PID] {
+			items = slices.Insert(items, min(i, len(items)), it.PID)
+		}
 	}
 	if err := l.lib.Playlists().Set(ctx, pl.PID, items); err != nil {
 		return classify(err)

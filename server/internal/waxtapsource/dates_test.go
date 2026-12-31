@@ -672,3 +672,43 @@ func TestADatedChannelKeepsItsOrderThroughTrouble(t *testing.T) {
 		})
 	}
 }
+
+// Every episode carries the year of its date, whether its lookup, its
+// list's age or the poll that found it gave that.
+func TestEveryDatedEpisodeHasTheYearOfItsDate(t *testing.T) {
+	t.Parallel()
+	check := func(s *followed, when string, want int) {
+		t.Helper()
+		dated, years := 0, map[int]bool{}
+		for _, ep := range s.episodes() {
+			if ep.PubDateNS == 0 {
+				continue
+			}
+			dated++
+			year := time.Unix(0, ep.PubDateNS).UTC().Year()
+			years[year] = true
+			if ep.Year != year {
+				t.Errorf("%s: %s of %v has the year %d", when, ep.GUID, time.Unix(0, ep.PubDateNS).UTC(), ep.Year)
+				return
+			}
+		}
+		if dated != want || len(years) < 2 {
+			t.Errorf("%s: %d dated over %d years, want %d over two or more", when, dated, len(years), want)
+		}
+	}
+
+	f, arrange := agedList(120, every(120, 5))
+	f.playlist.ID = examplePlaylist
+	arrange(descending(120, 1)...)
+	check(follow(t, f), "looked up and by age", 120)
+
+	// With neither a lookup's date nor an age, the poll that finds one dates it.
+	f, arrange = agedList(enrichLimit+1, every(enrichLimit, 40))
+	f.playlist.ID, f.ages = examplePlaylist, nil
+	arrange(descending(enrichLimit, 1)...)
+	s := follow(t, f)
+	f.infos[vid(enrichLimit+1)].PublishDate = time.Time{}
+	arrange(descending(enrichLimit+1, 1)...)
+	s.poll()
+	check(s, "by the poll", enrichLimit+1)
+}

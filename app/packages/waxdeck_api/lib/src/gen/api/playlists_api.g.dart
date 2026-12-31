@@ -223,11 +223,13 @@ abstract interface class PlaylistsApi {
   /// Replaces the full ordered member list; this is also the reorder primitive
   /// (send the same members in the new order). Owner only; static playlists
   /// only (a smart playlist's membership is its rule). Unknown or invisible
-  /// items fail the request. When the playlist holds members the owner cannot
-  /// be offered now (outside their library visibility, denied by their content
-  /// settings, episodes of shows they do not follow, or in the trash) the
-  /// replace is refused with `conflict` (a list built from what the owner can
-  /// see would silently drop them); appends still work. Playlist edits are
+  /// items fail the request. Members that were deleted, which the member list
+  /// leaves out, keep their stored positions unless the request names them, so
+  /// one restored from the trash returns to its place. When the playlist holds
+  /// members the owner cannot be offered now (outside their library visibility,
+  /// denied by their content settings, or episodes of shows they do not follow)
+  /// the replace is refused with `conflict` (a list built from what the owner
+  /// can see would silently drop them); appends still work. Playlist edits are
   /// live-only: clients must not queue them for offline replay (a stale
   /// full-list replay would revert another device's edits). The optional
   /// `baseUpdatedAt` precondition makes the lost-update window explicit: when

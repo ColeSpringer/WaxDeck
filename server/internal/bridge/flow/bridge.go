@@ -642,11 +642,12 @@ type PlayOptions struct {
 	// source already inside the cap streams unchanged. Zero (every
 	// caller but the client play-info surface) changes nothing.
 	MaxBitrateKbps int
-	// CapFormat is the lossy format a capped encode should land in when
-	// the caller named one it can decode. Only a preference, and only
-	// where a cap applies at all: the ladder decides otherwise. A client
-	// that asks for a cap in mp3 and is handed Ogg gets silence with
-	// nothing to explain it, which is what this exists to prevent.
+	// CapFormat is the lossy format an encode should land in when the
+	// caller named one it can decode: one a cap forces, or the lossy one
+	// a window of a larger file (a cue track) takes with no cap. Only a
+	// preference, and nothing else reads it: the ladder decides
+	// otherwise. A client that plays mp3 and is handed Ogg gets silence
+	// with nothing to explain it, which is what this exists to prevent.
 	CapFormat string
 	// StartMS asks for the stream to begin this far into the item (the
 	// part). Only a stream that cannot be range-seeked is cut, at that
@@ -806,6 +807,18 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 	// an encode too, so it reads the ceiling as well.
 	capKbps := 0
 	ceiling := 0
+	// toClient puts a lossy encode in the caller's own format where it is
+	// one the closed hint set carries and this engine produces: the fetch
+	// side gates on the same two, so anything else would advertise a type
+	// the stream never serves.
+	toClient := func(s Shape) Shape {
+		if f := opts.CapFormat; lossyBitrateFormats[f] && hasOutput(caps, f) {
+			if mime, closed := forceFormats[f]; closed {
+				s.Format, s.MimeType = f, mime
+			}
+		}
+		return s
+	}
 	if b.gate != nil && !forced && (opts.MaxBitrateKbps > 0 || !shape.Seekable || wantsCut) {
 		ceiling = b.gate.MaxBitrateKbps(ctx, user)
 	}
@@ -826,19 +839,19 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 		}
 		capped, applied := CappedShape(src, caps, shape, capKbps)
 		if applied {
-			// The caller's own target wins over the ladder's when it is
-			// one the closed hint set carries and this engine produces:
-			// the fetch side gates on the same two, so anything else
-			// would advertise a type the stream never serves.
-			if f := opts.CapFormat; lossyBitrateFormats[f] && hasOutput(caps, f) {
-				if mime, closed := forceFormats[f]; closed {
-					capped.Format, capped.MimeType = f, mime
-				}
-			}
-			shape = capped
+			shape = toClient(capped)
 		} else {
 			capKbps = 0
 		}
+	}
+	// A window no cap applies to is still a lossy encode where its codec is
+	// neither lossless nor one the engine cuts by moving packets.
+	windowFormat := false
+	if src.Virtual && !boost && !forced && capKbps == 0 && lossyBitrateFormats[shape.Format] &&
+		!slices.Contains(caps.Delivery.CutFormats, src.Codec) {
+		aimed := toClient(shape)
+		windowFormat = aimed.Format != shape.Format
+		shape = aimed
 	}
 	// A player that seeks HLS itself gets the encode as one item's HLS
 	// presentation rather than a live stream it could only move inside
@@ -865,14 +878,16 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 	// still a direct play after the cap is encoded as a cap at its own
 	// bitrate would encode it, lossless kept lossless: a lossy encode at
 	// the original's own rate, or the top of the range where it has none.
+	// So is a window in the client's format, whose engine default is far
+	// below what most rips hold.
 	br, encode := capKbps, capKbps > 0
+	if windowFormat {
+		encode, br = true, ownBitrate(src)
+	}
 	if wantsCut && shape.Seekable && !forced {
 		shape, encode, br = originalCutShape(src, caps), true, 0
 		if lossyBitrateFormats[shape.Format] {
-			br = MaxStreamBitrateKbps
-			if !lossless(src.Codec) && src.BitrateKbps > 0 {
-				br = min(max(src.BitrateKbps, MinStreamBitrateKbps), MaxStreamBitrateKbps)
-			}
+			br = ownBitrate(src)
 		}
 	}
 	if encode {
@@ -912,6 +927,15 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 		AppliedBitrateKbps: capKbps,
 		StartOffsetMS:      offset,
 	}, nil
+}
+
+// ownBitrate is the rate of a lossy encode of src that no cap holds: a lossy
+// source's own, in range, or the top of the range where it has none.
+func ownBitrate(src Source) int {
+	if lossless(src.Codec) || src.BitrateKbps <= 0 {
+		return MaxStreamBitrateKbps
+	}
+	return min(max(src.BitrateKbps, MinStreamBitrateKbps), MaxStreamBitrateKbps)
 }
 
 // originalCutShape is the encode an original takes when it has to be cut
@@ -1257,11 +1281,11 @@ func (b *Bridge) ServeStream(w http.ResponseWriter, r *http.Request) {
 		//
 		// The mint's encode marker (enc) is what says this hint is not
 		// that hint: it marks a format the mint chose for a real encode (a
-		// cap, a cut of an original), and on a source that happens to
-		// already be in that format the name alone is indistinguishable.
-		// Reading it as a copy served the original bytes at the source's
-		// own bitrate, uncharged, while the client had been told a
-		// smaller number.
+		// cap, a cut of an original, a window in the client's format), and
+		// on a source that happens to already be in that format the name
+		// alone is indistinguishable. Reading it as a copy served the
+		// original bytes at the source's own bitrate, uncharged, while the
+		// client had been told a smaller number.
 		copyOfSource := shape.Seekable && q.Get("enc") == "" && SameAsSource(src, f)
 		if known && hasOutput(caps, f) && !copyOfSource {
 			shape.Format = f

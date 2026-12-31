@@ -586,6 +586,11 @@ func (p *Provider) enumerate(ctx context.Context, req source.Request, pending Pe
 	if handover != 0 {
 		etag += receiptSep + strconv.FormatInt(handover, 10)
 	}
+	for i := range feed.Episodes {
+		if ep := &feed.Episodes[i]; ep.PubDateNS != 0 {
+			ep.Year = time.Unix(0, ep.PubDateNS).UTC().Year()
+		}
+	}
 	return &source.Enumeration{
 		Feed:         feed,
 		ETag:         etag,

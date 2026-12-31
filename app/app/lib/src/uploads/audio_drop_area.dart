@@ -18,8 +18,6 @@ Future<FolderPick> normalizeDrop(
 
   Future<void> walk(DropItem item, String parentDir) async {
     if (item is DropItemDirectory) {
-      // A litter or system folder inside the drop is pruned with what is
-      // under it (the dropped folder itself is the user's choice).
       if (parentDir.isNotEmpty && isPassedOverFolder(item.name)) return;
       if (item.children.isNotEmpty) {
         final dir = parentDir.isEmpty ? item.name : '$parentDir/${item.name}';
@@ -40,6 +38,14 @@ Future<FolderPick> normalizeDrop(
   }
 
   for (final item in items) {
+    // A passed-over folder is pruned inside a drop, and beside other items,
+    // as a whole folder's contents bring it. Alone it is the user's choice.
+    if (items.length > 1 &&
+        isPassedOverFolder(item.name) &&
+        (item is DropItemDirectory ||
+            await impl.droppedPathIsDirectory(item.path))) {
+      continue;
+    }
     await walk(item, '');
   }
   return builder.build();

@@ -351,8 +351,10 @@ Following one lists its first 1,000 videos: the first 25 with their
 date, description and picture, and the rest by title, length and age.
 YouTube's list gives an age in words ("8 months ago"), so those episodes
 show a month or a year where the first ones show a day, and stand among
-others of the same month or year where the list has them. After that a
-channel is checked from its newest video down to the last one seen. A
+others of the same month or year where the list has them. A playlist
+rule on year goes by the year shown, which can be one off for a video
+whose age is given in years. After that a channel is checked from its
+newest video down to the last one seen. A
 playlist is in whatever order its owner keeps, so all of those 1,000 are
 checked, and new ones arrive about 25 per check. In a longer one, a
 video that comes into the 1,000 as others are taken out, or as the owner

@@ -28,7 +28,10 @@ type approvalEdits struct {
 	lists   map[model.PID][]string
 	credits map[model.PID][]reviewCreditDoc
 	tags    map[model.PID]map[string]approvedTag
-	agreed  map[model.PID][]string
+	// years is the year each item goes back to from an earlier approval's, as
+	// it was before that.
+	years  map[model.PID]entityFact
+	agreed map[model.PID][]string
 	// agreedFacts is, by album and group, the facts there it leaves so, as
 	// their files are owed them (owedFact).
 	agreedFacts map[model.PID][]string
@@ -101,16 +104,17 @@ func (a approvalEdits) name(pid model.PID) string {
 // over whatever it holds. The rest, its recording's ISRC, its disc's title
 // and the compilation flag, keeps what a person set or locked: what an
 // earlier approval wrote gives way, or goes where this release has nothing
-// for it, a disc title to the one it replaced. A field a person holds that
-// reads as the release has it is left out too: written, its lock would be
-// the approval's. A song that joins an album the library holds takes that
-// one's names.
+// for it, a disc title or a year to the one it replaced. A field a person
+// holds that reads as the release has it is left out too: written, its lock
+// would be the approval's. A song that joins an album the library holds takes
+// that one's names.
 func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, payload *reviewPayload, join *heldJoin, records *approvalRecords, readers decisionReaders) (approvalEdits, []decisionWarning) {
 	n := len(cand.Pairings)
 	a := approvalEdits{
 		before: make(map[model.PID]*model.ItemView, n), rows: make(map[model.PID]itemRows, n),
 		fields: make(map[model.PID]map[string]string, n), lists: map[model.PID][]string{},
 		credits: make(map[model.PID][]reviewCreditDoc, n), tags: map[model.PID]map[string]approvedTag{},
+		years:  map[model.PID]entityFact{},
 		agreed: map[model.PID][]string{}, agreedFacts: map[model.PID][]string{},
 		standing: l.standing(records.entryID, cand.MBID), stale: map[model.PID]staleCredits{},
 	}
@@ -151,7 +155,7 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 		if p.Title == "" {
 			delete(fields, "title")
 		}
-		if cand.Year > 0 {
+		if cand.Year > 0 && !cand.GroupYear {
 			fields["year"] = strconv.Itoa(cand.Year)
 		}
 		if join.takes(it) {
@@ -161,6 +165,13 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 			fields["disc_no"] = strconv.Itoa(p.Disc)
 		}
 		was := applyFields(it)
+		delete(a.years, pid)
+		if _, says := fields["year"]; !says && rows.approvals("year") && !rows.held["year"] {
+			// An earlier approval's is another release's.
+			if before, ok := records.field(ctx, it.AlbumMBID, pid, "year", rows.fact("year", was["year"])); ok {
+				a.years[pid] = before
+			}
+		}
 		// A total the release does not give goes only where an earlier
 		// approval left it, for another release's number.
 		for field, total := range map[string]int{"track_total": p.TrackTotal, "disc_total": discTotal(p.Disc, cand.MediaCount)} {
@@ -293,6 +304,15 @@ func (l *Ingest) setDiscTitle(ctx context.Context, pid model.PID, t approvedTag,
 	}
 	_, err := l.lib.SetItemTags(ctx, pid, []model.TagEdit{{Key: discTitleKey, Values: t.wrote}}, opts)
 	return err
+}
+
+// setYearBack writes the year a track had before an earlier approval's, as it
+// was, in the files too with writeBack.
+func (l *Ingest) setYearBack(ctx context.Context, pid model.PID, was entityFact, writeBack bool) error {
+	return l.lib.EditFields(ctx, pid, map[string]string{"year": was.Value}, waxbin.EditOptions{
+		Lock: model.LockOf(was.Locked), Force: true, WriteBack: writeBack,
+		Source: cmp.Or(was.Source, model.SourceTag), Provider: was.Provider,
+	})
 }
 
 // lockWords names the fields an approval writes in a sentence, in the order

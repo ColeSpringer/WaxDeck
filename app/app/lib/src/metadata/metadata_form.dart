@@ -1686,8 +1686,9 @@ class _MetadataCreditsSectionState extends State<MetadataCreditsSection> {
   }
 
   void _add(String role, List<String> stored) {
+    // A comma belongs to names ("Tyler, The Creator"), so it parts none.
     final names = _names.text
-        .split(',')
+        .split(';')
         .map((n) => n.trim())
         .where((n) => n.isNotEmpty)
         .toList();
@@ -1927,8 +1928,9 @@ class _MetadataTagsSectionState extends State<MetadataTagsSection> {
 
   void _add() {
     final key = _key.text.trim();
+    // As in the credits, a comma belongs to a value ("Sony Music, Inc.").
     final values = _values.text
-        .split(',')
+        .split(';')
         .map((v) => v.trim())
         .where((v) => v.isNotEmpty)
         .toList();

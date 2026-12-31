@@ -116,9 +116,12 @@ release. Decisions:
   lock of this kind keeps nobody from editing the field, see below).
   Beside the names and numbers each track takes its disc's track total,
   the disc total, the disc's title where it has one, and an ISRC where
-  the track has none. The album takes the release's barcode, label,
-  catalog number, media and country, several labels or catalog numbers
-  joined with a semicolon, and the release group its type. All but the
+  the track has none. A release MusicBrainz has no date for is shown with
+  the year its group first came out, and leaves the tracks their own
+  year, taking back one an earlier approval wrote. The album takes the
+  release's barcode, label, catalog number, media and country, several
+  labels or catalog numbers joined with a semicolon, and the release
+  group its type. All but the
   media and the type go into the files. An album's field or a disc title
   somebody typed or locked stays, and one the release has nothing for
   keeps what it held, unless an earlier approval wrote it: a rematch that
@@ -195,7 +198,8 @@ release. Decisions:
   as album artist, wherever such an artist holds no id of its own: an
   id already there is never replaced. An artist the approval renames,
   because these tracks were its only ones, first gives up the id it
-  held under its old name, unless someone set or locked it, and takes
+  held under its old name, one an earlier approval gave it included,
+  unless someone set or locked it, and takes
   the release's. A track marked unofficial loses
   the mark, unless MusicBrainz lists the approved release as
   a bootleg.
@@ -237,7 +241,7 @@ release. Decisions:
   the number of files it deletes, then deletes its
   staged files and closes the entry. Files a decision that stopped
   partway had already moved into the library stay there, and the
-  discard says how many.
+  discard says how many still are.
 - **Revert** undoes an approval, or a decision that filed the tracks
   under the suggested name or marked them unofficial: each field it
   wrote that nobody changed since reads as before it, in the files as
@@ -679,8 +683,9 @@ album folder is expected to shed are left behind without commentary, and
 so is the litter a system leaves among them (macOS `._` forks and
 `.DS_Store`, `Thumbs.db`, `desktop.ini`, a Synology's `@eaDir`) and the
 recycle bins and snapshots of a volume (`#recycle`, `$RECYCLE.BIN`,
-`.Trash-1000`, `@Recently-Snapshot`), which are pruned with everything
-under them and not counted as skipped either.
+`.Trash-1000`, `@Recently-Snapshot`) and a library's own trash
+(`.waxbin-trash`), which are pruned with everything under them and not
+counted as skipped either.
 
 Three ceilings sit on a session before a byte moves, alongside the
 per-account pending-upload limit: one file may declare at most 16 GiB,
@@ -807,9 +812,10 @@ offers Hip Hop. Anyone may still type a genre as free text, which
 is what the server accepts from every session. Credits are chips per
 role, driven by the same per-kind role vocabulary the server
 advertises: remove a name from its chip, add names under a chosen
-role, and only the roles that changed are written. A track's `artist`
-credit is shown but not chip-edited - the artist field is what
-resolves it. Re-crediting a track so that an artist loses its last
+role, and only the roles that changed are written. Several names typed
+at once are parted by semicolons only: a comma stays in the name, as in
+"Tyler, The Creator". So are a custom tag's values. A track's `artist` credit is shown but not
+chip-edited - the artist field is what resolves it. Re-crediting a track so that an artist loses its last
 track renames that artist, and the rename drops the id, names and
 fetched pictures it had under the old name unless someone set or
 locked the id. When another artist already holds the new name, the

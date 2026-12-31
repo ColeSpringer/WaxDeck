@@ -797,20 +797,18 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, uc *service.Use
 	// A bitrate cap and a start offset are the stream parameters this
 	// surface honours; the mint clamps both.
 	//
-	// `format` is read only as a capped encode's target. `raw` is the
+	// `format` is read only as a lossy encode's target. `raw` is the
 	// protocol's own "do not transcode", so it beats the cap outright;
-	// anything else is what the client says it decodes, and a cap that
+	// anything else is what the client says it decodes, and an encode that
 	// landed in another container would be silence on a client that
 	// asked for the best quality it could play. A client that names no
 	// format gets MP3, the one lossy format every client decodes. A
-	// format on its own still changes nothing: without a cap, the
-	// client's or the account's, there is no encode to aim.
-	opts := flow.PlayOptions{Cred: credOf(r)}
-	if format != "raw" {
-		opts.CapFormat = format
-		if format == "" {
-			opts.CapFormat = "mp3"
-		}
+	// format makes no encode of its own: without a cap, the client's or
+	// the account's, it aims only that of a cue track of a lossy rip,
+	// which has no file of its own for raw to mean, so raw gets MP3 too.
+	opts := flow.PlayOptions{Cred: credOf(r), CapFormat: format}
+	if format == "" || format == "raw" {
+		opts.CapFormat = "mp3"
 	}
 	if br := formInt(r, "maxBitRate", 0); br > 0 && format != "raw" {
 		// Passed on as asked: the protocol has no way to refuse a number

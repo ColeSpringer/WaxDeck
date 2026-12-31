@@ -13,7 +13,7 @@ import (
 func TestReviewCandidateAnswersItsEditionFacts(t *testing.T) {
 	var d service.ReviewDetailDTO
 	if err := json.Unmarshal([]byte(`[
-		{"mbid": "rel-hits", "title": "The Whole Story", "artist": "Kate Bush", "barcode": "077774641425", "releaseGroupType": "compilation",
+		{"mbid": "rel-hits", "title": "The Whole Story", "artist": "Kate Bush", "barcode": "077774641425", "releaseGroupType": "compilation", "year": 1986, "groupYear": true,
 		 "pairings": [{"trackIndex": 0, "position": 3, "title": "Running Up That Hill", "trackTotal": 12}]},
 		{"mbid": "rel-bare", "title": "Hounds of Love", "artist": "Kate Bush",
 		 "pairings": [{"trackIndex": 0, "position": 1, "title": "Running Up That Hill"}]}
@@ -27,11 +27,14 @@ func TestReviewCandidateAnswersItsEditionFacts(t *testing.T) {
 		raw, _ := json.Marshal(full)
 		t.Errorf("candidate = %s, want its barcode, type and total, and no compilation", raw)
 	}
+	if full.Year == nil || *full.Year != 1986 || full.GroupYear == nil || !*full.GroupYear {
+		t.Errorf("year = %v, the group's %v, want 1986, marked as its group's", full.Year, full.GroupYear)
+	}
 	raw, err := json.Marshal(bare)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"barcode", "releaseGroupType", "trackTotal"} {
+	for _, key := range []string{"barcode", "releaseGroupType", "trackTotal", "groupYear"} {
 		if strings.Contains(string(raw), `"`+key+`"`) {
 			t.Errorf("%s answered for a candidate without one: %s", key, raw)
 		}

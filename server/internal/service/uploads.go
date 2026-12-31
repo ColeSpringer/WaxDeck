@@ -1935,6 +1935,12 @@ func anyLanded(docs []reviewTrackDoc) bool {
 	return slices.ContainsFunc(docs, func(d reviewTrackDoc) bool { return d.PID != "" || d.Imported || d.Held })
 }
 
+// mediumFixed reports whether a file of the unit is in the library, one that
+// was there before it included.
+func (l *Ingest) mediumFixed(ctx context.Context, payload *reviewPayload) bool {
+	return l.landedTracks(ctx, payload) > 0 || slices.ContainsFunc(payload.Tracks, func(d reviewTrackDoc) bool { return d.Held })
+}
+
 // importBookTitle is the title a book's parts land under, worked out from
 // what the unit recorded (the list it was acquired from, the folders its
 // uploads were sent from) rather than from the entry's title, which an
@@ -2294,8 +2300,8 @@ func (l *Ingest) pendingEntryHasLanded(ctx context.Context, reviewEntryID string
 }
 
 // landedTracks counts a payload's tracks that entered the library and
-// still exist there: pid-resolving docs, plus imported docs whose pid
-// never resolved (those cannot be re-checked, so they count).
+// still hold a file there, plus imported docs whose pid never resolved
+// (those cannot be re-checked, so they count).
 func (l *Ingest) landedTracks(ctx context.Context, payload *reviewPayload) int {
 	n := 0
 	for _, doc := range payload.Tracks {
@@ -2309,7 +2315,7 @@ func (l *Ingest) landedTracks(ctx context.Context, payload *reviewPayload) int {
 			}
 			continue
 		}
-		if it, err := l.lib.Get(ctx, model.PID(doc.PID)); err == nil && it != nil {
+		if l.holdsFiles(ctx, model.PID(doc.PID)) {
 			n++
 		}
 	}

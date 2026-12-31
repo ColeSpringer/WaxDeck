@@ -44,6 +44,25 @@ func allMusic() RuleNode {
 	return RuleNode{Type: "condition", Field: "mediaType", Op: "is", Value: "music"}
 }
 
+// storedPIDs is a playlist's full stored order, deleted members included.
+func storedPIDs(t *testing.T, ctx context.Context, svc *Library, plPID string) []string {
+	t.Helper()
+	_, pid, _ := parseAPIPID(plPID)
+	pl, err := svc.lib.Playlists().Get(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := svc.lib.Playlists().Items(ctx, pid, pl.OwnerPID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, it := range items {
+		out = append(out, itemAPIPID(it))
+	}
+	return out
+}
+
 func memberPIDs(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, plPID string) []string {
 	t.Helper()
 	var out []string
@@ -357,41 +376,89 @@ func TestStaticCountCountsEntriesNotItems(t *testing.T) {
 	}
 }
 
-// TestReplaceRefusesWhenAMemberIsTrashed is the third arm the guard was
-// missing. A client PUTting back the listing it can see would otherwise
-// store a member list with the trashed row silently dropped, and a
-// restore would never re-add it - which contradicts Playlists.Items' own
-// promise that positions are kept "so a restore lands where it was".
-func TestReplaceRefusesWhenAMemberIsTrashed(t *testing.T) {
+// A reorder keeps deleted members, which the listing it was built from
+// leaves out, at their places: one deleted for good blocks nothing, and
+// one in the trash comes back where it was.
+func TestAReorderKeepsDeletedMembersAtTheirPlaces(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newCatalogFixture(t)
-	pids := fixtureItemPIDs(t, ctx, svc, uc)[:3]
-	plPID := playlistWith(t, ctx, svc, uc, "Three", pids)
+	pids := fixtureItemPIDs(t, ctx, svc, uc)[:4]
+	plPID := playlistWith(t, ctx, svc, uc, "Four", pids)
+	if _, err := svc.Tools.DeleteItems(ctx, uc, pids[1:2], "permanent", false); err != nil {
+		t.Fatal(err)
+	}
+	trashItems(t, ctx, svc, uc, pids[2])
 
-	trashItems(t, ctx, svc, uc, pids[1])
-	visible := memberPIDs(t, ctx, svc, uc, plPID)
-	if len(visible) != 2 {
-		t.Fatalf("listing holds %d members, want 2", len(visible))
+	reordered := []string{pids[3], pids[0]}
+	if err := svc.Playlists.ReplacePlaylistItems(ctx, uc, plPID, reordered, nil); err != nil {
+		t.Fatalf("reordering the listing = %v, want it accepted", err)
+	}
+	if got := memberPIDs(t, ctx, svc, uc, plPID); !samePIDs(got, reordered) {
+		t.Errorf("after the reorder, members = %v, want %v", got, reordered)
+	}
+	want := []string{pids[3], pids[1], pids[2], pids[0]}
+	if got := storedPIDs(t, ctx, svc, plPID); !samePIDs(got, want) {
+		t.Errorf("after the reorder, stored = %v, want %v", got, want)
 	}
 
-	if err := svc.Playlists.ReplacePlaylistItems(ctx, uc, plPID, visible, nil); KindOf(err) != KindConflict {
-		t.Fatalf("replacing with the visible listing = %v, want a conflict", err)
-	}
-
-	// The refusal wrote nothing, so the hidden member is still stored and
-	// a restore puts it back where it was.
-	entries, err := svc.Tools.TrashEntries(ctx, uc, false, 50)
+	// The positions a removal names are the stored ones.
+	page, err := svc.Playlists.Items(ctx, uc, plPID, "", 50)
 	if err != nil {
-		t.Fatalf("listing trash: %v", err)
+		t.Fatal(err)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("trash holds %d entries, want 1", len(entries))
+	if last := page.Entries[len(page.Entries)-1]; *last.Position != 3 {
+		t.Errorf("the last member's position = %d, want 3", *last.Position)
+	}
+
+	// A list built before the deletions names the deleted members itself.
+	stale := []string{pids[2], pids[0], pids[3], pids[1]}
+	if err := svc.Playlists.ReplacePlaylistItems(ctx, uc, plPID, stale, nil); err != nil {
+		t.Fatalf("reordering a list that names a deleted member = %v, want it accepted", err)
+	}
+	if got := storedPIDs(t, ctx, svc, plPID); !samePIDs(got, stale) {
+		t.Errorf("after the stale reorder, stored = %v, want %v", got, stale)
+	}
+
+	entries, err := svc.Tools.TrashEntries(ctx, uc, false, 50)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("trash = %+v, %v; want the one trashed member", entries, err)
 	}
 	if err := svc.Tools.RestoreTrashEntry(ctx, uc, entries[0].ID); err != nil {
 		t.Fatalf("restoring: %v", err)
 	}
-	if got := memberPIDs(t, ctx, svc, uc, plPID); !samePIDs(got, pids) {
-		t.Errorf("after restoring, members = %v, want %v", got, pids)
+	if got, want := memberPIDs(t, ctx, svc, uc, plPID), []string{pids[2], pids[0], pids[3]}; !samePIDs(got, want) {
+		t.Errorf("after restoring, members = %v, want %v", got, want)
+	}
+}
+
+// An account granted some libraries reorders a list its client read before a
+// deletion: the deleted song, which has no library any more, keeps the place
+// the list gives it, and a stranger's song is still refused.
+func TestALimitedAccountReordersAListNamingADeletedSong(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := newCatalogFixture(t)
+	pids := fixtureItemPIDs(t, ctx, svc, uc)[:4]
+	plPID := playlistWith(t, ctx, svc, uc, "Three", pids[:3])
+	it, err := svc.Grants.getVisibleItem(ctx, uc, pids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, Libraries: map[string]bool{string(it.LibraryPID): true}}
+	if _, err := svc.Tools.DeleteItems(ctx, uc, pids[1:2], "permanent", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Tools.DeleteItems(ctx, uc, pids[3:4], "permanent", false); err != nil {
+		t.Fatal(err)
+	}
+	cached := []string{pids[2], pids[1], pids[0]}
+	if err := svc.Playlists.ReplacePlaylistItems(ctx, limited, plPID, cached, nil); err != nil {
+		t.Fatalf("reordering a list that names a deleted song = %v, want it accepted", err)
+	}
+	if got := storedPIDs(t, ctx, svc, plPID); !samePIDs(got, cached) {
+		t.Errorf("stored = %v, want %v", got, cached)
+	}
+	if err := svc.Playlists.ReplacePlaylistItems(ctx, limited, plPID, []string{pids[0], pids[2], pids[3]}, nil); KindOf(err) != KindNotFound {
+		t.Errorf("naming a deleted song the list never held = %v, want not-found", err)
 	}
 }
 

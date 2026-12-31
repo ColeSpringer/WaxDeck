@@ -1216,7 +1216,9 @@ components:
           description: Release artist.
         year:
           type: integer
-          description: Release year, 0 when unknown.
+          description: >
+            The release's year, or the year its release group first came
+            out where it has no date of its own. 0 when unknown.
         similarityPct:
           type: number
           format: double
@@ -1403,7 +1405,16 @@ components:
           description: Release artist.
         year:
           type: integer
-          description: Release year, 0 when unknown.
+          description: >
+            The release's year, or the first of its release group's where
+            `groupYear` is true. 0 when unknown.
+        groupYear:
+          type: boolean
+          default: false
+          description: >
+            True when the release has no date of its own and `year` is
+            the year its release group first came out. An approval
+            writes no year then.
         mediaCount:
           type: integer
           description: Disc count, 0 when unknown.
@@ -1614,10 +1625,11 @@ components:
               type: boolean
               default: false
               description: >
-                True once any of the unit's files has entered the
-                library, or was already in it: a decide naming a
-                `mediaType` other than the entry's own is then refused
-                with `conflict`. Absent while every file is staged.
+                True while any of the unit's files is in the library,
+                one that was there before the entry included: a decide
+                naming a `mediaType` other than the entry's own is then
+                refused with `conflict`. Absent while none is, a file
+                that entered it and was deleted since included.
             lastSearch:
               allOf:
                 - $ref: "#/components/schemas/ReviewSearch"
@@ -1788,9 +1800,9 @@ components:
             stages no files (a `scan` or `rematch` entry, whose items
             are already in the library: changing their kind is the
             kind-change call's job) and the value differs from the
-            entry's own. Once any of the entry's files has entered the
-            library or was already in it (`mediumFixed` on the entry), a
-            decide naming a different medium is refused with `conflict`;
+            entry's own. While any of the entry's files is in the
+            library (`mediumFixed` on the entry), a decide naming a
+            different medium is refused with `conflict`;
             naming the entry's own is not. Where two
             refusals apply, an already decided entry answers `conflict`
             as every decide does, and otherwise these `invalid-request`
