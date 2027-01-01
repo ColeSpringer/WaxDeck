@@ -137,6 +137,23 @@ func retryNow(t *testing.T, ctx context.Context, svc *Library, busy *atomic.Bool
 	}, "the entry should come free")
 }
 
+// applyWaits fails unless the entry's apply waits its turn, and answers what
+// it waits to apply. Each retry has the wait off the row while it tries, so
+// one read decides it: the first that shows the apply waiting or ended.
+func applyWaits(t *testing.T, ctx context.Context, svc *Library, id string) string {
+	t.Helper()
+	var status string
+	var p reviewPayload
+	waitFor(t, func() bool {
+		status, p = decidedEntry(t, ctx, svc, id)
+		return status != reviewPending || p.ApplyFailed != "" || p.WaitingApply != ""
+	}, "the apply should end or wait")
+	if status != reviewPending || p.ApplyFailed != "" || !p.WaitingForCatalog {
+		t.Fatalf("entry = %s, waiting to apply %q, saying %q; want it waiting", status, p.WaitingApply, p.ApplyFailed)
+	}
+	return p.WaitingApply
+}
+
 // stillForAPerson fails unless the entry is pending with no wait left
 // that a later retry could take up.
 func stillForAPerson(t *testing.T, ctx context.Context, svc *Library, id string) {
@@ -422,13 +439,6 @@ func TestAnAutoApplyWaitsForTheTracksAnotherEntryHolds(t *testing.T) {
 		}
 		return release
 	}
-	waits := func(t *testing.T, ctx context.Context, svc *Library, id string) {
-		t.Helper()
-		status, p := decidedEntry(t, ctx, svc, id)
-		if status != reviewPending || p.ApplyFailed != "" || p.WaitingApply == "" || !p.WaitingForCatalog {
-			t.Fatalf("entry = %s, waiting to apply %q, saying %q; want it waiting", status, p.WaitingApply, p.ApplyFailed)
-		}
-	}
 	applied := func(t *testing.T, ctx context.Context, svc *Library, id string) {
 		t.Helper()
 		waitFor(t, func() bool {
@@ -445,7 +455,7 @@ func TestAnAutoApplyWaitsForTheTracksAnotherEntryHolds(t *testing.T) {
 		e := pendingMatch(t, f.ctx, f.svc, cand, f.items[0])
 		_, payload := decidedEntry(t, f.ctx, f.svc, e.ID)
 		f.svc.Ingest.autoApplyEntry(f.ctx, &e, &payload, cand.MBID, true)
-		waits(t, f.ctx, f.svc, e.ID)
+		applyWaits(t, f.ctx, f.svc, e.ID)
 		release()
 		applied(t, f.ctx, f.svc, e.ID)
 	})
@@ -460,11 +470,7 @@ func TestAnAutoApplyWaitsForTheTracksAnotherEntryHolds(t *testing.T) {
 			status, p := decidedEntry(t, ctx, svc, id)
 			return status != reviewPending || p.Tracks[0].Imported
 		}, "the file should land")
-		waitFor(t, func() bool {
-			status, p := decidedEntry(t, ctx, svc, id)
-			return status != reviewPending || p.ApplyFailed != "" || p.WaitingApply != ""
-		}, "the apply should end or wait")
-		waits(t, ctx, svc, id)
+		applyWaits(t, ctx, svc, id)
 		release()
 		applied(t, ctx, svc, id)
 		if now := entryItem(t, ctx, svc, id); now.PID != it.PID {

@@ -39,14 +39,16 @@ const _pendingSaid = '"First Album" is back in the queue.';
 const _importSaid =
     '"First Album" is out of your library and back in the queue.';
 
-/// What a decided import of four files reads as: one joined an item the
-/// library had, and those at the places [gone] names were deleted since.
+/// What a decided import of four files [by] somebody sent reads as: one joined
+/// an item the library had, and those at the places [gone] names were deleted
+/// since.
 ReviewEntryDetail _decidedImport({
   String title = 'First Album',
   String status = 'applied',
   String kind = 'import',
   int files = 4,
   Set<int> gone = const {},
+  String? by = 'Sam',
 }) => ReviewEntryDetail(
   id: 'rv-1',
   kind: kind,
@@ -55,6 +57,7 @@ ReviewEntryDetail _decidedImport({
   origin: kind == 'import' ? 'upload' : 'rematch',
   title: title,
   trackCount: files,
+  uploadedByName: kind == 'import' ? by : null,
   revertible: true,
   createdAt: DateTime.utc(2026, 7, 1),
   tracks: [
@@ -276,11 +279,7 @@ void main() {
     });
 
     for (final (reason, said) in const [
-      (
-        'songs-gone',
-        'Its songs are not in the library any more, so there is nothing to '
-            'take back.',
-      ),
+      ('songs-gone', 'Its songs are not in the library any more.'),
       (
         'file-changed',
         'Another program changed its files. Scan the library, then try again.',
@@ -545,6 +544,11 @@ void main() {
         _decidedImport(gone: const {0, 1, 2, 3}),
         SemanticsIds.reviewRevert,
       ),
+      (
+        'one whose files stay, the account that sent them deleted',
+        _decidedImport(by: null),
+        SemanticsIds.reviewRevert,
+      ),
     ]) {
       testWidgets('asks nothing of $what', (tester) async {
         final repo = _three()..reviewEntryDetails['rv-1'] = detail;
@@ -638,6 +642,39 @@ void main() {
       expect(find.text(_undoing), findsNothing);
       expect(find.text('2 entries are back in the queue'), findsOneWidget);
     });
+
+    for (final (action, locale, said) in [
+      (
+        SemanticsIds.reviewBulkAsIs,
+        const Locale('en'),
+        '2 entries are back in the queue\n1 is out of your library',
+      ),
+      (
+        SemanticsIds.reviewBulkAsIs,
+        const Locale('es'),
+        '2 entradas vuelven a la cola\n1 ha salido de la biblioteca',
+      ),
+      (
+        SemanticsIds.reviewBulkSkip,
+        const Locale('en'),
+        '2 entries are back in the queue',
+      ),
+    ]) {
+      testWidgets('says how many left the library: $said', (tester) async {
+        final repo = _three()
+          ..reviewEntries = [
+            testReviewEntry('rv-1', title: 'First Album', best: _best),
+            testReviewEntry('rv-2', title: 'Second', kind: 'import'),
+          ];
+        await _app(tester, repo, locale: locale);
+        await _bulk(tester, ['rv-1', 'rv-2'], control: action);
+        await tester.tap(
+          find.text(locale.languageCode == 'es' ? 'Deshacer' : 'Undo'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(said), findsOneWidget);
+      });
+    }
 
     testWidgets('that never reached the server names each entry, and one met '
         'by a busy library is sent again', (tester) async {

@@ -25,11 +25,13 @@ import (
 
 // fileBack is a file an import brought into the library, as its undo finds it: the
 // upload it came with, none once the account that sent it is deleted, its row in the
-// library, "" once it is not there, and whether it is in staging again.
+// library and the folder it lies in, "" once it is not there, and whether it is in
+// staging again.
 type fileBack struct {
 	doc    *reviewTrackDoc
 	upload wdb.Upload
 	file   model.PID
+	folder string
 	staged bool
 }
 
@@ -65,7 +67,7 @@ func (l *Ingest) filesBack(ctx context.Context, entry *wdb.ReviewEntry, payload 
 			if err := l.Settings.checkPathWritable(ctx, string(file.Path)); err != nil {
 				return nil, err
 			}
-			f.file = file.PID
+			f.file, f.folder = file.PID, filepath.Dir(string(file.Path))
 		} else if f.upload.ID != "" {
 			_, err := os.Stat(l.uploadFinalPath(f.upload))
 			f.staged = err == nil
@@ -79,9 +81,10 @@ func (l *Ingest) filesBack(ctx context.Context, entry *wdb.ReviewEntry, payload 
 	return files, nil
 }
 
-// errSongsGone refuses the undo of an import with nothing left of it to take out.
+// errSongsGone refuses the undo of an import with nothing left of it to take out, and
+// a decision over the library's own songs that none of is there to write.
 func errSongsGone() *Error {
-	return &Error{Kind: KindConflict, Msg: "none of the entry's files is in the library any more",
+	return &Error{Kind: KindConflict, Msg: "none of the entry's songs is in the library any more",
 		Params: map[string]string{"reason": "songs-gone"}}
 }
 
@@ -166,8 +169,11 @@ func (l *Ingest) fileAt(ctx context.Context, essence string, places ...string) (
 // takeFilesBack moves files out of the library to where they were staged and says of
 // each that stays why. Where none went and a later try may take one, it refuses.
 func (l *Ingest) takeFilesBack(ctx context.Context, files []fileBack, said *undoWords) error {
-	asked := map[model.PID]*fileBack{}
-	var ask []inbox.TakeBackFile
+	// What else a folder holds follows its files where one call takes them all to one
+	// place, and each goes to a staging folder of its own. So the first of each folder
+	// is asked for by itself, after the others.
+	var firsts, others []inbox.TakeBackFile
+	folders := map[string]bool{}
 	for i := range files {
 		f := &files[i]
 		switch {
@@ -177,25 +183,51 @@ func (l *Ingest) takeFilesBack(ctx context.Context, files []fileBack, said *undo
 		case f.upload.ID == "":
 			said.add(everyones(f.name() + ": the account that sent it is gone, so it stays in the library"))
 		default:
-			asked[f.file] = f
-			ask = append(ask, inbox.TakeBackFile{FilePID: f.file, Dst: l.uploadFinalPath(f.upload)})
+			back := inbox.TakeBackFile{FilePID: f.file, Dst: l.uploadFinalPath(f.upload)}
+			if folders[f.folder] {
+				others = append(others, back)
+			} else {
+				folders[f.folder], firsts = true, append(firsts, back)
+			}
 		}
 	}
-	if len(ask) == 0 {
+	if len(firsts) == 0 {
 		return nil
 	}
 	// Last first: as a book's first part goes WaxBin makes the next its first, and takes
 	// that one for changed for the rest of the call.
-	slices.Reverse(ask)
+	var calls [][]inbox.TakeBackFile
+	if len(others) > 0 {
+		slices.Reverse(others)
+		calls = append(calls, others)
+	}
+	for _, f := range slices.Backward(firsts) {
+		calls = append(calls, []inbox.TakeBackFile{f})
+	}
 	if err := l.stopHere("take back"); err != nil {
 		return err
 	}
+	became := map[model.PID]inbox.TakenBack{}
+	var err error
 	release := l.Roots.holdWatcher()
-	rep, err := l.lib.TakeBack(ctx, ask)
+	for _, call := range calls {
+		var rep *inbox.TakeBackReport
+		rep, err = l.lib.TakeBack(ctx, call)
+		for _, r := range rep.Files {
+			became[r.FilePID] = r
+		}
+		if err != nil {
+			break
+		}
+	}
 	release()
 	var refusal *Error
-	for _, r := range slices.Backward(rep.Files) {
-		f := asked[r.FilePID]
+	for i := range files {
+		f := &files[i]
+		r, got := became[f.file]
+		if !got || f.staged {
+			continue
+		}
 		if r.Code == "" {
 			f.staged = true
 			continue
@@ -423,7 +455,13 @@ func (l *Ingest) settleImport(ctx context.Context, id string) error {
 // brought it back. One with files of others was there, and one older than the entry
 // came back.
 func (l *Ingest) joinedItem(ctx context.Context, entry *wdb.ReviewEntry, payload *reviewPayload, doc *reviewTrackDoc, it *model.ItemView, own []string) (joined, revived bool, err error) {
-	if doc.Was == string(it.PID) || slices.Contains(own, string(it.PID)) {
+	mine := slices.Contains(own, string(it.PID))
+	if !mine && doc.Was == string(it.PID) {
+		if mine, err = l.wasOwn(ctx, entry.ID, doc.Was); err != nil {
+			return false, false, err
+		}
+	}
+	if mine {
 		return false, doc.Was != "", nil
 	}
 	files, err := l.lib.ItemFiles(ctx, it.PID)

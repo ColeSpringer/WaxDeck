@@ -60,6 +60,16 @@ func (l *Ingest) takesBack(ctx context.Context, curator *UserCtx, kind model.Kin
 	return curator != nil && l.CanCurateItem(ctx, curator, apiPID(prefixForKind(kind), pid))
 }
 
+// wasOwn reports whether the item an entry's file was before an undo is the entry's
+// still: not where another entry's file brought it back since and has it as its own.
+func (l *Ingest) wasOwn(ctx context.Context, entryID, pid string) (bool, error) {
+	other, err := l.db.OtherEntryHasItem(ctx, entryID, pid)
+	if err != nil {
+		return false, &Error{Kind: KindInternal, Err: err}
+	}
+	return !other, nil
+}
+
 // takenBack is the items payload's files took back from an earlier life
 // that snap records a write over.
 func takenBack(payload *reviewPayload, snap reviewSnapshot) []string {

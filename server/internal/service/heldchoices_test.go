@@ -565,8 +565,8 @@ func TestAWaitForTheCatalogEndsWithTheChoiceAsItStands(t *testing.T) {
 	}
 	waiting := func(t *testing.T, r heldRig, id string) {
 		t.Helper()
-		if e, p := r.row(t, id); e.Status != reviewPending || p.WaitingApply != heldR1 {
-			t.Fatalf("the entry is %s, waiting to apply %q; want it waiting for the catalog", e.Status, p.WaitingApply)
+		if mbid := applyWaits(t, r.ctx, r.svc, id); mbid != heldR1 {
+			t.Fatalf("the entry waits to apply %q, want %q", mbid, heldR1)
 		}
 	}
 	t.Run("the same song twice", func(t *testing.T) {

@@ -1146,6 +1146,16 @@
       }
     }
   },
+  "reviewUndoneOutCount": "{count, plural, =1{1 is out of your library} other{{count} are out of your library}}",
+  "@reviewUndoneOutCount": {
+    "description": "Line under reviewUndonePendingCount: how many of those entries had files a decision brought into the library, which left it.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "10"
+      }
+    }
+  },
   "reviewUndonePending": "\"{title}\" is back in the queue.",
   "@reviewUndonePending": {
     "description": "Said after a decision was undone and its entry waits for a decision again.",

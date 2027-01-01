@@ -19,12 +19,13 @@ test('reported listens surface in stats and the year in review', async ({ app })
   // these four sessions and nothing else.
   const now = Date.now();
   const hour = 3_600_000;
+  const backdated = new Date(now - 10 * 24 * hour);
   const report = {
     sessions: [
       {
         sessionId: 'e2e-stats-backdated',
         pid,
-        startedAt: new Date(now - 10 * 24 * hour).toISOString(),
+        startedAt: backdated.toISOString(),
         msPlayed: 2 * hour,
         finished: true,
         source: 'live' as const,
@@ -79,11 +80,11 @@ test('reported listens surface in stats and the year in review', async ({ app })
   await app.stats.narrowTo('7d', hoursTotal);
   await expect(app.stats.figure(/\d+m\s+listened/).first()).toBeVisible();
 
-  // The year in review: this year renders with the same nonzero
-  // totals (the year holds every reported session).
+  // The year in review, for the year that holds the two-hour session:
+  // early in January that is the year before the one it opens on. Years
+  // are UTC, the zone of an account that set none.
   await app.stats.openYearInReview();
-  const year = new Date().getFullYear();
-  await expect(app.stats.figure(`${year}`).first()).toBeVisible();
+  await app.stats.showRecapOf(backdated.getUTCFullYear());
   await expect(app.stats.figure(/\d+h \d+m\s+listened/).first()).toBeVisible();
 
   // The server-wide recap aggregates every enrolled listener, which is

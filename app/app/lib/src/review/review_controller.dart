@@ -788,9 +788,14 @@ void reviewMarkUnofficial(
   );
 }
 
-/// How many files of [detail] are in the library: its own, and those that
-/// joined an item of it, but for songs deleted since.
-int reviewLandedFiles(ReviewEntryDetail detail) => detail.tracks.isEmpty
+/// How many files of [detail], an import, a revert takes out of the library:
+/// its own there, and those that joined an item of it, but for songs deleted
+/// since. None once the account that sent them is deleted, which leaves them
+/// nowhere to go back to.
+int reviewReturningFiles(ReviewEntryDetail detail) =>
+    detail.uploadedByName == null
+    ? 0
+    : detail.tracks.isEmpty
     ? detail.trackCount
     : detail.tracks.where((t) => (t.pid != null || t.joined) && !t.gone).length;
 

@@ -149,6 +149,115 @@ func TestAMembersSecondApprovalWritesTheNames(t *testing.T) {
 	}
 }
 
+// The same video downloaded twice, the first approved to the wrong release and
+// undone. Where the second brought the song back it is the second's, and the first
+// decided again joins it. Where the second only joined it the song is the first's
+// still, whose next approval writes it.
+func TestAnUndoneDownloadLeavesTheSongAnotherEntryBroughtBack(t *testing.T) {
+	t.Parallel()
+	const keeps = "already in the library; added to the item that holds it, which keeps its details"
+	open := func(t *testing.T) (context.Context, *Library, *UserCtx, func() string) {
+		ctx, svc, uc := managedUploadFixture(t)
+		return ctx, svc, uc, func() string {
+			id := stagedSingle(t, ctx, svc, uc, "Slow Burn (Official Video)", []string{"Channel"}, nil, nil)
+			withCandidates(t, ctx, svc, id, candidateOver(approvedRelease, approvedGroup, "Wrong Song"), candidateOver(rematchRelease, rematchGroup, "Right Song"))
+			return id
+		}
+	}
+	t.Run("brought back", func(t *testing.T) {
+		t.Parallel()
+		ctx, svc, uc, download := open(t)
+		first := download()
+		approve(t, ctx, svc, uc, first, approvedRelease)
+		pid := entryItem(t, ctx, svc, first).PID
+		takeBack(t, ctx, svc, uc, first)
+		second := download()
+		approve(t, ctx, svc, uc, second, rematchRelease)
+		if it := entryItem(t, ctx, svc, second); it.PID != pid || it.Title != "Right Song" {
+			t.Fatalf("the second download is %s %q, want it to bring %s back as the release has it", it.PID, it.Title, pid)
+		}
+		said := approve(t, ctx, svc, uc, first, approvedRelease)
+		if it := entryItem(t, ctx, svc, first); it.PID != pid || it.Title != "Right Song" {
+			t.Errorf("the song reads %q, want what the second's approval gave it", it.Title)
+		}
+		if len(said.Notes) != 1 || !strings.Contains(said.Notes[0], keeps) {
+			t.Errorf("the first's approval noted %q, want that it joined a song that keeps its details", said.Notes)
+		}
+		// A start that finds the file of an import cut off says the same of it.
+		e := storedEntry(t, ctx, svc, first)
+		_, p := decidedEntry(t, ctx, svc, first)
+		joined, revived, err := svc.Ingest.joinedItem(ctx, &e, &p, &p.Tracks[0], entryItem(t, ctx, svc, first), nil)
+		if !joined || revived || err != nil {
+			t.Errorf("found after a stop: joined %v, brought back %v (%v), want it joined", joined, revived, err)
+		}
+	})
+	t.Run("only joined", func(t *testing.T) {
+		t.Parallel()
+		ctx, svc, uc, download := open(t)
+		first, second := download(), download()
+		approve(t, ctx, svc, uc, first, approvedRelease)
+		if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, second, "as-is", "", "", nil); err != nil {
+			t.Fatal(err)
+		}
+		pid := entryItem(t, ctx, svc, first).PID
+		if it := entryItem(t, ctx, svc, second); it.PID != pid || it.Title != "Wrong Song" {
+			t.Fatalf("the second download is %s %q, want it on %s, which keeps its details", it.PID, it.Title, pid)
+		}
+		takeBack(t, ctx, svc, uc, first)
+		approve(t, ctx, svc, uc, first, rematchRelease)
+		if it := entryItem(t, ctx, svc, first); it.PID != pid || it.Title != "Right Song" {
+			t.Errorf("approved again = %s %q, want %s as the release has it", it.PID, it.Title, pid)
+		}
+	})
+}
+
+// A rematch waiting over a song that left the library, by an undo or a deletion,
+// has nothing to write: approving or marking it is refused and the entry waits. Once
+// the song is back it goes.
+func TestARematchOfASongThatLeftTheLibraryIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, undone := range []bool{true, false} {
+		t.Run(map[bool]string{true: "undone", false: "deleted"}[undone], func(t *testing.T) {
+			t.Parallel()
+			ctx, svc, uc := managedUploadFixture(t)
+			id := stagedSingle(t, ctx, svc, uc, "Slow Burn", []string{"Channel"}, nil, nil)
+			withCandidates(t, ctx, svc, id, candidateOver(approvedRelease, approvedGroup, "Wrong Song"))
+			approve(t, ctx, svc, uc, id, approvedRelease)
+			song := entryItem(t, ctx, svc, id)
+			again, err := svc.Ingest.RematchItem(ctx, uc, itemAPIPID(song))
+			if err != nil {
+				t.Fatal(err)
+			}
+			withCandidates(t, ctx, svc, again, candidateOver(rematchRelease, rematchGroup, "Right Song"))
+			if undone {
+				takeBack(t, ctx, svc, uc, id)
+			} else if _, err := svc.Tools.DeleteItems(ctx, uc, []string{itemAPIPID(song)}, "trash", false); err != nil {
+				t.Fatal(err)
+			}
+			gone, err := svc.lib.Get(ctx, song.PID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, action := range []string{"approve", "unofficial"} {
+				if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, again, action, "", "", nil); KindOf(err) != KindConflict || RefusalParams(err)["reason"] != "songs-gone" {
+					t.Errorf("%s = %v (%v), want it refused as songs-gone", action, err, RefusalParams(err))
+				}
+			}
+			if it, err := svc.lib.Get(ctx, song.PID); err != nil || it.Title != gone.Title || storedEntry(t, ctx, svc, again).Status != reviewPending {
+				t.Errorf("the song reads %q (%v), want %q and the rematch waiting", it.Title, err, gone.Title)
+			}
+			if !undone {
+				return
+			}
+			approve(t, ctx, svc, uc, id, approvedRelease)
+			approve(t, ctx, svc, uc, again, rematchRelease)
+			if it := entryItem(t, ctx, svc, id); it.PID != song.PID || it.Title != "Right Song" {
+				t.Errorf("back in the library and rematched it is %s %q, want %s as the rematch has it", it.PID, it.Title, song.PID)
+			}
+		})
+	}
+}
+
 // An approval undone long after its upload leaves the one copy there is in staging:
 // the time an upload may wait is over, and the janitor leaves it. A discard still
 // removes it.
@@ -730,6 +839,38 @@ func TestWhatLiesBesideAnUndoneSongComesBackWithIt(t *testing.T) {
 	for name, want := range map[string]string{"booklet.pdf": "booklet.pdf", "cover.jpg": "cover.jpg", "album.nfo": "newer"} {
 		if got, err := os.ReadFile(filepath.Join(folder, name)); err != nil || string(got) != want {
 			t.Errorf("%s beside the song = %q (%v), want %q", name, got, err, want)
+		}
+	}
+}
+
+// An album's files go back to a staging folder each, and what lies beside them to one
+// of those, so no folder of the wrong release is left behind without a song.
+func TestWhatLiesBesideAnUndoneAlbumComesBackWithIt(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := managedUploadFixture(t)
+	dir := t.TempDir()
+	id := pendingUnit(t, ctx, svc, uc, unitTrack(t, dir, "u1", "One", "1"), unitTrack(t, dir, "u2", "Two", "2"), unitTrack(t, dir, "u3", "Three", "3"))
+	withCandidates(t, ctx, svc, id, candidateOver(approvedRelease, approvedGroup, "One", "Two", "Three"))
+	beside := []string{"booklet.pdf", "album.nfo", "cover.jpg"}
+	approve(t, ctx, svc, uc, id, approvedRelease)
+	folder := filepath.Dir(string(entryItem(t, ctx, svc, id).Path))
+	for _, name := range beside {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, warnings := takeBack(t, ctx, svc, uc, id); len(warnings) != 0 {
+		t.Errorf("warnings = %q, want none", warnings)
+	}
+	wantStagedAgain(t, ctx, svc, id)
+	if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the folder the album left = %v, want it gone with all it held", err)
+	}
+	approve(t, ctx, svc, uc, id, approvedRelease)
+	folder = filepath.Dir(string(entryItem(t, ctx, svc, id).Path))
+	for _, name := range beside {
+		if got, err := os.ReadFile(filepath.Join(folder, name)); err != nil || string(got) != name {
+			t.Errorf("%s beside the album = %q (%v), want it back", name, got, err)
 		}
 	}
 }

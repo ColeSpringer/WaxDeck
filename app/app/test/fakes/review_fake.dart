@@ -123,6 +123,7 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
       trackCount: e.trackCount,
       libraryPid: e.libraryPid,
       uploadedBy: e.uploadedBy,
+      uploadedByName: e.kind == 'import' ? 'Sam' : null,
       identifying: e.identifying,
       best: e.best,
       appliedMbid: e.appliedMbid,

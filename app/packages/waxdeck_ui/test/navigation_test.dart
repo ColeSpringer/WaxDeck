@@ -401,6 +401,22 @@ void main() {
       });
     }
 
+    testWidgets('a sidebar destination sits in no node of its own, and the '
+        'line between them has none', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _pumpFrame(tester, size: const Size(1400, 900));
+      final list = tester.getSemantics(find.bySemanticsLabel('Home')).parent!;
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Settings')).parent,
+        same(list),
+      );
+      list.visitChildren((node) {
+        expect(node.label, isNotEmpty, reason: '$node');
+        return true;
+      });
+      semantics.dispose();
+    });
+
     testWidgets('the navigation region is named for assistive tech', (
       tester,
     ) async {

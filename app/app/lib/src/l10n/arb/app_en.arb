@@ -7426,9 +7426,9 @@
   "@errorReviewLaterDecision": {
     "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason later-decision: another entry's decision made since stands over some of its tracks. It does not say which, as the entry can be one the reader may not see."
   },
-  "errorReviewSongsGone": "Its songs are not in the library any more, so there is nothing to take back.",
+  "errorReviewSongsGone": "Its songs are not in the library any more.",
   "@errorReviewSongsGone": {
-    "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason songs-gone: none of the files the entry brought into the library is there now, being deleted, in the trash or missing from disk."
+    "description": "Error sentence for a review entry refused with `conflict` and the params' reason songs-gone. For a revert, or the undo on a decision's confirmation: none of the files the entry brought into the library is there now, being deleted, in the trash or missing from disk. For the approval of a rematch, or marking it unofficial: its songs were deleted or taken back out of the library since."
   },
   "errorReviewTrackHeld": "That album already has this song. Open the entry to decide.",
   "@errorReviewTrackHeld": {
@@ -17164,6 +17164,16 @@
       "title": {
         "type": "String",
         "example": "Hell Shell"
+      }
+    }
+  },
+  "reviewUndoneOutCount": "{count, plural, =1{1 is out of your library} other{{count} are out of your library}}",
+  "@reviewUndoneOutCount": {
+    "description": "Line under reviewUndonePendingCount: how many of those entries had files a decision brought into the library, which left it.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "10"
       }
     }
   },

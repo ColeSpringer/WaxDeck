@@ -40,7 +40,7 @@ test.skip(({ browserName }) => browserName === 'webkit', 'Safari runs the JavaSc
 // after the editor has been scrolled end to end (the two agreed). They may
 // only go down: lowering one is the point of a change that does, and a higher
 // number is a regression to fix, not a ceiling to raise.
-const EDITOR_CEILINGS = { platformViews: 1, semanticsNodes: 158 };
+const EDITOR_CEILINGS = { platformViews: 1, semanticsNodes: 150 };
 
 // A fixture track nothing else in the suite edits or sets art on.
 const TRACK = 'Bravo Song';

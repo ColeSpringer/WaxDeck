@@ -233,10 +233,10 @@ class ReviewBulkOutcome {
   /// `ok` is false and it carries some: `reason` `decided` under `conflict` for
   /// an entry already decided, `busy` for one another decision, new search or
   /// revert of it still holds, `later-decision`, `staged-files-gone`,
-  /// `songs-gone` and `file-changed` as `revertReviewEntry` answers them, and
-  /// `track-held` for an `approve` whose album has one of the entry's songs
-  /// already. Values are strings, best-effort, and a client ignores keys it
-  /// does not know.
+  /// `songs-gone` and `file-changed` as `revertReviewEntry` and
+  /// `decideReviewEntry` answer them, and `track-held` for an `approve` whose
+  /// album has one of the entry's songs already. Values are strings,
+  /// best-effort, and a client ignores keys it does not know.
   final Map<String, String>? params;
 
   /// What the single-entry call reports under `warnings`, when `ok` is true:

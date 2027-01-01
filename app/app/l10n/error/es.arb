@@ -88,7 +88,7 @@
   "errorReviewFileChanged": "Otro programa ha modificado sus archivos. Escanea la biblioteca y vuelve a intentarlo.",
   "errorReviewFilesGone": "Sus archivos ya no están, así que no puede volver a la cola.",
   "errorReviewLaterDecision": "Una decisión posterior cambió algunas de las mismas pistas. Revierte primero esa y vuelve a intentarlo.",
-  "errorReviewSongsGone": "Sus canciones ya no están en la biblioteca, así que no hay nada que deshacer.",
+  "errorReviewSongsGone": "Sus canciones ya no están en la biblioteca.",
   "errorReviewTrackHeld": "Ese álbum ya tiene esta canción. Abre la entrada para decidir.",
   "errorReviewWaitsTogether": "Este archivo ha vuelto a la revisión con otros de su entrada. Decide allí sobre la entrada o descártala.",
   "errorServiceUnreachable": "Un servicio externo necesario no ha respondido. Inténtalo más tarde.",

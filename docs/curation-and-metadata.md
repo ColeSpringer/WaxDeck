@@ -335,6 +335,11 @@ release. Decisions:
     by then. Approved again, to the right release this time, it is the
     same song, with its plays, its stars and its places in playlists.
     Edits, lyrics and covers somebody gave it in between are not kept.
+    Where the same recording came in again meanwhile and brought the
+    song back, the song is that entry's: this one's file joins it, and it
+    keeps its details. A rematch still waiting over the song cannot be
+    approved while the song is out of the library, nor can one over a
+    deleted song. **Skip** closes it.
     The files wait for as long as it takes: only a decision or a discard
     ends that. What you kept beside the last song of a folder, such as a
     booklet, goes along and comes back with it.

@@ -168,6 +168,7 @@
   "reviewUndoneBulkShort": "{count, plural, =1{1 cosa no se ha podido restaurar} other{{count} cosas no se han podido restaurar}}",
   "reviewUndoneFailedCount": "{count, plural, =1{1 no se ha podido deshacer} other{{count} no se han podido deshacer}}",
   "reviewUndoneImport": "«{title}» vuelve de la biblioteca a la cola.",
+  "reviewUndoneOutCount": "{count, plural, =1{1 ha salido de la biblioteca} other{{count} han salido de la biblioteca}}",
   "reviewUndonePending": "«{title}» vuelve a la cola.",
   "reviewUndonePendingCount": "{count, plural, =1{1 entrada vuelve a la cola} other{{count} entradas vuelven a la cola}}",
   "reviewUndoneShort": "{count, plural, =1{{title}: deshecha, pero no se ha podido restaurar 1 cosa} other{{title}: deshecha, pero no se han podido restaurar {count} cosas}}",

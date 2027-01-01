@@ -727,6 +727,10 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
     final shown = widget.openEntryId;
     // Read before the rows go: each line said of an entry names it.
     final titles = {for (final entry in _entries) entry.id: entry.title};
+    final takesOut = {
+      for (final entry in _entries)
+        if (entry.kind == 'import' && action != 'skip') entry.id,
+    };
     String of(String id, String said) => entrySaid(l10n, titles[id], said);
     try {
       final outcomes = ids.isEmpty
@@ -782,6 +786,7 @@ class _ReviewScreenState extends ConsumerState<ReviewScreen>
                     back,
                     asked,
                     titles: titles,
+                    takesOut: takesOut,
                     confirmed: took.first,
                   ),
                 ),

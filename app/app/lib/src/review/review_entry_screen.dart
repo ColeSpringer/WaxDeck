@@ -461,7 +461,8 @@ Future<T> _underWay<T>(
 
 /// A bulk confirmation's Undo: takes back every one of [entryIds] in one
 /// call, and says what came of them as the decision was said, good news and
-/// then one problem. [titles] names them, and [confirmed] is what the
+/// then one problem. [titles] names them, [takesOut] is those of them whose
+/// files the decision brought into the library, and [confirmed] is what the
 /// confirmation was about. One whose own decision or revert is out is left
 /// to that.
 Future<void> undoReviewBulk(
@@ -470,6 +471,7 @@ Future<void> undoReviewBulk(
   List<String> entryIds,
   AskedFrom asked, {
   required Map<String, String?> titles,
+  required Set<String> takesOut,
   required String confirmed,
 }) {
   asked.settled(ShellChannel.review, confirmed);
@@ -479,7 +481,7 @@ Future<void> undoReviewBulk(
       if (!out.contains(PendingAction.reviewEntry(id))) id,
   ];
   if (ids.isEmpty) return Future<void>.value();
-  return _takeBackAll(container, l10n, ids, asked.again(), titles);
+  return _takeBackAll(container, l10n, ids, asked.again(), titles, takesOut);
 }
 
 Future<void> _takeBackAll(
@@ -488,6 +490,7 @@ Future<void> _takeBackAll(
   List<String> ids,
   AskedFrom asked,
   Map<String, String?> titles,
+  Set<String> takesOut,
 ) => container.read(pendingActionsProvider.notifier).runAll(
   [
     for (final id in ids) ...[
@@ -522,7 +525,7 @@ Future<void> _takeBackAll(
         // Nowhere else takes them all back at once.
         actionLabel: l10n.commonRetry,
         onAction: () => unawaited(
-          _takeBackAll(container, l10n, ids, asked.again(), titles),
+          _takeBackAll(container, l10n, ids, asked.again(), titles, takesOut),
         ),
       );
       return;
@@ -536,8 +539,15 @@ Future<void> _takeBackAll(
       settleReviewEntry(asked, o.entryId);
     }
     if (back.isNotEmpty) {
+      // Files that stayed are among the warnings.
+      final out = back
+          .where((o) => o.warnings.isEmpty && takesOut.contains(o.entryId))
+          .length;
       asked.say(
-        l10n.reviewUndonePendingCount(back.length),
+        [
+          l10n.reviewUndonePendingCount(back.length),
+          if (out > 0) l10n.reviewUndoneOutCount(out),
+        ].join('\n'),
         about: NotificationKind.reviewQueue,
         channel: ShellChannel.reviewUndo,
         subject: back.first.entryId,
@@ -588,7 +598,7 @@ Future<void> _takeBackAll(
       // Nothing of a screen's is sent again.
       mounted: () => true,
       retry: (again) => unawaited(
-        _takeBackAll(container, l10n, again, asked.again(), titles),
+        _takeBackAll(container, l10n, again, asked.again(), titles, takesOut),
       ),
     );
   },
@@ -1000,7 +1010,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
         takesOut: takesOut,
       );
     }
-    final files = takesOut ? reviewLandedFiles(detail) : 0;
+    final files = takesOut ? reviewReturningFiles(detail) : 0;
     if (files > 0) {
       final confirmed = await showPlainConfirm(
         context,

@@ -603,7 +603,9 @@ paths:
             its unit cannot
             enter the library (the message says why), or the decision
             names a `mediaType` other than the entry's own once part of
-            the unit is in the library (`mediumFixed`).
+            the unit is in the library (`mediumFixed`), or it approves or
+            marks a `match` entry whose songs have all left the library since
+            (`params.reason` `songs-gone`).
             `read-only`: the server is in read-only mode, or the library
             an upload or acquisition was staged for is read-only.
             `catalog-busy`: another job holds the catalog's shared
@@ -2019,8 +2021,8 @@ components:
             `decided` under `conflict` for an entry already decided,
             `busy` for one another decision, new search or revert of it
             still holds, `later-decision`, `staged-files-gone`,
-            `songs-gone` and `file-changed` as
-            `revertReviewEntry` answers them, and `track-held` for an
+            `songs-gone` and `file-changed` as `revertReviewEntry` and
+            `decideReviewEntry` answer them, and `track-held` for an
             `approve` whose album has one of the entry's songs already.
             Values are strings, best-effort, and a client ignores keys it
             does not know.

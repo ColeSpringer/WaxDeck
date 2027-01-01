@@ -1174,6 +1174,11 @@ class _WaxSidebarState extends State<WaxSidebar> {
                   // The list scrolls: a long secondary section on a short
                   // window would otherwise overflow rather than reach.
                   child: ListView(
+                    // No place in a count, as on the rail: each index is a
+                    // semantics node around its row that says nothing, and
+                    // the divider's is an empty one.
+                    addSemanticIndexes: false,
+                    semanticChildCount: 0,
                     padding: const EdgeInsets.symmetric(
                       horizontal: WaxSpace.s8,
                     ),

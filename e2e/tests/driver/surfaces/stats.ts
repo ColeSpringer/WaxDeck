@@ -4,7 +4,7 @@ import { expect, Locator } from '@playwright/test';
 import { SemanticsIds, sem } from '../../semantics-ids';
 import { Surface } from '../context';
 import { T } from '../budgets';
-import { clickThrough, clickToward, wheelIntoReach, wheelIntoView } from '../gestures';
+import { clickOnceThrough, clickThrough, clickToward, wheelIntoReach, wheelIntoView } from '../gestures';
 
 /// The media the page's switch scopes it to, as the wire names them.
 export type StatsMedia = 'music' | 'podcast' | 'audiobook' | 'radio';
@@ -72,6 +72,15 @@ export class Stats extends Surface {
     const door = this.ctx.page.locator(sem(SemanticsIds.openYearInReview));
     await wheelIntoView(this.ctx.page, door, { by: 1_200 });
     await clickThrough(door, this.ctx.page.locator(sem(SemanticsIds.yirPersonal)));
+  }
+
+  /// Hold the recap to [year], stepping back once where it opened on the
+  /// year after.
+  async showRecapOf(year: number): Promise<void> {
+    const shown = (y: number) => this.figure(new RegExp(`^${y}$`)).first();
+    await expect(shown(year).or(shown(year + 1)).first()).toBeVisible();
+    if (await shown(year).isVisible()) return;
+    await clickOnceThrough(this.ctx.page.locator(sem(SemanticsIds.yirPrevYear)), shown(year));
   }
 
   /// Switch the recap to the server-wide view.

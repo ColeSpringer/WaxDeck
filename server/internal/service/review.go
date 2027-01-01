@@ -888,6 +888,12 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 		}
 	}
 
+	if (action == "approve" || action == "unofficial") && e.Kind == reviewKindMatch {
+		if err := l.refuseAllGone(ctx, payload.Tracks); err != nil {
+			return wdb.ReviewEntry{}, DecisionWords{}, err
+		}
+	}
+
 	if action == "discard" && e.Kind == reviewKindImport {
 		rows, err := l.db.ListUploadsByReviewEntry(ctx, e.ID)
 		if err != nil {
@@ -1038,6 +1044,24 @@ func (l *Ingest) decideReviewEntry(ctx context.Context, uc *UserCtx, id, action,
 	decided = true
 	l.notifyReview(ctx, e.ID, e.UploadedBy, e.Origin, reviewNoJoin)
 	return e, saidWords(warnings), nil
+}
+
+// refuseAllGone refuses to write over tracks the library held when their entry was
+// opened where every one left it since, by an undo of the import that brought it in or
+// a deletion: nobody would have what reads applied.
+func (l *Ingest) refuseAllGone(ctx context.Context, tracks []reviewTrackDoc) error {
+	pids := make([]model.PID, len(tracks))
+	for i, doc := range tracks {
+		pids[i] = model.PID(doc.PID)
+	}
+	items, err := l.lib.GetMany(ctx, pids)
+	if err != nil {
+		return classify(err)
+	}
+	if len(pids) == 0 || slices.ContainsFunc(items, func(it *model.ItemView) bool { return !archived(it) }) {
+		return nil
+	}
+	return errSongsGone()
 }
 
 // markDecided records a decision on e: its status, when, and who (empty

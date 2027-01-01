@@ -680,6 +680,22 @@ func (d *DB) OtherEntryNamesFile(ctx context.Context, id, filePID string) (bool,
 	return named, nil
 }
 
+// OtherEntryHasItem reports whether a decision that stands, but of id, has an item as
+// its own: one its files made or brought back, where those that joined one do not.
+func (d *DB) OtherEntryHasItem(ctx context.Context, id, pid string) (bool, error) {
+	var has bool
+	err := d.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM review_entries r
+		WHERE r.id != ? AND r.kind = 'import' AND r.status IN ('applied', 'auto-applied', 'as-is', 'unofficial')
+			AND instr(r.payload, ?) > 0 AND json_valid(r.payload) AND EXISTS (
+				SELECT 1 FROM json_each(r.payload, '$.tracks') t
+				WHERE json_extract(t.value, '$.pid') = ? AND COALESCE(json_extract(t.value, '$.joined'), 0) = 0
+					AND COALESCE(json_extract(t.value, '$.held'), 0) = 0))`, id, pid, pid).Scan(&has)
+	if err != nil {
+		return false, fmt.Errorf("db: looking for the entry of an item: %w", err)
+	}
+	return has, nil
+}
+
 func (d *DB) reviewEntryIDs(ctx context.Context, what, query string, args ...any) ([]string, error) {
 	rows, err := d.r.QueryContext(ctx, query, args...)
 	if err != nil {

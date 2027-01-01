@@ -1295,14 +1295,18 @@ func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, 
 		return warnings, err
 	}
 	// What an earlier attempt created is this entry's own, as is what it was
-	// before an undo: a retried decide lands the rest of a book onto it.
+	// before an undo (wasOwn): a retried decide lands the rest of a book onto it.
 	owned := map[string]bool{}
 	var rest []int
 	for i, doc := range payload.Tracks {
 		if doc.PID == "" && !doc.Imported && !doc.Held {
 			rest = append(rest, i)
-			if doc.Was != "" {
-				owned[doc.Was] = true
+			if doc.Was != "" && !owned[doc.Was] {
+				own, err := l.wasOwn(ctx, entry.ID, doc.Was)
+				if err != nil {
+					return warnings, err
+				}
+				owned[doc.Was] = own
 			}
 			continue
 		}
