@@ -114,11 +114,11 @@ const _goodNews = <_GoodNews>[
   (
     file: 'lib/src/review/review_entry_screen.dart',
     member: '_takeBack',
-    words: 'reviewUndoneShortImport',
+    words: 'reviewUndoneImport',
     keptBy: '_warnDecided',
     why:
-        'the import was taken back and is still in the library, which is all '
-        'it says where some of its tags or its cover could not be put back',
+        'the import was taken back and waits in the queue again, which is all '
+        'it says where a file of it stayed in the library',
   ),
 ];
 

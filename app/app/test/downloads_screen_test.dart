@@ -583,6 +583,25 @@ void main() {
         );
       }
     });
+
+    testWidgets('one the library no longer lists, as a song back in review, '
+        'keeps its title', (tester) async {
+      await pump(
+        tester,
+        stored: const <DownloadedItem>[
+          DownloadedItem(
+            pid: 'tr-01JZX5N8QW3F4V9T2B7KDGONE001',
+            sizeBytes: 2048,
+            files: 1,
+            complete: true,
+            title: 'Bohemian Rhapsody',
+          ),
+        ],
+      );
+
+      expect(find.text('Bohemian Rhapsody'), findsOneWidget);
+      expect(find.textContaining('tr-01JZX5N8'), findsNothing);
+    });
   });
 
   group('transfers in flight', () {

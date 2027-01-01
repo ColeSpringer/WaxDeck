@@ -8,10 +8,9 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
-import '../library/item_delete.dart' show notesSaid;
+import '../library/item_delete.dart' show canDeleteItems, notesSaid;
 import '../media_view.dart';
 import '../notifications/notifications_controller.dart';
-import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/async_box_face.dart';
 import '../shell/async_face.dart';
@@ -179,9 +178,6 @@ class ReviewEntryView extends ConsumerStatefulWidget {
 /// decided bar or the confirmation's undo alike.
 const _revertWork = 'revert';
 
-/// What an undone import's Rematch runs as, from its page or the message.
-const _rematchWork = 'rematch';
-
 /// What the pane's Approve runs as, whichever decision its answer maps
 /// to: the queue's `a` on the entry the pane shows runs as it too, so
 /// the button draws busy for either.
@@ -246,6 +242,7 @@ void showReviewDecided(
                   entryId,
                   asked,
                   title: decided.entry.title,
+                  takesOut: _takesOut(decided.entry),
                 ),
               )
             : null,
@@ -331,6 +328,7 @@ Future<void> _undoDecision(
   String entryId,
   AskedFrom asked, {
   required String? title,
+  required bool takesOut,
 }) {
   asked.settled(ShellChannel.review, entryId);
   return _takeBack(
@@ -340,13 +338,21 @@ Future<void> _undoDecision(
     asked.again(),
     title: title,
     what: l10n.reviewUndo,
+    takesOut: takesOut,
   );
 }
+
+/// Whether taking [entry]'s decision back takes its files out of the
+/// library: those an upload or a download brought in. Files it held before
+/// stay, and a skip brought none.
+bool _takesOut(ReviewEntry entry) =>
+    entry.kind == 'import' && entry.status != 'skipped';
 
 /// Takes the decision on [entryId] back under the entry's lock, as its own
 /// bar and a confirmation's undo both do, and says that it runs, then what
 /// came of it. The entry is held meanwhile, since an unwatched one is gone
-/// before its refresh. [what] is what a refusal calls the work.
+/// before its refresh. [what] is what a refusal calls the work, and
+/// [takesOut] as [_takesOut] says.
 ///
 /// None of it takes the bar from a decision confirmed meanwhile, whose own
 /// undo that has: it waits, and names its entry.
@@ -357,6 +363,7 @@ Future<void> _takeBack(
   AskedFrom asked, {
   required String? title,
   required String what,
+  required bool takesOut,
 }) => container.read(pendingActionsProvider.notifier).runAll(
   [
     PendingAction.reviewEntry(entryId),
@@ -370,17 +377,10 @@ Future<void> _takeBack(
       (_, _) {},
     );
     final ReviewDecideResult undone;
-    final ReviewEntryDetail? left;
     try {
-      (undone, left) = await _underWay(asked, l10n, [entryId], () async {
-        final undone = await entry.read().revert();
-        return (
-          undone,
-          undone.entry.status == 'pending'
-              ? null
-              : await _leftOf(container, entryId),
-        );
-      });
+      undone = await _underWay(asked, l10n, [
+        entryId,
+      ], () => entry.read().revert());
     } on WaxDeckApiException catch (e) {
       // On screen, the entry has its own Revert.
       final shown = asked.isAt(location);
@@ -403,6 +403,7 @@ Future<void> _takeBack(
                   asked.again(),
                   title: title,
                   what: what,
+                  takesOut: takesOut,
                 ),
               )
             : null,
@@ -412,72 +413,23 @@ Future<void> _takeBack(
       entry.close();
     }
     settleReviewEntry(asked, entryId);
-    final rematches = left != null && reviewRematchTrack(left) != null;
-    // On screen, the entry is open, and has its own Rematch.
+    // On screen, the entry is open.
     final shown = asked.isAt(location);
     asked.say(
-      undone.entry.status == 'pending'
-          ? l10n.reviewUndonePending(name)
-          : left == null
-          ? l10n.reviewUndonePlain(name)
-          : _undoneText(l10n, left, short: undone.warnings.isNotEmpty),
+      // Files that stayed are among the warnings.
+      takesOut && undone.warnings.isEmpty
+          ? l10n.reviewUndoneImport(name)
+          : l10n.reviewUndonePending(name),
       about: NotificationKind.reviewQueue,
       location: location,
       channel: ShellChannel.reviewUndo,
       subject: entryId,
-      actionLabel: shown
-          ? null
-          : rematches
-          ? l10n.metadataRematch
-          : l10n.commonOpen,
-      onAction: shown
-          ? null
-          : rematches
-          ? () => unawaited(
-              _rematchUndone(
-                container,
-                l10n,
-                entryId,
-                asked.again(),
-                title: title,
-              ),
-            )
-          : () => asked.goTo(location),
+      actionLabel: shown ? null : l10n.commonOpen,
+      onAction: shown ? null : () => asked.goTo(location),
     );
     _warnDecided(asked, l10n, entryId, undone, undone: true);
   },
 );
-
-/// [entryId] as an import taken back left it, which alone says which of its
-/// songs are there: the revert's own answer names none. Null where it cannot
-/// be read.
-Future<ReviewEntryDetail?> _leftOf(
-  ProviderContainer container,
-  String entryId,
-) async {
-  try {
-    return await container.read(repositoryProvider).getReviewEntry(entryId);
-  } on WaxDeckApiException {
-    return null;
-  }
-}
-
-/// What taking [detail], an import, back left, on the message and on its own
-/// page alike. [short] where not all of it could be put back, which is said
-/// under it.
-String _undoneText(
-  AppLocalizations l10n,
-  ReviewEntryDetail detail, {
-  required bool short,
-}) {
-  final title = detail.title ?? l10n.reviewUntitled;
-  if (detail.tracks.isNotEmpty && detail.tracks.every((t) => t.gone)) {
-    return l10n.reviewUndoneGone(title);
-  }
-  return short
-      ? l10n.reviewUndoneShortImport(title)
-      : l10n.reviewUndoneImport(title);
-}
 
 /// Whether an undo refused with [error] may be taken when it is sent again:
 /// not one the server will answer the same of the entry.
@@ -506,58 +458,6 @@ Future<T> _underWay<T>(
     asked.settledAll(ShellChannel.reviewUndo, entryIds);
   }
 }
-
-/// Matches an undone import's files again, as the editor's Rematch does for
-/// one of its tracks, and opens the entry that made: at once for a visitor
-/// still where they asked, and from the message for one who left.
-Future<void> _rematchUndone(
-  ProviderContainer container,
-  AppLocalizations l10n,
-  String entryId,
-  AskedFrom asked, {
-  required String? title,
-}) => container.read(pendingActionsProvider.notifier).run(
-  PendingAction.reviewAction(entryId, _rematchWork),
-  () async {
-    final location = WaxRoute.reviewEntry(entryId);
-    final repository = container.read(repositoryProvider);
-    var subject = 'rematch:$entryId';
-    try {
-      final track = reviewRematchTrack(
-        await repository.getReviewEntry(entryId),
-      );
-      // Its tracks were deleted since: the entry shows what is left.
-      if (track == null) return asked.goTo(location);
-      // The editor's own, so that a rematch from either settles both.
-      subject = 'rematch:$track';
-      final opened = WaxRoute.reviewEntry(await repository.rematchItem(track));
-      asked.settledAll(ShellChannel.metadata, [subject, 'rematch:$entryId']);
-      if (!asked.left) return asked.goTo(opened);
-      asked.say(
-        l10n.metadataQueuedForIdentification,
-        about: NotificationKind.reviewQueue,
-        location: opened,
-        channel: ShellChannel.metadata,
-        subject: subject,
-        actionLabel: l10n.commonOpenReview,
-        onAction: () => asked.goTo(opened),
-      );
-    } on WaxDeckApiException catch (e) {
-      asked.failed(
-        explainError(l10n, e),
-        about: NotificationKind.reviewQueue,
-        location: location,
-        channel: ShellChannel.metadata,
-        subject: subject,
-        name: l10n.bellNameOf(
-          title ?? l10n.reviewUntitled,
-          l10n.metadataRematch,
-        ),
-        nameOnBar: !asked.isAt(location),
-      );
-    }
-  },
-);
 
 /// A bulk confirmation's Undo: takes back every one of [entryIds] in one
 /// call, and says what came of them as the decision was said, good news and
@@ -636,13 +536,8 @@ Future<void> _takeBackAll(
       settleReviewEntry(asked, o.entryId);
     }
     if (back.isNotEmpty) {
-      final waiting = back.where((o) => o.status == 'pending').length;
-      final kept = back.length - waiting;
       asked.say(
-        [
-          if (waiting > 0) l10n.reviewUndonePendingCount(waiting),
-          if (kept > 0) l10n.reviewUndoneImportCount(kept),
-        ].join('\n'),
+        l10n.reviewUndonePendingCount(back.length),
         about: NotificationKind.reviewQueue,
         channel: ShellChannel.reviewUndo,
         subject: back.first.entryId,
@@ -1086,30 +981,51 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     if (confirmed && mounted) await _decide('discard');
   }
 
-  /// The decided bar's Revert, or Reopen on a skipped entry. On an entry the
-  /// screen is leaving, the confirmation's undo.
-  Future<void> _revert() {
+  /// The decided bar's Revert, which asks first where files leave the
+  /// library, or Reopen on a skipped entry. On an entry the screen is
+  /// leaving, the confirmation's undo.
+  Future<void> _revert() async {
     final l10n = context.l10n;
     final container = ProviderScope.containerOf(context, listen: false);
     final detail = ref.read(reviewEntryProvider(widget.entryId)).value;
-    return widget.leaving
-        ? _undoDecision(
-            container,
-            l10n,
-            widget.entryId,
-            _asked(),
-            title: detail?.title,
-          )
-        : _takeBack(
-            container,
-            l10n,
-            widget.entryId,
-            _asked(),
-            title: detail?.title,
-            what: detail?.status == 'skipped'
-                ? l10n.reviewActionReopen
-                : l10n.reviewActionRevert,
-          );
+    if (detail == null) return;
+    final takesOut = _takesOut(detail);
+    if (widget.leaving) {
+      return _undoDecision(
+        container,
+        l10n,
+        widget.entryId,
+        _asked(),
+        title: detail.title,
+        takesOut: takesOut,
+      );
+    }
+    final files = takesOut ? reviewLandedFiles(detail) : 0;
+    if (files > 0) {
+      final confirmed = await showPlainConfirm(
+        context,
+        title: l10n.reviewRevertTitle,
+        message: l10n.reviewRevertBody(
+          files,
+          detail.title ?? l10n.reviewUntitled,
+        ),
+        confirmLabel: l10n.reviewActionRevert,
+        confirmSemanticsId: SemanticsIds.confirmAccept,
+        cancelSemanticsId: SemanticsIds.confirmCancel,
+      );
+      if (!confirmed || !mounted) return;
+    }
+    return _takeBack(
+      container,
+      l10n,
+      widget.entryId,
+      _asked(),
+      title: detail.title,
+      what: detail.status == 'skipped'
+          ? l10n.reviewActionReopen
+          : l10n.reviewActionRevert,
+      takesOut: takesOut,
+    );
   }
 
   /// The keys of a page of its own, each the control it stands for, so
@@ -1248,6 +1164,7 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
                 busyBy: (action) => pending.contains(
                   PendingAction.reviewAction(widget.entryId, action),
                 ),
+                mayDiscard: !value.returned || canDeleteItems(ref),
                 onApprove: _approve,
                 onDecide: (action) => unawaited(
                   action == 'discard' ? _discard() : _decide(action),
@@ -1340,50 +1257,6 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
     );
   }
 
-  /// What taking an import back left, for whoever missed the message, and
-  /// the way to match its files again.
-  Widget _undone(ReviewEntryDetail detail) {
-    final l10n = context.l10n;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        WaxBanner(
-          glyph: WaxIcons.info,
-          semanticsId: SemanticsIds.reviewUndone,
-          message: _undoneText(l10n, detail, short: detail.warnings.isNotEmpty),
-        ),
-        // Under the words rather than beside them, where a phone's width
-        // leaves them none.
-        if (reviewRematchTrack(detail) != null) ...<Widget>[
-          const SizedBox(height: WaxSpace.s8),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: WaxButton(
-              label: l10n.metadataRematch,
-              kind: WaxButtonKind.tonal,
-              icon: WaxIcons.search,
-              semanticsId: SemanticsIds.reviewRematch,
-              busy: ref
-                  .watch(pendingActionsProvider)
-                  .contains(
-                    PendingAction.reviewAction(widget.entryId, _rematchWork),
-                  ),
-              onPressed: () => unawaited(
-                _rematchUndone(
-                  ProviderScope.containerOf(context, listen: false),
-                  l10n,
-                  widget.entryId,
-                  _asked(),
-                  title: detail.title,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
   /// In the candidates' place where nothing was searched, for the reason
   /// [message] gives.
   Widget _skipped(String message) => Semantics(
@@ -1471,19 +1344,11 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
                           ),
                         ),
                       ],
-                    if (detail.status == 'reverted')
-                      Padding(
-                        padding: const EdgeInsets.only(top: WaxSpace.s16),
-                        child: _undone(detail),
-                      ),
                     if (detail.status != 'pending' &&
                         detail.warnings.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: WaxSpace.s16),
-                        child: _DecisionWarnings(
-                          warnings: detail.warnings,
-                          undone: detail.status == 'reverted',
-                        ),
+                        child: _DecisionWarnings(warnings: detail.warnings),
                       ),
                     if (detail.coverOwed case final owed?)
                       Padding(
@@ -1701,13 +1566,11 @@ class _ReviewEntryViewState extends ConsumerState<ReviewEntryView> {
 
 /// What the decision that stands could not do, a line each, for as long as
 /// it stands: the message that said it is gone by now, and an entry that
-/// applied itself had none. On an entry [undone], what taking it back could
-/// not restore.
+/// applied itself had none.
 class _DecisionWarnings extends StatelessWidget {
-  const _DecisionWarnings({required this.warnings, required this.undone});
+  const _DecisionWarnings({required this.warnings});
 
   final List<String> warnings;
-  final bool undone;
 
   @override
   Widget build(BuildContext context) {
@@ -1719,9 +1582,7 @@ class _DecisionWarnings extends StatelessWidget {
       children: <Widget>[
         WaxBanner(
           tone: WaxBannerTone.caution,
-          message: undone
-              ? context.l10n.reviewUndoneWarnings
-              : context.l10n.reviewDecisionWarnings,
+          message: context.l10n.reviewDecisionWarnings,
         ),
         const SizedBox(height: WaxSpace.s8),
         WaxProse.block(
@@ -1859,6 +1720,7 @@ class _ActionBar extends StatelessWidget {
     required this.answer,
     required this.busy,
     required this.busyBy,
+    required this.mayDiscard,
     required this.onApprove,
     required this.onDecide,
     required this.onRevert,
@@ -1874,6 +1736,10 @@ class _ActionBar extends StatelessWidget {
   /// busy and no other takes a press.
   final bool busy;
   final bool Function(String action) busyBy;
+
+  /// Whether the caller may throw the staged files away: those that were in
+  /// the library want the right a delete there does.
+  final bool mayDiscard;
   final VoidCallback onApprove;
   final void Function(String action) onDecide;
   final VoidCallback onRevert;
@@ -1892,7 +1758,7 @@ class _ActionBar extends StatelessWidget {
     final held = detail.tracks.any(
       (t) => const {'content', 'id'}.contains(t.duplicate?.kind),
     );
-    final staged = reviewMediumChangeable(detail.origin);
+    final discards = reviewMediumChangeable(detail.origin) && mayDiscard;
     final discard = WaxButton(
       label: l10n.reviewActionDiscard,
       kind: WaxButtonKind.destructive,
@@ -1941,7 +1807,7 @@ class _ActionBar extends StatelessWidget {
                 children: <Widget>[
                   // Throwing the staged files away comes first when the
                   // library already holds them.
-                  if (staged && held) discard,
+                  if (discards && held) discard,
                   WaxButton(
                     label: l10n.reviewActionApprove,
                     semanticsId: SemanticsIds.reviewApprove,
@@ -1965,7 +1831,7 @@ class _ActionBar extends StatelessWidget {
                     busy: busyBy('skip'),
                     onPressed: busy ? null : () => onDecide('skip'),
                   ),
-                  if (staged && !held) discard,
+                  if (discards && !held) discard,
                 ],
               ),
       ),

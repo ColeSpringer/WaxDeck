@@ -64,8 +64,8 @@ set of permission toggles:
   account may hold in staging at once (acquired bytes count against it
   too). It is a limit on the queue, not on what the account has
   contributed: importing a staged upload into the library frees the room
-  it held, and nothing here bounds how much somebody adds to the library
-  over time.
+  it held, for good even where the import is reverted later, and nothing
+  here bounds how much somebody adds to the library over time.
 - **Download** - fetch original files for offline use: the app's
   downloads, the Subsonic `download` verb, and a share link's download
   offer. In the Details sheet of an item that holds copies it also
@@ -73,7 +73,11 @@ set of permission toggles:
   Streaming a file a client plays natively still sends its original
   bytes; that is what direct play is.
 - **Delete** - delete visible library items to the trash. Permanent
-  deletion is always admin-only.
+  deletion is always admin-only, but for what an account sent in itself:
+  a decision of its own taken back puts those files back in review, and
+  with this grant it can discard them there for good. Without it the
+  account can still take the decision back and decide again, and the
+  files wait until it does or somebody who may delete discards them.
 - **Explicit content** - see and play content marked explicit. Turning
   this off hides every song marked so and every podcast show and episode
   its feed flags, and an album or an artist with nothing else to show. A
@@ -295,7 +299,8 @@ fetches again for the entries still pending, and the pictures of entries
 whose files are still staged, which their rows go without until the
 files land. Losing `review-covers` costs the covers approvals replaced:
 reverting such an approval then leaves its cover in place. Uploads
-waiting for review are not in a backup either.
+waiting for review are not in a backup either, those an Undo took back
+out of the library included.
 
 **A library's files** are a zip of their own for each library, off until
 you turn it on under Backups > What to back up, the podcast downloads
@@ -789,9 +794,12 @@ Staging never needs manual sweeping: stalled
 transfers and staged files nobody decides on are reclaimed a week
 after the session opened, their pending or skipped review entries
 discarded with them (a partly landed unit's are kept for its
-decision). Granting upload rights and setting quotas is covered above,
-and the upload flow itself, grouping, and the review pipeline are in
-the [curation guide](curation-and-metadata.md).
+decision). Files that an Undo or a Revert took back out of the library
+are never reclaimed, since staging then holds the only copy: they stay
+until somebody decides on them or discards them. Granting upload rights
+and setting quotas is covered above, and the upload flow itself,
+grouping, and the review pipeline are in the
+[curation guide](curation-and-metadata.md).
 
 Three bounds apply whatever the per-account quota says, and none of
 them is configurable: one upload may declare at most 16 GiB, one
@@ -1282,8 +1290,9 @@ organize runs and their undos, unfolds, library removals, emptying the
 trash)
 with their progress and, once they end, what they did. A running job is
 listed however many newer ones came after it; finished jobs that answer
-their own request (an upload's imports, deletes, restores, trash purges)
-are left out, and only the 20 newest finished jobs are shown. A job on
+their own request (an upload's imports and their undoing, deletes,
+restores, trash purges) are left out, and only the 20 newest finished
+jobs are shown. A job on
 one target, such as an enrichment of one item or the watcher's scan of
 one library, is listed by that target's name only while it runs, except
 a kind change, an organize undo and a library removal, which stay listed
@@ -1313,9 +1322,9 @@ running job, which keeps what it did. Every other job runs
 to its end: a kind change, a library removal, an unfold, an organize
 run or its undo, the rescan a library's media change starts (stopped
 part way, it would leave files in the old class), marking a library's
-gone files missing, the per-request jobs (an upload's imports, deletes,
-restores, emptying the trash, purges), and a scan or enrichment run
-inside other work, such as a single item's enrichment or the watcher's
+gone files missing, the per-request jobs (an upload's imports and their
+undoing, deletes, restores, emptying the trash, purges), and a scan or
+enrichment run inside other work, such as a single item's enrichment or the watcher's
 scan of a folder, which ends with that work
 (`POST /api/v1/jobs/{pid}/cancel` answers these with `conflict`).
 

@@ -226,8 +226,8 @@ func TestAnUnmatchedDownloadTakesTheSuggestedArtistAndTitle(t *testing.T) {
 	}
 	wantSingleAlbum(t, h, "How Ya Livin'", "Nas")
 
-	// Downloaded again, the same audio is held where the first one's
-	// delivered tags put it, though its item now reads otherwise.
+	// Downloaded again, the same audio is held where the name the first was
+	// kept under put it.
 	twice := acquireOneAs(t, h, h.token, map[string]any{"url": suggested, "mediaType": "music"})
 	wantHeld(t, decideAs(t, h, h.token, twice, map[string]any{"action": "as-is", "useSuggested": true}))
 	if it := h.itemTitled(t, h.token, "How Ya Livin'"); deref(it.Artist) != "Nas" {
@@ -240,7 +240,10 @@ func TestAnUnmatchedDownloadTakesTheSuggestedArtistAndTitle(t *testing.T) {
 	if s := getReview(t, h, joined).Suggested; s == nil {
 		t.Fatal("the second download offered no suggestion")
 	}
-	wantHeld(t, decideAs(t, h, h.token, joined, map[string]any{"action": "as-is", "useSuggested": true}))
+	said := decideAs(t, h, h.token, joined, map[string]any{"action": "as-is", "useSuggested": true}).Notes
+	if said == nil || !strings.Contains(strings.Join(*said, "\n"), "added to the item that holds it, which keeps its details") {
+		t.Errorf("decision notes = %v, want another copy of the item", said)
+	}
 	held := h.itemTitled(t, h.token, "Nas - One Mic")
 	if a := deref(held.Artist); a != "Blue Room Records" {
 		t.Errorf("held item artist = %q, want its own", a)

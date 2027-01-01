@@ -91,6 +91,7 @@
   "toolsJobRestore": "Restauración",
   "toolsJobScan": "Escaneo de la biblioteca",
   "toolsJobSetKind": "Cambio de tipo",
+  "toolsJobTakeBack": "Devolución a revisión",
   "toolsJobTargeted": "{job}: {target}",
   "toolsJobUnfold": "Separación de nombres",
   "toolsJobsCleared": "{count, plural, =1{Se ha borrado 1 trabajo de la biblioteca} other{Se han borrado {count} trabajos de la biblioteca}}",

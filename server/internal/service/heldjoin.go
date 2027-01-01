@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -28,7 +29,7 @@ type heldJoin struct {
 	// names is the title, album artist and year its songs state, for the ones
 	// that join it: under the release's own a song would read otherwise than the
 	// rest. None where it holds the entry's songs alone, which take the release's.
-	names map[string]string
+	names *albumNames
 	// songs is those the match pairs, and already the ones of them it has: a
 	// second copy of one would be listed twice, so nothing joins then.
 	songs, already []heldSong
@@ -115,7 +116,7 @@ func (l *Ingest) planJoin(ctx context.Context, entry *wdb.ReviewEntry, cand *rev
 		return nil, nil
 	}
 	if len(others) > 0 {
-		if j.names, err = l.albumNames(ctx, j.album, others); err != nil {
+		if j.names, err = l.albumNames(ctx, j.album, others, cand); err != nil {
 			return nil, err
 		}
 	}
@@ -163,10 +164,10 @@ func doubled(payload *reviewPayload, cand *reviewCandidateDoc, songs []*model.It
 	return out
 }
 
-// gather is where an approval's songs go that landed on several albums of a library,
-// as those of an upload whose files came with different albums do, each in a folder of
-// its own: only one can hold the release. It is the first that has no song nobody
-// approved, one of the release's group (groupMBID) where there is one.
+// gather is where an approval's songs go that are on several albums of a library,
+// each in a folder of its own: only one can hold the release. It is the first that
+// has no song nobody approved, one of the release's group (groupMBID) where there is
+// one.
 func (l *Ingest) gather(ctx context.Context, edits approvalEdits, groupMBID string) (map[model.PID]model.PID, error) {
 	var onto *model.ItemView
 	var landed []*model.ItemView
@@ -514,20 +515,25 @@ func (l *Ingest) othersOn(ctx context.Context, et model.MergeEntity, pid model.P
 	return slices.ContainsFunc(all, func(it *model.ItemView) bool { return !slices.Contains(pids, it.PID) }), err
 }
 
-// albumNames is the title, album artist and year an album has, as songs of it
-// state them, by the field an approval writes each to. Where they state no album
-// artist it is the one its group is credited to.
-func (l *Ingest) albumNames(ctx context.Context, album model.PID, songs []*model.ItemView) (map[string]string, error) {
+// albumNames is what an album is called, as songs of it state it. Where they state
+// no album artist it is the one its group is credited to, and what the library does
+// not know of it is cand's.
+func (l *Ingest) albumNames(ctx context.Context, album model.PID, songs []*model.ItemView, cand *reviewCandidateDoc) (*albumNames, error) {
 	al, err := l.lib.EntityByPID(ctx, read.EntityAlbum, album)
 	if err != nil {
 		return nil, classify(err)
 	}
-	names := map[string]string{"album": al.Name}
-	if al.Year > 0 {
-		names["year"] = strconv.Itoa(al.Year)
-	}
+	names := &albumNames{Title: al.Name, Artist: cand.Artist, Year: cmp.Or(al.Year, ownYear(cand)), Compilation: cand.Compilation}
 	if i := slices.IndexFunc(songs, func(it *model.ItemView) bool { return it.AlbumArtist != "" }); i >= 0 {
-		names["album_artist"] = songs[i].AlbumArtist
+		names.Artist = songs[i].AlbumArtist
+		// Of a list the field cannot say, the first, which files a song alike.
+		by, err := l.creditState(ctx, songs[i].PID, model.RoleAlbumArtist)
+		if err != nil {
+			return nil, classify(err)
+		}
+		if len(by.Names) > 1 && !sameArtists(identity.SplitPerformerCredit(names.Artist), by.Names) {
+			names.Artist = by.Names[0]
+		}
 		return names, nil
 	}
 	rg, err := l.lib.EntityByPID(ctx, read.EntityReleaseGroup, al.ReleaseGroupPID)
@@ -539,7 +545,7 @@ func (l *Ingest) albumNames(ctx context.Context, album model.PID, songs []*model
 		if err != nil {
 			return nil, classify(err)
 		}
-		names["album_artist"] = by.Name
+		names.Artist = by.Name
 	}
 	return names, nil
 }

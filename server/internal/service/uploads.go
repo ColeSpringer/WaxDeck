@@ -1144,6 +1144,21 @@ func (l *Ingest) DeleteUpload(ctx context.Context, uc *UserCtx, id string) error
 		return &Error{Kind: KindConflict,
 			Msg: "part of this upload's review unit is already in the library; retry the decision or discard the entry, or delete the imported items first"}
 	}
+	if err := mayDiscard(uc, []wdb.Upload{u}); err != nil {
+		return err
+	}
+	if u.State == uploadStaged && u.ExpiresAtNS == 0 {
+		// Its entry closes with it, and nothing would reclaim the others.
+		rows, err := l.db.ListUploadsByReviewEntry(ctx, u.ReviewEntryID)
+		if err != nil {
+			return &Error{Kind: KindInternal, Err: err}
+		}
+		if slices.ContainsFunc(rows, func(o wdb.Upload) bool { return o.ID != u.ID && o.State == uploadStaged }) {
+			return &Error{Kind: KindConflict,
+				Msg:    "this file went back to review with others of its entry; decide on the entry or discard it in Review",
+				Params: map[string]string{"reason": "waits-together"}}
+		}
+	}
 	if err := os.RemoveAll(filepath.Join(l.stagingDir, u.ID)); err != nil {
 		return &Error{Kind: KindInternal, Err: err}
 	}
@@ -1198,12 +1213,16 @@ func (l *Ingest) planUnit(ctx context.Context, files []waxbin.AcquiredFile, kind
 // acquiredFiles is how the catalog is handed the staged files docs[rest]
 // of an entry, in that order. A download's picture stands in for a
 // cover, an upload's is the file's own. Each file records the address it
-// was downloaded from, its id coming from its own tags.
-func acquiredFiles(docs []reviewTrackDoc, rest []int) []waxbin.AcquiredFile {
+// was downloaded from, its id coming from its own tags, and lies by the
+// names a decision gives it, by index, where it does.
+func acquiredFiles(docs []reviewTrackDoc, rest []int, names map[int]decisionNames) []waxbin.AcquiredFile {
 	files := make([]waxbin.AcquiredFile, len(rest))
 	for j, i := range rest {
 		doc := &docs[i]
 		files[j].Path, files[j].PlaceholderCover, files[j].SourceURL = doc.Path, doc.SourceType != "", doc.SourceURL
+		if n, named := names[i]; named {
+			files[j].Place = n.place()
+		}
 	}
 	return files
 }
@@ -1233,8 +1252,9 @@ type heldFile struct {
 // unmade and it can be retried once the cause is fixed. A refusal names
 // the item holding a place only to a decider who may see it, and to none
 // for an import nobody decides. What the files that landed said stays on
-// the entry for the next try.
-func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, entry *wdb.ReviewEntry, payload *reviewPayload) ([]decisionWarning, error) {
+// the entry for the next try. names is what the decision calls the files, by
+// index, which lie by that; the others lie by their own tags.
+func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, entry *wdb.ReviewEntry, payload *reviewPayload, names map[int]decisionNames) ([]decisionWarning, error) {
 	uc := readers.decider
 	var warnings []decisionWarning
 	var failures, unwritable []string
@@ -1271,16 +1291,19 @@ func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, 
 	fail := func(err error) ([]decisionWarning, error) {
 		payload.LandedWarnings = addKept(payload.LandedWarnings, warnings)
 		l.persistDecideProgress(record, entry, payload)
-		l.settleImportedUploads(record, entry, imported)
+		l.settleImportedUploads(record, entry, payload.Tracks, imported)
 		return warnings, err
 	}
-	// What an earlier attempt created is this entry's own: a retried
-	// decide lands the rest of a book onto it.
+	// What an earlier attempt created is this entry's own, as is what it was
+	// before an undo: a retried decide lands the rest of a book onto it.
 	owned := map[string]bool{}
 	var rest []int
 	for i, doc := range payload.Tracks {
 		if doc.PID == "" && !doc.Imported && !doc.Held {
 			rest = append(rest, i)
+			if doc.Was != "" {
+				owned[doc.Was] = true
+			}
 			continue
 		}
 		if doc.PID != "" && !doc.heldBefore() {
@@ -1291,11 +1314,11 @@ func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, 
 	}
 	if len(rest) == 0 {
 		l.landArt(record, entry, payload, false)
-		l.settleImportedUploads(ctx, entry, imported)
+		l.settleImportedUploads(ctx, entry, payload.Tracks, imported)
 		return warnings, nil
 	}
 	kind, _ := kindForMediaType(entry.MediaType)
-	files := acquiredFiles(payload.Tracks, rest)
+	files := acquiredFiles(payload.Tracks, rest, names)
 	// An entry's files all came one way: uploaded, or from one source.
 	meta := waxbin.AcquiredMeta{SourceType: payload.Tracks[rest[0]].SourceType, Copy: false, DupPolicy: model.DupAllow}
 	var book *bookUnit
@@ -1325,6 +1348,11 @@ func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, 
 			res, err = l.planUnit(ctx, files, kind, meta)
 		}
 	}
+	own := itemPIDs(ownTracks(payload))
+	// Off an emptied album first, then off a place something else has.
+	for try := 0; err == nil && try < 2 && l.yieldPlaces(ctx, res.Plan, files, own); try++ {
+		res, err = l.planUnit(ctx, files, kind, meta)
+	}
 	if err != nil {
 		// A file the planner refuses is this unit's failure; anything
 		// else (no library to place it, a read that failed) is the
@@ -1337,10 +1365,7 @@ func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, 
 	if res.Plan == nil {
 		return fail(&Error{Kind: KindConflict, Msg: "the import planner produced nothing"})
 	}
-	bySrc := make(map[string]*inbox.Action, len(res.Plan.Actions))
-	for i := range res.Plan.Actions {
-		bySrc[res.Plan.Actions[i].Src] = &res.Plan.Actions[i]
-	}
+	bySrc := actionsBySrc(res.Plan)
 	// Actions come in landing order, so a file finds its own by path.
 	actionOf := func(doc *reviewTrackDoc) *inbox.Action {
 		return bySrc[stagedSrc(doc.Path)]
@@ -1379,6 +1404,18 @@ func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, 
 	if res.Plan.Importable() > 0 {
 		if book != nil {
 			l.stampBookUnit(ctx, payload, rest, book, actionOf)
+		}
+		for j, i := range rest {
+			if doc := &payload.Tracks[i]; !doc.Held {
+				a := actionOf(doc)
+				doc.Essence, doc.Dst, doc.Beside = a.Essence, a.Dst, nil
+				if files[j].Place != nil && a.AlbumPID != "" && l.hasSongs(ctx, a.AlbumPID, own) {
+					doc.Beside = &albumNames{Release: names[i].release, Title: a.AlbumTitle, Artist: a.AlbumArtist, Year: a.AlbumYear, Compilation: a.AlbumCompilation}
+				}
+			}
+		}
+		if err := l.noteTracks(record, entry.ID, payload.Tracks); err != nil {
+			return fail(err)
 		}
 		defer l.Roots.holdWatcher()()
 		report, applyErr := l.applyImport(ctx, res.Plan)
@@ -1443,7 +1480,7 @@ func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, 
 				}
 				continue
 			}
-			doc.Imported = true
+			doc.Imported, doc.FilePID, doc.Rip = true, string(f.FilePID), f.ItemPID == ""
 			// Until the item resolves the file grants nothing.
 			imported[doc.Path] = importedFile{joined: true}
 			out, err := l.landedItem(ctx, a, f, owned)
@@ -1500,8 +1537,36 @@ func (l *Ingest) importEntryFiles(ctx context.Context, readers decisionReaders, 
 	// The caller records the decision, which a stop can cut short too.
 	payload.LandedWarnings = addKept(payload.LandedWarnings, warnings)
 	l.landArt(record, entry, payload, true)
-	l.settleImportedUploads(record, entry, imported)
+	l.settleImportedUploads(record, entry, payload.Tracks, imported)
 	return warnings, nil
+}
+
+// noteTracks stores a pending entry's tracks ahead of the import that moves
+// them, so one a stop cuts short can still tell which landed. An identify
+// run's result written meanwhile stands.
+func (l *Ingest) noteTracks(ctx context.Context, entryID string, tracks []reviewTrackDoc) error {
+	for range 3 {
+		now, err := l.db.ReviewEntryByID(ctx, entryID)
+		if err != nil {
+			return &Error{Kind: KindInternal, Err: err}
+		}
+		var p reviewPayload
+		if err := json.Unmarshal([]byte(now.Payload), &p); err != nil {
+			return &Error{Kind: KindInternal, Err: err}
+		}
+		for i, was := range p.Tracks {
+			if tracks[i].Fingerprint == "" {
+				tracks[i].Fingerprint = was.Fingerprint
+			}
+		}
+		p.Tracks = tracks
+		if ok, err := l.db.SwapReviewPayload(ctx, entryID, now.Payload, marshalJSON(p)); err != nil {
+			return &Error{Kind: KindInternal, Err: err}
+		} else if ok {
+			return nil
+		}
+	}
+	return errEntryBusy()
 }
 
 // landArt points an import's art at what its whole unit landed as and
@@ -1517,6 +1582,54 @@ func (l *Ingest) landArt(ctx context.Context, entry *wdb.ReviewEntry, payload *r
 	if l.storeLanded(ctx, entry, payload) {
 		l.dropRendition(entry.ID)
 	}
+}
+
+// hasSongs reports whether an album has a song in the library besides own. One whose
+// songs all left keeps its row, called after what the last of them read.
+func (l *Ingest) hasSongs(ctx context.Context, album model.PID, own []model.PID) bool {
+	songs, err := l.everyoneOn(ctx, model.MergeAlbum, album)
+	if err != nil {
+		l.log.Warn("reading the album an import lies on", "album", album, "err", err)
+	}
+	return slices.ContainsFunc(songs, func(it *model.ItemView) bool { return !archived(it) && !slices.Contains(own, it.PID) })
+}
+
+// yieldPlaces takes its names off each file whose place by them something else
+// takes, and the release off each that led to an album with no song but own, and
+// reports whether it did: planned once more, such a file lies by its own tags, or by
+// its names alone.
+func (l *Ingest) yieldPlaces(ctx context.Context, plan *inbox.Plan, files []waxbin.AcquiredFile, own []model.PID) bool {
+	if plan == nil {
+		return false
+	}
+	bySrc := actionsBySrc(plan)
+	yields := false
+	for i := range files {
+		a := bySrc[stagedSrc(files[i].Path)]
+		if files[i].Place == nil || a == nil {
+			continue
+		}
+		switch a.Code {
+		case inbox.HoldExists, inbox.HoldOccupiedCase, inbox.HoldCataloged, inbox.HoldClaimed, inbox.HoldLinkedFolder, inbox.HoldNoDestination:
+			if l.heldWhereItGoes(ctx, a) == "" && !claimedBySameAudio(a, bySrc) {
+				files[i].Place, yields = nil, true
+				continue
+			}
+		}
+		if p := files[i].Place; p.ReleaseID != "" && a.AlbumPID != "" && !l.hasSongs(ctx, a.AlbumPID, own) {
+			p.ReleaseID, yields = "", true
+		}
+	}
+	return yields
+}
+
+// actionsBySrc is a plan's actions by the staged file each is of.
+func actionsBySrc(plan *inbox.Plan) map[string]*inbox.Action {
+	out := make(map[string]*inbox.Action, len(plan.Actions))
+	for i := range plan.Actions {
+		out[plan.Actions[i].Src] = &plan.Actions[i]
+	}
+	return out
 }
 
 // stagedSrc is a staged file's path as a plan's actions name it.
@@ -1908,20 +2021,29 @@ func (l *Ingest) stampBookUnit(ctx context.Context, payload *reviewPayload, rest
 		}
 		tags := make(map[string]string, len(doc.Tags)+4)
 		maps.Copy(tags, doc.Tags)
+		set := func(key, v string) {
+			if _, kept := doc.Delivered[key]; !kept {
+				if doc.Delivered == nil {
+					doc.Delivered = map[string]string{}
+				}
+				doc.Delivered[key] = doc.Tags[key]
+			}
+			tags[key] = v
+		}
 		if album != "" {
-			tags["ALBUM"] = album
+			set("ALBUM", album)
 		}
 		if setArtist != "" {
-			tags["ARTIST"] = setArtist
+			set("ARTIST", setArtist)
 			doc.Artist = setArtist
 		}
 		if setAlbumArtist != "" {
-			tags["ALBUMARTIST"] = setAlbumArtist
+			set("ALBUMARTIST", setAlbumArtist)
 		}
 		if position > 0 {
-			tags["TRACKNUMBER"] = strconv.Itoa(position)
+			set("TRACKNUMBER", strconv.Itoa(position))
 			if partTotal > 0 {
-				tags["TRACKTOTAL"] = strconv.Itoa(partTotal)
+				set("TRACKTOTAL", strconv.Itoa(partTotal))
 			}
 			doc.TrackNo = position
 		}
@@ -2173,8 +2295,9 @@ type importedFile struct {
 // item pid is what grants the uploader item-scoped editing rights
 // afterward, so a file that joined an item the import did not create
 // or take back records none: another account's item, or one the library
-// held before, stays theirs.
-func (l *Ingest) settleImportedUploads(ctx context.Context, entry *wdb.ReviewEntry, imported map[string]importedFile) {
+// held before, stays theirs. tracks are the entry's, which say where each
+// file went.
+func (l *Ingest) settleImportedUploads(ctx context.Context, entry *wdb.ReviewEntry, tracks []reviewTrackDoc, imported map[string]importedFile) {
 	if entry.Origin != reviewOriginUpload && entry.Origin != reviewOriginAcquire {
 		return
 	}
@@ -2212,13 +2335,63 @@ func (l *Ingest) settleImportedUploads(ctx context.Context, entry *wdb.ReviewEnt
 				landed = append(landed, r.ID)
 			}
 		}
-		_ = os.RemoveAll(filepath.Join(l.stagingDir, r.ID))
+		dir := filepath.Join(l.stagingDir, r.ID)
+		at := slices.IndexFunc(tracks, func(d reviewTrackDoc) bool { return d.Path == r.StagingPath && d.Dst != "" })
+		if r.ExpiresAtNS != 0 || at < 0 || l.companionsFollow(r.StagingPath, filepath.Dir(tracks[at].Dst), tracks) {
+			_ = os.RemoveAll(dir)
+		}
 		l.emitUserEvent(ctx, r.UserID, eventUpload, r.ID)
 	}
 	// The playlists waiting on what just became an item attach it at the
 	// sweeper's next tick rather than at their next interval, which is what
 	// makes "joins once its review entry resolves" mean a minute, not a day.
 	l.Playlists.wakeWaiting(ctx, landed, false)
+}
+
+// companionsFollow moves what an undo brought to staging beside a file, such as a
+// booklet or the folder's cover, to the folder the file is in now, but what has a
+// namesake there, and a picture or an .nfo where songs that are none of tracks lie:
+// those tell of another album. It reports whether the rest may go.
+func (l *Ingest) companionsFollow(staged, to string, tracks []reviewTrackDoc) bool {
+	from := filepath.Dir(staged)
+	left, err := os.ReadDir(from)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	there, _ := os.ReadDir(to)
+	shared := slices.ContainsFunc(there, func(e fs.DirEntry) bool {
+		return l.uploadFormats[fileExt(e.Name())] && !slices.ContainsFunc(tracks, func(d reviewTrackDoc) bool { return filepath.Base(d.Dst) == e.Name() })
+	})
+	all := true
+	for _, e := range left {
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() || e.Name() == filepath.Base(staged) {
+			continue
+		}
+		src, dst := filepath.Join(from, e.Name()), filepath.Join(to, e.Name())
+		if shared && ofAnAlbum[fileExt(e.Name())] {
+			continue
+		}
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		}
+		if os.Rename(src, dst) == nil {
+			continue
+		}
+		// The library is on another filesystem as often as not.
+		if err := copyToolFile(src, dst, info.Mode().Perm()); err != nil {
+			l.log.Warn("a file that lay beside a song stays in staging", "file", src, "to", dst, "err", err)
+			all = false
+		}
+	}
+	return all
+}
+
+// ofAnAlbum is the extensions of what tells of the album a folder holds.
+var ofAnAlbum = map[string]bool{"jpg": true, "jpeg": true, "png": true, "webp": true, "gif": true, "bmp": true, "nfo": true}
+
+func fileExt(name string) string {
+	return strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
 }
 
 // scrubStoragePaths strips server filesystem layout from a message

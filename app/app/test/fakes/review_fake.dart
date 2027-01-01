@@ -72,14 +72,11 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
   };
 
   /// Whether the server lets an administrator take [status] back: every
-  /// decision that changed the tracks, a skip, which reopens, and any `as-is`
-  /// of an entry over files the library held already.
-  static bool _revertible(String status, String kind, {bool? useSuggested}) =>
-      switch (status) {
-        'applied' || 'auto-applied' || 'unofficial' || 'skipped' => true,
-        'as-is' => kind == 'match' || (useSuggested ?? false),
-        _ => false,
-      };
+  /// decision but a discard.
+  static bool _revertible(String status) => switch (status) {
+    'applied' || 'auto-applied' || 'as-is' || 'unofficial' || 'skipped' => true,
+    _ => false,
+  };
 
   /// Holds [listReviewQueue] until completed.
   Completer<void>? reviewQueueGate;
@@ -136,14 +133,10 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     );
   }
 
-  ReviewEntry _decide(String entryId, String action, {bool? useSuggested}) {
+  ReviewEntry _decide(String entryId, String action) {
     final status = _statusForAction(action);
     final entry = _reviewEntryById(entryId);
-    final updated = _withStatus(
-      entry,
-      status,
-      revertible: _revertible(status, entry.kind, useSuggested: useSuggested),
-    );
+    final updated = _withStatus(entry, status, revertible: _revertible(status));
     reviewEntries = [
       for (final e in reviewEntries)
         if (e.id == entryId) updated else e,
@@ -169,9 +162,7 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     await decideReviewGate?.future;
     final error = reviewError;
     if (error != null) throw error;
-    return ReviewDecideResult(
-      entry: _decide(entryId, action, useSuggested: useSuggested),
-    );
+    return ReviewDecideResult(entry: _decide(entryId, action));
   }
 
   /// What a revert of these entries could not put back.
@@ -195,20 +186,13 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
     );
   }
 
-  /// A skipped entry, and one over files the library held already, is pending
-  /// again. An import's files stay in the library, and it reads `reverted`.
   ReviewEntry _revert(String entryId) {
     revertedReviewEntryIds.add(entryId);
     if (revertedReviewDetails[entryId] case final detail?) {
       reviewEntryDetails[entryId] = detail;
     }
     final entry = _reviewEntryById(entryId);
-    final updated = _withStatus(
-      entry,
-      entry.status == 'skipped' || entry.kind == 'match'
-          ? 'pending'
-          : 'reverted',
-    );
+    final updated = _withStatus(entry, 'pending');
     reviewEntries = [
       for (final e in reviewEntries)
         if (e.id == entryId) updated else e,
@@ -462,7 +446,7 @@ mixin FakeReview on FakeRepositoryState implements ReviewApi {
       asIs: count('as-is'),
       unofficial: count('unofficial'),
       skipped: count('skipped'),
-      reverted: count('reverted'),
+      reverted: 0,
       revertedAutoApplied: 0,
     );
   }

@@ -1054,7 +1054,7 @@ func TestADecideAStopCutsShortKeepsWhatLanded(t *testing.T) {
 			return rep, err
 		}
 		// The caller's record of the decision is what the stop cuts short.
-		svc.Ingest.importEntryFiles(decide, decisionReaders{decider: uc, uploader: uc, one: true}, &entry, &payload)
+		svc.Ingest.importEntryFiles(decide, decisionReaders{decider: uc, uploader: uc, one: true}, &entry, &payload, nil)
 		svc.Ingest.applyImportHook = nil
 
 		_, kept := decidedEntry(t, ctx, svc, id)
@@ -1139,7 +1139,7 @@ func TestDownloadedTracksEachKeepTheirAddress(t *testing.T) {
 		applies++
 		return svc.lib.ApplyImport(ctx, plan)
 	}
-	if _, err := svc.Ingest.importEntryFiles(ctx, decisionReaders{decider: uc, uploader: uc, one: true}, &entry, &payload); err != nil {
+	if _, err := svc.Ingest.importEntryFiles(ctx, decisionReaders{decider: uc, uploader: uc, one: true}, &entry, &payload, nil); err != nil {
 		t.Fatal(err)
 	}
 	if applies != 1 {
@@ -1187,7 +1187,7 @@ func TestARedownloadedSongRecordsItsAddressOnTheItemItBringsBack(t *testing.T) {
 	entry, payload := downloadedEntry(t, ctx, svc, uc, "re-lost", map[string]string{
 		unitTrack(t, t.TempDir(), "lost", "Lost Song", "1"): url,
 	})
-	if _, err := svc.Ingest.importEntryFiles(ctx, decisionReaders{decider: uc, uploader: uc, one: true}, &entry, &payload); err != nil {
+	if _, err := svc.Ingest.importEntryFiles(ctx, decisionReaders{decider: uc, uploader: uc, one: true}, &entry, &payload, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := payload.Tracks[0].PID; got != string(standing) {

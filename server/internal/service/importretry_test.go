@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"sync/atomic"
 	"testing"
 
@@ -97,4 +98,50 @@ func TestADeclinedImportAnotherChangeHeldOffGoesWhenItLetsGo(t *testing.T) {
 	}
 	release()
 	waitImported(t, ctx, svc, id)
+}
+
+// An entry says where each of its files goes before the import moves it, for a
+// start after a stop in between, and which file it became once it landed, for an
+// undo to ask for it back. What a plain decision writes on a download is recorded
+// too: the single's album.
+func TestAnEntryNamesTheFilesItLanded(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := managedUploadFixture(t)
+	id := stagedSingle(t, ctx, svc, uc, "How Ya Livin'", []string{"Nas"}, nil, nil)
+	var noted reviewTrackDoc
+	svc.Ingest.applyImportHook = func(ctx context.Context, plan *inbox.Plan) (*inbox.Report, error) {
+		_, p := decidedEntry(t, ctx, svc, id)
+		noted = p.Tracks[0]
+		return svc.lib.ApplyImport(ctx, plan)
+	}
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	_, p := decidedEntry(t, ctx, svc, id)
+	it, got := entryItem(t, ctx, svc, id), p.Tracks[0]
+	files, err := svc.lib.ItemFiles(ctx, it.PID)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("the item's files = %v, %v", files, err)
+	}
+	f, err := svc.lib.File(ctx, files[0].FilePID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noted.Essence != f.EssenceHash || noted.Dst != string(f.Path) || noted.FilePID != "" {
+		t.Errorf("ahead of the import the entry notes %q at %q as %q, want %q at %q and no file yet", noted.Essence, noted.Dst, noted.FilePID, f.EssenceHash, f.Path)
+	}
+	if got.FilePID != string(f.PID) || got.Rip {
+		t.Errorf("the landed file = %q, a rip %v, want %q", got.FilePID, got.Rip, f.PID)
+	}
+	e, err := svc.db.ReviewEntryByID(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap reviewSnapshot
+	if err := json.Unmarshal([]byte(e.Snapshot), &snap); err != nil {
+		t.Fatalf("the decision's snapshot %q: %v", e.Snapshot, err)
+	}
+	if was, ok := snap.Items[string(it.PID)]["album"]; !ok || was != "" || it.Album != "How Ya Livin' - Single" {
+		t.Errorf("the album before = %q (recorded %v), now %q", was, ok, it.Album)
+	}
 }

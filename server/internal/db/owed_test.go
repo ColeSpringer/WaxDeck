@@ -132,10 +132,10 @@ func TestADecidedSnapshotIsWrittenOnlyWhereItStands(t *testing.T) {
 			t.Fatalf("swap %q for %q = %v, %v, want %v", c.was, c.now, ok, err, c.ok)
 		}
 	}
-	if err := d.UpdateReviewEntry(ctx, ReviewEntry{ID: "rv-1", Kind: "match", Status: "reverted", Payload: "{}", Snapshot: "two"}); err != nil {
+	if err := d.UpdateReviewEntry(ctx, ReviewEntry{ID: "rv-1", Kind: "match", Status: "skipped", Payload: "{}", Snapshot: "two"}); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := d.SwapDecidedSnapshot(ctx, "rv-1", "two", "four"); err != nil || ok {
-		t.Fatalf("swap on a reverted entry = %v, %v, want refused", ok, err)
+		t.Fatalf("swap on a skipped entry = %v, %v, want refused", ok, err)
 	}
 }

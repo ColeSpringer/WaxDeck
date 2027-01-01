@@ -34,6 +34,14 @@ async function openEntry(app: App, entryId: string) {
   }).toPass({ timeout: T.fetch });
 }
 
+/// The songs the library lists on an album, by pid.
+async function listed(app: App, albumPid: string) {
+  const page = await app.api.get('/library/items', {
+    query: { facet: 'album', facetKey: albumPid.slice(3), limit: 100 },
+  });
+  return (page.items ?? []).map((item) => item.pid);
+}
+
 /// A response to the origin-relative art URL the server handed out,
 /// whatever the query.
 const servesArt = (artUrl: string) => {
@@ -157,7 +165,7 @@ test('a download is offered its releases with covers, comes back from a skip, an
   expect(item.trackTotal, "its disc's tracks").toBe(picked.pairings[0].trackTotal);
 });
 
-test("an unofficial release files a download under its suggested name until undone, and a release with no front shows its group's cover", async ({
+test("an unofficial release files a download under its suggested name until undone, which takes it out of the library, and a release with no front shows its group's cover", async ({
   app,
   page,
 }) => {
@@ -231,15 +239,25 @@ test("an unofficial release files a download under its suggested name until undo
     .poll(reads, { timeout: T.step, message: 'the track should read the suggested name' })
     .toEqual(suggested);
 
-  // The confirmation's Undo takes the name back.
+  const album = (await app.api.get('/items/{pid}', { path: { pid: pid! } })).albumPid;
+  expect(await listed(app, album!), 'its album lists it').toContain(pid);
+
+  // The confirmation's Undo takes the song out of the library, and its
+  // entry waits again, its file reading as delivered.
   await app.review.undo(entryId, app.shell.snackAction('Undo'));
+  const waits = async () => {
+    const entry = await settled(app, entryId);
+    if (entry === undefined) return undefined;
+    const [track] = entry.tracks;
+    return { status: entry.status, pid: track.pid, title: track.title, artist: track.artist };
+  };
   await expect
-    .poll(async () => (await settled(app, entryId))?.status, { message: 'the undo should revert the entry' })
-    .toBe('reverted');
-  await expect.poll(reads, { message: 'the track should read as delivered again' }).toEqual(delivered);
+    .poll(waits, { timeout: T.fetch, message: 'the undo should send the entry back to the queue' })
+    .toEqual({ status: 'pending', pid: undefined, ...delivered });
+  expect(await listed(app, album!), 'the song is out of the library').not.toContain(pid);
 });
 
-test('a song joins the album its release was approved to, leaves it when undone, and waits again once a rematch of it is undone', async ({
+test('a song joins the album its release was approved to, leaves the library when undone, and is the same song there approved again', async ({
   app,
 }) => {
   test.setTimeout(J.journey);
@@ -266,10 +284,22 @@ test('a song joins the album its release was approved to, leaves it when undone,
   // The first is approved as the pressing ranked second, so the other song
   // comes to it by what the library holds and not by the ranking.
   const held = (await entry(first)).candidates[1].mbid;
-  await app.api.post('/review/queue/{entryId}/decide', {
-    path: { entryId: first },
-    data: { action: 'approve', candidateMbid: held },
-  });
+  const approveFirst = () =>
+    app.api.post('/review/queue/{entryId}/decide', {
+      path: { entryId: first },
+      data: { action: 'approve', candidateMbid: held },
+    });
+  const reads = async (entryId: string) => {
+    const { title, artist, album, albumArtist, year } = await song(entryId);
+    return { title, artist, album, albumArtist, year };
+  };
+  await approveFirst();
+  // Alone on its album, it reads the same once it was taken back and
+  // approved again.
+  const once = await reads(first);
+  await app.api.post('/review/queue/{entryId}/revert', { path: { entryId: first } });
+  await approveFirst();
+  expect(await reads(first), 'approved again it reads as it did').toEqual(once);
   const album = (await song(first)).albumPid!;
 
   // The other's entry marks that pressing alone, and has it picked.
@@ -287,33 +317,31 @@ test('a song joins the album its release was approved to, leaves it when undone,
   // Approved as it stands, it is on the first one's album.
   await app.review.approve(second);
   await expect.poll(() => status(second), { timeout: T.fetch }).toBe('applied');
-  expect((await song(second)).albumPid, 'one album holds both songs').toBe(album);
+  const pid = (await entry(second)).tracks[0].pid!;
+  expect(await listed(app, album), 'one album holds both songs').toContain(pid);
+  const approved = await reads(second);
 
-  // Undone, it is off it again and still in the library, and its own page
-  // says so. The first song stays where it was.
+  // Undone, it is out of the library and its entry waits with the same
+  // candidates. The first song stays where it was.
   await app.review.undo(second, app.shell.snackAction('Undo'));
-  await expect.poll(() => status(second), { timeout: T.fetch }).toBe('reverted');
-  const left = await song(second);
-  expect(left.albumPid, 'the song left the album').not.toBe(album);
-  expect(left.title).toBe('Mono Tides - Slack Water');
-  expect((await song(first)).albumPid).toBe(album);
-  await app.nav.open(`/review/${second}`, app.review.undoneNote());
-  await expect(app.review.undoneNote()).toContainText('It is still in your library.');
+  await expect.poll(() => status(second), { timeout: T.fetch }).toBe('pending');
+  const waiting = await entry(second);
+  expect(waiting.candidates.map((c) => c.mbid).sort()).toEqual(pressings);
+  expect(waiting.tracks[0].pid, 'its file is in no library').toBeUndefined();
+  const left = await listed(app, album);
+  expect(left).not.toContain(pid);
+  expect(left).toContain((await entry(first)).tracks[0].pid);
 
-  // Matched again it is an entry over a song the library has, so undoing
-  // that one puts it back in the queue.
-  await app.review.rematchUndone();
-  await expect.poll(() => app.nav.location()).not.toContain(second);
-  const again = app.nav.location().match(/rv-[0-9A-Z]+/)![0];
-  await expect.poll(async () => (await settled(app, again))?.best?.mbid, { timeout: T.fetch }).toBe(held);
-  await app.review.approve(again);
-  await expect.poll(() => status(again), { timeout: T.fetch }).toBe('applied');
-  expect((await song(again)).albumPid).toBe(album);
-  await app.review.undo(again, app.shell.snackAction('Undo'));
-  await expect.poll(() => status(again), { timeout: T.fetch }).toBe('pending');
-  expect((await song(again)).albumPid).not.toBe(album);
+  // Approved again from the queue, it is the song it was, on that album.
   await app.nav.enter('review');
-  await expect(app.review.row(again), 'the entry is back in the queue').toBeVisible();
+  await expect(app.review.row(second), 'the entry is back in the queue').toBeVisible();
+  await openEntry(app, second);
+  await expect(app.review.candidate(held)).toBeChecked();
+  await app.review.approve(second);
+  await expect.poll(() => status(second), { timeout: T.fetch }).toBe('applied');
+  expect((await entry(second)).tracks[0].pid, 'the same song').toBe(pid);
+  expect(await listed(app, album)).toContain(pid);
+  expect(await reads(second), 'it reads as it did').toEqual(approved);
 });
 
 test('an approval waits for no cover: the entry says who did not answer, and the cover, the genre and the credits come after', async ({

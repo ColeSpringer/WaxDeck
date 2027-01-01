@@ -530,6 +530,11 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 	if l.Ingest.stagingDir == "" {
 		l.Ingest.stagingDir = filepath.Join(cfg.DataDir, "staging")
 	}
+	// The data folder is "./data" unless it is given, and the catalog gives a file
+	// back to a full path alone.
+	if abs, err := filepath.Abs(l.Ingest.stagingDir); err == nil {
+		l.Ingest.stagingDir = abs
+	}
 	// Made here rather than by the first writer, so the free-space
 	// probe a new session runs has a directory on the staging volume to
 	// ask about. A server nobody uploads to carries an empty directory,

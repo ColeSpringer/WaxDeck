@@ -262,7 +262,8 @@ paths:
         answers `conflict` (see below): a kind change, a library removal,
         an organize run or undo, an unfold, the rescan a library's media change
         starts, a library's reconcile (`reconcileLibrary`), a job that
-        answers the request that started it (an upload's import, a
+        answers the request that started it (an upload's import or its
+        revert, a
         delete, a trash restore, emptying the trash or a purge) and a
         timeline measurement; and so does a scan or
         enrichment run inside a request or another task (one item's
@@ -600,7 +601,8 @@ paths:
         except a kind change (`set-kind`), an organize undo
         (`organize-undo`) and a library removal (`remove-root`), which
         list with their result. A finished job that answers its own
-        request (an upload's `import`, a `delete`, one for a whole
+        request (an upload's `import` or the `take-back` that reverts it,
+        a `delete`, one for a whole
         deletion request, a trash `restore` or `purge-trash`) is left out
         too, and lists only while it runs.
         Jobs the caller cleared, all the ended ones at once
@@ -2292,7 +2294,8 @@ components:
           type: string
           description: >
             What the job does: `scan`, `analyze`, `enrich`, `organize`,
-            `organize-undo`, `import`, `delete`, `restore`, `empty-trash`,
+            `organize-undo`, `import`, `take-back` (an import reverted),
+            `delete`, `restore`, `empty-trash`,
             `purge-trash`, `set-kind`, `remove-root`, or `unfold`. New
             kinds may appear.
           example: scan

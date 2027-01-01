@@ -693,6 +693,10 @@
   "@toolsJobSetKind": {
     "description": "Name of a catalog job that turns items into audiobooks or music tracks."
   },
+  "toolsJobTakeBack": "Return to review",
+  "@toolsJobTakeBack": {
+    "description": "Name of a catalog job that takes the files of an uploaded or downloaded entry out of the library and back to where they wait for review, after its decision was undone."
+  },
   "toolsJobTargeted": "{job}: {target}",
   "@toolsJobTargeted": {
     "description": "A catalog job that ran on one thing: {job} is the job name (Enrichment, Library scan), {target} what it ran on (a track, an album, a library).",

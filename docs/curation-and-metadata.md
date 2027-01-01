@@ -148,7 +148,8 @@ release. Decisions:
 
   Where an album of the same library holds the release already, the
   tracks join it, whatever folder they lie in, and stay on it when the
-  files are read again or moved. They take the title, album artist and
+  files are read again or moved. An upload's or a download's files go
+  into the album's folder. They take the title, album artist and
   year its own tracks state. The release's ids go into their files where
   the album's own files name them, and so does what an approval or
   somebody gave the album, such as a label, but nothing that only its
@@ -174,7 +175,7 @@ release. Decisions:
   album all the same, as an album is told by its names and folder, and
   the decision says which song it then has twice. Tracks stay apart as
   well where the album is in another library. Tracks of one entry that
-  land in several folders are one album. An album or release group shared
+  lie in several folders are one album. An album or release group shared
   with tracks that are not approved to the release, and that names none
   or another one, takes neither the ids nor the fields, and the decision
   says so of an album. Songs of one folder approved one by one so get the
@@ -254,12 +255,15 @@ release. Decisions:
   entry skipped while it was being identified is searched again. An
   upload's or a download's entry reopens while its staged files are
   still there: once the server reclaims them, or the upload is
-  deleted, the skipped entry reads Discarded.
+  deleted, the skipped entry reads Discarded. Files a Revert put back
+  in staging are not reclaimed.
 - **Discard**, on an upload's or a download's entry, asks first, with
   the number of files it deletes, then deletes its
   staged files and closes the entry. Files a decision that stopped
   partway had already moved into the library stay there, and the
-  discard says how many still are.
+  discard says how many still are. Files a Revert took out of the library
+  are discarded only by an account with the Delete permission, and the
+  button is not there for any other.
 - **Revert** undoes an approval, or a decision that filed the tracks
   under the suggested name or marked them unofficial: each field it
   wrote that nobody changed since reads as before it, in the files as
@@ -309,32 +313,46 @@ release. Decisions:
   before. A track deleted, then brought back by a later upload or
   download whose decision wrote it as its own (an approval, the
   suggested name or the unofficial mark), is that decision's alone:
-  Revert on an earlier entry leaves it as it is, and an earlier entry
-  left with nothing else to undo has no Revert. A later decision for the
-  tags as delivered, unmarked, or a download that declined
+  Revert on an earlier entry leaves it as it is, and an earlier rematch
+  left with nothing else to undo has no Revert. A later decision for
+  the tags as delivered, unmarked, or a download that declined
   identification, leaves the track it brought back as it came back, so
-  the earlier entry still reverts it. A reverted download is unmatched
-  again, so one left without an album gets the "<Title> - Single" album.
+  the earlier rematch still reverts it.
   Reverts of entries the matcher applied at its own threshold feed a
   calibration statistic the API answers (`GET /review/stats`), so trust
   in auto-apply is measured, not asserted; an accept-the-best-match
   apply, which also reads auto-applied, does not count.
 
-  What becomes of the entry goes by where its files were. One over files
-  the library held already, a rematch's or a scan's, goes back to the
-  queue with its candidates, and nothing but a person decides it from
-  then on. One **as delivered** can be taken back there as well, though
-  it changed nothing. An upload's or a download's entry reads Reverted:
-  its files stay in the library with their earlier tags, and
-  **Rematch**, on the message and on the entry's page, opens a new entry
-  over them. Kept as delivered, unmarked, such an entry has no Revert:
-  the "<Title> - Single" album it gives a download stays until a match
-  or an edit replaces it. What could not be put back is said, and stays
-  on an entry that reads Reverted: a file that could not be written, a
-  song in the trash, whose file brings the release's tags back when it
-  is restored, or one that has become an audiobook since. An approval
-  taken back while its library is read-only leaves the release's values
-  in the files for good, so make the library writable first.
+  The entry goes back to the queue with its candidates, and nothing but
+  a person decides it from then on. What became of its songs goes by
+  where the files were:
+
+  - **Files an upload or a download brought in** leave the library and
+    wait in staging again, with the tags they were delivered with (and
+    the id of an artist the library still has other songs of). That
+    goes for any decision, **as delivered** included. Revert on the
+    entry's page asks first, since others may be listening to the songs
+    by then. Approved again, to the right release this time, it is the
+    same song, with its plays, its stars and its places in playlists.
+    Edits, lyrics and covers somebody gave it in between are not kept.
+    The files wait for as long as it takes: only a decision or a discard
+    ends that. What you kept beside the last song of a folder, such as a
+    booklet, goes along and comes back with it.
+  - **Files the library held already**, a rematch's or a scan's, stay
+    where they are. One kept **as delivered** can be taken back too,
+    though it changed nothing.
+
+  A file that cannot leave stays in the library, the Undo names it, and
+  the next decision applies to it there: one kept as delivered that
+  another program changed since the last scan, or one that plays the
+  tracks of its own cue sheet. Where none could leave, the entry stays
+  decided and says why: the songs were deleted since, the library has to
+  be scanned first, another job is moving files (press Retry), or the
+  library is read-only. What else could not be put back is said too, such as a
+  file that could not be written or a song that has become an audiobook
+  since. Taking back a rematch while its library is read-only leaves
+  the release's values in the files for good, so make the library
+  writable first.
 
 Revert and Reopen are an administrator's, and an uploader's on their
 own entry where they made the decision themselves or it applied
@@ -345,8 +363,8 @@ list and the screen at once, so that is where it is taken back. The
 confirmation of a bulk decision takes back those of its entries that can
 be, and says how many cannot. An
 Undo says that it is at work, which for an album's files can be a while,
-and then what it did: that the entry is back in the queue, or that the
-files are still in the library.
+and then that the entry is back in the queue, and whether its files left
+the library.
 
 An uploaded or downloaded entry whose files are not yet in the library
 says what it imports as, Music or Audiobook, and the reviewer can switch
@@ -565,7 +583,7 @@ entry's own: an approval, the suggested name and the unofficial
 mark write it as they would a new item, over the locks it came back
 with, while the tags as delivered, unmarked, and a submission that
 declines identification,
-leave it as it came back, an earlier decision on it still revertible.
+leave it as it came back, an earlier rematch of it still revertible.
 Anyone else's decision leaves it as it was. A unit that duplicates something waits for a decision
 even where matching applies on its own. A submission that declines
 identification is imported as it arrived (once another catalog job
@@ -575,7 +593,8 @@ library takes no writes, when it waits for a decision too. The uploads
 screen shows
 what the account currently has waiting at the top of the session list.
 The limit caps what may sit in staging awaiting a decision, so
-importing an upload frees the room it held.
+importing an upload frees the room it held. Files a Revert puts back in
+review do not take it up again.
 
 Files reach the flow three ways: a file picker on every platform, a
 folder picker on every platform WaxDeck builds for - the web build,
@@ -800,8 +819,16 @@ administrator. A downloaded
 track still without an album once it is kept, or once its
 identification was declined, is given the album "<Title> - Single" by
 its artist: a placeholder the matcher ignores, which any later match,
-enrichment or edit replaces. As after an approval, the file keeps the
-place its delivered tags gave it until it is organized.
+enrichment or edit replaces.
+
+Each file lands where the names its decision gives it put it: an
+approved one under the release's artist and album, or in the folder of
+the library's album of that release, and a kept one under its suggested
+name or its single's album. Files of your own that name no release and
+lie in the folder those names give are that album already, and the song
+is one more of it. Where another file has that place, as another
+pressing's copy of the song does, the file lands where its delivered
+tags put it, until it is organized.
 
 ## The metadata editor
 

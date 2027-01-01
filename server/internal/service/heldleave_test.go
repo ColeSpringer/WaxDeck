@@ -672,28 +672,20 @@ func TestASongOfAnotherEditionMovesAndComesBack(t *testing.T) {
 	})
 }
 
-// A download delivered with no album, approved and undone: no forced rescan
-// gives its single's album the release.
-func TestAnUndoneDownloadWithNoAlbumGivesUpTheReleasesIDs(t *testing.T) {
+// A song delivered with no album, approved and undone: no forced rescan gives it
+// the release.
+func TestAnUndoneSongWithNoAlbumGivesUpTheReleasesIDs(t *testing.T) {
 	t.Parallel()
 	r := newJoinRig(t)
 	tags := delivered("Channel", "", "Two")
 	r.put("Channel", "Two", tags)
 	r.scan(false)
-	id := r.entry(r.facted("Two"), "Two")
-	e, err := r.svc.db.ReviewEntryByID(r.ctx, id)
-	r.must(err)
-	d, err := r.tryApprove(id)
-	r.must(err)
-	e, err = r.svc.db.ReviewEntryByID(r.ctx, id)
-	r.must(err)
-	e.Kind, e.Origin = reviewKindImport, reviewOriginAcquire
-	r.must(r.svc.db.UpdateReviewEntry(r.ctx, e))
+	d := r.approve(r.facted("Two"), "Two")
 	r.quiet("the undo", r.undo(d))
 	for _, when := range []string{"undone", "read again"} {
 		it := r.item("Two")
-		if it.Album != "Band - Two (Video) - Single" || it.AlbumMBID != "" || r.facts("Two") != "" {
-			t.Errorf("%s, the download is on %q recorded as %q, its file says\n%s", when, it.Album, it.AlbumMBID, r.facts("Two"))
+		if it.Album != "" || it.AlbumMBID != "" || r.facts("Two") != "" {
+			t.Errorf("%s, the song is on %q recorded as %q, its file says\n%s", when, it.Album, it.AlbumMBID, r.facts("Two"))
 		}
 		r.scan(true)
 	}

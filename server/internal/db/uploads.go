@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,8 +36,9 @@ type Upload struct {
 	TrackDoc      string
 	DuplicatePID  string
 	DuplicateKind string
-	// ItemPID links an imported session to the catalog item it became,
-	// which is what grants the uploader item-scoped editing rights.
+	// ItemPID links an imported session, one an undo has staged again
+	// included, to the catalog item it became, which is what grants the
+	// uploader item-scoped editing rights.
 	ItemPID string
 	// Identify carries the submission's identification choice from
 	// session creation to the review entry this session opens.
@@ -45,6 +47,7 @@ type Upload struct {
 	// review, the same way.
 	AcceptBest  bool
 	CreatedAtNS int64
+	// ExpiresAtNS is when the staged bytes are reclaimed, 0 for never.
 	ExpiresAtNS int64
 }
 
@@ -388,6 +391,31 @@ func (d *DB) UploadedItemPIDs(ctx context.Context, itemPIDs []string) (map[strin
 	return out, rows.Err()
 }
 
+// UploadsNaming reports which of the given catalog items an upload that was
+// not discarded names: of one taken out of the library, those whose file is
+// back in staging, or on its way there.
+func (d *DB) UploadsNaming(ctx context.Context, itemPIDs []string) (map[string]bool, error) {
+	pids, err := json.Marshal(itemPIDs)
+	if err != nil {
+		return nil, fmt.Errorf("db: listing items uploads name: %w", err)
+	}
+	rows, err := d.r.QueryContext(ctx, `SELECT DISTINCT item_pid FROM uploads
+		WHERE item_pid IN (SELECT value FROM json_each(?)) AND item_pid != '' AND state != 'discarded'`, string(pids))
+	if err != nil {
+		return nil, fmt.Errorf("db: listing items uploads name: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var pid string
+		if err := rows.Scan(&pid); err != nil {
+			return nil, fmt.Errorf("db: listing items uploads name: %w", err)
+		}
+		out[pid] = true
+	}
+	return out, rows.Err()
+}
+
 // UploadBytesInUse sums the declared sizes of a user's sessions still
 // sitting in staging, which is what quota checks charge.
 //
@@ -396,12 +424,15 @@ func (d *DB) UploadedItemPIDs(ctx context.Context, itemPIDs []string) (map[strin
 // cap on what an account has contributed, so a session that reached the
 // library releases the room it held. Charging imported sessions instead
 // made a filled quota permanent: nothing releases them, and deleting the
-// item they became does not touch this table.
+// item they became does not touch this table. Nor does one an undo staged
+// again, which never expires: it was let in once, somebody else may have
+// undone it, and an account without the delete right cannot clear it.
 func (d *DB) UploadBytesInUse(ctx context.Context, userID string) (int64, error) {
 	var n sql.NullInt64
 	err := d.r.QueryRowContext(ctx, `
 		SELECT SUM(size_bytes) FROM uploads
-		WHERE user_id = ? AND state NOT IN ('discarded', 'imported')`, userID).Scan(&n)
+		WHERE user_id = ? AND state NOT IN ('discarded', 'imported')
+			AND NOT (state = 'staged' AND expires_at_ns = 0)`, userID).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("db: summing upload use: %w", err)
 	}

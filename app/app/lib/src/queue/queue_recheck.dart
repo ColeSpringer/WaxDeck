@@ -33,13 +33,13 @@ import 'queue_item.dart';
 /// no stop: playing, it plays on and the queue moves past it at its end;
 /// parked, what follows takes over the park; standing on the deck (paused,
 /// or failed), what follows waits in its place and the listener is told.
-/// One in the trash or whose library was removed stays, since a restore or
-/// a re-added folder brings it back, and one that cannot start is skipped
-/// when reached. One merely out of sight stays too, since it can come back,
-/// and so does every item a failed lookup asked about. What this device
-/// controls on another is read with them: the bar links to it, and handing
-/// playback over leaves the queue here empty. Summaries the queue does not
-/// hold are let go too, so none is left unchecked.
+/// One in the trash, sent back to review or whose library was removed stays,
+/// since a restore, a decision or a re-added folder brings it back, and one
+/// that cannot start is skipped when reached. One merely out of sight stays
+/// too, since it can come back, and so does every item a failed lookup asked
+/// about. What this device controls on another is read with them: the bar links
+/// to it, and handing playback over leaves the queue here empty. Summaries the
+/// queue does not hold are let go too, so none is left unchecked.
 final queueRecheckProvider = Provider<QueueRecheck>(QueueRecheck.new);
 
 class QueueRecheck {

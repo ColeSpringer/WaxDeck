@@ -17,6 +17,7 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
+	"github.com/colespringer/waxlabel"
 	"github.com/colespringer/waxlabel/tag"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -389,6 +390,32 @@ func TestRevertTakesATrackOffTheAlbumItJoined(t *testing.T) {
 	})
 }
 
+// The library's files name two album artists, one tag each, as some taggers
+// write them. A song that joins takes the first, which files it alike, and the two
+// stay the artists they are: no third is made of both their names.
+func TestASongThatJoinsAnAlbumOfTwoArtistsMakesNoThird(t *testing.T) {
+	t.Parallel()
+	r := newJoinRig(t)
+	r.put("Nina/Album (2001)", "One", ripped("One"))
+	path := filepath.Join(r.root, "Nina/Album (2001)", "One.flac")
+	doc, err := waxlabel.ParseFile(r.ctx, path)
+	r.must(err)
+	plan, err := doc.Edit().Set(tag.AlbumArtist, "Nina", "Hal").Prepare()
+	r.must(err)
+	_, _, err = plan.Execute(r.ctx, waxlabel.SaveBack())
+	r.must(err)
+	r.put("Channel/Two", "Two", delivered("Channel", "", "Two"))
+	r.scan(false)
+	r.identify(model.MergeAlbum, r.album("One"), approvedRelease, false)
+	r.approve(r.release("Two"), "Two")
+	r.on("approved", r.album("One"), map[string]bool{"One": true, "Two": true})
+	credits, err := r.svc.lib.Credits(r.ctx, r.pid["Two"])
+	r.must(err)
+	if got := creditNames(credits, model.RoleAlbumArtist); !slices.Equal(got, []string{"Nina"}) {
+		t.Errorf("the song's album artists = %q, want the album's first", got)
+	}
+}
+
 // Three channels' songs of one album approved in one go.
 func TestBulkApprovalKeepsOneAlbum(t *testing.T) {
 	t.Parallel()
@@ -739,8 +766,14 @@ func TestAnUploadJoinsTheAlbumAsItLands(t *testing.T) {
 
 	r.quiet("the undo", r.undo(d))
 	r.on("undone", album, map[string]bool{"One": true, "Two": false})
-	if it := r.item("Two"); it.Album != "Hits" || r.facts("Two") != "" {
-		t.Errorf("undone, the song is on %q, its file says\n%s", it.Album, r.facts("Two"))
+	staged := wantStagedAgain(t, r.ctx, r.svc, d.id)[0]
+	if on := fileTag(t, staged, tag.Album); on != "Hits" {
+		t.Errorf("undone, the file says it is on %q, want the album it was sent in with", on)
+	}
+	for _, key := range joinedFacts {
+		if said := fileTag(t, staged, key); said != "" {
+			t.Errorf("undone, the file says %s=%s still", key, said)
+		}
 	}
 	if got := r.whole(album); got != before {
 		t.Errorf("undone, the album reads\n%swant\n%s", got, before)

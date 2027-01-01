@@ -36,11 +36,11 @@ class DownloadEntry {
   };
 
   String get pid => record.pid;
-  String get title => item?.title ?? pid;
+  String get title => item?.title ?? record.title ?? pid;
   String? get subtitle => item?.artist;
 
   /// What the stored rows of a medium are ordered by.
-  String get sortKey => item?.titleOrderKey ?? pid.toLowerCase();
+  String get sortKey => item?.titleOrderKey ?? title.toLowerCase();
 
   MediaType get mediaType => item?.mediaType ?? MediaType.music;
 

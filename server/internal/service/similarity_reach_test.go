@@ -75,7 +75,7 @@ func drainEmbedded(t *testing.T, ctx context.Context, svc *Library, an SonicAnal
 // takeAway renames the library's folder away, as a share that dropped or
 // a drive unplugged leaves it, and has a scan list it out of reach. It
 // returns where the folder went.
-func takeAway(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, dir string) string {
+func takeAway(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, logs *syncBuffer, dir string) string {
 	t.Helper()
 	away := dir + "-away"
 	if err := os.Rename(dir, away); err != nil {
@@ -84,6 +84,11 @@ func takeAway(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, dir 
 	scanAndSettle(t, ctx, svc, uc)
 	// The job follower files the scan's word after the job ends.
 	waitFor(t, func() bool { return libraryAt(t, ctx, svc, dir).Unreachable }, "the scan listing the library unreachable")
+	// Said only after it is listed so, and no part of what a test reads next. The
+	// catalog says it too, in other words.
+	waitFor(t, func() bool {
+		return strings.Contains(logs.String(), "library root is not reachable; its items stay listed and play once it is back")
+	}, "the library said to be unreachable")
 	return away
 }
 
@@ -95,7 +100,7 @@ func takeAway(t *testing.T, ctx context.Context, svc *Library, uc *UserCtx, dir 
 // tracks are analyzed. Not parallel: it times the drain.
 func TestEmbeddedAnalysisWaitsOutALibraryOutOfReach(t *testing.T) {
 	ctx, svc, uc, logs, dir, queued := sonicLibraryFixture(t)
-	away := takeAway(t, ctx, svc, uc, dir)
+	away := takeAway(t, ctx, svc, uc, logs, dir)
 
 	mark := len(logs.String())
 	an := &openingAnalyzer{}
@@ -217,11 +222,11 @@ func TestAnInterruptedDrainOutOfReachGivesBackEachAttemptOnce(t *testing.T) {
 		for _, r := range runs {
 			t.Run(r.name+", "+tc.name, func(t *testing.T) {
 				t.Parallel()
-				ctx, svc, uc, _, dir, queued := sonicLibraryFixture(t)
+				ctx, svc, uc, logs, dir, queued := sonicLibraryFixture(t)
 				if queued < 3 {
 					t.Fatalf("%d rows queued, want rows on both sides of the stop", queued)
 				}
-				takeAway(t, ctx, svc, uc, dir)
+				takeAway(t, ctx, svc, uc, logs, dir)
 				// Attempts spent before: a second give-back would show below them.
 				const before = 3
 				if _, err := svc.db.Writer().ExecContext(ctx, `UPDATE similarity_queue SET attempts = ?`, before); err != nil {
@@ -288,7 +293,8 @@ func TestALibraryQueuedBehindAnOutageIsAnalyzedDuringIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{extra: more})
+	logs := &syncBuffer{}
+	ctx, svc, uc := newCatalogFixtureWith(t, catalogFixtureOptions{extra: more, logs: logs})
 	enableSonicAnalysis(t, ctx, svc, uc)
 	if _, err := svc.Similarity.Sweep(ctx); err != nil {
 		t.Fatal(err)
@@ -318,7 +324,7 @@ func TestALibraryQueuedBehindAnOutageIsAnalyzedDuringIt(t *testing.T) {
 	if got := queueDepth(t, ctx, svc); got != nas+1 {
 		t.Fatalf("%d rows queued, want the %d ahead and the local track behind them", got, nas)
 	}
-	takeAway(t, ctx, svc, uc, dir)
+	takeAway(t, ctx, svc, uc, logs, dir)
 
 	an := &openingAnalyzer{}
 	began := time.Now()
@@ -377,7 +383,7 @@ func heldAway(t *testing.T, ctx context.Context, svc *Library, began time.Time, 
 func TestARemoteLeaseLeavesALibraryOutOfReach(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc, logs, dir, queued := sonicLibraryFixture(t)
-	takeAway(t, ctx, svc, uc, dir)
+	takeAway(t, ctx, svc, uc, logs, dir)
 
 	mark, began := len(logs.String()), time.Now()
 	work, err := svc.Similarity.LeaseSimilarityWork(ctx, 50, true)
@@ -403,7 +409,7 @@ func TestARemoteLeaseLeavesALibraryOutOfReach(t *testing.T) {
 // freed with its attempt back.
 func TestARemoteLeaseReachesALibraryQueuedBehindAnOutage(t *testing.T) {
 	t.Parallel()
-	ctx, svc, uc, _, dir, nas := sonicLibraryFixture(t)
+	ctx, svc, uc, logs, dir, nas := sonicLibraryFixture(t)
 	const limit = 1
 	if nas <= limit {
 		t.Fatalf("%d rows queued, want more than one lease's %d ahead of the local tracks", nas, limit)
@@ -432,7 +438,7 @@ func TestARemoteLeaseReachesALibraryQueuedBehindAnOutage(t *testing.T) {
 	if got := queueDepth(t, ctx, svc); got != nas+2 {
 		t.Fatalf("%d rows queued, want the %d ahead and the two local tracks behind them", got, nas)
 	}
-	takeAway(t, ctx, svc, uc, dir)
+	takeAway(t, ctx, svc, uc, logs, dir)
 
 	began := time.Now()
 	work, err := svc.Similarity.LeaseSimilarityWork(ctx, limit, true)

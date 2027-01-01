@@ -2471,6 +2471,46 @@ void main() {
       expect(await pidsIn(db.mirrorPlayStates), ['tr-YYY', 'tr-ZZZ']);
     });
 
+    test('asks at each connect about what it holds and the mirror no longer '
+        'lists, until the server calls it gone', () async {
+      repo.catalogPages.add(
+        CatalogSyncPage(
+          entries: [up('tr-AAA', 'Alpha'), up('tr-BBB', 'Bravo')],
+          nextSince: 'cur-1',
+        ),
+      );
+      await engine.pullCatalog();
+      await keepFor('tr-AAA');
+      await keepFor('tr-BBB');
+      final reclaimed = <String>[];
+      final sub = engine.itemsRemoved.listen(reclaimed.add);
+      addTearDown(sub.cancel);
+
+      // Back in review: hidden, and its bytes are kept for its return.
+      repo.catalogPages.add(
+        const CatalogSyncPage(
+          entries: [
+            CatalogSyncEntry(op: 'delete', pid: 'tr-BBB', reason: 'hidden'),
+          ],
+          nextSince: 'cur-2',
+        ),
+      );
+      await engine.reconcile();
+      await pumpEventQueue();
+      expect(repo.removedAsked, [
+        ['tr-BBB'],
+      ]);
+      expect(reclaimed, isEmpty);
+
+      // Its entry was discarded since, which is no change of the catalog.
+      repo.removedForGood.add('tr-BBB');
+      await engine.reconcile();
+      await pumpEventQueue();
+      expect(repo.removedAsked, hasLength(2));
+      expect(reclaimed, ['tr-BBB']);
+      expect(await engine.pendingFrees(), ['tr-BBB']);
+    });
+
     test('hands a download it lists under another kind to itself, whichever '
         'address fetched it, and then the kind change decides', () async {
       // A book fetched at another address, and this server's catalog (a
@@ -2751,10 +2791,12 @@ void main() {
             ['tr-BBB', 'tr-CCC'],
           ]);
           expect(reclaimed, ['tr-BBB']);
-          // Answered, so a sync after that has nothing left to ask.
+          // Bravo is owed his free by now, and Charlie can still go for good.
           repo.removedAsked.clear();
           expect(await syncAgain(relaunch()), isEmpty);
-          expect(repo.removedAsked, isEmpty);
+          expect(repo.removedAsked, [
+            ['tr-CCC'],
+          ]);
         },
       );
 
@@ -2810,7 +2852,9 @@ void main() {
 
         repo.removedAsked.clear();
         expect(await syncAgain(relaunch()), isEmpty);
-        expect(repo.removedAsked, isEmpty);
+        expect(repo.removedAsked, [
+          ['tr-CCC'],
+        ]);
       });
 
       test('skips a pid the mirror lists again by then', () async {
@@ -2832,7 +2876,8 @@ void main() {
         ]);
         expect(reclaimed, ['tr-BBB']);
 
-        // And he is not remembered: trashed again, nothing asks after him.
+        // Trashed again, he is asked after, and not called gone.
+        repo.removedForGood.remove('tr-CCC');
         repo.removedAsked.clear();
         repo.catalogPages.add(
           const CatalogSyncPage(
@@ -2843,10 +2888,12 @@ void main() {
           ),
         );
         expect(await syncAgain(relaunch()), isEmpty);
-        expect(repo.removedAsked, isEmpty);
+        expect(repo.removedAsked, [
+          ['tr-CCC'],
+        ]);
       });
 
-      test('does not ask about what was only held later', () async {
+      test('asks about what was only held later as well', () async {
         await failedQuestion();
         // Downloaded since, from an item the mirror does not list either.
         await keepFor('tr-NEW');
@@ -2854,11 +2901,10 @@ void main() {
 
         final reclaimed = await syncAgain(relaunch());
 
-        // It was no part of the question that failed, so it is not asked.
         expect(repo.removedAsked, [
-          ['tr-BBB', 'tr-CCC'],
+          ['tr-BBB', 'tr-CCC', 'tr-NEW'],
         ]);
-        expect(reclaimed, ['tr-BBB']);
+        expect(reclaimed, ['tr-BBB', 'tr-NEW']);
       });
 
       test('still asks about a pid that gained a pin meanwhile', () async {

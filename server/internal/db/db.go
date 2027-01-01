@@ -934,6 +934,8 @@ const baselineSchema = `
 		track_doc      TEXT    NOT NULL DEFAULT '',
 		duplicate_pid  TEXT    NOT NULL DEFAULT '',
 		duplicate_kind TEXT    NOT NULL DEFAULT '',
+		-- The item the file became, which it goes on naming once an undo
+		-- has staged it again.
 		item_pid       TEXT    NOT NULL DEFAULT '',
 		-- Whether the review entry this session opens is queued for
 		-- identification. Resolved from the submission and the account
@@ -946,6 +948,8 @@ const baselineSchema = `
 		-- resolved and held the way identify is.
 		accept_best    INTEGER NOT NULL DEFAULT 0,
 		created_at_ns  INTEGER NOT NULL,
+		-- When the staged bytes are reclaimed, 0 for never: what an undo
+		-- staged again is the only copy.
 		expires_at_ns  INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX uploads_user ON uploads (user_id, created_at_ns DESC, id);
@@ -971,7 +975,7 @@ const baselineSchema = `
 	-- summing over uploads_user would make every new session's quota
 	-- check walk all of them.
 	CREATE INDEX uploads_staged ON uploads (user_id, size_bytes)
-		WHERE state NOT IN ('discarded', 'imported');
+		WHERE state NOT IN ('discarded', 'imported') AND NOT (state = 'staged' AND expires_at_ns = 0);
 
 	-- Upload batches group several sessions into review units by a
 	-- declared grouping intent (one album, separate tracks, or

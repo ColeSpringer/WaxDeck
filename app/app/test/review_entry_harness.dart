@@ -42,6 +42,7 @@ ReviewEntryDetail reviewDetail({
   String? applyFailed,
   CandidateSummary? best,
   ReviewSearch? lastSearch,
+  bool returned = false,
 }) => ReviewEntryDetail(
   id: 'rv-1',
   kind: _stages(origin) ? 'import' : 'match',
@@ -69,6 +70,7 @@ ReviewEntryDetail reviewDetail({
   applyFailed: applyFailed,
   best: best,
   lastSearch: lastSearch,
+  returned: returned,
   candidates: candidates ?? reviewDetailCandidates,
   tracks:
       tracks ??

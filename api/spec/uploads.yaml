@@ -134,15 +134,22 @@ paths:
         lives in the library now; delete it there); that answers
         `conflict`, as does a staged file whose review unit already
         landed part of itself (retry the decision or discard the entry,
-        or delete the imported items first), and one whose review entry
+        or delete the imported items first), one that a revert put back
+        in staging with other files of its entry (`params.reason`
+        `waits-together`: decide on the entry or discard it), and one
+        whose review entry
         a decision, new search or revert is still running on
-        (`params.reason` `busy`).
+        (`params.reason` `busy`). A file a revert put back in staging was
+        in the library, so deleting it wants the `delete` permission and
+        answers `forbidden` without it.
       tags: [uploads]
       responses:
         "204":
           description: Deleted.
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -667,9 +674,9 @@ components:
             a decision that was already made at submission. The entry
             is still written, decided rather than pending, so the
             import leaves the same record as a hand-decided `as-is`
-            one. It writes nothing a revert puts back, so it does not
-            revert (its `revertible` is false), and undoing it means
-            deleting the item from the library. If the import
+            one. Reverting it takes the song out of the library and
+            leaves the entry pending for a person, not to be imported by
+            itself again. If the import
             cannot proceed - a read-only destination, a name
             collision, a file the server already flagged as a
             duplicate - the entry is left pending for a person
@@ -756,7 +763,8 @@ components:
           type: string
           description: >
             Session state: `receiving` (bytes still arriving),
-            `staged` (complete, in the review pipeline), `imported`
+            `staged` (complete, in the review pipeline, or back in it
+            once its entry is reverted), `imported`
             (its file entered the library), or `discarded`. A
             string, not a closed enum.
           example: receiving
@@ -784,6 +792,8 @@ components:
           format: date-time
           description: >
             When an unfinished session and its bytes are reclaimed.
+            Absent on one a revert put back in staging, which is kept
+            until its entry is decided or discarded, or it is deleted.
 
     UploadGrouping:
       type: string
@@ -918,9 +928,9 @@ components:
           format: int64
           description: >
             Declared bytes of the caller's sessions still sitting in
-            staging: everything neither discarded nor imported. What
-            quota checks charge, so importing a session releases the
-            headroom it held.
+            staging: everything neither discarded nor imported, but for
+            files a revert put back there. What quota checks charge, so
+            importing a session releases the headroom it held for good.
         quotaBytes:
           type: integer
           format: int64

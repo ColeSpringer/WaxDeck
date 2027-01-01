@@ -134,3 +134,20 @@ func TestJobOriginCancelAskedRidesTheClaim(t *testing.T) {
 		}
 	}
 }
+
+// A job can end, and its follow-up fail, before its starter is recorded: the
+// origin of no one's that keeps the follow-up gives way to the starter's, who
+// hears of the job, and never the other way round.
+func TestAStarterTakesAnOriginOfNoOnes(t *testing.T) {
+	ctx := context.Background()
+	d := openTest(t)
+	nobody := JobOrigin{PID: "jb-1", CreatedAtNS: 1}
+	for _, o := range []JobOrigin{nobody, {PID: "jb-1", UserID: "us-1", Detail: "{}", CreatedAtNS: 2}, nobody} {
+		if err := d.InsertJobOrigin(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if o, err := d.JobOriginGet(ctx, "jb-1"); err != nil || o.UserID != "us-1" || o.Detail != "{}" {
+		t.Errorf("origin = %+v (%v), want the starter's", o, err)
+	}
+}

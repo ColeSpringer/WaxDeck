@@ -105,6 +105,18 @@ Every entry carries a gate tag saying what actually blocks it:
   first, through `LeaveGuard` (`metadata/leave_guard.dart`), which this
   one could sit in too. Lifts when the owner wants its drafts kept.
 
+- `[in-repo]` **A song that left the library loses its cover while its
+  download plays.** Where an approval is undone, or the song is trashed,
+  on a phone that holds it offline, the song plays on and the player and
+  the deck draw its initials, though the phone has its cover pinned. The
+  server answers 404 for the cover of an item it no longer shows, and
+  `CachedArtworkStore.bytesFor` draws no pin over a 404 on purpose: a
+  cover taken off in the library would stay on the screen, and a library
+  without artwork would cost a database read for each tile it paints.
+  Both hold for an item the mirror lists. One it does not list could draw
+  its pin, if the store knew which those are without asking the database
+  at each paint.
+
 - `[in-repo]` **A platform call that never answers wedges the player
   until restart.** `JustAudioEngine` bounds loads, window edits, and a
   replay, and a load stuck behind a held edit reports the transport, but
@@ -429,42 +441,6 @@ Every entry carries a gate tag saying what actually blocks it:
   approved the files keep their own tags until someone edits them. The
   owner left it out of the review overhaul as its natural next step, to
   be built when the owner says.
-
-- `[upstream]` **An approved download is filed under the name it came
-  with.** WaxBin lays an import out by the file's own tags, so a song
-  from the channel "Queen Official", approved to Queen's release, lands
-  in the channel's folder. Where the library has that release already
-  the approval puts it on that album, and its file stays in the
-  channel's folder all the same. Waits on "An import is placed
-  by the file's own tags alone" in upstream-requests.md. With it, one
-  pure function builds both the names an approval writes and the names
-  it places the file by, so that the two cannot disagree, and the
-  suggested name and the "Title - Single" album go the same way. For a
-  release the library holds, both take the title, album artist and year
-  of the album there, not the match's, and the song joins it as the
-  approval writes them. Where that album is kept in a folder the layout
-  would not give it, the approval puts the song on it by its pid, as it
-  does for a song of the library. Meanwhile an administrator moves the
-  file, with Move into place under Health's path rule or from the
-  Organize screen.
-
-- `[decision]` **Undoing the approval of an upload or a download leaves
-  the song in the library.** Undo puts the song's tags and cover back and
-  marks its entry reverted, which is final: the song stays, and the entry
-  does not return to the queue, as one over files the library held before
-  does. The owner's decision of 2026-12-26 is that it leaves the
-  library and waits in the queue again, once WaxBin can take an import
-  back ("An import cannot be taken back" in upstream-requests.md). It
-  has turned out since that the WaxBin in use can do it in two steps, a
-  copy back to staging and a permanent delete: importing the copy brings
-  the same song back with its star, plays and playlist places (tried
-  2026-12-26). Nothing holds the file between the two, so a change
-  another program makes to it in that moment is lost. Lifts when the
-  owner says to build it that way, or when WaxBin has the one call. Undo
-  then restores the song, takes its file back to staging, marks the
-  upload staged again and returns the entry to the queue with its
-  candidates. The reverted status goes, and a download kept as delivered
-  can be undone too.
 
 - `[upstream]` **A track's start and end cannot be set.** The talking a
   music video opens with, or the credits it ends on, stay in the song.

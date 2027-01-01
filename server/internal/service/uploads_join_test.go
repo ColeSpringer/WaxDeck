@@ -39,7 +39,7 @@ func TestAJoinedFileSettlesWithoutAGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc.Ingest.settleImportedUploads(ctx, &entry, map[string]importedFile{staged: {pid: string(bare), joined: true}})
+	svc.Ingest.settleImportedUploads(ctx, &entry, nil, map[string]importedFile{staged: {pid: string(bare), joined: true}})
 
 	row, err := svc.db.UploadByID(ctx, "up-joined")
 	if err != nil {

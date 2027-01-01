@@ -151,9 +151,9 @@ func TestADuplicateOutOfReachNamesNothing(t *testing.T) {
 
 // Approving a match for a unit with a joined file edits the files the
 // import brought in and leaves the item the duplicate joined as it was;
-// the revert restores only what the approve edited. The unit's duplicate
-// keeps the automatic apply from running in a library set to apply on
-// its own.
+// the revert takes both files back out and leaves that item the one it had.
+// The unit's duplicate keeps the automatic apply from running in a library
+// set to apply on its own.
 func TestApproveLeavesAJoinedItemAlone(t *testing.T) {
 	t.Parallel()
 	h, bob := joinHarness(t, nightfallRelease())
@@ -201,9 +201,9 @@ func TestApproveLeavesAJoinedItemAlone(t *testing.T) {
 		t.Fatal("rights: want the imported item the uploader's and the joined one not")
 	}
 
-	wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+entryID+"/revert", nil), 200, "revert")
-	if got := decode[Item](t, get(t, h.ts, "/api/v1/items/"+copper, h.token)); got.Artist == nil || *got.Artist != "The Cardnal Waves" {
-		t.Fatalf("the reverted item's artist = %v, want its tag back", got.Artist)
+	wantBackInQueue(t, h, entryID, copper)
+	if files := h.itemFiles(t, h.token, harbor); len(files) != 1 {
+		t.Errorf("the joined item's files after the revert = %+v, want the library's own", files)
 	}
 	if held := decode[Item](t, get(t, h.ts, "/api/v1/items/"+harbor, h.token)); held.Artist == nil || *held.Artist != "The Cardnal Waves" {
 		t.Fatalf("the joined item's artist after the revert = %v", held.Artist)

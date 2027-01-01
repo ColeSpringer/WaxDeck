@@ -157,45 +157,31 @@ func TestAPlainKeepOfScannedSongsIsTakenBack(t *testing.T) {
 	}
 }
 
-// An undone import stays decided, its files being in the library. What the
-// undo could not do is answered and stays on the entry: a song's tags, its
-// cover, an id another artist has taken, and the album a person keeps blank.
-func TestAnUndoneImportSaysWhatItLeft(t *testing.T) {
+// An undone import waits as any undone entry does, the album a person took off
+// the song since off its file too. It is taken back once, and counts as that.
+func TestAnUndoneImportKeepsWhatWasChangedSince(t *testing.T) {
 	t.Parallel()
 	covers := &fakeReleaseCovers{front: map[string][]byte{approvedRelease: thumbnailPNG(t, 30)}}
 	ctx, svc, uc := managedUploadFixtureWith(t, func(c *Config) { c.ReleaseCovers = covers })
 	id := stagedSingle(t, ctx, svc, uc, "Slow Burn", []string{"Channel"}, nil, nil)
-	changeEntry(t, ctx, svc, id, func(e *wdb.ReviewEntry, p *reviewPayload) {
-		cand := candidateOver(approvedRelease, approvedGroup, "Slow Burn")
-		p.Candidates, e.BestMBID = []reviewCandidateDoc{cand}, cand.MBID
-	})
-	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "approve", "", "", nil); err != nil {
-		t.Fatal(err)
-	}
+	withCandidates(t, ctx, svc, id, candidateOver(approvedRelease, approvedGroup, "Slow Burn"))
+	approve(t, ctx, svc, uc, id, approvedRelease)
 	drainCovers(t, ctx, svc)
 	it := entryItem(t, ctx, svc, id)
-	if _, err := svc.Editor.EditItemMetadata(ctx, uc, itemAPIPID(it), map[string]string{"album": ""}, MetadataEditParams{WriteBack: true, Lock: true, Force: true}); err != nil {
+	if _, err := svc.Editor.EditItemMetadata(ctx, uc, itemAPIPID(it), map[string]string{"album": "", "title": "Slower"}, MetadataEditParams{WriteBack: true, Lock: true, Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Settings.LibraryReadOnlySet(ctx, uc, libraryAt(t, ctx, svc, svc.Roots.libraryRoots()[0].Path).PID, true); err != nil {
-		t.Fatal(err)
-	}
-	got, warnings := takeBack(t, ctx, svc, uc, id)
-	name := filepath.Base(string(it.Path))
-	for _, want := range []string{name + ": tags not written: ", "single.flac: field is locked"} {
-		if n := len(slices.DeleteFunc(slices.Clone(warnings), func(w string) bool { return !strings.Contains(w, want) })); n != 1 {
-			t.Errorf("warnings = %q, want %q once", warnings, want)
-		}
-	}
-	d := detailOf(t, ctx, svc, uc, id)
-	if got.Status != reviewReverted || got.Revertible || d.Status != reviewReverted || !slices.Equal(d.Warnings, warnings) {
-		t.Errorf("undone import = %s (revertible %v), keeping %q; want reverted, with what the undo said, %q", got.Status, got.Revertible, d.Warnings, warnings)
+	takeBack(t, ctx, svc, uc, id)
+	wantWaitingAgain(t, ctx, svc, uc, id)
+	staged := wantStagedAgain(t, ctx, svc, id)[0]
+	if title, album := fileTag(t, staged, tag.Title), fileTag(t, staged, tag.Album); title != "Slower" || album != "" {
+		t.Errorf("the staged file reads %q on %q, want the person's title on no album", title, album)
 	}
 	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); KindOf(err) != KindConflict {
 		t.Errorf("a second undo = %v, want a conflict", err)
 	}
-	if s := statsOf(t, ctx, svc, uc); s.Reverted != 1 || s.Decided != 1 {
-		t.Errorf("stats = %+v, want one taken back, decided still", s)
+	if s := statsOf(t, ctx, svc, uc); s.Reverted != 1 || s.Pending != 1 || s.Decided != 0 {
+		t.Errorf("stats = %+v, want one taken back, waiting", s)
 	}
 }
 
@@ -230,32 +216,36 @@ func TestAnUndoSaysWhichCoverAndIDsStayedOff(t *testing.T) {
 	wantWaitingAgain(t, f.ctx, f.svc, f.uc, e.ID)
 }
 
-// What an undo says is worded for whoever takes the decision back, and kept as
-// the entry's uploader may read it.
+// What an undo says is worded for whoever takes the decision back: a member reads
+// nothing of a library they are not granted.
 func TestAnUndosWarningsAreWordedForEachReader(t *testing.T) {
 	t.Parallel()
-	c := newCopyReach(t)
-	e := pendingMatch(t, c.ctx, c.svc, candidateOver(approvedRelease, approvedGroup, "Reached"), c.item)
-	changeEntry(t, c.ctx, c.svc, e.ID, func(e *wdb.ReviewEntry, _ *reviewPayload) { e.Kind = reviewKindImport })
-	sentInBy(t, c.ctx, c.svc, &e, c.bob)
-	_, p := decidedEntry(t, c.ctx, c.svc, e.ID)
-	c.svc.Ingest.autoApplyEntry(c.ctx, new(storedEntry(t, c.ctx, c.svc, e.ID)), &p, approvedRelease, false)
-	if status, _ := decidedEntry(t, c.ctx, c.svc, e.ID); status != reviewAutoApplied {
-		t.Fatalf("entry = %s, want it applied", status)
-	}
-	if err := c.svc.Settings.LibraryReadOnlySet(c.ctx, c.admin, apiPID(PrefixLibrary, model.PID(c.other.PID)), true); err != nil {
-		t.Fatal(err)
-	}
-	_, warnings := takeBack(t, c.ctx, c.svc, c.admin, e.ID)
-	other := filepath.Base(string(c.copy.Path))
-	if !hasWarning(warnings, other+": tags not written") {
-		t.Errorf("the administrator was answered %q, want the copy named", warnings)
-	}
-	if kept := detailOf(t, c.ctx, c.svc, c.bob, e.ID).Warnings; hasWarning(kept, other) {
-		t.Errorf("the uploader reads %q, want nothing of a library they are not granted", kept)
-	}
-	if s := statsOf(t, c.ctx, c.svc, c.bob); s.Reverted != 1 || s.RevertedAutoApplied != 1 {
-		t.Errorf("stats = %+v, want the auto-apply counted as taken back", s)
+	for _, admin := range []bool{true, false} {
+		t.Run(fmt.Sprintf("an administrator %v", admin), func(t *testing.T) {
+			t.Parallel()
+			c := newCopyReach(t)
+			e := pendingMatch(t, c.ctx, c.svc, candidateOver(approvedRelease, approvedGroup, "Reached"), c.item)
+			sentInBy(t, c.ctx, c.svc, &e, c.bob)
+			_, p := decidedEntry(t, c.ctx, c.svc, e.ID)
+			c.svc.Ingest.autoApplyEntry(c.ctx, new(storedEntry(t, c.ctx, c.svc, e.ID)), &p, approvedRelease, false)
+			if status, _ := decidedEntry(t, c.ctx, c.svc, e.ID); status != reviewAutoApplied {
+				t.Fatalf("entry = %s, want it applied", status)
+			}
+			if err := c.svc.Settings.LibraryReadOnlySet(c.ctx, c.admin, apiPID(PrefixLibrary, model.PID(c.other.PID)), true); err != nil {
+				t.Fatal(err)
+			}
+			reader := c.bob
+			if admin {
+				reader = c.admin
+			}
+			_, warnings := takeBack(t, c.ctx, c.svc, reader, e.ID)
+			if other := filepath.Base(string(c.copy.Path)); hasWarning(warnings, other+": tags not written") != admin {
+				t.Errorf("the answer says %q, want the copy named to an administrator alone", warnings)
+			}
+			if s := statsOf(t, c.ctx, c.svc, c.bob); s.Reverted != 1 || s.RevertedAutoApplied != 1 {
+				t.Errorf("stats = %+v, want the auto-apply counted as taken back", s)
+			}
+		})
 	}
 }
 
@@ -360,9 +350,9 @@ func TestAnUndoPassesOverASongDeletedSince(t *testing.T) {
 	}
 }
 
-// An undone import keeps what its undo says of a deleted song: that the file in
-// the trash reads as the decision filed it, and nothing of one deleted for good.
-func TestAnUndoneImportNamesItsSongInTheTrash(t *testing.T) {
+// A download whose song was deleted has nothing in the library for an undo to take
+// out, and its decision stands. One restored from the trash goes back to the queue.
+func TestAnImportWhoseSongIsGoneIsNotUndone(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"trash", "permanent"} {
 		t.Run(mode, func(t *testing.T) {
@@ -374,16 +364,29 @@ func TestAnUndoneImportNamesItsSongInTheTrash(t *testing.T) {
 				t.Fatal(err)
 			}
 			it := entryItem(t, ctx, svc, id)
-			var want []string
-			if mode == "trash" {
-				want = []string{filepath.Base(string(it.Path)) + ": in the trash, so its file keeps the decision's tags, and restoring it brings them back"}
-			}
 			if _, err := svc.Tools.DeleteItems(ctx, uc, []string{itemAPIPID(it)}, mode, false); err != nil {
 				t.Fatal(err)
 			}
-			got, warnings := takeBack(t, ctx, svc, uc, id)
-			if got.Status != reviewReverted || !slices.Equal(warnings, want) || !slices.Equal(detailOf(t, ctx, svc, uc, id).Warnings, want) {
-				t.Errorf("undone = %s, saying %q; want reverted, saying and keeping %q", got.Status, warnings, want)
+			if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); KindOf(err) != KindConflict || RefusalParams(err)["reason"] != "songs-gone" {
+				t.Errorf("undo = %v (%v), want a conflict over the song", err, RefusalParams(err))
+			}
+			if d := detailOf(t, ctx, svc, uc, id); d.Status != reviewUnofficial {
+				t.Errorf("the entry reads %s, want its decision to stand", d.Status)
+			}
+			if mode != "trash" {
+				return
+			}
+			entries, err := svc.Tools.TrashEntries(ctx, uc, false, 10)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("trash = %v (%v), want the song", entries, err)
+			}
+			if err := svc.Tools.RestoreTrashEntry(ctx, uc, entries[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			takeBack(t, ctx, svc, uc, id)
+			wantWaitingAgain(t, ctx, svc, uc, id)
+			if staged := wantStagedAgain(t, ctx, svc, id)[0]; fileTag(t, staged, tag.Artist) != "Blue Room Records" {
+				t.Errorf("the staged file is by %q, want its delivered artist", fileTag(t, staged, tag.Artist))
 			}
 		})
 	}
@@ -569,8 +572,8 @@ func TestAReopenedSkipCountsAsNothingTakenBack(t *testing.T) {
 }
 
 // Whether a decision can be taken back is what it wrote, not what still stands
-// of it: with both names put right since, the undo keeps them and ends the
-// decision all the same.
+// of it: with both names put right since, the undo keeps them in the file and ends
+// the decision all the same.
 func TestAnUndoStandsAfterBothNamesWereFixed(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := managedUploadFixture(t)
@@ -588,13 +591,14 @@ func TestAnUndoStandsAfterBothNamesWereFixed(t *testing.T) {
 		t.Error("the decision reads not revertible once its names were changed")
 	}
 	got, warnings := takeBack(t, ctx, svc, uc, id)
-	if got.Status != reviewReverted || len(warnings) != 0 {
-		t.Errorf("undone = %s, saying %q; want reverted with nothing to say", got.Status, warnings)
+	if got.Status != reviewPending || len(warnings) != 0 {
+		t.Errorf("undone = %s, saying %q; want it waiting with nothing to say", got.Status, warnings)
 	}
-	now := applyFields(entryItem(t, ctx, svc, id))
+	staged := wantStagedAgain(t, ctx, svc, id)[0]
 	for field, want := range right {
-		if now[field] != want {
-			t.Errorf("%s = %q, want %q kept", field, now[field], want)
+		key := tag.Key(strings.ToUpper(strings.ReplaceAll(field, "_", "")))
+		if now := fileTag(t, staged, key); now != want {
+			t.Errorf("%s = %q, want %q kept", field, now, want)
 		}
 	}
 }
@@ -708,7 +712,7 @@ func TestABulkUndoGoesNewestFirst(t *testing.T) {
 }
 
 // A refusal for a later decision and one for files that are gone name their
-// reason in a bulk undo as alone, and an import's outcome reads reverted.
+// reason in a bulk undo as alone, and an import's outcome reads as a rematch's.
 func TestABulkUndoNamesWhyItWasRefused(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := managedUploadFixture(t)
@@ -736,8 +740,8 @@ func TestABulkUndoNamesWhyItWasRefused(t *testing.T) {
 		}
 	}
 	out = svc.Ingest.RevertReviewBulk(ctx, uc, []string{filed, over.ID})
-	if !out[0].OK || out[0].Status != reviewReverted || !out[1].OK || out[1].Status != reviewPending {
-		t.Errorf("outcomes = %+v, want the download reverted and the rematch waiting", out)
+	if !out[0].OK || out[0].Status != reviewPending || !out[1].OK || out[1].Status != reviewPending {
+		t.Errorf("outcomes = %+v, want the download and the rematch waiting", out)
 	}
 }
 
@@ -748,8 +752,8 @@ func TestABulkDecisionSaysWhatCanBeTakenBack(t *testing.T) {
 	ctx, svc, uc := managedUploadFixture(t)
 	single := stagedSingle(t, ctx, svc, uc, "Slow Burn", []string{"Nas"}, nil, nil)
 	out := svc.Ingest.DecideReviewBulk(ctx, uc, []string{single, "rv-none"}, "as-is")
-	if o := out[0]; !o.OK || o.Status != reviewAsIs || o.Revertible {
-		t.Errorf("a kept import = %+v, want as-is with nothing to take back", o)
+	if o := out[0]; !o.OK || o.Status != reviewAsIs || !o.Revertible {
+		t.Errorf("a kept import = %+v, want as-is, revertible", o)
 	}
 	if o := out[1]; o.OK || o.Status != "" || o.Revertible {
 		t.Errorf("a missing entry = %+v, want no status", o)
@@ -829,19 +833,28 @@ func TestTheSweeperOpensNothingBesideAnUndoneEntry(t *testing.T) {
 	}
 }
 
-// A download taken back is in the library still, with nothing left to review.
-func TestAnUndoneDownloadCountsAsImported(t *testing.T) {
+// A download taken back is out of the library, and its task counts it so. A playlist
+// synced from its source has it as waiting for the decision again.
+func TestAnUndoneDownloadIsNoLongerCountedImported(t *testing.T) {
 	t.Parallel()
 	src := newMix(t, "one", "two")
 	ctx, svc, uc := mixFixture(t, src)
 	id := acquireMix(t, ctx, svc, uc, "music", "", nil)
 	decide(t, ctx, svc, uc, "unofficial", "one")
 	_, entry := uploadOf(t, ctx, svc, "one")
-	if got, _ := takeBack(t, ctx, svc, uc, entry); got.Status != reviewReverted {
-		t.Fatalf("undone = %s, want reverted", got.Status)
-	}
 	task := storedTask(t, ctx, svc, id)
-	if titles, imported := svc.Ingest.openedEntries(ctx, &task); len(titles) != 2 || imported != 1 {
-		t.Errorf("the task opened %q with %d imported, want two and one", titles, imported)
+	if _, imported := svc.Ingest.openedEntries(ctx, &task); imported != 1 {
+		t.Fatalf("the task counts %d imported, want one", imported)
+	}
+	takeBack(t, ctx, svc, uc, entry)
+	if titles, imported := svc.Ingest.openedEntries(ctx, &task); len(titles) != 2 || imported != 0 {
+		t.Errorf("the task opened %q with %d imported, want two and none", titles, imported)
+	}
+	held, err := svc.Playlists.readSourceHoldings(ctx, uc, "youtube", []string{"one"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, err := held.of(ctx, "one"); err != nil || !h.pending || !h.own {
+		t.Errorf("the source holds %+v of it (%v), want a download that waits", h, err)
 	}
 }

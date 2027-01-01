@@ -428,6 +428,10 @@
   "@errorReviewDecided": {
     "description": "Error sentence for a review decision or new search refused with `conflict` and the params' reason decided: another administrator or another device decided the entry first, and the screen then shows how it was decided."
   },
+  "errorReviewFileChanged": "Another program changed its files. Scan the library, then try again.",
+  "@errorReviewFileChanged": {
+    "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason file-changed: another program changed the files the entry brought into the library, and the library has not been scanned since."
+  },
   "errorReviewFilesGone": "Its files are gone, so it cannot come back to the queue.",
   "@errorReviewFilesGone": {
     "description": "Error sentence for the revert of a review entry refused with `conflict` and the params' reason staged-files-gone: the uploaded files the entry waited with were cleared away since."
@@ -436,9 +440,17 @@
   "@errorReviewLaterDecision": {
     "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason later-decision: another entry's decision made since stands over some of its tracks. It does not say which, as the entry can be one the reader may not see."
   },
+  "errorReviewSongsGone": "Its songs are not in the library any more, so there is nothing to take back.",
+  "@errorReviewSongsGone": {
+    "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason songs-gone: none of the files the entry brought into the library is there now, being deleted, in the trash or missing from disk."
+  },
   "errorReviewTrackHeld": "That album already has this song. Open the entry to decide.",
   "@errorReviewTrackHeld": {
     "description": "Error sentence for a bulk approve refused with `conflict` and the params' reason track-held: the best candidate is an album the library has, with one of the entry's songs on it already."
+  },
+  "errorReviewWaitsTogether": "This file is back in review with others of its entry. Decide on the entry there, or discard it.",
+  "@errorReviewWaitsTogether": {
+    "description": "Error sentence for an upload's delete refused with `conflict` and the params' reason waits-together: undoing a decision put the file back in staging with the others of its review entry, and they are decided on or discarded together."
   },
   "errorServiceUnreachable": "An outside service this needs did not answer. Try again later.",
   "@errorServiceUnreachable": {

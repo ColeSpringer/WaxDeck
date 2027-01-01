@@ -2061,10 +2061,9 @@ func (l *Ingest) dropKeptCover(entryID string, pid model.PID) {
 }
 
 // sweepReviewCovers removes the kept fronts of entries no revert can
-// reach any more: reverted, decided otherwise, or gone (a restored
+// reach any more: taken back, decided otherwise, or gone (a restored
 // database holds other entries than the folder). A pending entry keeps
-// what an apply that failed part way kept, for its retry's revert, and an
-// undone one none.
+// what an apply that failed part way kept, for its retry's revert.
 func (l *Ingest) sweepReviewCovers(ctx context.Context) {
 	if l.reviewCoverDir == "" {
 		return

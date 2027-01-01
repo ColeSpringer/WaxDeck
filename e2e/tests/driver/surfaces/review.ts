@@ -143,21 +143,6 @@ export class Review extends Surface {
     return this.ctx.page.locator(sem(SemanticsIds.reviewCoverOwed));
   }
 
-  /// What an undone import's own page says of it, under Decided.
-  undoneNote(): Locator {
-    return this.ctx.page.locator(sem(SemanticsIds.reviewUndone));
-  }
-
-  /// Match an undone import's songs again from its own page, which opens
-  /// the entry it makes.
-  async rematchUndone(): Promise<void> {
-    await clickUntilRequested(
-      this.ctx.page,
-      this.ctx.page.locator(sem(SemanticsIds.reviewRematch)),
-      (req) => req.method() === 'POST' && /\/items\/[^/]+\/rematch$/.test(new URL(req.url()).pathname),
-    );
-  }
-
   /// Type what to search for instead of what an entry's files claim,
   /// and run the search. Blank values clear a stored override.
   async identifyAs(values: {

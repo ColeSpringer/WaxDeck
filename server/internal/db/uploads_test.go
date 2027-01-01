@@ -77,12 +77,20 @@ func TestUploadBytesInUseChargesOnlyStagedSessions(t *testing.T) {
 		t.Helper()
 		if err := d.InsertUpload(ctx, Upload{
 			ID: id, UserID: userID, FileName: id + ".flac", MediaType: "music",
-			SizeBytes: size, State: state, CreatedAtNS: 1,
+			SizeBytes: size, State: state, CreatedAtNS: 1, ExpiresAtNS: 2,
 		}); err != nil {
 			t.Fatalf("insert %s: %v", id, err)
 		}
 	}
 
+	// An undo put this one back from the library, which its owner may have had no
+	// hand in and no way to clear.
+	if err := d.InsertUpload(ctx, Upload{
+		ID: "up-returned", UserID: "us-1", FileName: "returned.flac", MediaType: "music",
+		SizeBytes: 32000, State: "staged", CreatedAtNS: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	ins("up-receiving", "us-1", "receiving", 100)
 	ins("up-staged", "us-1", "staged", 200)
 	ins("up-imported", "us-1", "imported", 4000)
@@ -95,7 +103,7 @@ func TestUploadBytesInUseChargesOnlyStagedSessions(t *testing.T) {
 		t.Fatalf("summing: %v", err)
 	}
 	if used != 300 {
-		t.Fatalf("bytesInUse = %d, want 300 (receiving + staged only)", used)
+		t.Fatalf("bytesInUse = %d, want 300 (receiving + staged for the first time)", used)
 	}
 
 	// An account whose sessions all left staging is back to zero rather

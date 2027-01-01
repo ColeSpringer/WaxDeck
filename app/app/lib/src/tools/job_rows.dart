@@ -148,6 +148,7 @@ String _jobLabel(AppLocalizations l10n, String kind) => switch (kind) {
   'empty-trash' => l10n.toolsJobEmptyTrash,
   'purge-trash' => l10n.toolsJobPurgeTrash,
   'import' => l10n.toolsJobImport,
+  'take-back' => l10n.toolsJobTakeBack,
   'delete' => l10n.toolsJobDelete,
   'restore' => l10n.toolsJobRestore,
   'remove-root' => l10n.toolsJobRemoveRoot,
@@ -176,6 +177,7 @@ class JobRow extends ConsumerWidget {
     'delete' ||
     'remove-root' ||
     'import' ||
+    'take-back' ||
     'unfold' => WaxIcons.library,
     'enrich' => WaxIcons.fingerprint,
     'analyze' => WaxIcons.waveform,

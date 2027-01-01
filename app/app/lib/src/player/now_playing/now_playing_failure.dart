@@ -3,8 +3,8 @@ part of '../now_playing_controller.dart';
 /// Where failed starts land, and what the session and the engine report.
 mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
   /// Where a start that did not survive lands: skipped past when the
-  /// media itself is the problem and there is somewhere to go, and left
-  /// on the error pane otherwise.
+  /// media itself is the problem, or the library has the item no longer,
+  /// and there is somewhere to go, and left on the error pane otherwise.
   ///
   /// The split is what refused, which is why the engine types it
   /// ([MediaFault]) rather than leaving it to be guessed at from the
@@ -34,20 +34,25 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
     bool meantToPlay = false,
     bool midPlay = false,
   }) {
+    final gone = error is WaxDeckApiException && error.code == 'not-found';
     final unplayable =
-        error is MediaTrouble && error.fault == MediaFault.source && mayAdvance;
+        (gone || error is MediaTrouble && error.fault == MediaFault.source) &&
+        mayAdvance;
     if (unplayable && _canMoveOn(ref.read(queueControllerProvider))) {
-      if (_skipPast(entry, item, play: meantToPlay)) return;
+      if (_skipPast(entry, item, play: meantToPlay, gone: gone)) return;
       // The run hit its cap. Stopping is the honest answer - a queue
       // that is all bad files is a library problem, not a skip - and
       // the message says how far it got rather than repeating the last
       // filename.
       final skipped = _skipRun;
+      final allGone = _runGone;
       _skipRun = 0;
       ref
           .read(shellMessengerProvider)
           .problemLocalized(
-            (l10n) => l10n.playerSkipsGaveUp(skipped),
+            (l10n) => allGone
+                ? l10n.playerSkipsGaveUpGone(skipped)
+                : l10n.playerSkipsGaveUp(skipped),
             about: NotificationKind.playback,
             // The skips' own channel and subject: this is the last thing
             // that run has to say, and it belongs in place of the
@@ -63,7 +68,7 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
     }
     final id = entry?.queueId;
     _unplayable = unplayable && id != null
-        ? (entryId: id, play: meantToPlay)
+        ? (entryId: id, play: meantToPlay, gone: gone)
         : null;
     _resumeOnReconnect = meantToPlay && _outOfReach(error);
     final link = ref.read(liveConnectionProvider);
@@ -80,13 +85,18 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
     );
   }
 
-  /// Steps past [item], a file that will not play, and says so; what it
-  /// lands on plays only when [play] says the start meant to. False once
-  /// the run of skips has reached its cap.
-  bool _skipPast(QueueEntry? entry, ItemSummary? item, {required bool play}) {
+  /// Steps past [item], a file that will not play or one the library has no
+  /// longer ([gone]), and says so; what it lands on plays only when [play]
+  /// says the start meant to. False once the run of skips has reached its cap.
+  bool _skipPast(
+    QueueEntry? entry,
+    ItemSummary? item, {
+    required bool play,
+    required bool gone,
+  }) {
     if (_skipRun >= _maxConsecutiveSkips) return false;
     _skipRun++;
-    _announceSkip(entry, item);
+    _announceSkip(entry, item, gone: gone);
     if (!play) _pendingPaused = true;
     // Not awaited: a failed start calls this from a catch inside the
     // start it is replacing, and the next start has to begin after that
@@ -185,7 +195,11 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
   ///
   /// One row on the bell too, which grows with the run and names each. A
   /// file that plays after all takes itself out of it.
-  void _announceSkip(QueueEntry? entry, ItemSummary? item) {
+  void _announceSkip(
+    QueueEntry? entry,
+    ItemSummary? item, {
+    required bool gone,
+  }) {
     final run = _skipRun;
     final title = item?.title;
     final messenger = ref.read(shellMessengerProvider);
@@ -193,6 +207,8 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
       _skippedPids.clear();
       _skippedTitles.clear();
     }
+    _runGone = gone && (run == 1 || _runGone);
+    final allGone = _runGone;
     // Said again below with one more.
     for (final pid in _skippedPids) {
       messenger.withdraw(_skipChannel, pid);
@@ -202,7 +218,11 @@ mixin _NowPlayingFailure on _NowPlayingCore, _NowPlayingTransport {
     if (title != null) _skippedTitles[pid] = title;
     messenger.problemLocalized(
       (l10n) => run > 1 || title == null
-          ? l10n.playerSkippedUnplayableMany(run)
+          ? allGone
+                ? l10n.playerSkippedGoneMany(run)
+                : l10n.playerSkippedUnplayableMany(run)
+          : gone
+          ? l10n.playerSkippedGone(title)
           : l10n.playerSkippedUnplayable(title),
       about: NotificationKind.playback,
       channel: _skipChannel,

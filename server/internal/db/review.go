@@ -453,6 +453,41 @@ func (d *DB) ReidentifyReviewEntry(ctx context.Context, e ReviewEntry) error {
 	return nil
 }
 
+// ReturnReviewEntry takes a decided entry back to waiting as e says, queued to
+// identify where it is identifying, in one transaction with those of its uploads
+// whose files are in staging again: staged is where, by upload, and the entry's
+// picture is theirs then. Such an upload never expires, its file being the only
+// copy, and goes on naming the item the file was. The playlists that download was
+// for wait on it again.
+func (d *DB) ReturnReviewEntry(ctx context.Context, e ReviewEntry, staged map[string]string) error {
+	tx, err := d.w.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("db: taking a review entry back: %w", err)
+	}
+	defer tx.Rollback()
+	for id, path := range staged {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE uploads SET state = 'staged', staging_path = ?, expires_at_ns = 0 WHERE id = ?`, path, id); err != nil {
+			return fmt.Errorf("db: staging an upload again: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE playlist_source_map SET item_pid = '' WHERE upload_id = ?`, id); err != nil {
+			return fmt.Errorf("db: staging an upload again: %w", err)
+		}
+	}
+	if e.Identifying {
+		if err := enqueueMatch(ctx, tx, e.ID, MatchInteractive); err != nil {
+			return err
+		}
+	}
+	if err := updateReviewEntry(ctx, tx, e, len(staged) > 0); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("db: taking a review entry back: %w", err)
+	}
+	return nil
+}
+
 // updateReviewEntry rewrites an entry's row, its picture reference only
 // withArt.
 func updateReviewEntry(ctx context.Context, x execer, e ReviewEntry, withArt bool) error {
@@ -614,6 +649,35 @@ func (d *DB) ReviewEntriesDeclinedInFlight(ctx context.Context, beforeNS int64, 
 				WHERE u.review_entry_id = r.id
 					AND NOT EXISTS (SELECT 1 FROM json_each(t.params, '$.entries') e WHERE e.value = r.id))`,
 		beforeNS, maxAttempts)
+}
+
+// ReviewEntriesMidImport lists the pending import entries with a file an import
+// was about to move and no word of what became of it.
+func (d *DB) ReviewEntriesMidImport(ctx context.Context) ([]string, error) {
+	return d.reviewEntryIDs(ctx, "entries an import stopped on", `SELECT id FROM review_entries
+		WHERE status = 'pending' AND kind = 'import' AND json_valid(payload) AND EXISTS (
+			SELECT 1 FROM json_each(payload, '$.tracks') t
+			WHERE COALESCE(json_extract(t.value, '$.essence'), '') != '' AND COALESCE(json_extract(t.value, '$.imported'), 0) = 0)`)
+}
+
+// ReviewEntriesMidUndo lists, newest decision first, the decided entries an undo
+// began to take back and a stop cut off, those it was refused left out.
+func (d *DB) ReviewEntriesMidUndo(ctx context.Context) ([]string, error) {
+	return d.reviewEntryIDs(ctx, "entries an undo stopped on", `SELECT id FROM review_entries
+		WHERE status IN ('applied', 'auto-applied', 'as-is', 'unofficial')
+			AND instr(snapshot, '"undoing":true') > 0 AND instr(snapshot, '"refused":true') = 0
+		ORDER BY decided_at_ns DESC, id DESC`)
+}
+
+// OtherEntryNamesFile reports whether an entry but id names a file of the library
+// as one it brought in.
+func (d *DB) OtherEntryNamesFile(ctx context.Context, id, filePID string) (bool, error) {
+	var named bool
+	err := d.r.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM review_entries WHERE id != ? AND instr(payload, ?) > 0)`, id, filePID).Scan(&named)
+	if err != nil {
+		return false, fmt.Errorf("db: looking for the entry of a file: %w", err)
+	}
+	return named, nil
 }
 
 func (d *DB) reviewEntryIDs(ctx context.Context, what, query string, args ...any) ([]string, error) {

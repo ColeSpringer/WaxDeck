@@ -49,6 +49,9 @@ class _Account extends Notifier<String?> {
 const _a = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKA';
 const _b = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKB';
 const _c = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKC';
+const _d = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKD';
+const _e = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKE';
+const _f = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKF';
 const _showPid = 'pc-01JZX5N8QW3F4V9T2B7KDSHOW01';
 const _episode = 'tr-01JZX5N8QW3F4V9T2B7KDEP0001';
 
@@ -235,6 +238,16 @@ Future<void> _skipTo(FakeEngine engine, int ms) async {
 Future<void> _runOut(FakeEngine engine) async {
   engine.advance(const Duration(milliseconds: _trackMs + 1000));
   await pumpEventQueue();
+}
+
+/// Every message the shell is asked for, from now on, as worded.
+List<String> _raisedOn(ProviderContainer container) {
+  final raised = <String>[];
+  final messages = container.listen(shellMessagesProvider, (_, next) {
+    if (next != null) raised.add(next.resolve(_l10n));
+  });
+  addTearDown(messages.close);
+  return raised;
 }
 
 void main() {
@@ -2710,16 +2723,6 @@ void main() {
       expect(h.engine.playing, isFalse);
     });
 
-    /// Every message the shell is asked for, from now on, as worded.
-    List<String> raisedOn(ProviderContainer container) {
-      final raised = <String>[];
-      final messages = container.listen(shellMessagesProvider, (_, next) {
-        if (next != null) raised.add(next.resolve(_l10n));
-      });
-      addTearDown(messages.close);
-      return raised;
-    }
-
     test('a start that failed before the link first answered, which reads '
         'down only long after, still plays when it is back', () async {
       final clock = _Clock();
@@ -2751,7 +2754,7 @@ void main() {
         'once the link reads down, in place of the offer standing', () async {
       final h = _harness();
       final link = h.container.read(liveLinkProvider.notifier);
-      final raised = raisedOn(h.container);
+      final raised = _raisedOn(h.container);
       h.repo.playInfoError = offline;
       h.container.playback;
       h.container.queue.playNow([_a, _b], source: _album);
@@ -2779,7 +2782,7 @@ void main() {
       final h = _harness();
       final link = h.container.read(liveLinkProvider.notifier)
         ..report(connected: false);
-      final raised = raisedOn(h.container);
+      final raised = _raisedOn(h.container);
       h.repo.playInfoError = offline;
       h.container.playback;
       h.container.queue.playNow([_a, _b], source: _album);
@@ -2810,7 +2813,7 @@ void main() {
       await pumpEventQueue();
       await pumpEventQueue();
       expect(h.engine.playing, isTrue, reason: 'precondition: it plays');
-      final raised = raisedOn(h.container);
+      final raised = _raisedOn(h.container);
       h.repo.playInfoError = offline;
       h.engine.failPlayback();
       await pumpEventQueue();
@@ -2851,7 +2854,7 @@ void main() {
       await pumpEventQueue();
       await pumpEventQueue();
       expect(h.engine.playing, isTrue, reason: 'precondition: it plays');
-      final raised = raisedOn(h.container);
+      final raised = _raisedOn(h.container);
       h.repo.playInfoError = offline;
       h.engine.failPlayback();
       await pumpEventQueue();
@@ -2872,7 +2875,7 @@ void main() {
         'return starts nothing', () async {
       final h = _harness();
       final link = h.container.read(liveLinkProvider.notifier);
-      final raised = raisedOn(h.container);
+      final raised = _raisedOn(h.container);
       h.repo.playInfoError = offline;
       h.container.playback;
       h.container.queue.playNow([_a, _b], source: _album);
@@ -2930,7 +2933,7 @@ void main() {
         'nothing', () async {
       final h = _harness();
       final link = h.container.read(liveLinkProvider.notifier);
-      final raised = raisedOn(h.container);
+      final raised = _raisedOn(h.container);
       h.repo.playInfoError = const WaxDeckApiException(
         code: 'not-found',
         message: 'no such item',
@@ -3116,6 +3119,60 @@ void main() {
       h.container.queue.clear();
       await pumpEventQueue();
     });
+
+    test('so is an item the library no longer has, which says so', () async {
+      // Deleted, or taken back to review, while it waited in the queue.
+      final h = _harness();
+      h.container.playback;
+      h.repo.playInfoGone.add(_b);
+      h.container.queue.playNow([_a, _b, _c], source: _album);
+      await pumpEventQueue();
+
+      await h.container.playback.next();
+      await pumpEventQueue();
+      await pumpEventQueue();
+
+      expect(h.container.queueState.currentPid, _c);
+      final now = h.container.read(nowPlayingProvider);
+      expect(now.error, isNull);
+      expect(now.session, isNotNull);
+      expect(
+        h.container.read(shellMessagesProvider)?.resolve(_l10n),
+        _l10n.playerSkippedGone(testItem(_b).title),
+      );
+
+      h.container.queue.clear();
+      await pumpEventQueue();
+    });
+
+    for (final (bad, many, over) in [
+      (false, _l10n.playerSkippedGoneMany(2), _l10n.playerSkipsGaveUpGone(3)),
+      // One bad file among them, and it is not all that they left.
+      (true, _l10n.playerSkippedUnplayableMany(2), _l10n.playerSkipsGaveUp(3)),
+    ]) {
+      test(
+        'a run of them says ${bad ? 'they cannot be played' : 'they are '
+                  'not in the library'}',
+        () async {
+          final h = _harness();
+          final raised = _raisedOn(h.container);
+          h.container.playback;
+          h.repo.playInfoGone.addAll([if (!bad) _b, _c, _d, _e]);
+          h.container.queue.playNow([_a, _b, _c, _d, _e, _f], source: _album);
+          await pumpEventQueue();
+
+          h.engine.failNextLoad = bad;
+          await h.container.playback.next();
+          for (var i = 0; i < 8; i++) {
+            await pumpEventQueue();
+          }
+
+          expect(raised, containsAllInOrder([many, over]));
+          h.container.queue.clear();
+          await pumpEventQueue();
+        },
+      );
+    }
 
     test('a stream that could not be fetched is not one of them', () async {
       // The other half of the split, and the one that costs a listener

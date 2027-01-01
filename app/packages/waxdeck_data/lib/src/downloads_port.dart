@@ -161,12 +161,17 @@ class DownloadedItem {
     required this.sizeBytes,
     required this.files,
     required this.complete,
+    this.title,
     this.paused = false,
     this.active = false,
     this.waiting,
   });
 
   final String pid;
+
+  /// What the item was called as it was downloaded, which names one the
+  /// library no longer lists.
+  final String? title;
 
   /// Bytes this item's files occupy, as download-info declared them.
   /// Reported for pending files too, which is what makes the storage

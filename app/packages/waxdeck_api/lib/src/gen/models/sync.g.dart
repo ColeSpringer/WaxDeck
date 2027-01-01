@@ -41,11 +41,13 @@ class CatalogSyncEntry {
 
   /// Why a `delete` arrived, absent on every other operation. `removed` means
   /// the server cannot put it back: the audio was deleted outright or pruned,
-  /// or purged from the trash, with nothing left to restore it, or the catalog
-  /// dropped the row. `hidden` means it left this caller's view and is
-  /// recoverable: deleted to the trash with its undo journal, its library
-  /// removed (adding the folder back brings it back), a file re-homed under a
-  /// library they are not granted, or an item their content settings now deny.
+  /// or purged from the trash, with nothing left to restore it, its import was
+  /// reverted and the review entry discarded, or the catalog dropped the row.
+  /// `hidden` means it left this caller's view and is recoverable: deleted to
+  /// the trash with its undo journal, back in the review queue after a revert
+  /// (deciding it again brings it back under the same pid), its library removed
+  /// (adding the folder back brings it back), a file re-homed under a library
+  /// they are not granted, or an item their content settings now deny.
   ///
   /// Unsubscribing from a show sends no tombstone at all. It bumps the caller's
   /// grant epoch, which retires their cursors and forces a clean re-mirror, so
@@ -59,10 +61,14 @@ class CatalogSyncEntry {
   /// Purging is a catalog change, so the second tombstone rides the next delta
   /// and a client that kept the bytes on the first one learns to release them.
   /// Both carry the same pid, so the later reason simply supersedes the
-  /// earlier. Open, like `op`, and deliberately not an enum: a client decoding
-  /// a closed one strictly would fail the whole page on a third reason added
-  /// later, and stop sync rather than degrade. A client that does not recognize
-  /// a value must treat it as `hidden`, which is the conservative half.
+  /// earlier. Discarding the review entry of a reverted import is no catalog
+  /// change, so nothing is sent: a client that kept the bytes on `hidden`
+  /// learns of it from `POST /sync/catalog/removed`, asked each time it
+  /// connects about what it holds and no longer lists. Open, like `op`, and
+  /// deliberately not an enum: a client decoding a closed one strictly would
+  /// fail the whole page on a third reason added later, and stop sync rather
+  /// than degrade. A client that does not recognize a value must treat it as
+  /// `hidden`, which is the conservative half.
   final String? reason;
 
   final ItemSummary? item;

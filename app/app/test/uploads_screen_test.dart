@@ -381,6 +381,32 @@ void main() {
     );
   });
 
+  for (final canDelete in [false, true]) {
+    testWidgets('a file an undo took out of the library is '
+        '${canDelete ? '' : 'not '}offered for discard to an account that may '
+        '${canDelete ? '' : 'not '}delete', (tester) async {
+      final repo = FakeRepository(
+        sessionState: testUploaderSession(canDelete: canDelete),
+      );
+      repo.uploadsById['up-1'] = testUpload(
+        'up-1',
+        state: 'staged',
+        returned: true,
+      );
+      repo.uploadsById['up-2'] = testUpload('up-2', state: 'staged');
+      await _pump(tester, _container(repo));
+
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.uploadDelete('up-1')),
+        canDelete ? findsOne : findsNothing,
+      );
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.uploadDelete('up-2')),
+        findsOne,
+      );
+    });
+  }
+
   testWidgets('a discard refused once the screen was left is said in the '
       'shell', (tester) async {
     const refusal = WaxDeckApiException(

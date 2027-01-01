@@ -1902,9 +1902,8 @@ void main() {
       addTearDown(tester.view.reset);
     }
 
-    testWidgets('no job row leads with a glyph the app draws on a control', (
-      tester,
-    ) async {
+    testWidgets('a job row is named by its kind, and leads with no glyph the '
+        'app draws on a control', (tester) async {
       tall(tester);
       const kinds = [
         'scan',
@@ -1918,6 +1917,7 @@ void main() {
         'delete',
         'remove-root',
         'import',
+        'take-back',
         'set-kind',
         'unfold',
         'something-new',
@@ -1946,6 +1946,11 @@ void main() {
           actions,
           isNot(contains(leading(tester, _job('jb-$kind')))),
           reason: kind,
+        );
+        expect(
+          find.descendant(of: _job('jb-$kind'), matching: find.text(kind)),
+          kind == 'something-new' ? findsOneWidget : findsNothing,
+          reason: 'a kind the app knows has a name of its own',
         );
       }
     });

@@ -28,10 +28,6 @@ typedef PrefsRefusal = ({String owner, Map<String, Object?> patch});
 /// Where a mirrored bookmark stands with the server.
 enum BookmarkSync { synced, pending, refused }
 
-/// What a removed-check came to: the pids the server named, and the ones
-/// it was not asked or could not answer.
-typedef _Asked = ({List<String> gone, List<String> unanswered});
-
 /// What a kind change's look at a book came to: whether the server could
 /// answer, and the essence of a one-file download it listed alone.
 typedef _Sole = ({bool answered, String? essence});
@@ -513,9 +509,9 @@ class SyncEngine {
 
   /// Reconcile after (re)connecting: flush the offline queues first so
   /// the pulls that follow already see the winners, then catch both
-  /// mirror halves up, then put again any removed-check or look at a book
-  /// the server could not answer (see [_askAgainRemoved] and
-  /// [_checkKindsAgain]).
+  /// mirror halves up, then ask what became of the downloads the mirror does
+  /// not list ([_askAgainRemoved]) and look again at any book the server could
+  /// not answer about ([_checkKindsAgain]).
   Future<void> reconcile() async {
     // The link this walk runs over. An upgrade alone proves nothing: a
     // server can take the socket and fail every pull.
@@ -603,7 +599,7 @@ class SyncEngine {
       if (page.nextCursor == null) break;
       cursor = page.nextCursor;
     }
-    final asked = await _removedForGood(rows.keys.toSet());
+    final gone = await _removedForGood(rows.keys.toSet());
     final sole = await _soleFiles(rows);
     final reclaim = <String>[];
     await db.transaction(() async {
@@ -657,19 +653,18 @@ class SyncEngine {
       }
       // With the mirror, so a pid is never left waiting for a snapshot
       // that did not commit, nor lost to one that did.
-      await _savePidsAt(_unansweredKey, asked.unanswered);
       await _savePidsAt(_kindsKey, unsure..sort());
       // The same for what the commit gives up on: the downloads a kind
       // change left behind and the pids the server named are owed a free
       // from here, whether or not this run lives to do it.
-      for (final pid in [...reclaim, ...asked.gone]) {
+      for (final pid in [...reclaim, ...gone]) {
         await _pending.condemn(pid);
       }
     });
     await _saveCatalogCursor(since);
     _reportCatalogChange(acted: since, owner: owner);
     reclaim.forEach(_itemsRemoved.add);
-    asked.gone.forEach(_itemsRemoved.add);
+    gone.forEach(_itemsRemoved.add);
   }
 
   /// Of the pids the device holds a download from this server for that the
@@ -686,7 +681,7 @@ class SyncEngine {
   /// download, and one pinned with no download beside it names no server.
   /// The snapshot does not wait on the answer: see [_askRemoved] for what a
   /// question that fails leaves behind.
-  Future<_Asked> _removedForGood(Set<String> listed) async {
+  Future<List<String>> _removedForGood(Set<String> listed) async {
     final unlisted = [
       for (final pid in await _downloadedHere())
         if (!listed.contains(ulidOf(pid))) pid,
@@ -694,64 +689,61 @@ class SyncEngine {
     return _askRemoved(unlisted);
   }
 
-  /// Puts [pids] to the server in pages of 500 and sorts them into the
-  /// ones it named (never one that was not asked) and the ones that stay
-  /// unanswered: the page a request failed on and every page after it,
-  /// which are not tried once the server has shown it cannot say.
+  /// Puts [pids] to the server in pages of 500 and answers the ones it
+  /// named, never one that was not asked. A page the request failed on ends
+  /// it: the pages after it are not tried once the server has shown it
+  /// cannot say, and the next connect asks again ([_askAgainRemoved]).
   ///
   /// Anything but a clear answer keeps the bytes, as an unrecognised
   /// reason does: a server that does not know the question, a request that
   /// failed. Only a lapsed session raises, as it would anywhere else, and
   /// it discards what earlier pages named, so a retry starts clean.
-  Future<_Asked> _askRemoved(List<String> pids) async {
+  Future<List<String>> _askRemoved(List<String> pids) async {
     _askedRemoved = true;
     final gone = <String>[];
     for (var i = 0; i < pids.length; i += 500) {
-      final page = pids.sublist(i, math.min(i + 500, pids.length));
-      final pageSet = page.toSet();
+      final page = pids.sublist(i, math.min(i + 500, pids.length)).toSet();
       try {
-        final named = await repository.syncCatalogRemoved(page);
-        gone.addAll(named.where(pageSet.contains));
+        final named = await repository.syncCatalogRemoved([...page]);
+        gone.addAll(named.where(page.contains));
       } on WaxDeckApiException catch (e) {
         if (e.code == 'unauthenticated') rethrow;
-        return (gone: gone, unanswered: pids.sublist(i));
+        break;
       }
     }
-    return (gone: gone, unanswered: const <String>[]);
+    return gone;
   }
 
-  /// Asks again about what an earlier removed-check left unanswered, at
-  /// the sync after connecting, until the server answers.
-  ///
-  /// The question is the one that failed and nothing wider: a pid is asked
-  /// about only while a download from this server still holds it and the
-  /// mirror still does not list it, and one the device has come to hold
-  /// since was no part of it. What the server names is published; what it
-  /// cannot answer waits for the next sync.
+  /// Asks, at the sync after connecting, about every download from this
+  /// server the mirror does not list. What hid one can end with it gone for
+  /// good and no tombstone to say so: a song back in review whose entry is
+  /// discarded is no change of the catalog, and an earlier question may have
+  /// met a server that could not answer. What the server names is published.
   Future<void> _askAgainRemoved() async {
-    final waiting = await _pidsAt(_unansweredKey);
-    if (waiting.isEmpty) return;
-    final held = (await _downloadedHere()).toSet();
+    final owed = (await pendingFrees()).toSet();
+    final held = [
+      for (final pid in await _downloadedHere())
+        if (!owed.contains(pid)) pid,
+    ]..sort();
     final listed = <String>{};
-    for (var i = 0; i < waiting.length; i += 500) {
+    for (var i = 0; i < held.length; i += 500) {
       listed.addAll(
         (await _mirroredPids([
-          for (final pid in waiting.skip(i).take(500)) ulidOf(pid),
+          for (final pid in held.skip(i).take(500)) ulidOf(pid),
         ])).keys,
       );
     }
-    final asked = await _askRemoved([
-      for (final pid in waiting)
-        if (held.contains(pid) && !listed.contains(ulidOf(pid))) pid,
+    final gone = await _askRemoved([
+      for (final pid in held)
+        if (!listed.contains(ulidOf(pid))) pid,
     ]);
-    // What is named moves from waiting to owed in one commit.
+    if (gone.isEmpty) return;
     await db.transaction(() async {
-      await _savePidsAt(_unansweredKey, asked.unanswered);
-      for (final pid in asked.gone) {
+      for (final pid in gone) {
         await _pending.condemn(pid);
       }
     });
-    asked.gone.forEach(_itemsRemoved.add);
+    gone.forEach(_itemsRemoved.add);
   }
 
   /// Whether this sync has already put the removed-check, so a reconcile
@@ -796,11 +788,9 @@ class SyncEngine {
   /// way: what an earlier run left to finish goes first.
   Future<void> beforeSync(Future<void> Function() work) => _serialized(work);
 
-  /// Where the questions the server could not answer wait, each a JSON list
-  /// of pids under its key of the settings table, in the database so a
-  /// later launch asks again: the removed-checks, and the kind changes
-  /// whose book could not be looked at, by the old pid.
-  static const _unansweredKey = 'waxdeck.sync.removedUnanswered';
+  /// Where the kind changes whose book the server could not show wait, a JSON
+  /// list of old pids under its key of the settings table, in the database so
+  /// a later launch asks again.
   static const _kindsKey = 'waxdeck.sync.kindUnanswered';
 
   Future<List<String>> _pidsAt(String key) async {

@@ -825,12 +825,6 @@ const Map<String, String> _unswept = {
   'lib/src/queue/queue_drag.dart: bucketItems: listItems': _verbsLookup,
   'lib/src/tools/tasks_screen.dart: _TaskRow._openResult: getItem':
       _verbsLookup,
-  'lib/src/review/review_entry_screen.dart: _leftOf: getReviewEntry':
-      'what an undone import left, read to word the message said at once '
-      'and to choose its button: nothing holds it, and the Rematch it '
-      'offers reads the entry again',
-  'lib/src/review/review_entry_screen.dart: _rematchUndone: getReviewEntry':
-      _verbsLookup,
 
   // Read once for a surface that shows it as it was asked.
   'lib/src/podcasts/podcasts_screen.dart: _HubOverflow._exportOpml: '

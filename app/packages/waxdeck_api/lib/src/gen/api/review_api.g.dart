@@ -137,9 +137,14 @@ abstract interface class ReviewApi {
   /// so a later match or edit replaces it. An acquisition whose identification
   /// was declined gets the same; an uploaded file is not given one. Both writes
   /// happen only on an import as music: a decide importing the unit as
-  /// `audiobook` makes neither. As after an approval, a file keeps the place
-  /// its delivered tags gave it until it is organized (the `path-mismatch`
-  /// health rule offers the move).
+  /// `audiobook` makes neither.
+  ///
+  /// A file is placed in the library by the names its decision gives it: the
+  /// release's, beside the other songs of an album the library has, the
+  /// suggested name's, or the `<Title> - Single` album's. Its delivered tags
+  /// place it where the decision changes none of them (an upload kept `as-is`,
+  /// an audiobook), where that album has one of the entry's songs already, and
+  /// where another file holds the place.
   ///
   /// A file in a read-only library keeps its tags: `warnings` names it and the
   /// health rule for tags out of sync lists what it is owed, while the unit's
@@ -151,17 +156,20 @@ abstract interface class ReviewApi {
   /// one stays pending, and `applyFailed` names the field. `skip` dismisses the
   /// entry without touching anything: staged files stay staged until their
   /// upload expires, which marks the entry `discarded`, and until then a revert
-  /// reopens it. `discard` deletes staged files and exists only for entries
-  /// that carry them. Deciding an already-decided entry answers `conflict`, as
-  /// does any decision, revert or new search of an entry while another runs,
-  /// and an `approve`, `as-is`, `unofficial` or a revert while another entry
-  /// holding one of the same library tracks is being decided or reverted. A
-  /// decision runs to its end once it starts, whether or not the client waits
-  /// for the answer. Where a decision of another pending entry stopped part way
-  /// over the same tracks, each of those first takes back what it wrote: that
-  /// entry stays pending with its candidates. Administrators may decide
-  /// anything; other callers only entries from their own uploads, acquisitions
-  /// and rematches. A metadata write that partially fails after the catalog
+  /// reopens it. Files a revert put back in staging do not expire. `discard`
+  /// deletes staged files and exists only for entries that carry them. Where a
+  /// revert put them back in staging (`returned`) it answers `forbidden` to an
+  /// account without the `delete` permission, which can still decide on them
+  /// again. Deciding an already-decided entry answers `conflict`, as does any
+  /// decision, revert or new search of an entry while another runs, and an
+  /// `approve`, `as-is`, `unofficial` or a revert while another entry holding
+  /// one of the same library tracks is being decided or reverted. A decision
+  /// runs to its end once it starts, whether or not the client waits for the
+  /// answer. Where a decision of another pending entry stopped part way over
+  /// the same tracks, each of those first takes back what it wrote: that entry
+  /// stays pending with its candidates. Administrators may decide anything;
+  /// other callers only entries from their own uploads, acquisitions and
+  /// rematches. A metadata write that partially fails after the catalog
   /// committed reports per-file detail in `warnings` and the entry still counts
   /// as decided. Files that join an item the library already holds - the same
   /// audio, or a further part of a book it has - enter as that item's copies or
@@ -177,12 +185,12 @@ abstract interface class ReviewApi {
   /// `useSuggested` write it as an item the import made, over the locks it came
   /// back with, and a revert puts them back, while a plain `as-is`, and the
   /// import of a submission that declined identification, leave it as it came
-  /// back, so an earlier decision that wrote it still reverts. Otherwise it
-  /// joins the item as above, and `notes` says the file brought it back. Where
-  /// nobody decides (an automatic apply, or a submission that declined
+  /// back, so an earlier `match` entry that wrote it still reverts. Otherwise
+  /// it joins the item as above, and `notes` says the file brought it back.
+  /// Where nobody decides (an automatic apply, or a submission that declined
   /// identification), the entry's uploader stands as the caller. A file whose
-  /// audio the library holds at the very place its tags would put it adds
-  /// nothing; its staged copy is removed and `warnings` says so.
+  /// audio the library holds at the very place it would take adds nothing; its
+  /// staged copy is removed and `warnings` says so.
   ///
   /// Staged files enter the library together or not at all where the library
   /// can say in advance: the unit's files are planned as one before any moves,
@@ -277,30 +285,45 @@ abstract interface class ReviewApi {
   /// (`useSuggested`), revert the same way to what the tracks read before it:
   /// the artist, title, album and album artist it wrote, locked only if they
   /// were, and the unofficial mark (`RELEASESTATUS`) as it was, locked only if
-  /// it was. A music acquisition's track left with a title and no album is then
-  /// given the `<Title> - Single` album a download kept as it is gets: a
-  /// reverted download is unmatched again. A track that credited several
-  /// artists before the decision credits each of them again, and it and its
-  /// files read as they did: one `ARTIST` value naming them all where the file
-  /// had one (`A feat. B`), one for each where it had several. An artist the
-  /// decision filed the tracks under that nothing in the library credits once
-  /// they go back loses its MusicBrainz id first, whoever gave it (the
-  /// approval, a later enrichment), so the artist a track goes back to never
-  /// takes it on. Where the decision renamed the artist the tracks credited, as
-  /// it does when it re-files every track that artist has, the revert names it
-  /// back: the same artist, with its star and the id it held before the
-  /// decision.
+  /// it was, and the `<Title> - Single` album a decision gave a download comes
+  /// off again. A track that credited several artists before the decision
+  /// credits each of them again, and it and its files read as they did: one
+  /// `ARTIST` value naming them all where the file had one (`A feat. B`), one
+  /// for each where it had several. An artist the decision filed the tracks
+  /// under that nothing in the library credits once they go back loses its
+  /// MusicBrainz id first, whoever gave it (the approval, a later enrichment),
+  /// so the artist a track goes back to never takes it on. Where the decision
+  /// renamed the artist the tracks credited, as it does when it re-files every
+  /// track that artist has, the revert names it back: the same artist, with its
+  /// star and the id it held before the decision.
   ///
-  /// An entry over files the library held already (`kind` `match`) then goes
-  /// back to `pending` with its candidates and waits in the queue again,
-  /// `appliedMbid`, `decidedAt` and `decidedBy` cleared. So does its plain
-  /// `as-is`, or an `unofficial` over tracks marked so already, which changed
-  /// nothing. Only a person decides it from then on: identifying it again
-  /// applies nothing by itself. An `import` entry reads `reverted`, since its
-  /// files stay in the library, and `rematchItem` on one of its tracks opens a
-  /// new entry over them. A decision whose every value was changed since is
-  /// taken back all the same, with nothing left to restore. What a track made
-  /// an audiobook since has no place for is left out, which `warnings` says.
+  /// The entry then goes back to `pending` with its candidates and waits in the
+  /// queue again, `appliedMbid`, `decidedAt`, `decidedBy` and `filedName`
+  /// cleared. So does a `match` entry's plain `as-is`, or an `unofficial` over
+  /// tracks marked so already, which changed nothing. Only a person decides it
+  /// from then on: identifying it again applies nothing by itself, and a
+  /// submission that declined identification is not imported again. A decision
+  /// whose every value was changed since is taken back all the same, with
+  /// nothing left to restore. What a track made an audiobook since has no place
+  /// for is left out, which `warnings` says.
+  ///
+  /// The tracks of a `match` entry stay in the library. The files an `import`
+  /// entry brought in leave it (a `take-back` job): each goes back to staging
+  /// with the tags it was delivered with (but for the MusicBrainz id of an
+  /// artist that other songs still credit, which it keeps), and its song is in
+  /// no listing, album or playlist while the entry waits. Decided again, it is
+  /// the same item, with its pid, plays, stars, ratings and playlist places;
+  /// edits, lyrics and covers given to it since the import are not kept. A file
+  /// that joined an item the library held goes alone, and the item stays. A
+  /// file put back has no `expiresAt`: a decision, a `discard` or a delete of
+  /// its upload ends its wait. A file that cannot go stays in the library,
+  /// `warnings` name it, and the next decision applies to it there: one playing
+  /// the tracks of its cue sheet, one another program changed since the last
+  /// scan where the revert had nothing to write into it, one whose uploader's
+  /// account is gone, or one that could not be moved. Where none of the files
+  /// could go for a reason that can pass, the revert is refused and the entry
+  /// stays decided, to be reverted again; what the decision wrote may be taken
+  /// off its tracks by then.
   ///
   /// A `skipped` entry goes back to `pending` too, with its candidates, search
   /// and evidence, `decidedAt` and `decidedBy` cleared, and counts in the queue
@@ -315,17 +338,17 @@ abstract interface class ReviewApi {
   /// caller may revert an entry from their own uploads, acquisitions and
   /// rematches that they decided or that nobody decided (an `auto-applied`
   /// entry, which carries no `decidedBy`). One somebody else decided answers
-  /// `forbidden`. Any other entry answers `conflict`: a `pending`, `discarded`
-  /// or `reverted` one, and a decided one whose decision changed nothing a
-  /// revert puts back, such as an `import` entry's `as-is` without
-  /// `useSuggested`, or whose every track a later decision wrote as its own. An
-  /// item deleted since that a later entry's file brought back as that entry's
-  /// own (`decideReviewEntry`) is the later entry's alone once its decision
-  /// writes it (`approve`, `unofficial`, `useSuggested`): an earlier entry's
-  /// revert then leaves it as it is. A plain `as-is`, or a submission that
-  /// declined identification, writes nothing over it, so an earlier decision on
-  /// it still reverts it. The entry's `revertible` says beforehand whether the
-  /// caller may.
+  /// `forbidden`. Any other entry answers `conflict`: a `pending` or
+  /// `discarded` one, an `import` entry that brought in nothing but files
+  /// playing the tracks of their cue sheets, as it was delivered, and a `match`
+  /// entry whose every track a later decision wrote as its own. An item deleted
+  /// since that a later entry's file brought back as that entry's own
+  /// (`decideReviewEntry`) is the later entry's alone once its decision writes
+  /// it (`approve`, `unofficial`, `useSuggested`): an earlier entry's revert
+  /// then leaves it as it is. A plain `as-is`, or a submission that declined
+  /// identification, writes nothing over it, so an earlier `match` entry still
+  /// reverts it. The entry's `revertible` says beforehand whether the caller
+  /// may.
   ///
   /// Decisions over the same tracks revert newest first. While a later one that
   /// can itself be reverted stands over any of the entry's tracks, reverting

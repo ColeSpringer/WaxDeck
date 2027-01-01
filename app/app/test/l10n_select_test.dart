@@ -175,7 +175,6 @@ void main() {
           'unofficial',
           'skipped',
           'discarded',
-          'reverted',
         ]) {
           expect(
             reviewStatusLabel(l10n, testReviewEntry('rv-1', status: status)),

@@ -4,10 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/colespringer/waxbin"
@@ -107,7 +105,7 @@ func (a approvalEdits) name(pid model.PID) string {
 // for it, a disc title, a medium or a year to the one it replaced. A field a
 // person holds that reads as the release has it is left out too: written, its lock
 // would be the approval's. A song that joins an album the library holds takes
-// that one's names.
+// that one's names, those the import laid its file out by where it did.
 func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, payload *reviewPayload, join *heldJoin, records *approvalRecords, readers decisionReaders) (approvalEdits, []decisionWarning) {
 	n := len(cand.Pairings)
 	a := approvalEdits{
@@ -146,23 +144,17 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 			warnings = append(warnings, l.errorWarning(readers, filepath.Base(string(it.Path))+": ", err))
 			continue
 		}
-		fields := map[string]string{
-			"album":        cand.Title,
-			"album_artist": cand.Artist,
-			"track_no":     strconv.Itoa(p.Position),
-			"title":        p.Title,
+		names := matchNames(cand, p)
+		beside := doc.Beside != nil && doc.Beside.Release == cand.MBID
+		if beside {
+			names.under(doc.Beside)
+		} else if join.takes(it) {
+			names.under(join.names)
 		}
-		if p.Title == "" {
-			delete(fields, "title")
-		}
-		if cand.Year > 0 && !cand.GroupYear {
-			fields["year"] = strconv.Itoa(cand.Year)
-		}
-		if join.takes(it) {
-			maps.Copy(fields, join.names)
-		}
-		if p.Disc > 0 {
-			fields["disc_no"] = strconv.Itoa(p.Disc)
+		fields, artists := names.fields()
+		if beside && names.year == 0 && it.Year > 0 {
+			// The album has none, and a song of it with one would date it.
+			fields["year"] = ""
 		}
 		was := applyFields(it)
 		a.back[pid] = map[string]entityFact{}
@@ -205,30 +197,14 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 		}
 		switch flag := "compilation"; {
 		case rows.persons(flag, was[flag]):
-		case cand.Compilation:
+		case names.compilation:
 			fields[flag] = "true"
 		case it.Compilation && rows.approvals(flag):
 			fields[flag] = "false"
 		}
-		// The track's credit: its own where its pairing has one, else the
-		// release's. A collaboration the artist field would keep as one
-		// artist ("A & B") is written as the list MusicBrainz credits, so
-		// each artist keeps its own entity and takes its own id. The
-		// album artist stays the release's one credit.
-		joined, credits, writes := cand.Artist, cand.Credits, true
-		switch {
-		case p.Artist != "":
-			joined, credits = p.Artist, p.Credits
-		case cand.Compilation:
-			// A compilation pairing without its own artist keeps the
-			// file's artist tag.
-			writes = false
-		}
 		delete(a.lists, pid)
-		if list := statedArtists(joined, credits); writes && list != nil {
-			a.lists[pid] = list
-		} else if writes {
-			fields["artist"] = joined
+		if artists != nil {
+			a.lists[pid] = artists
 		}
 		if _, seen := a.fields[pid]; !seen {
 			a.order = append(a.order, pid)

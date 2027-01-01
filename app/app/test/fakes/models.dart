@@ -180,6 +180,7 @@ UploadSession testUpload(
   DuplicateWarning? duplicate,
   String? uploadedBy,
   Duration idle = const Duration(days: 1),
+  bool returned = false,
 }) => UploadSession(
   id: id,
   fileName: fileName,
@@ -193,20 +194,25 @@ UploadSession testUpload(
   duplicate: duplicate,
   uploadedBy: uploadedBy,
   createdAt: DateTime.utc(2026, 7, 1),
+  // One an undo staged again waits without end.
+  expiresAt: returned ? null : DateTime.utc(2026, 7, 8),
 );
 
 /// A signed-in session whose user holds effective upload rights, for
 /// screens gating their upload affordances.
-SessionState testUploaderSession({List<String> roles = const ['user']}) =>
-    SessionState(
-      authenticated: true,
-      user: WaxDeckUser(
-        id: 'us-uploader',
-        username: 'uploader',
-        roles: roles,
-        uploadEnabled: true,
-      ),
-    );
+SessionState testUploaderSession({
+  List<String> roles = const ['user'],
+  bool canDelete = false,
+}) => SessionState(
+  authenticated: true,
+  user: WaxDeckUser(
+    id: 'us-uploader',
+    username: 'uploader',
+    roles: roles,
+    uploadEnabled: true,
+    canDelete: canDelete,
+  ),
+);
 
 /// A signed-in session whose user holds no rights: not an administrator,
 /// no upload, delete or podcast-curation right. For tests that a listener

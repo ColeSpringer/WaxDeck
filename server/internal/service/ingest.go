@@ -122,10 +122,11 @@ type Ingest struct {
 	// the releases the library holds.
 	offers heldOffers
 	// waitingForCatalog holds the declined submissions whose import met
-	// another job holding the catalog, and the auto-applies that met that
-	// or another entry being decided over their tracks, tried again when a
-	// job ends or the follower finds none running; heldOff those whose
-	// entry another change held, tried again when it lets go.
+	// another job holding the catalog, the auto-applies that met that or
+	// another entry being decided over their tracks, and the undos an
+	// earlier process left that met either, tried again when a job ends or
+	// the follower finds none running; heldOff those whose entry another
+	// change held, tried again when it lets go.
 	waitingForCatalog sync.Map
 	heldOff           sync.Map
 	// openedNS is when this process opened the service: a declined entry

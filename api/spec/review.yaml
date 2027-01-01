@@ -19,8 +19,8 @@ paths:
           description: >
             Restrict to one status. Statuses are server-defined
             strings; the current set is `pending`, `applied`,
-            `auto-applied`, `as-is`, `unofficial`, `skipped`,
-            `discarded`, and `reverted`. `decided` is not a status but
+            `auto-applied`, `as-is`, `unofficial`, `skipped` and
+            `discarded`. `decided` is not a status but
             selects every status except `pending`. Unknown values
             yield an empty page rather than an error.
           schema:
@@ -473,9 +473,15 @@ paths:
         replaces it. An acquisition whose identification was declined
         gets the same; an uploaded file is not given one. Both writes
         happen only on an import as music: a decide importing the unit
-        as `audiobook` makes neither. As after an approval, a file
-        keeps the place its delivered tags gave it until it is
-        organized (the `path-mismatch` health rule offers the move).
+        as `audiobook` makes neither.
+
+
+        A file is placed in the library by the names its decision gives
+        it: the release's, beside the other songs of an album the library
+        has, the suggested name's, or the `<Title> - Single` album's. Its
+        delivered tags place it where the decision changes none of them
+        (an upload kept `as-is`, an audiobook), where that album has one of
+        the entry's songs already, and where another file holds the place.
 
 
         A file in a read-only library
@@ -491,9 +497,12 @@ paths:
         `skip` dismisses the entry
         without touching anything: staged files stay staged until their
         upload expires, which marks the entry `discarded`, and until
-        then a revert reopens it.
+        then a revert reopens it. Files a revert put back in staging do
+        not expire.
         `discard` deletes staged files and exists only for entries
-        that carry them. Deciding an already-decided entry answers
+        that carry them. Where a revert put them back in staging
+        (`returned`) it answers `forbidden` to an account without the
+        `delete` permission, which can still decide on them again. Deciding an already-decided entry answers
         `conflict`, as does any decision, revert or new search of an
         entry while another runs, and an `approve`, `as-is`,
         `unofficial` or a revert while another entry holding one of the
@@ -524,12 +533,13 @@ paths:
         write it as an item the import made, over the locks it came back
         with, and a revert puts them back, while a plain `as-is`, and the
         import of a submission that declined identification, leave it as
-        it came back, so an earlier decision that wrote it still reverts.
+        it came back, so an earlier `match` entry that wrote it still
+        reverts.
         Otherwise it joins the item as above, and `notes` says the file
         brought it back. Where nobody decides (an automatic apply, or a
         submission that declined identification), the entry's uploader
         stands as the caller. A file whose audio the
-        library holds at the very place its tags would put it adds
+        library holds at the very place it would take adds
         nothing; its staged copy is removed and `warnings` says so.
 
 
@@ -580,6 +590,8 @@ paths:
                 $ref: "#/components/schemas/Error"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -733,10 +745,8 @@ paths:
         artist, title, album and album artist it wrote, locked only if
         they were, and
         the unofficial mark (`RELEASESTATUS`) as it was, locked only if
-        it was. A music acquisition's track
-        left with a title and no album is then given the `<Title> - Single`
-        album a download kept as it is gets: a reverted download is
-        unmatched again. A track that credited several artists before
+        it was, and the `<Title> - Single` album a decision gave a
+        download comes off again. A track that credited several artists before
         the decision credits each of them again, and it and its files
         read as they did: one `ARTIST` value naming them all where the
         file had one (`A feat. B`), one for each where it had several.
@@ -750,18 +760,39 @@ paths:
         decision.
 
 
-        An entry over files the library held already (`kind` `match`)
-        then goes back to `pending` with its candidates and waits in the
-        queue again, `appliedMbid`, `decidedAt` and `decidedBy` cleared. So
-        does its plain `as-is`, or an `unofficial` over tracks marked so
-        already, which changed nothing. Only a person
+        The entry then goes back to `pending` with its candidates and
+        waits in the queue again, `appliedMbid`, `decidedAt`, `decidedBy`
+        and `filedName` cleared. So does a `match` entry's plain `as-is`, or
+        an `unofficial` over tracks marked so already, which changed
+        nothing. Only a person
         decides it from then on: identifying it again applies nothing by
-        itself. An `import` entry reads `reverted`, since its files stay in
-        the library, and `rematchItem` on one of its tracks opens a new
-        entry over them. A decision whose every value was changed since is
+        itself, and a submission that declined identification is not
+        imported again. A decision whose every value was changed since is
         taken back all the same, with nothing left to restore. What a track
         made an audiobook since has no place for is left out, which
         `warnings` says.
+
+
+        The tracks of a `match` entry stay in the library. The files an
+        `import` entry brought in leave it (a `take-back` job): each goes
+        back to staging with the tags it was delivered with (but for the
+        MusicBrainz id of an artist that other songs still credit, which
+        it keeps), and its song
+        is in no listing, album or playlist while the entry waits. Decided
+        again, it is the same item, with its pid, plays, stars, ratings and
+        playlist places; edits, lyrics and covers given to it since the
+        import are not kept. A file that joined an item the library
+        held goes alone, and the item stays. A file put back
+        has no `expiresAt`: a decision, a `discard` or a delete of its
+        upload ends its wait. A file that cannot go stays in the library,
+        `warnings` name it, and the next decision applies to it there:
+        one playing the tracks of its cue sheet, one another program
+        changed since the last scan where the revert had nothing to write
+        into it, one whose uploader's account is gone,
+        or one that could not be moved. Where
+        none of the files could go for a reason that can pass, the revert
+        is refused and the entry stays decided, to be reverted again; what
+        the decision wrote may be taken off its tracks by then.
 
 
         A `skipped` entry goes back to `pending` too, with its
@@ -781,17 +812,16 @@ paths:
         uploads, acquisitions and rematches that they decided or that
         nobody decided (an `auto-applied` entry, which carries no
         `decidedBy`). One somebody else decided answers `forbidden`.
-        Any other entry answers `conflict`: a `pending`, `discarded` or
-        `reverted` one, and a decided one whose decision changed nothing
-        a revert puts back, such as an `import` entry's `as-is` without
-        `useSuggested`, or
-        whose every track a later decision wrote as its own. An item
+        Any other entry answers `conflict`: a `pending` or `discarded`
+        one, an `import` entry that brought in nothing but files playing
+        the tracks of their cue sheets, as it was delivered, and a `match`
+        entry whose every track a later decision wrote as its own. An item
         deleted since that a later entry's file brought back as that
         entry's own (`decideReviewEntry`) is the later entry's alone once
         its decision writes it (`approve`, `unofficial`, `useSuggested`):
         an earlier entry's revert then leaves it as it is. A plain `as-is`,
         or a submission that declined identification, writes nothing over
-        it, so an earlier decision on it still reverts it. The
+        it, so an earlier `match` entry still reverts it. The
         entry's `revertible` says beforehand whether the caller may.
 
 
@@ -805,8 +835,8 @@ paths:
       responses:
         "200":
           description: >
-            The entry, reverted or pending again, with what could not be
-            put back.
+            The entry, `pending` again, with what could not be put back
+            and the files that stayed in the library.
           content:
             application/json:
               schema:
@@ -819,13 +849,23 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: >
-            The revert was refused (code `conflict`): the entry cannot be
+            The revert was refused. `conflict`: the entry cannot be
             reverted or reopened (see above), its staged files are gone
-            (`params.reason` `staged-files-gone`), a later decision stands
-            over some of its tracks (`params.reason` `later-decision`), or a
+            (`params.reason` `staged-files-gone`), none of the files it
+            brought in is in the library any more (`songs-gone`: deleted, in
+            the trash or missing from disk), another program changed them
+            since the last scan (`file-changed`: scan the library, then
+            send the revert again), a later decision stands
+            over some of its tracks (`later-decision`), or a
             decision, new search or other revert of it, or of an entry over
-            the same library tracks, is still running (`params.reason`
-            `busy`).
+            the same library tracks, is still running (`busy`).
+            `read-only`: the server is in read-only mode, or the library an
+            `import` entry's files are in is read-only; nothing changed.
+            `catalog-busy`: another job holds the catalog's shared
+            file-mutation scope, which clears on its own, so the same
+            revert is worth sending again. `storage-unwritable`: the
+            staging folder or the library's refused the move; the same
+            revert lands once the folder is fixed.
           content:
             application/json:
               schema:
@@ -1036,8 +1076,8 @@ components:
           type: string
           description: >
             Lifecycle state: `pending`, `applied`, `auto-applied`,
-            `as-is`, `unofficial`, `skipped`, `discarded`, or
-            `reverted`. A string, not a closed enum.
+            `as-is`, `unofficial`, `skipped`, or `discarded`. A
+            string, not a closed enum.
           example: pending
         mediaType:
           $ref: "#/components/schemas/MediaType"
@@ -1132,18 +1172,21 @@ components:
           default: false
           description: >
             The caller may revert or reopen the entry now
-            (`revertReviewEntry`): an `applied`, `auto-applied` or
-            `unofficial` entry, or an `as-is` one that filed its tracks
-            under the suggested name, whose decision changed its tracks
+            (`revertReviewEntry`): an `import` entry that brought a file
+            of its own into the library, however it was decided, but for
+            one kept as delivered whose files all play the tracks of their
+            cue sheets; an `applied` or `auto-applied` `match`
+            entry whose decision changed its tracks
             and left one no later decision wrote as its own, any `as-is` or
-            `unofficial` entry over files the library held already, and a
+            `unofficial` `match` entry, and a
             `skipped` entry, an upload's or acquisition's only
             while its staged files are still there. Only for a caller the
             revert permits: an administrator, the person who decided the
             entry, or the uploader of an entry nobody decided. False on
-            every other entry. A later decision over the same tracks can
-            still refuse the revert until it is reverted itself
-            (`later-decision`).
+            every other entry. The revert can still be refused: by a later
+            decision over the same tracks until it is reverted itself
+            (`later-decision`), and where the files have left the library
+            since (`songs-gone`).
         coverOwed:
           allOf:
             - $ref: "#/components/schemas/CoverOwed"
@@ -1160,8 +1203,7 @@ components:
             suggested name (`unofficial` unless `useSuggested` was false,
             or `as-is` with it true), what the track read once filed: the
             `suggestedName` the entry's detail showed as the decision
-            acted on it. Kept once the entry is reverted. Absent on
-            every other entry.
+            acted on it. Absent on every other entry.
         artUrl:
           type: string
           format: uri-reference
@@ -1553,6 +1595,14 @@ components:
                 first, which need not be the first.
               items:
                 $ref: "#/components/schemas/ReviewCandidate"
+            returned:
+              type: boolean
+              default: false
+              description: >
+                A revert took files of the entry out of the library and
+                put them back in staging, where they wait without expiring.
+                Discarding them deletes them for good, so that wants the
+                `delete` permission, as a delete in the library does.
             uploadedByName:
               type: string
               description: >
@@ -1570,8 +1620,7 @@ components:
                 stayed as it was): what `ReviewDecideResult` answered as
                 `warnings` when it was made, and an auto-apply's, which
                 answered nobody. A sentence the entry's submitter may not
-                read is left out, whoever reads the entry. On a `reverted`
-                entry, what the revert could not put back, likewise. Empty
+                read is left out, whoever reads the entry. Empty
                 while the entry is pending.
               items:
                 type: string
@@ -1596,9 +1645,9 @@ components:
 
 
                 Such an entry is normally already `as-is` - declining
-                imports the files without stopping. Finding one still
-                `pending` means the automatic import could not proceed
-                and it is waiting for a person.
+                imports the files without stopping. Finding one
+                `pending` means the automatic import could not proceed,
+                or was reverted, and it is waiting for a person.
             acceptBestWithheld:
               type: string
               enum: [below-floor, ambiguous, no-candidates]
@@ -1843,8 +1892,8 @@ components:
             punctuation), so the name never drops a co-artist, and a
             title already reading the name's is left alone.
             `suggestedName` shows what the tracks then read, and
-            `filedName` records it once decided. A file keeps the place
-            its delivered tags gave it until it is organized.
+            `filedName` records it once decided. The file is placed by the
+            name it takes (see `decideReviewEntry`).
             Refused with `invalid-request` when true with `as-is` on an
             entry that offers no suggestion; an already decided entry
             answers `conflict` first, as every decide does, and the
@@ -1867,7 +1916,8 @@ components:
           description: >
             What the decision could not do (a file whose tags were not
             written, one the library held already, so nothing was added),
-            or its revert could not put back, a sentence each. The decision
+            or its revert could not put back or take out of the library, a
+            sentence each. The decision
             itself, or the revert, stood.
           items:
             type: string
@@ -1941,8 +1991,8 @@ components:
         status:
           type: string
           description: >
-            The entry's `status` now, when `ok` is true: a revert leaves
-            some entries `pending` and others `reverted`.
+            The entry's `status` now, when `ok` is true: after a revert,
+            `pending`.
         revertible:
           type: boolean
           default: false
@@ -1968,7 +2018,8 @@ components:
             `params`, when `ok` is false and it carries some: `reason`
             `decided` under `conflict` for an entry already decided,
             `busy` for one another decision, new search or revert of it
-            still holds, `later-decision` and `staged-files-gone` as
+            still holds, `later-decision`, `staged-files-gone`,
+            `songs-gone` and `file-changed` as
             `revertReviewEntry` answers them, and `track-held` for an
             `approve` whose album has one of the entry's songs already.
             Values are strings, best-effort, and a client ignores keys it
@@ -2002,9 +2053,8 @@ components:
         decided:
           type: integer
           description: >
-            Entries in every status but `pending`, discarded and
-            reverted ones included: the size of the `status=decided`
-            listing.
+            Entries in every status but `pending`, discarded ones
+            included: the size of the `status=decided` listing.
         identifying:
           type: integer
           default: 0
@@ -2034,8 +2084,8 @@ components:
           type: integer
           description: >
             Entries a decision of which was taken back, whatever they read
-            now: approvals, `unofficial` and `as-is` decisions. One that is
-            `pending` again counts there too. A reopened `skipped` entry
+            now: approvals, `unofficial` and `as-is` decisions. One that
+            waits as `pending` counts there too. A reopened `skipped` entry
             does not count here.
         revertedAutoApplied:
           type: integer

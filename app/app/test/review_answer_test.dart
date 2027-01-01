@@ -376,8 +376,8 @@ void main() {
       });
     }
 
-    test('names nothing skipped, discarded or reverted', () {
-      for (final status in ['skipped', 'discarded', 'reverted']) {
+    test('names nothing skipped or discarded', () {
+      for (final status in ['skipped', 'discarded']) {
         expect(
           shown(
             reviewDetail(status: status, appliedMbid: 'mb-1', filedName: named),
@@ -395,7 +395,7 @@ void main() {
     expect(reviewUnofficialShown(reviewDetail()), isTrue);
     expect(reviewUnofficialShown(reviewDetail(tracks: copies)), isFalse);
     expect(reviewUnofficialShown(reviewDetail(status: 'unofficial')), isTrue);
-    for (final status in ['applied', 'as-is', 'skipped', 'reverted']) {
+    for (final status in ['applied', 'as-is', 'skipped']) {
       expect(
         reviewUnofficialShown(reviewDetail(status: status)),
         isFalse,

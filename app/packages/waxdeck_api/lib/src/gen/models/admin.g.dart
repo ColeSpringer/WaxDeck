@@ -899,9 +899,9 @@ class Job {
   final String pid;
 
   /// What the job does: `scan`, `analyze`, `enrich`, `organize`,
-  /// `organize-undo`, `import`, `delete`, `restore`, `empty-trash`,
-  /// `purge-trash`, `set-kind`, `remove-root`, or `unfold`. New kinds may
-  /// appear.
+  /// `organize-undo`, `import`, `take-back` (an import reverted), `delete`,
+  /// `restore`, `empty-trash`, `purge-trash`, `set-kind`, `remove-root`, or
+  /// `unfold`. New kinds may appear.
   final String kind;
 
   /// Job lifecycle state. Currently `running`, `done`, `failed`, `crashed`, or

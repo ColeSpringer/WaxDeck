@@ -319,6 +319,8 @@ class BackgroundDownloadManager implements DownloadManagerPort {
     required String from,
   }) async {
     final item = _items[pid] ?? _Item(pid);
+    final title =
+        (await mirrorItemByPid(db, pid))?.title ?? info.files.first.fileName;
     final parts = <_Part>[];
     for (var i = 0; i < info.files.length; i++) {
       final f = info.files[i];
@@ -336,6 +338,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
         if (existing.durationMs != f.durationMs ||
             existing.etag != f.etag ||
             existing.server != from ||
+            existing.title != title ||
             existing.spanStartMs != info.spanStartMs ||
             existing.spanEndMs != info.spanEndMs) {
           await (db.update(
@@ -345,6 +348,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
               durationMs: Value(f.durationMs),
               etag: Value(f.etag),
               server: Value(from),
+              title: Value(title),
               spanStartMs: Value(info.spanStartMs),
               spanEndMs: Value(info.spanEndMs),
             ),
@@ -390,6 +394,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
               spanStartMs: Value(info.spanStartMs),
               spanEndMs: Value(info.spanEndMs),
               server: Value(from),
+              title: Value(title),
             ),
           );
       parts.add(_Part(i, fileName));
@@ -411,8 +416,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
       ..staleAt = _staleAt(info, received)
       ..maxKbps = speed
       ..files = info.files.length
-      ..title =
-          (await mirrorItemByPid(db, pid))?.title ?? info.files.first.fileName
+      ..title = title
       ..failures = 0
       ..parkedOn = null
       ..retry?.cancel();
@@ -1221,6 +1225,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
           sizeBytes: files.fold(0, (sum, r) => sum + r.sizeBytes),
           files: files.length,
           complete: files.every((r) => r.state == 'complete'),
+          title: files.first.title,
           paused: files.any((r) => r.state == 'paused'),
           active: _active(pid),
           waiting: _waiting(_items[pid]),
@@ -1239,6 +1244,7 @@ class BackgroundDownloadManager implements DownloadManagerPort {
       sizeBytes: rows.fold(0, (sum, r) => sum + r.sizeBytes),
       files: rows.length,
       complete: rows.every((r) => r.state == 'complete'),
+      title: rows.first.title,
       paused: rows.any((r) => r.state == 'paused'),
       // The rows' own pid: a kind change keys the item by the new one.
       active: _active(rows.first.pid),

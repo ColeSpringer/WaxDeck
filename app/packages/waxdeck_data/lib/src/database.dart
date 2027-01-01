@@ -187,6 +187,11 @@ class DownloadRecords extends Table {
   /// its item. Last, for [durationMs]'s reason.
   TextColumn get server => text().nullable()();
 
+  /// What the item was called as it was downloaded, for a screen to name it
+  /// by while the mirror has no row of it: in the trash, or back in review.
+  /// Last, for [durationMs]'s reason.
+  TextColumn get title => text().nullable()();
+
   @override
   Set<Column> get primaryKey => {pid, fileIndex};
 }
@@ -358,7 +363,7 @@ class MirrorDatabase extends _$MirrorDatabase {
   });
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -432,6 +437,14 @@ class MirrorDatabase extends _$MirrorDatabase {
         // The same table and the same resnapshot, for an episode's show.
         await m.addColumn(mirrorItems, mirrorItems.showPid);
         await customStatement('UPDATE sync_cursors SET catalog_since = NULL');
+      }
+      if (from < 12) {
+        // download_records is a v1 table.
+        await m.addColumn(downloadRecords, downloadRecords.title);
+        await customStatement(
+          'UPDATE download_records SET title = (SELECT title FROM mirror_items '
+          'WHERE mirror_items.pid = download_records.pid)',
+        );
       }
     },
   );

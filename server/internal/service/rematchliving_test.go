@@ -329,6 +329,9 @@ func TestARematchNeverAppliesItself(t *testing.T) {
 			t.Fatalf("the upload is %s, want it applied unseen", e.Status)
 		}
 		takeBack(t, r.ctx, r.svc, r.uc, up)
+		if _, _, err := r.svc.Ingest.DecideReviewEntry(r.ctx, r.uc, up, "as-is", "", "", nil); err != nil {
+			t.Fatal(err)
+		}
 		waits(t, r, r.presses(t, r.titled(t, quietWire)), heldR1)
 	})
 	t.Run("of one of two copies", func(t *testing.T) {
@@ -526,11 +529,11 @@ func TestAnEntrySaysWhichSongsAreGone(t *testing.T) {
 	}
 }
 
-// An undone import whose song was deleted has nothing to rematch: it is not
-// found, as any song that is gone.
-func TestADeletedSongOfAnUndoneImportCannotBeRematched(t *testing.T) {
+// A download's song that was deleted, or that an undo took out of the library,
+// has nothing to rematch: it is not found, as any song that is gone.
+func TestASongThatLeftTheLibraryCannotBeRematched(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"trash", "permanent"} {
+	for _, mode := range []string{"trash", "permanent", "undone"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx, svc, uc := managedUploadFixture(t)
@@ -540,15 +543,16 @@ func TestADeletedSongOfAnUndoneImportCannotBeRematched(t *testing.T) {
 				t.Fatal(err)
 			}
 			pid := itemAPIPID(entryItem(t, ctx, svc, id))
-			if _, err := svc.Tools.DeleteItems(ctx, uc, []string{pid}, mode, false); err != nil {
+			if mode == "undone" {
+				takeBack(t, ctx, svc, uc, id)
+			} else if _, err := svc.Tools.DeleteItems(ctx, uc, []string{pid}, mode, false); err != nil {
 				t.Fatal(err)
 			}
-			takeBack(t, ctx, svc, uc, id)
 			if entry, err := svc.Ingest.RematchItem(ctx, uc, pid); KindOf(err) != KindNotFound {
 				t.Errorf("a rematch = %q, %v; want not found", entry, err)
 			}
-			if d := detailOf(t, ctx, svc, uc, id); !d.Tracks[0].Gone {
-				t.Error("the undone entry's song is not said to be gone")
+			if d := detailOf(t, ctx, svc, uc, id).Tracks[0]; d.Gone == (mode == "undone") {
+				t.Errorf("the entry's song = %+v, want it gone once deleted, and a file that waits once undone", d)
 			}
 		})
 	}

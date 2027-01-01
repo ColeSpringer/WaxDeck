@@ -75,12 +75,12 @@ func takenBack(payload *reviewPayload, snap reviewSnapshot) []string {
 // releaseTakenBack lets go of the items entryID's decision took back, as
 // it stores the snapshot of what it writes over them, from every other
 // entry a revert would undo: such an item is the later entry's alone, so
-// an earlier decision's revert no longer touches it, and one left with
-// nothing to restore no longer reverts. A decision that writes nothing
-// over it, an as-is decision or a declined import, leaves the earlier entry its
-// revert. Settled here, once, so a listing and a revert read the
-// snapshot as stored. The fronts those entries kept for the items go
-// with it.
+// an earlier decision's revert no longer touches it, and a rematch left with
+// nothing to restore no longer reverts. An earlier import has no file of its
+// own there by then. A decision that writes nothing over it, an as-is
+// decision or a declined import, leaves an earlier rematch its revert.
+// Settled here, once, so a listing and a revert read the snapshot as stored.
+// The fronts those entries kept for the items go with it.
 func (l *Ingest) releaseTakenBack(ctx context.Context, entryID string, pids []string) {
 	if len(pids) == 0 {
 		return

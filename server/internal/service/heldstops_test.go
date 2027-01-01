@@ -142,7 +142,7 @@ func (r *stopRig) start() {
 
 // back has the power back, for a server that dies of its loss, or for one that
 // lives on, as where a disk was full. One that starts again first finishes what
-// shows of a stopped decision, that of the entry id names.
+// shows of a stopped decision, that of the entry id names, and its stopped undo.
 func (r *stopRig) back(dies bool, id string) {
 	r.t.Helper()
 	if !dies {
@@ -163,12 +163,14 @@ func (r *stopRig) back(dies bool, id string) {
 		if !r.aside() {
 			if free, ok := r.svc.Ingest.claimEntry(id); ok {
 				free()
-				return
+				if e, _ := r.row(id); e.Status == reviewPending || !strings.Contains(e.Snapshot, `"undoing":true`) {
+					return
+				}
 			}
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	r.t.Error("the start left a song under a title of the server's own")
+	r.t.Error("the start left a song under a title of the server's own, or an undo half done")
 }
 
 // aside reports whether a song is under a title an undo gives one for a moment.

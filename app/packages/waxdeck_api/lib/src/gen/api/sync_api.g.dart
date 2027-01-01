@@ -60,17 +60,18 @@ abstract interface class SyncApi {
   /// question a snapshot cannot answer, since it lists only what is present. It
   /// names an item the catalog still holds whose audio was deleted outright or
   /// pruned, or that was purged from the trash, with nothing left to restore it
-  /// from, which is when a `delete` tombstone for it carries the `removed`
-  /// reason (see the entry schema). An item that is out of the caller's sight
-  /// but could return (not granted, a show not subscribed to), is in the trash
-  /// with its undo journal, or whose library was removed is not named, so a
-  /// device keeps what it downloaded of it. Nor is a PID the catalog holds no
-  /// row for, whether its item was dropped or was never in this catalog (a
-  /// download another server gave the device): the device keeps those bytes. A
-  /// PID without an item prefix (an album's, an artist's), or no PID at all, is
-  /// never named. A POST because the PID list rides the body; nothing changes
-  /// server-side. The response repeats each named PID as it was asked, in
-  /// request order.
+  /// from, or whose import was reverted and its review entry then discarded,
+  /// which is when a `delete` tombstone for it carries the `removed` reason
+  /// (see the entry schema). An item that is out of the caller's sight but
+  /// could return (not granted, a show not subscribed to), is in the trash with
+  /// its undo journal, waits in the review queue after a revert, or whose
+  /// library was removed is not named, so a device keeps what it downloaded of
+  /// it. Nor is a PID the catalog holds no row for, whether its item was
+  /// dropped or was never in this catalog (a download another server gave the
+  /// device): the device keeps those bytes. A PID without an item prefix (an
+  /// album's, an artist's), or no PID at all, is never named. A POST because
+  /// the PID list rides the body; nothing changes server-side. The response
+  /// repeats each named PID as it was asked, in request order.
   Future<List<String>> syncCatalogRemoved(List<String> pids);
 
   /// `GET /sync/server`: Mirror the caller's server-side state (changed-since

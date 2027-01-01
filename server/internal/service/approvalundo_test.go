@@ -354,8 +354,8 @@ func TestAStoppedUndoKeepsTheTrackPutRight(t *testing.T) {
 }
 
 // A decision that files a download under the suggested name writes as a
-// person's edit does. Its undo takes back what still reads so, and keeps what
-// was put right since.
+// person's edit does. Its undo takes back what still reads so, and keeps in the
+// file what was put right since.
 func TestAnUndoneSuggestedNameKeepsWhatWasTypedSince(t *testing.T) {
 	t.Parallel()
 	const raw = "Nas - How Ya Livin' (Official Video)"
@@ -377,20 +377,17 @@ func TestAnUndoneSuggestedNameKeepsWhatWasTypedSince(t *testing.T) {
 			if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 				t.Fatalf("revert: %v", err)
 			}
-			it = entryItem(t, ctx, svc, id)
-			if it.Title != "How Ya Livin" || it.Artist != "Blue Room Records" || it.Album != "How Ya Livin"+singleAlbumSuffix || fileTag(t, string(it.Path), tag.Title) != "How Ya Livin" {
-				t.Errorf("after the undo %q by %q on %q, want the title typed by the delivered artist", it.Title, it.Artist, it.Album)
-			}
-			if locks := lockedFields(t, ctx, svc, it.PID); !locks["title"] || locks["artist"] {
-				t.Errorf("locked = %v, want the title alone", locks)
+			staged := wantStagedAgain(t, ctx, svc, id)[0]
+			if title, by, album := fileTag(t, staged, tag.Title), fileTag(t, staged, tag.Artist), fileTag(t, staged, tag.Album); title != "How Ya Livin" || by != "Blue Room Records" || album != "" {
+				t.Errorf("after the undo %q by %q on %q, want the title typed by the delivered artist, on none", title, by, album)
 			}
 		})
 	}
 }
 
 // A download filed under the suggested name, then matched, waits for the match
-// to be undone, and is then filed so again and at last as it was delivered, on
-// the single's album an unmatched one has.
+// to be undone, and is then filed so again. Undone too and kept as it came, it is
+// as it was delivered, on the single's album an unmatched one has.
 func TestADownloadFiledThenMatchedIsUndoneNewestFirst(t *testing.T) {
 	t.Parallel()
 	const raw = "Nas - How Ya Livin' (Official Video)"
@@ -413,6 +410,11 @@ func TestADownloadFiledThenMatchedIsUndoneNewestFirst(t *testing.T) {
 	} {
 		if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, step.id); err != nil {
 			t.Fatal(err)
+		}
+		if step.id == filed {
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, filed, "as-is", "", "", nil); err != nil {
+				t.Fatal(err)
+			}
 		}
 		it := entryItem(t, ctx, svc, filed)
 		if it.Title != step.title || it.Artist != step.artist || it.Album != step.album || it.AlbumArtist != step.artist || it.AlbumMBID != "" {
@@ -464,9 +466,9 @@ func TestAnApprovalAfterAStoppedSuggestedNameIsUndone(t *testing.T) {
 	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatal(err)
 	}
-	it := entryItem(t, ctx, svc, id)
-	if it.Title != raw || it.Artist != "Blue Room Records" || it.Album != raw+singleAlbumSuffix || lockedFields(t, ctx, svc, it.PID)["title"] {
-		t.Errorf("undone: %q by %q on %q, want it as delivered", it.Title, it.Artist, it.Album)
+	staged := wantStagedAgain(t, ctx, svc, id)[0]
+	if title, by, album := fileTag(t, staged, tag.Title), fileTag(t, staged, tag.Artist), fileTag(t, staged, tag.Album); title != raw || by != "Blue Room Records" || album != "" {
+		t.Errorf("undone: %q by %q on %q, want it as delivered", title, by, album)
 	}
 }
 

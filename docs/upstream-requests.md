@@ -215,76 +215,6 @@ The standing list of things WaxDeck wants from the sibling Wax repos.
   there until it has it. Shipped workaround: an ask for a show's picture
   fetches that image itself (`askShowFront` in `service/artrefresh.go`).
   Nobody asking, the show waits for its feed to change.
-- **An import is placed by the file's own tags alone.** `AcquiredFile`
-  takes no names to lay a file out by, so a download approved to a match
-  lands in the folder its delivered tags give, and the match's names are
-  written once it is there. An album with no release id in its files is
-  keyed by its folder, so where the library already holds that release
-  the edit makes a second album of it. An organize joins the two later,
-  unless the first is keyed by its release id. Real use: a video from
-  the channel "Queen Official", approved to the release by Queen, is
-  filed under "Queen Official/Unknown Album". A download kept as it is
-  gets the album "Title - Single" only once it has landed under "Unknown
-  Album". An uploaded album with no album artist and guests on some
-  tracks ("A", "A feat. B"), approved to one release, lands in two
-  folders and becomes two albums, the second refused the release id.
-  Wanted: on `AcquiredFile`, for a track, the names to place it by:
-  artist and album artist (each a name or a list), album, title, track
-  and disc number, year, genre, composer, whether it is a compilation,
-  and the MusicBrainz release id. One left empty is the file's own. They
-  go through what tags go through (`alignAlbums`) and count for
-  `HoldUnits`. The release id finds an album keyed by it, and also one
-  that holds it in its `mbid` column alone, as a match leaves it, which
-  `AlbumPIDs` misses today. The file is placed under that album's title,
-  album artist and year: `alignAlbums` takes only the title of a
-  standing album today, so a file dated 2011 lands beside its album of
-  1975. The plan gives that album's own title, album artist and year
-  beside `AlbumPID`, since the match's spelling of either name starts a
-  second album in the same folder, and its year can move an album of one
-  song. An organize then finds the file in place once the host has
-  written all three. A track put on the album by its pid ("An edit
-  cannot put a track on an album in another folder") may keep a title of
-  its own, but not an album artist, which names its folder. A
-  destination that is taken is held under the codes there are, with its
-  occupant, in the plan and again as it is applied, and `AlbumPID` names
-  the album a file of those names would join. `AcquiredUnitFront` takes
-  them too. They place the file and no more: its tags, and the item made
-  from them, stay as delivered, since the host writes the names next
-  under their own source and has to be able to take them back. So a
-  title or number the tags lack is read off the staged name, not the new
-  one (`meta.DisplayFallbacks`). A book has `AcquiredBook` and needs
-  none of this. Shipped workaround: none as it lands. An administrator
-  moves the file afterwards, with Move into place under Health's path
-  rule or from the Organize screen. The second album is merged into the
-  first as the match is approved. Some downloads are tagged with their artist as
-  they come in (`sourcetags.Stamp`), and so are filed under it: a Topic
-  channel's, an Art Track, and a video whose page has a Music card. A
-  VEVO channel's is tagged with the name its title or the channel
-  spells, which is not the artist's where the channel is named otherwise
-  ("Iamdoechii").
-- **An import cannot be taken back.** `ImportAcquiredUnit` and
-  `ApplyImport` move staged files into a library, and no call moves one
-  out again: a delete takes it to the trash or off the disk. A host can
-  copy the file out and then delete it for good, which archives the item
-  and lets the same audio bring it back, but the copy is outside the
-  file lease, and the delete does not notice a file written in between.
-  Real use: a download approved to the wrong release and undone a second
-  later. The reviewer expects it back in the queue as if it had never
-  been approved, and it stays in the library. Wanted: a call that takes
-  imported files back to paths the host names, under the file lease and
-  crash safe, on another volume too, with the sidecars that came along
-  and the emptied folders removed, as Organize's undo does. The item is
-  archived under a reason of its own (`ArchiveReason`) with its plays,
-  stars and playlist places, so that importing the same audio brings it
-  back as it does a deleted one (`scan.VerdictRevived`). Until then it
-  reads as a deleted one does, out of every count, the trash list and
-  the missing check. A file that joined an item the library had leaves
-  that item on the file it had. Albums, artists and groups left empty
-  are settled as a delete settles them. Refused with a reason for a
-  read-only library, a file replaced since, and a cue rip's. Shipped
-  workaround: WaxDeck's undo puts the tags and cover back and marks the
-  entry reverted. The song stays in the library, as the app says, and a
-  Rematch offered beside it opens a new entry over it.
 - **No lookup from a MusicBrainz id, or from names, to an album.**
   `EntityByPIDs` takes pids. A release or release group id can be asked
   for only through the item fields `album_mbid` and
@@ -610,6 +540,59 @@ The standing list of things WaxDeck wants from the sibling Wax repos.
   reads as locked by that person, and refuses the next match in their name.
   Wanted: a person's locked value beats a service's, as their lock already
   does. Shipped workaround: none.
+- **Taking a book back in one call leaves its second part.**
+  `Library.TakeBack` refuses a file whose time on disk is not its row's.
+  As a book's first part goes, `ensurePrimary` makes the next part the
+  first and `unstampTx` sets that one's `mtime_ns` to -1, for the re-read
+  that `rereadPromoted` makes at the end of the whole call. The part's
+  own turn comes before that, so it is refused as `changed`, "the file
+  was written to or replaced since the catalog read it", though nothing
+  touched it, and its row is right again once the call returns. Two
+  encodings of one song taken back together meet the same where the
+  better one goes first. Real use: an audiobook uploaded as an album of
+  MP3 files and approved by mistake, then undone. Its second part stays
+  in the library, and the rest cannot be imported as music while it does.
+  Wanted: a file the call itself promoted is checked against the time it
+  was read at, or re-read ahead of its turn. Shipped workaround: WaxDeck
+  asks for an entry's files last first, so no part of a book is made the
+  first ahead of its own turn.
+- **An import finished at the next open does not say which files
+  landed.** `completeCutOffImports` catalogs the files a crash caught and
+  ends the batch as failed, with counts alone. `ImportBatches` answers no
+  file, and the host's own record died with the process. Real use: the
+  server's container is killed, or loses power, while an approved album
+  copies onto a NAS for minutes. Some of its songs are in the library
+  when it starts again, and the review entry they came from knows of
+  none. Wanted: the files of a cut-off batch as `FileOutcome` gives them
+  (staged path, file, item, verdict), from the open or by the batch's
+  pid. Shipped workaround: WaxDeck notes each file's audio and
+  destination on the entry before it applies, and looks for them in the
+  catalog at the start. It tells an item the import made from one the
+  file joined by the item's other files and its age.
+- **A take-back forgets edits from before the import where the song's
+  file had gone missing.** `forgetImportTx` takes off an item all it was
+  given since its file was first seen (`file.first_seen`). An import of a
+  missing file's audio takes that file's row over (`fileByEssenceGoneTx`,
+  `updateFileRow`), and the row keeps its first sighting, so "since the
+  import" reaches back to when the song was first scanned. Real use: a
+  song whose file was lost on disk is uploaded again, approved to the
+  wrong release and undone. The title, lyrics and cover somebody gave it
+  years ago go with the approval's. Wanted: the time of the import on a
+  row it takes over, or on `removed_file` beside the staged name. Shipped
+  workaround: none.
+- **An import is laid out by an album no song is on.** `AlbumsLed` answers
+  an album whose songs are all gone as one the names or the release id of
+  an acquired file lead to, and the file is laid out by what that row
+  still reads: the artist of the last song to leave it, and no year. Real
+  use: a poor copy of an album's only song here is deleted and a better
+  download approved to the same release. It lands in "Queen/A Night at
+  the Opera", and an organize would take it to "A Night at the Opera
+  (1975)". A download undone and approved again meets the same row, which
+  reads the channel it came from by then. Wanted: an album with no song
+  in the library leads no import by its names and dates, its pid answered
+  still, so that the song comes back to it. Shipped workaround: WaxDeck
+  takes no names from such an album and plans once more without the
+  release id (`yieldPlaces`, `hasSongs` in `service/uploads.go`).
 
 ## WaxTap
 

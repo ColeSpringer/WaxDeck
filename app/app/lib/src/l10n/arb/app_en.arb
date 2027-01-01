@@ -7414,6 +7414,10 @@
   "@errorReviewDecided": {
     "description": "Error sentence for a review decision or new search refused with `conflict` and the params' reason decided: another administrator or another device decided the entry first, and the screen then shows how it was decided."
   },
+  "errorReviewFileChanged": "Another program changed its files. Scan the library, then try again.",
+  "@errorReviewFileChanged": {
+    "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason file-changed: another program changed the files the entry brought into the library, and the library has not been scanned since."
+  },
   "errorReviewFilesGone": "Its files are gone, so it cannot come back to the queue.",
   "@errorReviewFilesGone": {
     "description": "Error sentence for the revert of a review entry refused with `conflict` and the params' reason staged-files-gone: the uploaded files the entry waited with were cleared away since."
@@ -7422,9 +7426,17 @@
   "@errorReviewLaterDecision": {
     "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason later-decision: another entry's decision made since stands over some of its tracks. It does not say which, as the entry can be one the reader may not see."
   },
+  "errorReviewSongsGone": "Its songs are not in the library any more, so there is nothing to take back.",
+  "@errorReviewSongsGone": {
+    "description": "Error sentence for the revert of a review entry, or the undo on a decision's confirmation, refused with `conflict` and the params' reason songs-gone: none of the files the entry brought into the library is there now, being deleted, in the trash or missing from disk."
+  },
   "errorReviewTrackHeld": "That album already has this song. Open the entry to decide.",
   "@errorReviewTrackHeld": {
     "description": "Error sentence for a bulk approve refused with `conflict` and the params' reason track-held: the best candidate is an album the library has, with one of the entry's songs on it already."
+  },
+  "errorReviewWaitsTogether": "This file is back in review with others of its entry. Decide on the entry there, or discard it.",
+  "@errorReviewWaitsTogether": {
+    "description": "Error sentence for an upload's delete refused with `conflict` and the params' reason waits-together: undoing a decision put the file back in staging with the others of its review entry, and they are decided on or discarded together."
   },
   "errorServiceUnreachable": "An outside service this needs did not answer. Try again later.",
   "@errorServiceUnreachable": {
@@ -12035,6 +12047,26 @@
   "@playerSimilarTracks": {
     "description": "Menu item that lists tracks that sound like what is playing."
   },
+  "playerSkippedGone": "Skipped {title} - it isn't in the library now",
+  "@playerSkippedGone": {
+    "description": "Message after an item in the queue was skipped because the library no longer has it: it was deleted, or an undone review decision took it back to the review queue. {title} is the item's title.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Salt Harbour"
+      }
+    }
+  },
+  "playerSkippedGoneMany": "Skipped {count} tracks that aren't in the library now",
+  "@playerSkippedGoneMany": {
+    "description": "Message replacing playerSkippedGone once several items in a row were skipped because the library no longer has them, as an album whose approval was undone. {count} is how many, 2 or more.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "playerSkippedUnplayable": "Skipped {title} - this file can't be played",
   "@playerSkippedUnplayable": {
     "description": "Message after an item was skipped because the audio engine refused it. {title} is the item's title.",
@@ -12058,6 +12090,16 @@
   "playerSkipsGaveUp": "Stopped after {count} files that can't be played",
   "@playerSkipsGaveUp": {
     "description": "Message when a run of unplayable items hit the cap and playback stopped rather than walking the whole queue. {count} is how many were skipped.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "playerSkipsGaveUpGone": "Stopped after {count} tracks that aren't in the library now",
+  "@playerSkipsGaveUpGone": {
+    "description": "playerSkipsGaveUp for a run of items the library no longer has: playback stopped rather than walking the whole queue. {count} is how many were skipped, 2 or more.",
     "placeholders": {
       "count": {
         "type": "int",
@@ -16115,7 +16157,7 @@
   },
   "reviewBulkUndoes": "{count, plural, =1{Only 1 can be undone} other{Only {count} can be undone}}",
   "@reviewBulkUndoes": {
-    "description": "Line under how many entries a bulk decision decided, where its Undo takes back some of them alone: the files of the others stay in the library as they were kept.",
+    "description": "Line under how many entries a bulk decision decided, where its Undo takes back some of them alone: the others cannot be, such as rips that play the tracks of a cue sheet, kept as delivered.",
     "placeholders": {
       "count": {
         "type": "int",
@@ -16307,7 +16349,7 @@
   },
   "reviewDecisionWarnings": "What this decision could not do",
   "@reviewDecisionWarnings": {
-    "description": "Heading on a decided entry over the server's sentences about what the decision could not do, a line each (a file whose tags were not written, a cover that stayed as it was). An undone entry has reviewUndoneWarnings instead."
+    "description": "Heading on a decided entry over the server's sentences about what the decision could not do, a line each (a file whose tags were not written, a cover that stayed as it was)."
   },
   "reviewDiffCurrent": "Current",
   "@reviewDiffCurrent": {
@@ -16703,6 +16745,24 @@
   "@reviewPaneClose": {
     "description": "Closes the entry pane beside the queue, leaving the queue on screen."
   },
+  "reviewRevertBody": "{count, plural, =1{\"{title}\" goes back to the queue, and its file leaves the library until somebody decides on it again.} other{\"{title}\" goes back to the queue, and its {count} files leave the library until somebody decides on it again.}}",
+  "@reviewRevertBody": {
+    "description": "Under reviewRevertTitle: what taking back the decision on an uploaded or downloaded entry does. {title} is the entry's, and {count} how many files it brought into the library that are still there.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "12"
+      },
+      "title": {
+        "type": "String",
+        "example": "Hell Shell"
+      }
+    }
+  },
+  "reviewRevertTitle": "Take it out of the library?",
+  "@reviewRevertTitle": {
+    "description": "Question before the decision on an uploaded or downloaded entry is taken back from the entry's own page, which takes its songs out of everybody's library. The confirm button says reviewActionRevert."
+  },
   "reviewRowBest": "{count, plural, =1{1 track, {best}} other{{count} tracks, {best}}}",
   "@reviewRowBest": {
     "description": "A queue row's second line with its best candidate. {best} is already worded.",
@@ -17003,10 +17063,6 @@
   "@reviewStatusPending": {
     "description": "Review lifecycle state: waiting for somebody to decide."
   },
-  "reviewStatusReverted": "Reverted",
-  "@reviewStatusReverted": {
-    "description": "Review lifecycle state: an applied match was undone and the earlier metadata restored."
-  },
   "reviewStatusSkipped": "Skipped",
   "@reviewStatusSkipped": {
     "description": "Review lifecycle state: dismissed without a decision."
@@ -17079,7 +17135,7 @@
   },
   "reviewUndoing": "Taking it back...",
   "@reviewUndoing": {
-    "description": "Snackbar from the press of Undo or Revert until the server has taken the decision, or a bulk one's decisions, back, which can take minutes while files are rewritten."
+    "description": "Snackbar from the press of Undo or Revert until the server has taken the decision, or a bulk one's decisions, back, which can take minutes while files are rewritten and moved."
   },
   "reviewUndoneBulkShort": "{count, plural, =1{1 thing could not be put back} other{{count} things could not be put back}}",
   "@reviewUndoneBulkShort": {
@@ -17101,33 +17157,13 @@
       }
     }
   },
-  "reviewUndoneGone": "Undone. \"{title}\" is not in your library any more.",
-  "@reviewUndoneGone": {
-    "description": "reviewUndoneImport for an entry every song of which was deleted since, on the message and on its page.",
-    "placeholders": {
-      "title": {
-        "type": "String",
-        "example": "Hell Shell"
-      }
-    }
-  },
-  "reviewUndoneImport": "Undone. \"{title}\" has its earlier tags and cover back. It is still in your library.",
+  "reviewUndoneImport": "\"{title}\" is out of your library and back in the queue.",
   "@reviewUndoneImport": {
-    "description": "Said after the decision on files it brought into the library was undone, and on that entry's own page from then on. Beside it a button, metadataRematch, matches them again.",
+    "description": "reviewUndonePending for an entry whose files a decision had brought into the library: they left it, one or several. Where some of them stayed, reviewUndonePending is said instead, and what stayed on a message of its own.",
     "placeholders": {
       "title": {
         "type": "String",
         "example": "Hell Shell"
-      }
-    }
-  },
-  "reviewUndoneImportCount": "{count, plural, =1{1 undone, still in your library} other{{count} undone, still in your library}}",
-  "@reviewUndoneImportCount": {
-    "description": "Line of the snackbar after a bulk decision was undone: how many entries' files stay in the library with their earlier tags. It can follow reviewUndonePendingCount.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "2"
       }
     }
   },
@@ -17151,16 +17187,6 @@
       }
     }
   },
-  "reviewUndonePlain": "Undone: \"{title}\"",
-  "@reviewUndonePlain": {
-    "description": "reviewUndoneImport where the server could not be asked what is left of the entry. Beside it a button opens the entry.",
-    "placeholders": {
-      "title": {
-        "type": "String",
-        "example": "Hell Shell"
-      }
-    }
-  },
   "reviewUndoneShort": "{count, plural, =1{{title}: taken back, but 1 thing could not be put back} other{{title}: taken back, but {count} things could not be put back}}",
   "@reviewUndoneShort": {
     "description": "What the undo of a decision could not put back, when the server warned of several things: they are listed under it on the Notifications screen. {title} is the entry's.",
@@ -17174,20 +17200,6 @@
         "example": "Hell Shell"
       }
     }
-  },
-  "reviewUndoneShortImport": "Undone. \"{title}\" is still in your library.",
-  "@reviewUndoneShortImport": {
-    "description": "reviewUndoneImport where some of what the decision changed could not be put back: what that is stands under reviewUndoneWarnings, or on a message of its own.",
-    "placeholders": {
-      "title": {
-        "type": "String",
-        "example": "Hell Shell"
-      }
-    }
-  },
-  "reviewUndoneWarnings": "What could not be put back",
-  "@reviewUndoneWarnings": {
-    "description": "Heading on an undone entry over the server's sentences about what taking the decision back could not restore, a line each, in the place of reviewDecisionWarnings."
   },
   "reviewUnofficialSwitch": "Unofficial release",
   "@reviewUnofficialSwitch": {
@@ -20624,6 +20636,10 @@
   "toolsJobSetKind": "Kind change",
   "@toolsJobSetKind": {
     "description": "Name of a catalog job that turns items into audiobooks or music tracks."
+  },
+  "toolsJobTakeBack": "Return to review",
+  "@toolsJobTakeBack": {
+    "description": "Name of a catalog job that takes the files of an uploaded or downloaded entry out of the library and back to where they wait for review, after its decision was undone."
   },
   "toolsJobTargeted": "{job}: {target}",
   "@toolsJobTargeted": {

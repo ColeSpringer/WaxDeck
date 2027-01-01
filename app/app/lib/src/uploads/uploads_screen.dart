@@ -7,6 +7,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../auth/auth_controller.dart';
 import '../l10n/l10n.dart';
+import '../library/item_delete.dart' show canDeleteItems;
 import '../media_view.dart';
 import '../notifications/notifications_controller.dart';
 import '../providers.dart';
@@ -245,6 +246,7 @@ class UploadsScreen extends ConsumerWidget {
                 group: group,
                 phaseOf: phaseOf,
                 onRetry: (upload) => _retry(context, ref, upload),
+                canDelete: canDeleteItems(ref),
                 onDiscard: (upload) => _discard(context, ref, upload),
               ),
             if (state.hasMore)
@@ -376,12 +378,14 @@ class _BatchGroup extends StatelessWidget {
     required this.group,
     required this.phaseOf,
     required this.onRetry,
+    required this.canDelete,
     required this.onDiscard,
   });
 
   final _Batch group;
   final UploadPhase Function(UploadSession upload) phaseOf;
   final void Function(UploadSession upload) onRetry;
+  final bool canDelete;
   final void Function(UploadSession upload) onDiscard;
 
   @override
@@ -423,6 +427,7 @@ class _BatchGroup extends StatelessWidget {
               upload: upload,
               phase: phaseOf(upload),
               onRetry: () => onRetry(upload),
+              canDelete: canDelete,
               onDiscard: () => onDiscard(upload),
             ),
         ],
@@ -498,12 +503,16 @@ class _UploadRow extends StatelessWidget {
     required this.upload,
     required this.phase,
     required this.onRetry,
+    required this.canDelete,
     required this.onDiscard,
   });
 
   final UploadSession upload;
   final UploadPhase phase;
   final VoidCallback onRetry;
+
+  /// Whether the account may delete from the library.
+  final bool canDelete;
   final VoidCallback onDiscard;
 
   /// What a duplicate matched: the item by title and artist where the
@@ -535,7 +544,9 @@ class _UploadRow extends StatelessWidget {
     final discardable = switch (phase) {
       // Discarding one sent from elsewhere would fail that upload.
       UploadSealing() || UploadStarting() || UploadElsewhere() => false,
-      UploadSettled(:final state) => state == 'staged',
+      // One that never expires was in the library, and goes as a delete does.
+      UploadSettled(:final state) =>
+        state == 'staged' && (canDelete || upload.expiresAt != null),
       UploadSending() || UploadStalled() || UploadInterrupted() => true,
     };
     Widget status(Widget child) => Semantics(

@@ -524,14 +524,14 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('the Decided chip counts reverted and discarded entries', (
+  testWidgets('the Decided chip counts skipped and discarded entries', (
     tester,
   ) async {
     final repo = FakeRepository();
     repo.reviewEntries = [
       testReviewEntry('rv-1'),
       testReviewEntry('rv-2', status: 'applied'),
-      testReviewEntry('rv-3', status: 'reverted'),
+      testReviewEntry('rv-3', status: 'skipped'),
       testReviewEntry('rv-4', status: 'discarded'),
     ];
     await _pump(tester, appContainer(repo: repo));
@@ -4847,7 +4847,8 @@ void main() {
       expect(message.actionLabel, isNull);
     });
 
-    testWidgets('stay on an entry its revert leaves decided', (tester) async {
+    testWidgets('stay on an import its revert sends back to the queue, once '
+        'asked', (tester) async {
       final repo = FakeRepository()
         ..reviewEntries = [
           testReviewEntry(
@@ -4871,14 +4872,22 @@ void main() {
 
       await tester.tap(find.bySemanticsIdentifier(SemanticsIds.reviewRevert));
       await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsIdentifier(SemanticsIds.confirmAccept));
+      await tester.pumpAndSettle();
 
       expect(repo.revertedReviewEntryIds, ['rv-1']);
       expect(location(router), WaxRoute.reviewEntry('rv-1'));
       expect(paneEntry(tester), 'rv-1');
-      expect(find.text('Decided: Reverted'), findsOneWidget);
+      expect(
+        find.bySemanticsIdentifier(SemanticsIds.reviewApprove),
+        findsOneWidget,
+      );
       // Said here too, with nothing to press: the entry is what it opens.
       final undone = raisedMessage(tester)!;
-      expect(shellMessageText(undone), startsWith('Undone. "Neon Meridian"'));
+      expect(
+        shellMessageText(undone),
+        '"Neon Meridian" is out of your library and back in the queue.',
+      );
       expect(undone.onAction, isNull);
     });
 
@@ -6572,13 +6581,10 @@ void main() {
     testWidgets('offer no undo for a decision that cannot be reverted', (
       tester,
     ) async {
-      final repo = FakeRepository();
+      final repo = _NotRevertible();
       _seedThree(repo);
-      repo.reviewEntries[0] = testReviewEntry('rv-1', kind: 'import');
       await openOnTable(tester, appContainer(repo: repo), 'rv-1');
 
-      // An import kept with the tags it carries changed nothing to take
-      // back.
       await approveDelivered(tester);
       await tester.pumpAndSettle();
 

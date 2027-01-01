@@ -65,9 +65,9 @@ const (
 	// no entry is left to restore it.
 	syncReasonRemoved = "removed"
 	// syncReasonHidden: out of this caller's sight, and recoverable. A
-	// trashed file with its journal row, a library removed (adding its
-	// folder back brings the item back), a show unsubscribed, a file
-	// re-homed out of their grant.
+	// trashed file with its journal row, a song an undo sent back to review,
+	// a library removed (adding its folder back brings the item back), a show
+	// unsubscribed, a file re-homed out of their grant.
 	syncReasonHidden = "hidden"
 )
 
@@ -100,9 +100,13 @@ type trashPlaces struct {
 // nil return means there is nothing to ask about; a read failure answers
 // a nil map, which reads as recoverable rather than as unrecoverable
 // (see tombstoneReason).
-func (l *Library) restorableItems(ctx context.Context, pids []model.PID) func() map[string]trashPlaces {
-	if len(pids) == 0 {
+func (l *Library) restorableItems(ctx context.Context, items []*model.ItemView) func() map[string]trashPlaces {
+	if len(items) == 0 {
 		return nil
+	}
+	pids := make([]model.PID, len(items))
+	for i, it := range items {
+		pids[i] = it.PID
 	}
 	return sync.OnceValue(func() map[string]trashPlaces {
 		entries, err := l.lib.RestorableTrash(ctx, pids)
@@ -134,14 +138,39 @@ func (l *Library) restorableItems(ctx context.Context, pids []model.PID) func() 
 			}
 			out[string(pid)] = places
 		}
+		waiting, err := l.waitAgainFor(ctx, items)
+		if err != nil {
+			l.log.Warn("reading which songs wait for review again for sync tombstones", "err", err)
+			return nil
+		}
+		for pid := range waiting {
+			if _, trashed := out[pid]; !trashed {
+				out[pid] = trashPlaces{}
+			}
+		}
 		return out
 	})
+}
+
+// waitAgainFor reports which of items an undo took out of the library whose
+// review entry waits for another decision, which brings them back.
+func (l *core) waitAgainFor(ctx context.Context, items []*model.ItemView) (map[string]bool, error) {
+	var back []string
+	for _, it := range items {
+		if it.ArchiveReason == model.ArchiveTakenBack {
+			back = append(back, string(it.PID))
+		}
+	}
+	if len(back) == 0 {
+		return nil, nil
+	}
+	return l.db.UploadsNaming(ctx, back)
 }
 
 // tombstoneReason says what a client may reclaim for an archived item:
 // removed when a delete nothing undoes archived it and the trash holds no
 // entry to restore it (a book a prune archived can still hold a part
-// trashed before).
+// trashed before), or an undo took it back whose entry was discarded since.
 //
 // A nil thunk means the caller has no journal to consult (the snapshot,
 // which drops its tombstones anyway) and a nil map means the read
@@ -159,14 +188,15 @@ func tombstoneReason(restorable func() map[string]trashPlaces, it *model.ItemVie
 }
 
 // archivedForGood reports whether an archived item was purged from the
-// trash, pruned or deleted permanently, rather than trashed or left by its
-// library's removal. A trash entry may still bring it back.
+// trash, pruned, deleted permanently or taken back to staging, rather than
+// trashed or left by its library's removal. A trash entry may still bring it
+// back, and a decision on the entry its file waits with.
 func archivedForGood(it *model.ItemView) bool {
 	if !archived(it) {
 		return false
 	}
 	switch it.ArchiveReason {
-	case model.ArchivePurge, model.ArchivePrune, model.ArchivePermanent:
+	case model.ArchivePurge, model.ArchivePrune, model.ArchivePermanent, model.ArchiveTakenBack:
 		return true
 	}
 	return false
@@ -1268,13 +1298,13 @@ func (l *Library) SyncCatalogDelta(ctx context.Context, uc *UserCtx, since strin
 	// whether a tombstone lets the client reclaim what it downloaded.
 	// Scoped to the archived rows this page actually holds, which on the
 	// ordinary page is none at all and costs no read.
-	var archivedPIDs []model.PID
+	var gone []*model.ItemView
 	for _, v := range byPID {
 		if archived(v) {
-			archivedPIDs = append(archivedPIDs, v.PID)
+			gone = append(gone, v)
 		}
 	}
-	restorable := l.restorableItems(ctx, archivedPIDs)
+	restorable := l.restorableItems(ctx, gone)
 	// Which rows the caller is sent, decided once: only those are
 	// hydrated, and the loop below tombstones the rest as hidden.
 	views := make([]*model.ItemView, 0, len(byPID))
@@ -1467,11 +1497,11 @@ func (l *Library) RemovedItems(ctx context.Context, apiPIDs []string) ([]string,
 		return nil, classify(err)
 	}
 	byPID := make(map[model.PID]*model.ItemView, len(views))
-	var gone []model.PID
+	var gone []*model.ItemView
 	for _, v := range views {
 		byPID[v.PID] = v
 		if archivedForGood(v) {
-			gone = append(gone, v.PID)
+			gone = append(gone, v)
 		}
 	}
 	restorable := l.restorableItems(ctx, gone)

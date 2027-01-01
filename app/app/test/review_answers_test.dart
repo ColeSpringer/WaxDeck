@@ -668,7 +668,6 @@ void main() {
       ('as-is', null, null, deliveredRow),
       ('unofficial', null, named, suggestedRow),
       ('unofficial', null, null, deliveredRow),
-      ('reverted', 'mb-1', null, null),
       ('skipped', null, null, null),
     ]) {
       testWidgets('$status${filed == null ? '' : ', filed by name'}', (

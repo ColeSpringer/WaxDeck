@@ -393,6 +393,30 @@ void main() {
       expect(call.candidateMbid, isNull);
     });
 
+    for (final (returned, canDelete, offered) in [
+      (true, false, false),
+      (true, true, true),
+      (false, false, true),
+    ]) {
+      testWidgets('Discard is ${offered ? '' : 'not '}offered on files '
+          '${returned ? 'an undo took out of the library' : 'never in it'} to '
+          'an account that may ${canDelete ? '' : 'not '}delete', (
+        tester,
+      ) async {
+        final repo = FakeRepository(
+          sessionState: testUploaderSession(canDelete: canDelete),
+        );
+        repo.reviewEntryDetails['rv-1'] = reviewDetail(returned: returned);
+        await pumpReviewEntry(tester, repo);
+
+        expect(find.bySemanticsIdentifier(SemanticsIds.reviewSkip), findsOne);
+        expect(
+          find.bySemanticsIdentifier(SemanticsIds.reviewDiscard),
+          offered ? findsOne : findsNothing,
+        );
+      });
+    }
+
     for (final (id, action) in [
       (SemanticsIds.reviewSkip, 'skip'),
       (SemanticsIds.reviewDiscard, 'discard'),
@@ -687,7 +711,7 @@ void main() {
     });
 
     testWidgets("a skip's Undo reopens it, and a decision keeping the tags "
-        'delivered has none', (tester) async {
+        'delivered has one too', (tester) async {
       final repo = reviewRepoWith(reviewDetail());
       repo.reviewEntries = [
         ...repo.reviewEntries,
@@ -718,7 +742,7 @@ void main() {
       await approveDelivered(tester);
       await tester.pumpAndSettle();
       expect(repo.decideReviewCalls.last.action, 'as-is');
-      expect(raisedMessage(tester)!.actionLabel, isNull);
+      expect(raisedMessage(tester)!.actionLabel, 'Undo');
     });
   });
 
@@ -1969,20 +1993,13 @@ void main() {
     expect(repo.revertedReviewEntryIds, ['rv-1']);
     expect(reviewLocation(tester), WaxRoute.review);
     expect(find.byType(ReviewEntryScreen), findsNothing);
-    // An import undone is still decided: the queue the visitor is on holds
-    // the rest.
     expect(
-      find.bySemanticsIdentifier(SemanticsIds.reviewRow('rv-2')),
+      find.bySemanticsIdentifier(SemanticsIds.reviewRow('rv-1')),
       findsOneWidget,
     );
     expect(
-      find.bySemanticsIdentifier(SemanticsIds.reviewRow('rv-1')),
-      findsNothing,
-    );
-    expect(
       shellMessageText(raisedMessage(tester)),
-      'Undone. "Neon Meridian" has its earlier tags and cover back. It is '
-      'still in your library.',
+      '"Neon Meridian" is out of your library and back in the queue.',
     );
   });
 

@@ -37,42 +37,38 @@ const _busySaid =
 const _undoing = 'Taking it back...';
 const _pendingSaid = '"First Album" is back in the queue.';
 const _importSaid =
-    'Undone. "First Album" has its earlier tags and cover back. It is still '
-    'in your library.';
+    '"First Album" is out of your library and back in the queue.';
 
-/// An undone import whose first file joined an item the library had, its
-/// files deleted since at the places [gone] names.
-ReviewEntryDetail _undoneImport({
+/// What a decided import of four files reads as: one joined an item the
+/// library had, and those at the places [gone] names were deleted since.
+ReviewEntryDetail _decidedImport({
   String title = 'First Album',
-  MediaType mediaType = MediaType.music,
-  List<String> warnings = const [],
+  String status = 'applied',
+  String kind = 'import',
+  int files = 4,
   Set<int> gone = const {},
 }) => ReviewEntryDetail(
   id: 'rv-1',
-  kind: 'import',
-  status: 'reverted',
-  mediaType: mediaType,
-  origin: 'upload',
+  kind: kind,
+  status: status,
+  mediaType: MediaType.music,
+  origin: kind == 'import' ? 'upload' : 'rematch',
   title: title,
-  trackCount: 3,
+  trackCount: files,
+  revertible: true,
   createdAt: DateTime.utc(2026, 7, 1),
-  warnings: warnings,
   tracks: [
-    for (final (i, pid) in const ['tr-1', null, 'tr-3', 'tr-4'].indexed)
+    for (var i = 0; i < files; i++)
       ReviewTrack(
-        pid: pid,
+        pid: i == 1 ? null : 'tr-$i',
         path: '$i.flac',
         title: 'Song $i',
         durationMs: 1000,
-        joined: i == 0,
+        joined: i == 1,
         gone: gone.contains(i),
       ),
   ],
 );
-
-const _stillSaid = 'Undone. "First Album" is still in your library.';
-const _goneSaid = 'Undone. "First Album" is not in your library any more.';
-const _inTrash = '2.flac: in the trash, so its file keeps the tags';
 
 /// rv-1 of [kind] and two more, each with a release to approve it against.
 FakeRepository _three({String kind = 'match'}) =>
@@ -88,31 +84,12 @@ FakeRepository _three({String kind = 'match'}) =>
         testReviewEntry('rv-3', title: 'Third Album', best: _best),
       ];
 
-/// Answers no read of an entry once it was taken back.
-class _UnreadableOnceUndone extends FakeRepository {
-  _UnreadableOnceUndone()
-    : super(
-        sessionState: const SessionState(
-          authenticated: true,
-          user: WaxDeckUser(id: 'us-1', username: 'admin', roles: ['admin']),
-        ),
-      ) {
-    reviewEntries = [
-      testReviewEntry(
-        'rv-1',
-        title: 'First Album',
-        kind: 'import',
-        best: _best,
-      ),
-    ];
-  }
-
-  @override
-  Future<ReviewEntryDetail> getReviewEntry(String entryId) {
-    if (revertedReviewEntryIds.isNotEmpty) throw _busy;
-    return super.getReviewEntry(entryId);
-  }
-}
+/// A rip kept as delivered, which the server does not take back.
+const _keptForGood = ReviewBulkOutcome(
+  entryId: 'rv-1',
+  ok: true,
+  status: 'as-is',
+);
 
 /// The app at [at], too narrow for the pane beside the queue.
 Future<(ProviderContainer, GoRouter)> _app(
@@ -253,119 +230,81 @@ void main() {
       expect(find.text(_pendingSaid), findsOneWidget);
     });
 
-    testWidgets('of an import says what it left, and Rematch takes a track '
-        'of its own', (tester) async {
-      final repo = _three(kind: 'import')
-        ..reviewEntryDetails['rv-1'] = _undoneImport();
+    testWidgets('of an import says its files are out of the library, and the '
+        'entry waits again', (tester) async {
+      final repo = _three(kind: 'import');
       final (_, router) = await _app(tester, repo);
       await _decideFirst(tester);
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
-      expect(find.text(_importSaid), findsOneWidget);
-      expect(_row('rv-1'), findsNothing);
-
-      await tester.tap(find.text('Rematch'));
-      await _settle(tester);
-      expect(repo.rematchCalls, ['tr-3']);
-      expect(_at(router), WaxRoute.reviewEntry(repo.reviewEntries.last.id));
-      expect(repo.reviewEntries.last.origin, 'rematch');
-    });
-
-    for (final (what, detail, said, action) in [
-      (
-        'which could not put all of it back does not say that it did',
-        _undoneImport(warnings: const [_inTrash]),
-        _stillSaid,
-        'Rematch',
-      ),
-      (
-        'whose songs were deleted since says they are gone',
-        _undoneImport(warnings: const [_inTrash], gone: const {0, 1, 2, 3}),
-        _goneSaid,
-        'Open',
-      ),
-      (
-        'whose songs were deleted for good, nothing warned of, says so too',
-        _undoneImport(gone: const {0, 1, 2, 3}),
-        _goneSaid,
-        'Open',
-      ),
-      (
-        'of an audiobook offers no Rematch, which is for music',
-        _undoneImport(mediaType: MediaType.audiobook),
-        _importSaid,
-        'Open',
-      ),
-    ]) {
-      testWidgets('of an import $what', (tester) async {
-        final repo = _three(kind: 'import')
-          ..revertWarnings['rv-1'] = detail.warnings
-          ..revertedReviewDetails['rv-1'] = detail;
-        await _app(tester, repo);
-        await _decideFirst(tester);
-        await tester.tap(find.text('Undo'));
-        await tester.pumpAndSettle();
-        expect(find.text(said), findsOneWidget);
-        expect(find.text(action), findsOneWidget);
-        expect(
-          find.text('Rematch'),
-          findsNWidgets(action == 'Rematch' ? 1 : 0),
-        );
-      });
-    }
-
-    testWidgets('of an import that cannot be read again says only that it was '
-        'undone', (tester) async {
-      final repo = _UnreadableOnceUndone();
-      final (_, router) = await _app(tester, repo);
-      await _decideFirst(tester);
-      await tester.tap(find.text('Undo'));
-      await tester.pumpAndSettle();
+      expect(_id(SemanticsIds.confirmAccept), findsNothing);
       expect(repo.revertedReviewEntryIds, ['rv-1']);
-      expect(find.text(_undoing), findsNothing);
-      expect(find.text('Undone: "First Album"'), findsOneWidget);
+      expect(find.text(_importSaid), findsOneWidget);
+      expect(_row('rv-1'), findsOneWidget);
+
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
       expect(_at(router), WaxRoute.reviewEntry('rv-1'));
+      expect(_id(SemanticsIds.reviewApprove), findsOneWidget);
     });
 
-    testWidgets('of an import, some of it deleted since, matches one that is '
-        'there', (tester) async {
+    testWidgets('of an import one of whose files stayed names it, and does not '
+        'say they are out', (tester) async {
+      const stayed =
+          '2.flac: another program changed it since the library last read '
+          'it, so it stays there';
       final repo = _three(kind: 'import')
-        ..revertedReviewDetails['rv-1'] = _undoneImport(gone: const {2});
+        ..revertWarnings['rv-1'] = const [stayed];
+      final (container, _) = await _app(tester, repo);
+      await _decideFirst(tester);
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(find.text(_pendingSaid), findsOneWidget);
+      expect(find.text(_importSaid), findsNothing);
+      expect(_kept(container).single, ['First Album: $stayed']);
+    });
+
+    testWidgets('of a skipped import says only that it waits again', (
+      tester,
+    ) async {
+      final repo = _three(kind: 'import');
       await _app(tester, repo);
-      await _decideFirst(tester);
+      await _decideFirst(tester, key: LogicalKeyboardKey.keyS);
       await tester.tap(find.text('Undo'));
       await tester.pumpAndSettle();
-      expect(find.text(_importSaid), findsOneWidget);
-      await tester.tap(find.text('Rematch'));
-      await _settle(tester);
-      expect(repo.rematchCalls, ['tr-4']);
+      expect(find.text(_pendingSaid), findsOneWidget);
     });
 
-    testWidgets('of an import whose Rematch is refused says so of it, until '
-        'one is taken', (tester) async {
-      final repo = _three(kind: 'import')
-        ..reviewEntryDetails['rv-1'] = _undoneImport();
-      final (container, router) = await _app(tester, repo);
-      await _decideFirst(tester);
-      await tester.tap(find.text('Undo'));
-      await tester.pumpAndSettle();
-      repo.metadataError = _busy;
-      await tester.tap(find.text('Rematch'));
-      await tester.pumpAndSettle();
-      expect(find.text('First Album: Rematch: $_busySaid'), findsOneWidget);
-      expect(_kept(container).single, [_busySaid, 'First Album: Rematch']);
-      expect(_at(router), WaxRoute.review);
-
-      repo.metadataError = null;
-      router.go(WaxRoute.reviewEntry('rv-1'));
-      await tester.pumpAndSettle();
-      await tester.tap(_id(SemanticsIds.reviewRematch));
-      await _settle(tester);
-      expect(repo.rematchCalls, ['tr-3']);
-      expect(_kept(container), isEmpty);
-    });
+    for (final (reason, said) in const [
+      (
+        'songs-gone',
+        'Its songs are not in the library any more, so there is nothing to '
+            'take back.',
+      ),
+      (
+        'file-changed',
+        'Another program changed its files. Scan the library, then try again.',
+      ),
+    ]) {
+      testWidgets('refused as $reason says why, and leaves it decided', (
+        tester,
+      ) async {
+        final repo = _three(kind: 'import');
+        final (container, _) = await _app(tester, repo);
+        await _decideFirst(tester);
+        repo.reviewError = WaxDeckApiException(
+          code: 'conflict',
+          message: 'the server says so',
+          statusCode: 409,
+          params: {'reason': reason},
+        );
+        await tester.tap(find.text('Undo'));
+        await tester.pumpAndSettle();
+        expect(find.text('First Album: Undo: $said'), findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
+        expect(_kept(container).single, [said, 'First Album: Undo']);
+      });
+    }
 
     testWidgets('keeps what it could not put back, the lines of its own', (
       tester,
@@ -502,120 +441,120 @@ void main() {
       expect(_id(SemanticsIds.reviewApprove), findsOneWidget);
     });
 
-    for (final (locale, said, button) in const [
-      (Locale('en'), _importSaid, 'Rematch'),
+    for (final (locale, files, title, body) in const [
+      (
+        Locale('en'),
+        4,
+        'Take it out of the library?',
+        '"First Album" goes back to the queue, and its 3 files leave the '
+            'library until somebody decides on it again.',
+      ),
+      (
+        Locale('en'),
+        1,
+        'Take it out of the library?',
+        '"First Album" goes back to the queue, and its file leaves the '
+            'library until somebody decides on it again.',
+      ),
       (
         Locale('es'),
-        'Deshecho. «First Album» recupera sus etiquetas y su portada. Sigue '
-            'en tu biblioteca.',
-        'Volver a emparejar',
+        4,
+        '¿Sacarla de la biblioteca?',
+        '«First Album» vuelve a la cola y sus 3 archivos salen de la '
+            'biblioteca hasta que alguien vuelva a decidir.',
+      ),
+      (
+        Locale('es'),
+        1,
+        '¿Sacarla de la biblioteca?',
+        '«First Album» vuelve a la cola y su archivo sale de la biblioteca '
+            'hasta que alguien vuelva a decidir.',
       ),
     ]) {
-      testWidgets('of an undone import says what it left, and matches it '
-          'again, in $locale', (tester) async {
-        final repo = _three(kind: 'import')
-          ..reviewEntryDetails['rv-1'] = _undoneImport();
-        tester.platformDispatcher.textScaleFactorTestValue = 1.6;
-        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-        await pumpReviewEntry(
-          tester,
-          repo,
-          locale: locale,
-          size: const Size(360, 1600),
-        );
-        expect(find.text(said), findsOneWidget);
-        expect(tester.takeException(), isNull);
-        expect(tester.getRect(find.text(button)).right, lessThanOrEqualTo(360));
-        expect(tester.getSize(find.text(said)).width, greaterThan(200));
+      testWidgets(
+        'asks before its $files files leave the library, in $locale',
+        (tester) async {
+          final repo = _three(kind: 'import')
+            ..reviewEntryDetails['rv-1'] = _decidedImport(
+              files: files,
+              gone: files == 1 ? const {} : const {2},
+            );
+          await pumpReviewEntry(
+            tester,
+            repo,
+            locale: locale,
+            size: const Size(360, 1600),
+          );
+          await tester.tap(_id(SemanticsIds.reviewRevert));
+          await tester.pumpAndSettle();
+          expect(find.text(title), findsOneWidget);
+          expect(find.text(body), findsOneWidget);
+          expect(tester.takeException(), isNull);
 
-        await tester.tap(find.text(button));
-        await _settle(tester);
-        expect(repo.rematchCalls, ['tr-3']);
-        expect(
-          reviewLocation(tester),
-          WaxRoute.reviewEntry(repo.reviewEntries.last.id),
-        );
-      });
+          await tester.tap(_id(SemanticsIds.confirmCancel));
+          await tester.pumpAndSettle();
+          expect(repo.revertedReviewEntryIds, isEmpty);
+
+          await tester.tap(_id(SemanticsIds.reviewRevert));
+          await tester.pumpAndSettle();
+          await tester.tap(_id(SemanticsIds.confirmAccept));
+          await tester.pumpAndSettle();
+          expect(repo.revertedReviewEntryIds, ['rv-1']);
+        },
+      );
     }
 
-    for (final (locale, detail, said, heading) in [
-      (
-        const Locale('en'),
-        _undoneImport(warnings: const [_inTrash]),
-        _stillSaid,
-        'What could not be put back',
-      ),
-      (
-        const Locale('es'),
-        _undoneImport(warnings: const [_inTrash]),
-        'Deshecho. «First Album» sigue en tu biblioteca.',
-        'Lo que no se ha podido restaurar',
-      ),
-      (
-        const Locale('en'),
-        _undoneImport(warnings: const [_inTrash], gone: const {0, 1, 2, 3}),
-        _goneSaid,
-        'What could not be put back',
-      ),
-      (
-        const Locale('es'),
-        _undoneImport(warnings: const [_inTrash], gone: const {0, 1, 2, 3}),
-        'Deshecho. «First Album» ya no está en tu biblioteca.',
-        'Lo que no se ha podido restaurar',
-      ),
-    ]) {
-      testWidgets('of an undone import says nothing its warnings deny: $said', (
+    testWidgets('asks once for a retry', (tester) async {
+      final repo = _three(kind: 'import')
+        ..reviewEntryDetails['rv-1'] = _decidedImport()
+        ..revertedReviewDetails['rv-1'] = _decidedImport(status: 'pending');
+      final (_, router) = await _app(
         tester,
-      ) async {
-        final repo = _three(kind: 'import')
-          ..reviewEntryDetails['rv-1'] = detail;
-        await pumpReviewEntry(
-          tester,
-          repo,
-          locale: locale,
-          size: const Size(360, 1600),
-        );
-        expect(find.text(said), findsOneWidget);
-        expect(find.text(heading), findsOneWidget);
-        expect(find.text(_inTrash), findsOneWidget);
-        expect(find.text('What this decision could not do'), findsNothing);
-        expect(
-          _id(SemanticsIds.reviewRematch),
-          detail.tracks.last.gone ? findsNothing : findsOneWidget,
-        );
+        repo,
+        at: WaxRoute.reviewEntry('rv-1'),
+      );
+      await tester.tap(_id(SemanticsIds.reviewRevert));
+      await tester.pumpAndSettle();
+      final gate = repo.revertReviewGate = Completer<void>();
+      await tester.tap(_id(SemanticsIds.confirmAccept));
+      await _settle(tester);
+      router.go(WaxRoute.review);
+      await tester.pumpAndSettle();
+      gate.completeError(_busy);
+      await tester.pumpAndSettle();
+      repo.revertReviewGate = null;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(repo.revertedReviewEntryIds, ['rv-1']);
+      expect(find.text(_importSaid), findsOneWidget);
+    });
+
+    for (final (what, detail, button) in [
+      (
+        'an entry over files the library held',
+        _decidedImport(kind: 'match'),
+        SemanticsIds.reviewRevert,
+      ),
+      (
+        'a skipped one',
+        _decidedImport(status: 'skipped'),
+        SemanticsIds.reviewReopen,
+      ),
+      (
+        'one whose songs are all gone',
+        _decidedImport(gone: const {0, 1, 2, 3}),
+        SemanticsIds.reviewRevert,
+      ),
+    ]) {
+      testWidgets('asks nothing of $what', (tester) async {
+        final repo = _three()..reviewEntryDetails['rv-1'] = detail;
+        await pumpReviewEntry(tester, repo);
+        await tester.tap(_id(button));
+        await tester.pumpAndSettle();
+        expect(_id(SemanticsIds.confirmAccept), findsNothing);
+        expect(repo.revertedReviewEntryIds, ['rv-1']);
       });
     }
-
-    testWidgets('of an undone audiobook offers no Rematch', (tester) async {
-      final repo = _three(kind: 'import')
-        ..reviewEntryDetails['rv-1'] = _undoneImport(
-          mediaType: MediaType.audiobook,
-        );
-      await pumpReviewEntry(tester, repo);
-      expect(find.text(_importSaid), findsOneWidget);
-      expect(_id(SemanticsIds.reviewRematch), findsNothing);
-    });
-
-    testWidgets('offers no Rematch where no track of its own is left', (
-      tester,
-    ) async {
-      final undone = _undoneImport();
-      final repo = _three(kind: 'import')
-        ..reviewEntryDetails['rv-1'] = ReviewEntryDetail(
-          id: undone.id,
-          kind: undone.kind,
-          status: undone.status,
-          mediaType: undone.mediaType,
-          origin: undone.origin,
-          title: undone.title,
-          trackCount: 1,
-          createdAt: undone.createdAt,
-          tracks: [undone.tracks.first],
-        );
-      await pumpReviewEntry(tester, repo);
-      expect(find.text(_importSaid), findsOneWidget);
-      expect(find.text('Rematch'), findsNothing);
-    });
   });
 
   group("a bulk decision's Undo", () {
@@ -664,14 +603,9 @@ void main() {
       expect(repo.revertReviewBulkCalls, [
         ['rv-1', 'rv-2', 'rv-3'],
       ]);
-      expect(
-        find.text(
-          '1 entry is back in the queue\n1 undone, still in your library',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('2 entries are back in the queue'), findsOneWidget);
       expect(_row('rv-1'), findsOneWidget);
-      expect(_row('rv-2'), findsNothing);
+      expect(_row('rv-2'), findsOneWidget);
       const gone = 'Its files are gone, so it cannot come back to the queue.';
       expect(_kept(container).first, [
         '1 could not be taken back\n$gone\n1 thing could not be put back',
@@ -683,7 +617,7 @@ void main() {
     testWidgets('names only what can be taken back, and says it runs', (
       tester,
     ) async {
-      final repo = _three(kind: 'import');
+      final repo = _three(kind: 'import')..bulkOutcomes['rv-1'] = _keptForGood;
       await _app(tester, repo);
       await _bulk(tester, [
         'rv-1',
@@ -749,7 +683,7 @@ void main() {
     testWidgets('says in Spanish how many it takes back, of one', (
       tester,
     ) async {
-      final repo = _three(kind: 'import');
+      final repo = _three(kind: 'import')..bulkOutcomes['rv-1'] = _keptForGood;
       await _app(tester, repo, locale: const Locale('es'));
       await _bulk(tester, [
         'rv-1',
@@ -797,7 +731,7 @@ void main() {
     });
 
     testWidgets('of entries that cannot be is not offered', (tester) async {
-      final repo = _three(kind: 'import');
+      final repo = _three(kind: 'import')..bulkOutcomes['rv-1'] = _keptForGood;
       await _app(tester, repo);
       await _bulk(tester, ['rv-1'], control: SemanticsIds.reviewBulkAsIs);
       expect(find.text('Decided 1 entry'), findsOneWidget);
@@ -993,8 +927,7 @@ void main() {
                   status: 'applied',
                   revertible: true,
                 ),
-              ]
-              ..revertedReviewDetails['rv-1'] = _undoneImport(title: title);
+              ];
             final (_, router) = await _app(
               tester,
               repo,
@@ -1006,6 +939,8 @@ void main() {
             await tester.pumpAndSettle();
             final gate = repo.revertReviewGate = Completer<void>();
             await tester.tap(_id(SemanticsIds.reviewRevert));
+            await tester.pumpAndSettle();
+            await tester.tap(_id(SemanticsIds.confirmAccept));
             // Its button draws busy.
             await _settle(tester);
             router.go(WaxRoute.review);
@@ -1021,7 +956,7 @@ void main() {
             final drawn = tester.getRect(bar);
             expect(
               tester.widget<WaxButton>(button.first).label,
-              locale.languageCode == 'es' ? 'Volver a emparejar' : 'Rematch',
+              locale.languageCode == 'es' ? 'Abrir' : 'Open',
             );
             expect(drawn.height, lessThan(740 * 0.7));
             expect(drawn.top, greaterThan(0));

@@ -38,7 +38,6 @@
     "reviewOpenUploads": "review-open-uploads",
     "reviewPane": "review-pane",
     "reviewPaneClose": "review-pane-close",
-    "reviewRematch": "review-rematch",
     "reviewReopen": "review-reopen",
     "reviewRevert": "review-revert",
     "reviewRow": "review-row-{id}",
@@ -46,7 +45,6 @@
     "reviewSelectToggle": "review-select-toggle",
     "reviewSkip": "review-skip",
     "reviewSplitter": "review-splitter",
-    "reviewUndone": "review-undone",
     "reviewUnofficialSwitch": "review-unofficial-switch",
     "reviewUnofficialTag": "review-unofficial-tag",
     "trackMenu": "track-menu-{pid}"

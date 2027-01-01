@@ -75,7 +75,6 @@ const (
 	reviewUnofficial  = "unofficial"
 	reviewSkipped     = "skipped"
 	reviewDiscarded   = "discarded"
-	reviewReverted    = "reverted"
 )
 
 // Entry kinds and origins.
@@ -130,6 +129,22 @@ type reviewTrackDoc struct {
 	// it whichever try staged it; zero otherwise.
 	ListPosition int `json:"listPosition,omitempty"`
 	ListTotal    int `json:"listTotal,omitempty"`
+	// Essence is the file's audio and Dst where it goes in the library, noted
+	// before the import moves it, and FilePID its row there once it landed. Rip
+	// says it plays the tracks of its cue sheet, which no undo takes back.
+	Essence string `json:"essence,omitempty"`
+	Dst     string `json:"dst,omitempty"`
+	FilePID string `json:"filePid,omitempty"`
+	Rip     bool   `json:"rip,omitempty"`
+	// Beside is the album the library had that an approval's import laid the
+	// file out on, whose names the song takes.
+	Beside *albumNames `json:"beside,omitempty"`
+	// Delivered is, by key, the tags the file came with that a book's details
+	// were written over, "" for none.
+	Delivered map[string]string `json:"delivered,omitempty"`
+	// Was is the entry's own item the file was until an undo staged it again,
+	// which it is once more when it lands.
+	Was string `json:"was,omitempty"`
 	// Duplicate is the warning the file's upload arrived with, as the
 	// reader may see it; filled for the read, never stored.
 	Duplicate *DuplicateDTO `json:"-"`
@@ -351,9 +366,8 @@ type reviewPayload struct {
 	List    string `json:"list,omitempty"`
 	ListURL string `json:"listUrl,omitempty"`
 	ListID  string `json:"listId,omitempty"`
-	// Warnings are what the decision that stands could not do, or on a
-	// reverted entry its undo, as the entry's uploader may read it; none on
-	// an entry with no decision.
+	// Warnings are what the decision that stands could not do, as the entry's
+	// uploader may read it; none on an entry with no decision.
 	// LandedWarnings are what the files a stopped decision landed said, on
 	// the pending entry: the next try, which passes over them, does not say
 	// it again.
@@ -400,7 +414,9 @@ func (p reviewPayload) waitDigest() string {
 // put them on that one, and Pins the home pins, stars and ratings that went along.
 // Release and Group are the MusicBrainz ids of what an approval applied, and Says
 // what that release says of its album besides, by field, which a later approval of
-// it can write into these files. Undoing says that an undo began to write.
+// it can write into these files. Undoing says that an undo began, and is all there
+// is in the snapshot of an import that wrote nothing. A start finishes it, but one
+// Refused, which whoever asked was told of.
 // TakenBack is the items it let go of (letGo), whose album's before-values stay
 // for the entries that took them.
 type reviewSnapshot struct {
@@ -426,6 +442,7 @@ type reviewSnapshot struct {
 	Group      string                       `json:"group,omitempty"`
 	Says       map[string]string            `json:"says,omitempty"`
 	Undoing    bool                         `json:"undoing,omitempty"`
+	Refused    bool                         `json:"refused,omitempty"`
 	Applying   map[string]map[string]string `json:"applying,omitempty"`
 	Tried      map[string]map[string]string `json:"tried,omitempty"`
 	AsTyped    bool                         `json:"asTyped,omitempty"`
@@ -1332,11 +1349,12 @@ type reviewChange int
 
 const (
 	// reviewMayJoin: the entry may now wait for a person, as when
-	// identification ends, an import stalls or an apply's wait ends.
+	// identification ends, an import stalls, an apply's wait ends or a
+	// decision is taken back.
 	reviewMayJoin reviewChange = iota
-	// reviewNoJoin: nothing joined a count, as with a decision, a revert,
-	// a discard, a new search starting, an entry opened to be identified
-	// or a scan's pass.
+	// reviewNoJoin: nothing joined a count, as with a decision, a discard,
+	// a new search starting, an entry opened to be identified or a scan's
+	// pass.
 	reviewNoJoin
 )
 
@@ -1582,8 +1600,9 @@ func (l *Ingest) resolveIdentify(ctx context.Context, userID string, asked *bool
 
 // importDeclinedEntry files a declined submission as-is, as the button
 // would; an import that refuses leaves it pending for a person. An entry an
-// auto-apply waits on is applied instead (applyWaitingEntry). Called
-// after the caller links its upload rows, which settling keys on.
+// auto-apply waits on is applied instead (applyWaitingEntry), and a decided
+// one an undo stopped on undone (finishUndo). Called after the caller links
+// its upload rows, which settling keys on.
 //
 // The review marker is raised here and only here, on the three paths
 // that leave the entry pending. Two notification layers meet in this
@@ -1612,6 +1631,7 @@ func (l *Ingest) importDeclinedEntry(ctx context.Context, entryID string) {
 		return
 	}
 	if entry.Status != reviewPending {
+		l.finishUndo(ctx, &entry)
 		return
 	}
 	var payload reviewPayload
@@ -1655,7 +1675,7 @@ func (l *Ingest) importDeclinedEntry(ctx context.Context, entryID string) {
 		return
 	}
 
-	warnings, err := l.importEntryFiles(ctx, readers, &entry, &payload)
+	warnings, err := l.importEntryFiles(ctx, readers, &entry, &payload, loosePlaces(&entry, nil, payload.Tracks))
 	if KindOf(err) == KindCatalogBusy {
 		// Another job holds the catalog: the import goes again when it
 		// frees, as it would have gone on arrival.
@@ -1672,7 +1692,11 @@ func (l *Ingest) importDeclinedEntry(ctx context.Context, entryID string) {
 	}
 	// A field edit takes no file-mutation scope, so the catalog wait the
 	// import retries on never refuses it, so nothing here waits for it.
+	if err := l.recordDecisionWrites(ctx, &entry, &payload, nil, false); err != nil {
+		l.log.Warn("recording what a declined submission's import writes", "entry", entryID, "err", err)
+	}
 	single, failed := l.defaultSingleAlbum(ctx, &entry, &payload, readers)
+	l.settleDecisionSnapshot(ctx, &entry)
 	l.keepWarnings(entryID, &payload, slices.Concat(warnings, single, failed))
 	entry.Payload = marshalJSON(payload)
 	entry.Status = reviewAsIs
@@ -1775,16 +1799,22 @@ func (l *Ingest) retryWaitingImports() {
 	l.importLater(ids)
 }
 
-// loadWaitingImports takes up the waits for the catalog an earlier
-// process left on declined entries, and the imports it left before they
-// ran.
+// loadWaitingImports takes up what an earlier process left: the imports and
+// the undos a stop cut off, the waits for the catalog on declined entries, and
+// the imports it left before they ran.
 func (l *Ingest) loadWaitingImports(ctx context.Context) {
-	ids, err := l.db.ReviewEntriesWaitingForCatalog(ctx)
+	l.settleImports(ctx)
+	undos, err := l.db.ReviewEntriesMidUndo(ctx)
+	if err != nil {
+		l.log.Warn("listing undos a stop cut off", "err", err)
+	}
+	l.importLater(undos)
+	waits, err := l.db.ReviewEntriesWaitingForCatalog(ctx)
 	if err != nil {
 		l.log.Warn("listing declined submissions waiting for the catalog", "err", err)
 		return
 	}
-	for _, id := range ids {
+	for _, id := range waits {
 		l.waitingForCatalog.Store(id, struct{}{})
 	}
 	l.settleStranded(ctx)
@@ -1804,7 +1834,8 @@ func (l *Ingest) waitingImports() bool {
 	return waiting
 }
 
-// importLater imports declined submissions again off the caller.
+// importLater takes declined submissions, and decided entries an undo stopped
+// on, through importDeclinedEntry off the caller.
 func (l *Ingest) importLater(ids []string) {
 	if len(ids) == 0 {
 		return
@@ -3190,7 +3221,7 @@ func (l *Ingest) applyOnce(ctx context.Context, entry *wdb.ReviewEntry, payload 
 	// landed as, as a finished apply does, so a retry sees what is there.
 	stop := func(err error) ([]decisionWarning, error) { return warnings, err }
 	if entry.Kind == reviewKindImport {
-		w, err := l.importEntryFiles(ctx, readers, entry, payload)
+		w, err := l.importEntryFiles(ctx, readers, entry, payload, matchPlaces(cand, payload.Tracks, join))
 		warnings = append(warnings, w...)
 		if err != nil {
 			return warnings, err
@@ -3673,34 +3704,59 @@ func (l *Ingest) payAgreed(ctx context.Context, edits approvalEdits, readers dec
 }
 
 // canTakeBack reports whether e's decision left something to take back: the
-// snapshot of what it replaced, whatever still stands of that, or for an entry
-// over files the library held already, kept or marked, that it was decided.
+// snapshot of what it replaced, whatever still stands of that, a file an import
+// brought into the library, or for an entry over files the library held already,
+// kept or marked, that it was decided.
 func canTakeBack(e *wdb.ReviewEntry) bool {
-	return snapshotRestorable(e.Snapshot) || e.Kind == reviewKindMatch && (e.Status == reviewAsIs || e.Status == reviewUnofficial)
+	if snapshotRestorable(e.Snapshot) {
+		return true
+	}
+	if e.Kind == reviewKindMatch {
+		return e.Status == reviewAsIs || e.Status == reviewUnofficial
+	}
+	var p struct {
+		Tracks []struct {
+			FilePID string `json:"filePid"`
+			Rip     bool   `json:"rip"`
+		} `json:"tracks"`
+	}
+	if json.Unmarshal([]byte(e.Payload), &p) != nil {
+		return false
+	}
+	for _, t := range p.Tracks {
+		if t.FilePID != "" && !t.Rip {
+			return true
+		}
+	}
+	return false
 }
 
 // revertEntry takes a decision back for uc, nil for the server finishing what a
 // stop cut short. It restores the snapshot that one
 // took, an approval's or that of an as-is or unofficial decision that wrote
-// the suggested name or the unofficial mark: it unlocks the fields the
-// decision locked, puts the tags it set back as they were, and the release
-// ids and fronts an approval replaced. An entry over files the library held
-// already then waits again. An import reads reverted, and an acquired music
-// track left with no album gets the single's album an unmatched download is
-// given, so the tracks read as a plain as-is decision would have left them.
+// the suggested name, a single's album or the unofficial mark: it unlocks the
+// fields the decision locked, puts the tags it set back as they were, and the
+// release ids and fronts an approval replaced. The files an import brought in
+// then leave the library for where they were staged (takeFilesBack), which comes
+// second, as a file goes as it stands. The entry waits again.
 // The snapshot goes with that last write: one that stops before it is there to
-// be taken back still. It answers what could not be put back.
-func (l *Ingest) revertEntry(ctx context.Context, entry *wdb.ReviewEntry, uc *UserCtx) ([]decisionWarning, error) {
+// be taken back still, its restore done where a file is staged again. It answers
+// what could not be put back.
+func (l *Ingest) revertEntry(ctx context.Context, entry *wdb.ReviewEntry, uc *UserCtx) (_ []decisionWarning, err error) {
 	switch entry.Status {
 	case reviewApplied, reviewAutoApplied, reviewUnofficial, reviewAsIs:
 	default:
-		return nil, &Error{Kind: KindConflict, Msg: "only an approval, an unofficial decision, one that filed the suggested name or one on files already in the library reverts, and only a skipped entry reopens"}
+		return nil, &Error{Kind: KindConflict, Msg: "only an approval, an as-is or an unofficial decision reverts, and only a skipped entry reopens"}
 	}
 	var snap reviewSnapshot
+	var payload reviewPayload
 	read := func() error {
-		snap = reviewSnapshot{}
+		snap, payload = reviewSnapshot{}, reviewPayload{}
 		if !canTakeBack(entry) {
 			return &Error{Kind: KindConflict, Msg: "the decision changed nothing a revert puts back"}
+		}
+		if err := json.Unmarshal([]byte(entry.Payload), &payload); err != nil {
+			return &Error{Kind: KindInternal, Err: err}
 		}
 		if entry.Snapshot == "" {
 			return nil
@@ -3710,10 +3766,18 @@ func (l *Ingest) revertEntry(ctx context.Context, entry *wdb.ReviewEntry, uc *Us
 		}
 		return nil
 	}
+	imported := entry.Kind == reviewKindImport
+	tracks := func() []string {
+		if !imported {
+			return snap.tracks()
+		}
+		return distinctIDs(slices.Concat(snap.tracks(), ownTracks(&payload)))
+	}
 	if err := read(); err != nil {
 		return nil, err
 	}
-	release, err := l.holdTracks(ctx, entry.ID, snap.tracks(), func() error {
+	var files []fileBack
+	release, err := l.holdTracks(ctx, entry.ID, tracks(), func() error {
 		// Another decision may have written them until they were held.
 		now, err := l.db.ReviewEntryByID(ctx, entry.ID)
 		if err != nil {
@@ -3723,75 +3787,90 @@ func (l *Ingest) revertEntry(ctx context.Context, entry *wdb.ReviewEntry, uc *Us
 		if err := read(); err != nil {
 			return err
 		}
-		return l.refuseUnderLater(ctx, entry, snap)
+		// Ahead of the later decision, which a song that is gone has nothing of
+		// this entry's under.
+		if imported {
+			if files, err = l.filesBack(ctx, entry, &payload); err != nil {
+				return err
+			}
+		}
+		return l.refuseUnderLater(ctx, entry, tracks())
 	})
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	var payload reviewPayload
-	if err := json.Unmarshal([]byte(entry.Payload), &payload); err != nil {
-		return nil, &Error{Kind: KindInternal, Err: err}
-	}
+	// A file staged again is for the next start to finish, whoever was told.
+	defer func() {
+		if err != nil && uc != nil && ctx.Err() == nil && !anyStaged(files) {
+			l.undoRefused(ctx, entry.ID)
+		}
+	}()
 	// Nothing it owed comes any more, an undo that stops included.
 	if err := l.db.DropOwedOf(ctx, entry.ID); err != nil {
 		return nil, &Error{Kind: KindInternal, Err: err}
 	}
 	said := &undoWords{readers: l.decisionReadersOf(ctx, uc, entry)}
-	if snap.restorable() {
+	// The entry waits, which keeps none of it.
+	left := func() []decisionWarning {
+		warnings := l.undone(ctx, said)
+		for _, w := range warnings {
+			l.log.Info("an undone review decision left something", "entry", entry.ID, "warning", cmp.Or(w.said, w.kept))
+		}
+		return warnings
+	}
+	if snap.Refused || imported && !snap.Undoing && !snap.restorable() {
+		snap.Undoing, snap.Refused = true, false
+		if err := l.keepUndo(ctx, entry, snap); err != nil {
+			return nil, err
+		}
+	}
+	// One a stop cut off past the restore has a file staged again.
+	if snap.restorable() && !anyStaged(files) {
 		if err := l.restoreSnapshot(ctx, entry, snap, said); err != nil {
 			return nil, err
 		}
 	}
-	entry.Undone = true
-	entry.AutoUndone = entry.AutoUndone || entry.Status == reviewAutoApplied && !entry.AcceptedBest
-	if entry.Kind == reviewKindMatch {
-		payload.Undone, payload.Filed = true, nil
-		entry.Snapshot, entry.AppliedMBID, entry.Auto, entry.AcceptedBest = "", "", false, false
-		// An approval had put the release it applied there.
-		best := reviewCandidateDoc{}
-		if len(payload.Candidates) > 0 {
-			best = payload.Candidates[0]
-		}
-		entry.BestMBID, entry.BestTitle, entry.BestArtist = best.MBID, best.Title, best.Artist
-		entry.BestYear, entry.BestSimilarity = best.Year, best.SimilarityPct
-		if err := l.waitAgain(ctx, entry, &payload); err != nil {
+	var staged map[string]string
+	if imported {
+		if err := l.takeFilesBack(ctx, files, said); err != nil {
+			left()
 			return nil, err
 		}
-		l.dropKeptCovers(entry.ID)
-		warnings := l.undone(ctx, said)
-		// The entry waits, which keeps none.
-		for _, w := range warnings {
-			l.log.Info("an undone review decision left something", "entry", entry.ID, "warning", cmp.Or(w.said, w.kept))
+		if err := l.stopHere("stage"); err != nil {
+			return nil, err
 		}
-		return warnings, nil
+		staged = l.sentInAgain(ctx, entry, &payload, files, said)
 	}
-	// A reverted download is unmatched again: it gets the album an
-	// unmatched one is given.
-	single, failed := l.defaultSingleAlbum(ctx, entry, &payload, said.readers)
-	said.add(append(single, failed...)...)
-	warnings := l.undone(ctx, said)
-	l.keepWarnings(entry.ID, &payload, warnings)
-	entry.Payload = marshalJSON(payload)
-	by := ""
-	if uc != nil {
-		by = uc.ID
+	entry.Undone = true
+	entry.AutoUndone = entry.AutoUndone || entry.Status == reviewAutoApplied && !entry.AcceptedBest
+	payload.Undone, payload.Filed = true, nil
+	entry.Snapshot, entry.AppliedMBID, entry.Auto, entry.AcceptedBest = "", "", false, false
+	// An approval had put the release it applied there.
+	best := reviewCandidateDoc{}
+	if len(payload.Candidates) > 0 {
+		best = payload.Candidates[0]
 	}
-	markDecided(entry, reviewReverted, by)
-	if err := l.db.UpdateReviewEntry(ctx, *entry); err != nil {
-		return nil, &Error{Kind: KindInternal, Err: err}
+	entry.BestMBID, entry.BestTitle, entry.BestArtist = best.MBID, best.Title, best.Artist
+	entry.BestYear, entry.BestSimilarity = best.Year, best.SimilarityPct
+	if err := l.waitAgain(ctx, entry, &payload, staged); err != nil {
+		return nil, err
 	}
 	l.dropKeptCovers(entry.ID)
-	l.notifyReview(ctx, entry.ID, entry.UploadedBy, entry.Origin, reviewNoJoin)
-	return warnings, nil
+	for _, f := range files {
+		if f.staged {
+			l.emitUserEvent(ctx, f.upload.UserID, eventUpload, f.upload.ID)
+		}
+	}
+	return left(), nil
 }
 
-// refuseUnderLater refuses the undo of an entry over whose tracks a later
+// refuseUnderLater refuses the undo of an entry over any of whose tracks a later
 // decision stands that can itself be undone: what that one wrote and what it
 // would put back are both its own. The sentence names nothing of the other
 // entry, which the caller may not be allowed to see.
-func (l *Ingest) refuseUnderLater(ctx context.Context, entry *wdb.ReviewEntry, snap reviewSnapshot) error {
-	later, err := l.db.LaterDecision(ctx, entry.ID, entry.DecidedAtNS, snap.tracks())
+func (l *Ingest) refuseUnderLater(ctx context.Context, entry *wdb.ReviewEntry, tracks []string) error {
+	later, err := l.db.LaterDecision(ctx, entry.ID, entry.DecidedAtNS, tracks)
 	if err != nil {
 		return &Error{Kind: KindInternal, Err: err}
 	}

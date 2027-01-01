@@ -227,7 +227,12 @@ mixin _NowPlayingQueue
         unplayable.entryId == entry.queueId &&
         _canMoveOn(next)) {
       _unplayable = null;
-      _skipPast(entry, state.item, play: unplayable.play);
+      _skipPast(
+        entry,
+        state.item,
+        play: unplayable.play,
+        gone: unplayable.gone,
+      );
       return;
     }
     // The entry playing did not move, but what follows it may have

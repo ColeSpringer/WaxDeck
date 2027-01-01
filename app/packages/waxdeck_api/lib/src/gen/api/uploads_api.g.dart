@@ -63,9 +63,13 @@ abstract interface class UploadsApi {
   /// entered the library cannot be deleted here (the item lives in the library
   /// now; delete it there); that answers `conflict`, as does a staged file
   /// whose review unit already landed part of itself (retry the decision or
-  /// discard the entry, or delete the imported items first), and one whose
-  /// review entry a decision, new search or revert is still running on
-  /// (`params.reason` `busy`).
+  /// discard the entry, or delete the imported items first), one that a revert
+  /// put back in staging with other files of its entry (`params.reason`
+  /// `waits-together`: decide on the entry or discard it), and one whose review
+  /// entry a decision, new search or revert is still running on
+  /// (`params.reason` `busy`). A file a revert put back in staging was in the
+  /// library, so deleting it wants the `delete` permission and answers
+  /// `forbidden` without it.
   Future<void> deleteUpload(String uploadId);
 
   /// `PUT /uploads/{uploadId}/data`: Send upload bytes.

@@ -532,6 +532,44 @@ MirrorDatabase _upgradedFromV10() {
   );
 }
 
+/// The schema as v11 left it: v10's, with the show of a mirrored episode.
+/// The path v12 runs on.
+final _v11Schema = [
+  for (final statement in _v10Schema)
+    statement.replaceFirst(
+      '"album_pid" TEXT NULL, ',
+      '"album_pid" TEXT NULL, "show_pid" TEXT NULL, ',
+    ),
+];
+
+/// The same, for a v11 install with two downloads, one of them of an item the
+/// mirror has no row of any more.
+MirrorDatabase _upgradedFromV11() {
+  return MirrorDatabase(
+    NativeDatabase.memory(
+      setup: (raw) {
+        for (final statement in _v11Schema) {
+          raw.execute(statement);
+        }
+        raw.execute(
+          'INSERT INTO mirror_items (pid, ulid, media_type, title, '
+          "duration_ms, sort_key) VALUES ('tr-Z', 'Z', 'music', "
+          "'The Zebra Song', 1000, 'zebra song');",
+        );
+        for (final pid in ['tr-Z', 'tr-Y']) {
+          raw.execute(
+            'INSERT INTO download_records (pid, file_index, essence_hash, '
+            'etag, file_name, local_path, size_bytes, state) VALUES '
+            "('$pid', 0, 'ess', '1-1', 'ess.flac', '/tmp/media/$pid.flac', "
+            "4096, 'complete');",
+          );
+        }
+        raw.userVersion = 11;
+      },
+    ),
+  );
+}
+
 /// Every table's columns, as sqlite reports them: name, type, and
 /// whether it is required. What a migration has to end up matching.
 Future<Map<String, List<String>>> _columns(MirrorDatabase db) async {
@@ -601,6 +639,7 @@ void main() {
       ('v8', _upgradedFromV8),
       ('v9', _upgradedFromV9),
       ('v10', _upgradedFromV10),
+      ('v11', _upgradedFromV11),
     ]) {
       final upgraded = open();
       try {
@@ -749,6 +788,17 @@ void main() {
     );
     final version = await db.customSelect('pragma user_version').getSingle();
     expect(version.data.values.first, db.schemaVersion);
+  });
+
+  test('v11 upgrades: a download takes the title the mirror has', () async {
+    final db = _upgradedFromV11();
+    addTearDown(db.close);
+
+    final rows = await db.select(db.downloadRecords).get();
+    expect(
+      {for (final r in rows) r.pid: r.title},
+      {'tr-Z': 'The Zebra Song', 'tr-Y': null},
+    );
   });
 
   test('v9 upgrades and resnapshots, so what is mirrored gains its artist '

@@ -26,6 +26,9 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
   /// differently.
   Object? playInfoError;
 
+  /// Items the server has no play info of: deleted, or back in review.
+  final playInfoGone = <String>{};
+
   /// When set, [getPlayInfo] waits on it before answering, so a test can
   /// hold a resolution open and act while it is in flight.
   Completer<void>? playInfoGate;
@@ -105,7 +108,13 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
     bool? hls,
   }) async {
     playInfoAsks++;
-    final error = playInfoError;
+    final error = playInfoGone.contains(pid)
+        ? const WaxDeckApiException(
+            code: 'not-found',
+            message: 'no such item',
+            statusCode: 404,
+          )
+        : playInfoError;
     if (error != null) throw error;
     playInfoCalls.add((pid: pid, positionMs: positionMs));
     playInfoMaxBitrates.add(maxBitrateKbps);

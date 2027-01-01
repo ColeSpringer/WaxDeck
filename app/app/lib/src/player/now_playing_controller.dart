@@ -260,6 +260,10 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   /// piling on top of it.
   int _skipRun = 0;
 
+  /// Whether the library has none of the run's items any more, which words it
+  /// otherwise than files that will not play.
+  bool _runGone = false;
+
   /// The files the run's message is about, and the titles it names.
   final _skippedPids = <String>{};
   final _skippedTitles = <String, String>{};
@@ -268,7 +272,7 @@ abstract class _NowPlayingCore extends Notifier<NowPlaying> {
   /// anything to skip to, and whether its start meant to play: it moves on
   /// as soon as the queue has another entry (a mix the continuation
   /// appends), landing the way the start would have.
-  ({String entryId, bool play})? _unplayable;
+  ({String entryId, bool play, bool gone})? _unplayable;
 
   /// What the engine was handed to play next; null when nothing is
   /// prepared. Let go of through [_forgetPreload].

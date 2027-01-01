@@ -250,13 +250,13 @@ class UploadCreate {
   /// completing the session imports it and files its review entry `as-is` in
   /// one step, so nothing waits for a decision that was already made at
   /// submission. The entry is still written, decided rather than pending, so
-  /// the import leaves the same record as a hand-decided `as-is` one. It writes
-  /// nothing a revert puts back, so it does not revert (its `revertible` is
-  /// false), and undoing it means deleting the item from the library. If the
-  /// import cannot proceed - a read-only destination, a name collision, a file
-  /// the server already flagged as a duplicate - the entry is left pending for
-  /// a person instead, carrying `identifyDeclined`. A flagged duplicate also
-  /// keeps an identified entry from applying its match on its own.
+  /// the import leaves the same record as a hand-decided `as-is` one. Reverting
+  /// it takes the song out of the library and leaves the entry pending for a
+  /// person, not to be imported by itself again. If the import cannot proceed -
+  /// a read-only destination, a name collision, a file the server already
+  /// flagged as a duplicate - the entry is left pending for a person instead,
+  /// carrying `identifyDeclined`. A flagged duplicate also keeps an identified
+  /// entry from applying its match on its own.
   ///
   /// Ignored on a batch member: the batch's own value decides for every file in
   /// it.
@@ -314,8 +314,9 @@ class UploadQuota {
   const UploadQuota({required this.bytesInUse, this.quotaBytes});
 
   /// Declared bytes of the caller's sessions still sitting in staging:
-  /// everything neither discarded nor imported. What quota checks charge, so
-  /// importing a session releases the headroom it held.
+  /// everything neither discarded nor imported, but for files a revert put back
+  /// there. What quota checks charge, so importing a session releases the
+  /// headroom it held for good.
   final int bytesInUse;
 
   /// The account's ceiling on `bytesInUse`; absent means no per-user cap. A
@@ -367,8 +368,9 @@ class UploadSession {
   final String? libraryPid;
 
   /// Session state: `receiving` (bytes still arriving), `staged` (complete, in
-  /// the review pipeline), `imported` (its file entered the library), or
-  /// `discarded`. A string, not a closed enum.
+  /// the review pipeline, or back in it once its entry is reverted), `imported`
+  /// (its file entered the library), or `discarded`. A string, not a closed
+  /// enum.
   final String state;
 
   /// The review entry the file landed in. Opened at completion for a solo
@@ -387,7 +389,9 @@ class UploadSession {
   /// When the session was created.
   final DateTime createdAt;
 
-  /// When an unfinished session and its bytes are reclaimed.
+  /// When an unfinished session and its bytes are reclaimed. Absent on one a
+  /// revert put back in staging, which is kept until its entry is decided or
+  /// discarded, or it is deleted.
   final DateTime? expiresAt;
 }
 

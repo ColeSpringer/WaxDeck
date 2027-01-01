@@ -71,7 +71,6 @@ String reviewStatusLabel(AppLocalizations l10n, ReviewEntry entry) =>
       'unofficial' => l10n.reviewStatusUnofficial,
       'skipped' => l10n.reviewStatusSkipped,
       'discarded' => l10n.reviewStatusDiscarded,
-      'reverted' => l10n.reviewStatusReverted,
       final status => status,
     };
 
@@ -789,17 +788,11 @@ void reviewMarkUnofficial(
   );
 }
 
-/// The track of [detail] a rematch of it is asked for: the first still in
-/// the library that is an item of the entry's own, not one it had. One takes
-/// its whole album. Null where none is left, and for what is no music, which
-/// is never matched.
-String? reviewRematchTrack(ReviewEntryDetail detail) =>
-    detail.mediaType != MediaType.music
-    ? null
-    : detail.tracks
-          .where((t) => t.pid != null && !t.joined && !t.gone)
-          .firstOrNull
-          ?.pid;
+/// How many files of [detail] are in the library: its own, and those that
+/// joined an item of it, but for songs deleted since.
+int reviewLandedFiles(ReviewEntryDetail detail) => detail.tracks.isEmpty
+    ? detail.trackCount
+    : detail.tracks.where((t) => (t.pid != null || t.joined) && !t.gone).length;
 
 /// How many files a discard of [detail] deletes: those that neither entered
 /// the library nor joined an item of it, which a decision that failed part
@@ -1046,8 +1039,8 @@ class ReviewEntryController extends AsyncNotifier<ReviewEntryDetail> {
   }
 
   /// Takes a decision back and returns the server's answer: what it changed
-  /// is restored, and the entry waits in the queue again, or reads reverted
-  /// where its files stay in the library.
+  /// is restored, and the entry waits in the queue again. Files it brought
+  /// into the library leave it.
   Future<ReviewDecideResult> revert() async {
     final writes = ref.read(catalogWritesProvider);
     final result = await ref

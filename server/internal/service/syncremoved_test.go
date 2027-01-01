@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/colespringer/waxbin/inbox"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxdeck/fixtures"
 	"github.com/oklog/ulid/v2"
@@ -257,5 +258,60 @@ func TestARemovedLibrarysItemsAreHiddenNotRemoved(t *testing.T) {
 	}
 	if got, err := svc.RemovedItems(ctx, []string{pid}); err != nil || len(got) != 0 {
 		t.Fatalf("a removed library's item was named: %v (%v)", got, err)
+	}
+}
+
+// A song an undo sent back to review may come back with the next decision, so a
+// device keeps its download: the delta hides it and neither read names it gone.
+// Once its entry is discarded it is gone for good.
+func TestASongBackInReviewIsGoneOnlyOnceDiscarded(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := managedUploadFixture(t)
+	id := stagedSingle(t, ctx, svc, uc, "How Ya Livin'", []string{"Nas"}, nil, nil)
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	song := itemAPIPID(entryItem(t, ctx, svc, id))
+	snap, err := svc.SyncCatalogSnapshot(ctx, uc, "", 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, p := decidedEntry(t, ctx, svc, id)
+	rows, err := svc.db.ListUploadsByReviewEntry(ctx, id)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("the entry's uploads = %v, %v", rows, err)
+	}
+	rep, err := svc.lib.TakeBack(ctx, []inbox.TakeBackFile{{FilePID: model.PID(p.Tracks[0].FilePID), Dst: rows[0].StagingPath}})
+	if err != nil || rep.Taken != 1 {
+		t.Fatalf("take back = %+v, %v", rep, err)
+	}
+	// As the undo is between its two writes, then after the discard.
+	for _, c := range []struct {
+		state, reason string
+		gone          []string
+	}{{uploadImported, syncReasonHidden, []string{}}, {uploadDiscarded, syncReasonRemoved, []string{song}}} {
+		rows[0].State = c.state
+		if err := svc.db.UpdateUpload(ctx, rows[0]); err != nil {
+			t.Fatal(err)
+		}
+		delta, err := svc.SyncCatalogDelta(ctx, uc, snap.NextSince, 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var said []string
+		for _, e := range delta.Entries {
+			if e.PID == song && e.Op == syncOpDelete {
+				said = append(said, e.Reason)
+			}
+		}
+		if !slices.Equal(said, []string{c.reason}) {
+			t.Errorf("%s: the delta says %v, want %s", c.state, said, c.reason)
+		}
+		if got, err := svc.RemovedItems(ctx, []string{song}); err != nil || !slices.Equal(got, c.gone) {
+			t.Errorf("%s: gone for good = %v (%v), want %v", c.state, got, err, c.gone)
+		}
+		if _, got, err := svc.Reads.ResolveItems(ctx, uc, []string{song}); err != nil || !slices.Equal(got, c.gone) && len(got)+len(c.gone) > 0 {
+			t.Errorf("%s: departed = %v (%v), want %v", c.state, got, err, c.gone)
+		}
 	}
 }

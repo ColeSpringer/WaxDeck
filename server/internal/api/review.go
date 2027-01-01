@@ -166,6 +166,9 @@ func reviewDetailJSON(d service.ReviewDetailDTO) ReviewEntryDetail {
 	if d.UploadedByName != "" {
 		out.UploadedByName = new(d.UploadedByName)
 	}
+	if d.Returned {
+		out.Returned = new(true)
+	}
 	if d.IdentifyDeclined {
 		out.IdentifyDeclined = new(true)
 	}

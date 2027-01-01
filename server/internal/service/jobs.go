@@ -1383,10 +1383,10 @@ func (l *Jobs) mayReadEndedItemJob(ctx context.Context, uc *UserCtx, job Job) bo
 var listedOnceEnded = map[string]bool{"set-kind": true, "organize-undo": true, "remove-root": true}
 
 // requestJobKinds are the jobs each answered to the request that started
-// it: an upload's import, a delete (one for a whole request, up to 500
-// items), a trash restore or purge. Ended, a burst of them would bury the
+// it: an upload's import, its undo, a delete (one for a whole request, up to
+// 500 items), a trash restore or purge. Ended, a burst of them would bury the
 // passes, so the list keeps them only while they run.
-var requestJobKinds = map[string]bool{"import": true, "delete": true, "restore": true, "purge-trash": true}
+var requestJobKinds = map[string]bool{"import": true, "take-back": true, "delete": true, "restore": true, "purge-trash": true}
 
 // listableJobs reads the newest fetch catalog jobs and keeps those the list
 // shows the caller (listedJob). It answers too how many the catalog read

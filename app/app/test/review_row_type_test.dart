@@ -28,7 +28,6 @@ const _statuses = <(String, String, String)>[
   ('unofficial', 'unofficial', 'Lanzamiento no oficial'),
   ('skipped', 'skipped', 'Omitida'),
   ('discarded', 'discarded', 'Descartada'),
-  ('reverted', 'reverted', 'Revertida'),
 ];
 
 ProviderContainer _decided() {

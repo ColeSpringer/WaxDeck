@@ -246,7 +246,12 @@ info:
       entry, or a delete of its upload, while another of these still
       runs on it carries `reason: busy`. A revert under a later decision
       over the same tracks carries `reason: later-decision`, one of a
-      skipped entry whose files are gone `reason: staged-files-gone`, and
+      skipped entry whose files are gone `reason: staged-files-gone`, one
+      of an upload or download whose songs have left the library since
+      `reason: songs-gone`, or whose file another program changed since
+      the last scan `reason: file-changed`, a delete of one upload a
+      revert put back in staging with others of its entry
+      `reason: waits-together`, and
       a bulk approve of an entry whose album has one of its songs already
       `reason: track-held`. An entry's outcome in a bulk decision or a
       bulk revert carries them the same way. Under `join-refused`, `reason` is

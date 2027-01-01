@@ -19,9 +19,10 @@ const maxItemLookup = 100
 // Departed is the subset gone for everyone: the catalog holds no item under
 // its ULID (a kind change folded it into another), the one it holds is of a
 // kind the prefix never reaches, or it was purged from the trash, pruned or
-// deleted permanently with nothing left to restore it. An item in the trash
-// or whose library was removed is answered as that read answers it: a
-// restore or a re-added folder brings it back under the same pid. One out of
+// deleted permanently with nothing left to restore it. An item in the trash,
+// one an undo sent back to review or one whose library was removed is
+// answered as that read answers it: a restore, a decision or a re-added
+// folder brings it back under the same pid. One out of
 // the caller's sight, a grant or a content rule away, is left out unnamed,
 // because each of those can end with the item back, and a client dropping
 // it would turn that into a loss.
@@ -59,16 +60,21 @@ func (l *Reads) ResolveItems(ctx context.Context, uc *UserCtx, apiPIDs []string)
 	}
 	shown := make(map[model.PID]bool, len(views))
 	var forGood []model.PID
+	var gone []*model.ItemView
 	for pid, v := range views {
 		shown[pid] = l.Grants.viewVisible(ctx, uc, v) && l.Grants.contentAllows(ctx, uc, verdicts, v)
 		if archivedForGood(v) {
-			forGood = append(forGood, pid)
+			forGood, gone = append(forGood, pid), append(gone, v)
 		}
 	}
 	var restorable map[model.PID][]model.TrashEntry
+	var waiting map[string]bool
 	if len(forGood) > 0 {
 		if restorable, err = l.lib.RestorableTrash(ctx, forGood); err != nil {
 			return nil, nil, classify(err)
+		}
+		if waiting, err = l.waitAgainFor(ctx, gone); err != nil {
+			return nil, nil, &Error{Kind: KindInternal, Err: err}
 		}
 	}
 
@@ -81,7 +87,7 @@ func (l *Reads) ResolveItems(ctx context.Context, uc *UserCtx, apiPIDs []string)
 	named := map[string]bool{}
 	for _, a := range asks {
 		v := views[a.pid]
-		if v == nil || !prefixFitsKind(a.prefix, v.Kind) || (archivedForGood(v) && len(restorable[a.pid]) == 0) {
+		if v == nil || !prefixFitsKind(a.prefix, v.Kind) || (archivedForGood(v) && len(restorable[a.pid]) == 0 && !waiting[string(a.pid)]) {
 			if !named[a.api] {
 				named[a.api] = true
 				departed = append(departed, a.api)

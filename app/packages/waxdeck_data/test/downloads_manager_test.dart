@@ -3407,6 +3407,7 @@ void main() {
       expect(book.files, 3);
       expect(book.sizeBytes, 3 * 4194304);
       expect(book.complete, isTrue);
+      expect(book.title, repo.infoByPid[_book]!.files.first.fileName);
       final track = rows.firstWhere((r) => r.pid == _track);
       expect(track.complete, isFalse);
       expect(track.paused, isFalse);

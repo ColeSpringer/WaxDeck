@@ -212,9 +212,10 @@ func TestASkippedUploadWithoutItsFileStaysSkipped(t *testing.T) {
 }
 
 // An unofficial decision, under either name, and one that filed the
-// suggested name each revert to the tracks as a plain as-is decision
-// would have left them: the delivered artist and title, the single's
-// album that title gives, no mark, nothing locked.
+// suggested name each give the download back as it was delivered, with no
+// mark. Kept as it is then, it reads as a plain as-is decision leaves one:
+// the delivered artist and title, the single's album that title gives, no
+// mark, nothing locked.
 func TestTheNamingAndMarkingDecisionsRevertToAsIs(t *testing.T) {
 	t.Parallel()
 	const raw = "Nas - How Ya Livin' (Official Video)"
@@ -249,8 +250,17 @@ func TestTheNamingAndMarkingDecisionsRevertToAsIs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("revert: %v", err)
 			}
-			if reverted.Status != reviewReverted || reverted.Revertible {
-				t.Errorf("reverted entry = %+v, want reverted, final", reverted)
+			if reverted.Status != reviewPending || reverted.Revertible {
+				t.Errorf("reverted entry = %+v, want it waiting", reverted)
+			}
+			staged := wantStagedAgain(t, ctx, svc, id)[0]
+			for key, want := range map[tag.Key]string{tag.Title: raw, tag.Artist: "Blue Room Records", tag.Album: "", tag.AlbumArtist: "", releaseStatusKey: ""} {
+				if got := fileTag(t, staged, key); got != want {
+					t.Errorf("%s of the staged file = %q, want %q as delivered", key, got, want)
+				}
+			}
+			if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
+				t.Fatal(err)
 			}
 			it := entryItem(t, ctx, svc, id)
 			if it.Title != raw || it.Artist != "Blue Room Records" || it.Album != raw+singleAlbumSuffix || it.AlbumArtist != "Blue Room Records" {
@@ -272,8 +282,8 @@ func TestTheNamingAndMarkingDecisionsRevertToAsIs(t *testing.T) {
 
 // A download stating its artists, as an Art Track by three does, filed
 // under the release's credit a person searched for, gets every artist back
-// from the revert: a credit each and a file naming each, never one artist
-// named "A, B, C".
+// from the revert: a file naming each, and once it lands again a credit each,
+// never one artist named "A, B, C".
 func TestANamingRevertGivesADownloadBackItsStatedArtists(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := managedUploadFixture(t)
@@ -290,12 +300,15 @@ func TestANamingRevertGivesADownloadBackItsStatedArtists(t *testing.T) {
 	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
+	if got := fileTags(t, wantStagedAgain(t, ctx, svc, id)[0], tag.Artist); !slices.Equal(got, stated) {
+		t.Errorf("file ARTIST after the revert = %q, want %q", got, stated)
+	}
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
 	it = entryItem(t, ctx, svc, id)
 	if got := artistCredits(t, ctx, svc, it.PID); !slices.Equal(got, stated) {
 		t.Errorf("artists after the revert = %q, want %q", got, stated)
-	}
-	if got := fileTags(t, string(it.Path), tag.Artist); !slices.Equal(got, stated) {
-		t.Errorf("file ARTIST after the revert = %q, want %q", got, stated)
 	}
 	locks := lockedFields(t, ctx, svc, it.PID)
 	if locks["artist"] || locks[model.CreditField(model.RoleArtist)] {
@@ -366,15 +379,16 @@ func TestARetryTakesBackOnlyWhatAFailedNamingWrote(t *testing.T) {
 	if values, _ := releaseStatus(t, ctx, svc, it.PID); len(values) != 0 {
 		t.Errorf("release status after the retry = %q, want the failed attempt's mark taken back", values)
 	}
-	if got.Revertible {
-		t.Error("a plain as-is decision reads revertible")
+	if !got.Revertible {
+		t.Error("a download kept as it is reads not revertible")
 	}
 }
 
-// An as-is decision with nothing of the suggestion and no mark takes no snapshot:
-// there is nothing of it to undo. Nor does one filing a download that
-// already reads the suggested name under it, which writes nothing.
-func TestAPlainKeepAsIsIsNotRevertible(t *testing.T) {
+// An as-is decision with nothing of the suggestion and no mark wrote nothing
+// but the single's album, and one filing a download that already reads the
+// suggested name under it no more. Each is taken back all the same, its file as
+// it was delivered.
+func TestAPlainKeptDownloadIsTakenBack(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name, title, artist string
@@ -392,18 +406,22 @@ func TestAPlainKeepAsIsIsNotRevertible(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Revertible || listed(t, ctx, svc, uc, id).Revertible {
-				t.Error("the decision reads revertible")
+			if !got.Revertible || !listed(t, ctx, svc, uc, id).Revertible {
+				t.Error("the decision reads not revertible")
 			}
-			if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); KindOf(err) != KindConflict {
-				t.Errorf("revert = %v, want a conflict", err)
+			if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
+				t.Fatalf("revert: %v", err)
+			}
+			wantWaitingAgain(t, ctx, svc, uc, id)
+			if staged := wantStagedAgain(t, ctx, svc, id)[0]; fileTag(t, staged, tag.Title) != c.title || fileTag(t, staged, tag.Album) != "" {
+				t.Errorf("the staged file reads %q on %q, want its delivered tags", fileTag(t, staged, tag.Title), fileTag(t, staged, tag.Album))
 			}
 		})
 	}
 }
 
 // Undoing an unofficial decision takes off the mark and nothing else: an
-// album the person filed the track on since keeps its value and its lock.
+// album the person filed the track on since goes along in its file.
 func TestUndoingAnUnofficialDecisionKeepsAnAlbumSetSince(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := managedUploadFixture(t)
@@ -413,28 +431,24 @@ func TestUndoingAnUnofficialDecisionKeepsAnAlbumSetSince(t *testing.T) {
 	}
 	it := entryItem(t, ctx, svc, id)
 	if err := svc.lib.EditFields(ctx, it.PID, map[string]string{"album": "My Bootlegs", "album_artist": "Various"},
-		waxbin.EditOptions{Lock: model.LockOn, Force: true}); err != nil {
+		waxbin.EditOptions{Lock: model.LockOn, Force: true, WriteBack: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
-	it = entryItem(t, ctx, svc, id)
-	if it.Album != "My Bootlegs" || it.AlbumArtist != "Various" {
-		t.Errorf("album after the revert = %q by %q, want the person's", it.Album, it.AlbumArtist)
+	staged := wantStagedAgain(t, ctx, svc, id)[0]
+	if album, by := fileTag(t, staged, tag.Album), fileTag(t, staged, tag.AlbumArtist); album != "My Bootlegs" || by != "Various" {
+		t.Errorf("album after the revert = %q by %q, want the person's", album, by)
 	}
-	locks := lockedFields(t, ctx, svc, it.PID)
-	if !locks["album"] || !locks["album_artist"] {
-		t.Errorf("locks after the revert = %v, want the person's album locks kept", locks)
-	}
-	if values, _ := releaseStatus(t, ctx, svc, it.PID); len(values) != 0 {
-		t.Errorf("release status after the revert = %q, want none", values)
+	if status := fileTag(t, staged, releaseStatusKey); status != "" {
+		t.Errorf("release status after the revert = %q, want none", status)
 	}
 }
 
 // revertible says, per caller, what RevertReviewEntry would do: an
-// approval with its snapshot to whoever may revert it, never a pending,
-// reverted or discarded entry.
+// approval with its snapshot to whoever may revert it, never a pending or
+// discarded entry.
 func TestRevertibleFollowsTheStatusAndTheCaller(t *testing.T) {
 	t.Parallel()
 	f := openApprovalFixture(t, approvalSetup{})
@@ -453,7 +467,6 @@ func TestRevertibleFollowsTheStatusAndTheCaller(t *testing.T) {
 		{"an auto-apply, to its uploader", reviewAutoApplied, "", member, true},
 		{"a skip, to the person who skipped", reviewSkipped, member.ID, member, true},
 		{"a pending entry", reviewPending, "", member, false},
-		{"a reverted entry", reviewReverted, member.ID, member, false},
 		{"a discarded entry", reviewDiscarded, "", f.uc, false},
 	} {
 		changeEntry(t, f.ctx, f.svc, id, func(e *wdb.ReviewEntry, _ *reviewPayload) {
@@ -473,10 +486,10 @@ func TestRevertibleFollowsTheStatusAndTheCaller(t *testing.T) {
 }
 
 // A download filed under the suggested name sits under a new artist, which
-// the nightly pass identifies by that name. Undoing the decision files the
-// download under its channel's artist again, as the library's other
-// download from that channel is, and gives that artist none of the new
-// one's id.
+// the nightly pass identifies by that name. Undone and kept as it came, the
+// download is under its channel's artist again, as the library's other
+// download from that channel is, and that artist has none of the new one's
+// id.
 func TestUndoingANamingGivesTheChannelNoneOfTheNewArtistsID(t *testing.T) {
 	t.Parallel()
 	const channel = "Blue Room Records"
@@ -500,6 +513,9 @@ func TestUndoingANamingGivesTheChannelNoneOfTheNewArtistsID(t *testing.T) {
 	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
 	}
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
 	owner := creditedArtist(t, ctx, svc, entryItem(t, ctx, svc, other).PID, channel)
 	if got := creditedArtist(t, ctx, svc, entryItem(t, ctx, svc, id).PID, channel); got != owner {
 		t.Fatalf("the reverted download credits %s, want the channel's artist %s", got, owner)
@@ -511,8 +527,8 @@ func TestUndoingANamingGivesTheChannelNoneOfTheNewArtistsID(t *testing.T) {
 
 // The library's only download from a channel filed under the suggested
 // name renames the channel's artist to that name, and the nightly pass
-// then identifies it by that name. Undoing the decision renames it back,
-// with none of the id the new name was given.
+// then identifies it by that name. Undone and kept as it came, the download is
+// by the channel, with none of the id the new name was given.
 func TestUndoingANamingOfAChannelsOnlyDownloadLeavesItNoID(t *testing.T) {
 	t.Parallel()
 	const channel = "Blue Room Records"
@@ -529,6 +545,9 @@ func TestUndoingANamingOfAChannelsOnlyDownloadLeavesItNoID(t *testing.T) {
 	}
 	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatalf("revert: %v", err)
+	}
+	if _, _, err := svc.Ingest.DecideReviewEntry(ctx, uc, id, "as-is", "", "", nil); err != nil {
+		t.Fatal(err)
 	}
 	owner := creditedArtist(t, ctx, svc, entryItem(t, ctx, svc, id).PID, channel)
 	if got, row := artistID(t, ctx, svc, owner); got != "" || (row != nil && row.Locked) {

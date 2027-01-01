@@ -3357,6 +3357,15 @@ class $DownloadRecordsTable extends DownloadRecords
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     pid,
@@ -3371,6 +3380,7 @@ class $DownloadRecordsTable extends DownloadRecords
     spanEndMs,
     durationMs,
     server,
+    title,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3478,6 +3488,12 @@ class $DownloadRecordsTable extends DownloadRecords
         server.isAcceptableOrUnknown(data['server']!, _serverMeta),
       );
     }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    }
     return context;
   }
 
@@ -3535,6 +3551,10 @@ class $DownloadRecordsTable extends DownloadRecords
         DriftSqlType.string,
         data['${effectivePrefix}server'],
       ),
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      ),
     );
   }
 
@@ -3581,6 +3601,11 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
   /// free it. Null on a row from before the field until a snapshot lists
   /// its item. Last, for [durationMs]'s reason.
   final String? server;
+
+  /// What the item was called as it was downloaded, for a screen to name it
+  /// by while the mirror has no row of it: in the trash, or back in review.
+  /// Last, for [durationMs]'s reason.
+  final String? title;
   const DownloadRecord({
     required this.pid,
     required this.fileIndex,
@@ -3594,6 +3619,7 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
     this.spanEndMs,
     this.durationMs,
     this.server,
+    this.title,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3617,6 +3643,9 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
     }
     if (!nullToAbsent || server != null) {
       map['server'] = Variable<String>(server);
+    }
+    if (!nullToAbsent || title != null) {
+      map['title'] = Variable<String>(title);
     }
     return map;
   }
@@ -3643,6 +3672,9 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
       server: server == null && nullToAbsent
           ? const Value.absent()
           : Value(server),
+      title: title == null && nullToAbsent
+          ? const Value.absent()
+          : Value(title),
     );
   }
 
@@ -3664,6 +3696,7 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
       spanEndMs: serializer.fromJson<int?>(json['spanEndMs']),
       durationMs: serializer.fromJson<int?>(json['durationMs']),
       server: serializer.fromJson<String?>(json['server']),
+      title: serializer.fromJson<String?>(json['title']),
     );
   }
   @override
@@ -3682,6 +3715,7 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
       'spanEndMs': serializer.toJson<int?>(spanEndMs),
       'durationMs': serializer.toJson<int?>(durationMs),
       'server': serializer.toJson<String?>(server),
+      'title': serializer.toJson<String?>(title),
     };
   }
 
@@ -3698,6 +3732,7 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
     Value<int?> spanEndMs = const Value.absent(),
     Value<int?> durationMs = const Value.absent(),
     Value<String?> server = const Value.absent(),
+    Value<String?> title = const Value.absent(),
   }) => DownloadRecord(
     pid: pid ?? this.pid,
     fileIndex: fileIndex ?? this.fileIndex,
@@ -3711,6 +3746,7 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
     spanEndMs: spanEndMs.present ? spanEndMs.value : this.spanEndMs,
     durationMs: durationMs.present ? durationMs.value : this.durationMs,
     server: server.present ? server.value : this.server,
+    title: title.present ? title.value : this.title,
   );
   DownloadRecord copyWithCompanion(DownloadRecordsCompanion data) {
     return DownloadRecord(
@@ -3732,6 +3768,7 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
           ? data.durationMs.value
           : this.durationMs,
       server: data.server.present ? data.server.value : this.server,
+      title: data.title.present ? data.title.value : this.title,
     );
   }
 
@@ -3749,7 +3786,8 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
           ..write('spanStartMs: $spanStartMs, ')
           ..write('spanEndMs: $spanEndMs, ')
           ..write('durationMs: $durationMs, ')
-          ..write('server: $server')
+          ..write('server: $server, ')
+          ..write('title: $title')
           ..write(')'))
         .toString();
   }
@@ -3768,6 +3806,7 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
     spanEndMs,
     durationMs,
     server,
+    title,
   );
   @override
   bool operator ==(Object other) =>
@@ -3784,7 +3823,8 @@ class DownloadRecord extends DataClass implements Insertable<DownloadRecord> {
           other.spanStartMs == this.spanStartMs &&
           other.spanEndMs == this.spanEndMs &&
           other.durationMs == this.durationMs &&
-          other.server == this.server);
+          other.server == this.server &&
+          other.title == this.title);
 }
 
 class DownloadRecordsCompanion extends UpdateCompanion<DownloadRecord> {
@@ -3800,6 +3840,7 @@ class DownloadRecordsCompanion extends UpdateCompanion<DownloadRecord> {
   final Value<int?> spanEndMs;
   final Value<int?> durationMs;
   final Value<String?> server;
+  final Value<String?> title;
   final Value<int> rowid;
   const DownloadRecordsCompanion({
     this.pid = const Value.absent(),
@@ -3814,6 +3855,7 @@ class DownloadRecordsCompanion extends UpdateCompanion<DownloadRecord> {
     this.spanEndMs = const Value.absent(),
     this.durationMs = const Value.absent(),
     this.server = const Value.absent(),
+    this.title = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   DownloadRecordsCompanion.insert({
@@ -3829,6 +3871,7 @@ class DownloadRecordsCompanion extends UpdateCompanion<DownloadRecord> {
     this.spanEndMs = const Value.absent(),
     this.durationMs = const Value.absent(),
     this.server = const Value.absent(),
+    this.title = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : pid = Value(pid),
        fileIndex = Value(fileIndex),
@@ -3851,6 +3894,7 @@ class DownloadRecordsCompanion extends UpdateCompanion<DownloadRecord> {
     Expression<int>? spanEndMs,
     Expression<int>? durationMs,
     Expression<String>? server,
+    Expression<String>? title,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -3866,6 +3910,7 @@ class DownloadRecordsCompanion extends UpdateCompanion<DownloadRecord> {
       if (spanEndMs != null) 'span_end_ms': spanEndMs,
       if (durationMs != null) 'duration_ms': durationMs,
       if (server != null) 'server': server,
+      if (title != null) 'title': title,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -3883,6 +3928,7 @@ class DownloadRecordsCompanion extends UpdateCompanion<DownloadRecord> {
     Value<int?>? spanEndMs,
     Value<int?>? durationMs,
     Value<String?>? server,
+    Value<String?>? title,
     Value<int>? rowid,
   }) {
     return DownloadRecordsCompanion(
@@ -3898,6 +3944,7 @@ class DownloadRecordsCompanion extends UpdateCompanion<DownloadRecord> {
       spanEndMs: spanEndMs ?? this.spanEndMs,
       durationMs: durationMs ?? this.durationMs,
       server: server ?? this.server,
+      title: title ?? this.title,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -3941,6 +3988,9 @@ class DownloadRecordsCompanion extends UpdateCompanion<DownloadRecord> {
     if (server.present) {
       map['server'] = Variable<String>(server.value);
     }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -3962,6 +4012,7 @@ class DownloadRecordsCompanion extends UpdateCompanion<DownloadRecord> {
           ..write('spanEndMs: $spanEndMs, ')
           ..write('durationMs: $durationMs, ')
           ..write('server: $server, ')
+          ..write('title: $title, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -7355,6 +7406,7 @@ typedef $$DownloadRecordsTableCreateCompanionBuilder =
       Value<int?> spanEndMs,
       Value<int?> durationMs,
       Value<String?> server,
+      Value<String?> title,
       Value<int> rowid,
     });
 typedef $$DownloadRecordsTableUpdateCompanionBuilder =
@@ -7371,6 +7423,7 @@ typedef $$DownloadRecordsTableUpdateCompanionBuilder =
       Value<int?> spanEndMs,
       Value<int?> durationMs,
       Value<String?> server,
+      Value<String?> title,
       Value<int> rowid,
     });
 
@@ -7440,6 +7493,11 @@ class $$DownloadRecordsTableFilterComposer
 
   ColumnFilters<String> get server => $composableBuilder(
     column: $table.server,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -7512,6 +7570,11 @@ class $$DownloadRecordsTableOrderingComposer
     column: $table.server,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$DownloadRecordsTableAnnotationComposer
@@ -7564,6 +7627,9 @@ class $$DownloadRecordsTableAnnotationComposer
 
   GeneratedColumn<String> get server =>
       $composableBuilder(column: $table.server, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
 }
 
 class $$DownloadRecordsTableTableManager
@@ -7615,6 +7681,7 @@ class $$DownloadRecordsTableTableManager
                 Value<int?> spanEndMs = const Value.absent(),
                 Value<int?> durationMs = const Value.absent(),
                 Value<String?> server = const Value.absent(),
+                Value<String?> title = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => DownloadRecordsCompanion(
                 pid: pid,
@@ -7629,6 +7696,7 @@ class $$DownloadRecordsTableTableManager
                 spanEndMs: spanEndMs,
                 durationMs: durationMs,
                 server: server,
+                title: title,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -7645,6 +7713,7 @@ class $$DownloadRecordsTableTableManager
                 Value<int?> spanEndMs = const Value.absent(),
                 Value<int?> durationMs = const Value.absent(),
                 Value<String?> server = const Value.absent(),
+                Value<String?> title = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => DownloadRecordsCompanion.insert(
                 pid: pid,
@@ -7659,6 +7728,7 @@ class $$DownloadRecordsTableTableManager
                 spanEndMs: spanEndMs,
                 durationMs: durationMs,
                 server: server,
+                title: title,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

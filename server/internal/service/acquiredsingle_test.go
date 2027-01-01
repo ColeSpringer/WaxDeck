@@ -17,7 +17,6 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxdeck/fixtures"
 	"github.com/colespringer/waxdeck/server/internal/match"
-	"github.com/colespringer/waxlabel"
 	"github.com/colespringer/waxlabel/tag"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -45,19 +44,7 @@ func stagedRecording(t *testing.T, ctx context.Context, svc *Library, uc *UserCt
 		t.Fatal(err)
 	}
 	if len(artists) > 1 {
-		doc, err := waxlabel.ParseFile(ctx, paths[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		ed := doc.Edit()
-		ed.Set(tag.Artist, artists...)
-		plan, err := ed.Prepare()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := plan.Execute(ctx, waxlabel.SaveBack()); err != nil {
-			t.Fatal(err)
-		}
+		setArtists(t, ctx, paths[0], artists...)
 	}
 	data, err := os.ReadFile(paths[0])
 	if err != nil {
@@ -282,7 +269,7 @@ func TestUnofficialFilesADownloadUnderItsSuggestedName(t *testing.T) {
 
 // An unofficial decision sending the flag false marks the download under
 // the tags it was delivered with: it records no filed name, and a revert
-// takes the mark back.
+// gives the file back without the mark.
 func TestUnofficialKeepsTheDeliveredTagsWhereAsked(t *testing.T) {
 	t.Parallel()
 	const raw = "Nas - How Ya Livin' (Official Video)"
@@ -297,23 +284,19 @@ func TestUnofficialKeepsTheDeliveredTagsWhereAsked(t *testing.T) {
 		t.Errorf("decided entry = %s (revertible %v, filed %+v), want unofficial, revertible and no filed name",
 			got.Status, got.Revertible, got.FiledName)
 	}
-	delivered := func(when string) *model.ItemView {
-		it := entryItem(t, ctx, svc, id)
-		if it.Artist != "Blue Room Records" || it.Title != raw {
-			t.Errorf("%s, the track reads %q by %q, want its delivered tags", when, it.Title, it.Artist)
-		}
-		return it
+	it := entryItem(t, ctx, svc, id)
+	if it.Artist != "Blue Room Records" || it.Title != raw {
+		t.Errorf("the track reads %q by %q, want its delivered tags", it.Title, it.Artist)
 	}
-	it := delivered("decided")
 	if values, locked := releaseStatus(t, ctx, svc, it.PID); !slices.Equal(values, []string{releaseStatusUnofficial}) || !locked {
 		t.Errorf("mark = %q (locked %v), want it set and locked", values, locked)
 	}
 	if _, _, err := svc.Ingest.RevertReviewEntry(ctx, uc, id); err != nil {
 		t.Fatal(err)
 	}
-	it = delivered("reverted")
-	if values, locked := releaseStatus(t, ctx, svc, it.PID); len(values) != 0 || locked {
-		t.Errorf("mark after the revert = %q (locked %v), want none", values, locked)
+	staged := wantStagedAgain(t, ctx, svc, id)[0]
+	if title, by, mark := fileTag(t, staged, tag.Title), fileTag(t, staged, tag.Artist), fileTag(t, staged, releaseStatusKey); title != raw || by != "Blue Room Records" || mark != "" {
+		t.Errorf("the staged file reads %q by %q marked %q, want its delivered tags", title, by, mark)
 	}
 }
 
@@ -570,36 +553,6 @@ func TestAHalfTypedOverrideKeepsWhatNamesTheRecording(t *testing.T) {
 	applyQueryOverride(untitled, &reviewOverride{Album: "An Album"})
 	if q := untitled[0].Query; q == nil || q.Artist != "Band" || q.Title != "" {
 		t.Fatalf("untitled query = %+v, want the derived artist and no title", q)
-	}
-}
-
-// A reverted approval leaves a download unmatched again, so it gets the
-// single's album an unmatched download is given.
-func TestARevertedDownloadGetsItsSinglesAlbum(t *testing.T) {
-	t.Parallel()
-	f := openApprovalFixture(t, approvalSetup{origin: model.SourceYouTube})
-	if err := f.svc.lib.EditFields(f.ctx, f.it.PID, map[string]string{"album": ""},
-		waxbin.EditOptions{Lock: model.LockOff, Force: true}); err != nil {
-		t.Fatal(err)
-	}
-	f.it.Album = ""
-	e := pendingMatch(t, f.ctx, f.svc, approvedCandidate(), f.it)
-	e.Kind, e.Origin = reviewKindImport, reviewOriginAcquire
-	if err := f.svc.db.UpdateReviewEntry(f.ctx, e); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
-		t.Fatalf("approve: %v", err)
-	}
-	if _, _, err := f.svc.Ingest.RevertReviewEntry(f.ctx, f.uc, e.ID); err != nil {
-		t.Fatalf("revert: %v", err)
-	}
-	it, err := f.svc.lib.Get(f.ctx, f.it.PID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if it.Album != "Approved Cut - Single" || it.AlbumArtist != "Test Ensemble" {
-		t.Errorf("album after the revert = %q by %q, want the single's album", it.Album, it.AlbumArtist)
 	}
 }
 

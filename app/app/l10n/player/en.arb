@@ -441,6 +441,26 @@
   "@playerSimilarTracks": {
     "description": "Menu item that lists tracks that sound like what is playing."
   },
+  "playerSkippedGone": "Skipped {title} - it isn't in the library now",
+  "@playerSkippedGone": {
+    "description": "Message after an item in the queue was skipped because the library no longer has it: it was deleted, or an undone review decision took it back to the review queue. {title} is the item's title.",
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Salt Harbour"
+      }
+    }
+  },
+  "playerSkippedGoneMany": "Skipped {count} tracks that aren't in the library now",
+  "@playerSkippedGoneMany": {
+    "description": "Message replacing playerSkippedGone once several items in a row were skipped because the library no longer has them, as an album whose approval was undone. {count} is how many, 2 or more.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
   "playerSkippedUnplayable": "Skipped {title} - this file can't be played",
   "@playerSkippedUnplayable": {
     "description": "Message after an item was skipped because the audio engine refused it. {title} is the item's title.",
@@ -464,6 +484,16 @@
   "playerSkipsGaveUp": "Stopped after {count} files that can't be played",
   "@playerSkipsGaveUp": {
     "description": "Message when a run of unplayable items hit the cap and playback stopped rather than walking the whole queue. {count} is how many were skipped.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "playerSkipsGaveUpGone": "Stopped after {count} tracks that aren't in the library now",
+  "@playerSkipsGaveUpGone": {
+    "description": "playerSkipsGaveUp for a run of items the library no longer has: playback stopped rather than walking the whole queue. {count} is how many were skipped, 2 or more.",
     "placeholders": {
       "count": {
         "type": "int",

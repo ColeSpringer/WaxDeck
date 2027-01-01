@@ -214,8 +214,7 @@ class ReviewBulkOutcome {
   /// Whether the decision applied, or was taken back.
   final bool ok;
 
-  /// The entry's `status` now, when `ok` is true: a revert leaves some entries
-  /// `pending` and others `reverted`.
+  /// The entry's `status` now, when `ok` is true: after a revert, `pending`.
   final String? status;
 
   /// The caller may take it back now, as `ReviewEntry.revertible` says. Only
@@ -233,10 +232,11 @@ class ReviewBulkOutcome {
   /// The detail the single-entry call's refusal carries under `params`, when
   /// `ok` is false and it carries some: `reason` `decided` under `conflict` for
   /// an entry already decided, `busy` for one another decision, new search or
-  /// revert of it still holds, `later-decision` and `staged-files-gone` as
-  /// `revertReviewEntry` answers them, and `track-held` for an `approve` whose
-  /// album has one of the entry's songs already. Values are strings,
-  /// best-effort, and a client ignores keys it does not know.
+  /// revert of it still holds, `later-decision`, `staged-files-gone`,
+  /// `songs-gone` and `file-changed` as `revertReviewEntry` answers them, and
+  /// `track-held` for an `approve` whose album has one of the entry's songs
+  /// already. Values are strings, best-effort, and a client ignores keys it
+  /// does not know.
   final Map<String, String>? params;
 
   /// What the single-entry call reports under `warnings`, when `ok` is true:
@@ -393,7 +393,8 @@ class ReviewDecideResult {
 
   /// What the decision could not do (a file whose tags were not written, one
   /// the library held already, so nothing was added), or its revert could not
-  /// put back, a sentence each. The decision itself, or the revert, stood.
+  /// put back or take out of the library, a sentence each. The decision itself,
+  /// or the revert, stood.
   final List<String> warnings;
 
   /// What became of a file that landed as intended but not as an item of its
@@ -452,8 +453,8 @@ class ReviewDecision {
   /// commas, or one of its artist credits, compared ignoring case, accents and
   /// punctuation), so the name never drops a co-artist, and a title already
   /// reading the name's is left alone. `suggestedName` shows what the tracks
-  /// then read, and `filedName` records it once decided. A file keeps the place
-  /// its delivered tags gave it until it is organized. Refused with
+  /// then read, and `filedName` records it once decided. The file is placed by
+  /// the name it takes (see `decideReviewEntry`). Refused with
   /// `invalid-request` when true with `as-is` on an entry that offers no
   /// suggestion; an already decided entry answers `conflict` first, as every
   /// decide does, and the `invalid-request` refusals come after it. A track
@@ -503,8 +504,7 @@ class ReviewEntry {
   final String kind;
 
   /// Lifecycle state: `pending`, `applied`, `auto-applied`, `as-is`,
-  /// `unofficial`, `skipped`, `discarded`, or `reverted`. A string, not a
-  /// closed enum.
+  /// `unofficial`, `skipped`, or `discarded`. A string, not a closed enum.
   final String status;
 
   final MediaType mediaType;
@@ -576,15 +576,17 @@ class ReviewEntry {
   final String? decidedBy;
 
   /// The caller may revert or reopen the entry now (`revertReviewEntry`): an
-  /// `applied`, `auto-applied` or `unofficial` entry, or an `as-is` one that
-  /// filed its tracks under the suggested name, whose decision changed its
-  /// tracks and left one no later decision wrote as its own, any `as-is` or
-  /// `unofficial` entry over files the library held already, and a `skipped`
-  /// entry, an upload's or acquisition's only while its staged files are still
-  /// there. Only for a caller the revert permits: an administrator, the person
-  /// who decided the entry, or the uploader of an entry nobody decided. False
-  /// on every other entry. A later decision over the same tracks can still
-  /// refuse the revert until it is reverted itself (`later-decision`).
+  /// `import` entry that brought a file of its own into the library, however it
+  /// was decided, but for one kept as delivered whose files all play the tracks
+  /// of their cue sheets; an `applied` or `auto-applied` `match` entry whose
+  /// decision changed its tracks and left one no later decision wrote as its
+  /// own, any `as-is` or `unofficial` `match` entry, and a `skipped` entry, an
+  /// upload's or acquisition's only while its staged files are still there.
+  /// Only for a caller the revert permits: an administrator, the person who
+  /// decided the entry, or the uploader of an entry nobody decided. False on
+  /// every other entry. The revert can still be refused: by a later decision
+  /// over the same tracks until it is reverted itself (`later-decision`), and
+  /// where the files have left the library since (`songs-gone`).
   final bool revertible;
 
   /// On an applied entry, that the release's cover for some of its tracks is
@@ -596,8 +598,7 @@ class ReviewEntry {
   /// On an entry whose decision filed its track under the suggested name
   /// (`unofficial` unless `useSuggested` was false, or `as-is` with it true),
   /// what the track read once filed: the `suggestedName` the entry's detail
-  /// showed as the decision acted on it. Kept once the entry is reverted.
-  /// Absent on every other entry.
+  /// showed as the decision acted on it. Absent on every other entry.
   final ReviewName? filedName;
 
   /// Origin-relative URL of the unit's picture, carrying its version in `v`.
@@ -650,6 +651,7 @@ class ReviewEntryDetail extends ReviewEntry {
     super.artUrl,
     this.tracks = const [],
     this.candidates = const [],
+    this.returned = false,
     this.uploadedByName,
     this.warnings = const [],
     this.applyFailed,
@@ -676,6 +678,12 @@ class ReviewEntryDetail extends ReviewEntry {
   /// the one to pick first, which need not be the first.
   final List<ReviewCandidate> candidates;
 
+  /// A revert took files of the entry out of the library and put them back in
+  /// staging, where they wait without expiring. Discarding them deletes them
+  /// for good, so that wants the `delete` permission, as a delete in the
+  /// library does.
+  final bool returned;
+
   /// The submitting account's display name, or its username when it has none.
   /// Present on upload and acquisition entries while the account still exists;
   /// absent once it is deleted. Readable by whoever may read the entry: its
@@ -686,8 +694,8 @@ class ReviewEntryDetail extends ReviewEntry {
   /// tags were not written, a cover that stayed as it was): what
   /// `ReviewDecideResult` answered as `warnings` when it was made, and an
   /// auto-apply's, which answered nobody. A sentence the entry's submitter may
-  /// not read is left out, whoever reads the entry. On a `reverted` entry, what
-  /// the revert could not put back, likewise. Empty while the entry is pending.
+  /// not read is left out, whoever reads the entry. Empty while the entry is
+  /// pending.
   final List<String> warnings;
 
   /// Why what this entry was to do without review was not done, in the server's
@@ -703,8 +711,8 @@ class ReviewEntryDetail extends ReviewEntry {
   /// found nothing.
   ///
   /// Such an entry is normally already `as-is` - declining imports the files
-  /// without stopping. Finding one still `pending` means the automatic import
-  /// could not proceed and it is waiting for a person.
+  /// without stopping. Finding one `pending` means the automatic import could
+  /// not proceed, or was reverted, and it is waiting for a person.
   final bool identifyDeclined;
 
   /// Why an entry whose submission asked to accept its best match
@@ -888,8 +896,8 @@ class ReviewStats {
   /// Entries awaiting a decision.
   final int pending;
 
-  /// Entries in every status but `pending`, discarded and reverted ones
-  /// included: the size of the `status=decided` listing.
+  /// Entries in every status but `pending`, discarded ones included: the size
+  /// of the `status=decided` listing.
   final int decided;
 
   /// Entries whose identify pipeline still runs.
@@ -913,7 +921,7 @@ class ReviewStats {
   final int skipped;
 
   /// Entries a decision of which was taken back, whatever they read now:
-  /// approvals, `unofficial` and `as-is` decisions. One that is `pending` again
+  /// approvals, `unofficial` and `as-is` decisions. One that waits as `pending`
   /// counts there too. A reopened `skipped` entry does not count here.
   final int reverted;
 

@@ -61,7 +61,7 @@ func (l *Ingest) openingArtRef(ctx context.Context, e *wdb.ReviewEntry, tracks [
 		return ""
 	}
 	meta := waxbin.AcquiredMeta{SourceType: tracks[staged[0]].SourceType, DupPolicy: model.DupAllow}
-	front, err := l.acquiredFront(ctx, acquiredFiles(tracks, staged), kind, meta)
+	front, err := l.acquiredFront(ctx, acquiredFiles(tracks, staged, nil), kind, meta)
 	if err != nil {
 		l.log.Warn("reading a staged unit's picture", "entry", e.ID, "err", err)
 		return ""

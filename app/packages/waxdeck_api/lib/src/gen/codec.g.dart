@@ -9610,6 +9610,7 @@ ReviewEntryDetail decodeReviewEntryDetail(
         (e, at) => decodeReviewCandidate(wireObject(e, at), ctx),
       ),
     ),
+    returned: readOptional(json, 'returned', type, wireBool) ?? false,
     uploadedByName: readOptional(json, 'uploadedByName', type, wireString),
     warnings:
         readOptional(
@@ -9682,6 +9683,7 @@ Map<String, Object?> encodeReviewEntryDetail(ReviewEntryDetail value) => {
   'artUrl': ?value.artUrl,
   'tracks': [for (final e in value.tracks) encodeReviewTrack(e)],
   'candidates': [for (final e in value.candidates) encodeReviewCandidate(e)],
+  'returned': value.returned,
   'uploadedByName': ?value.uploadedByName,
   'warnings': value.warnings,
   'applyFailed': ?value.applyFailed,

@@ -20,11 +20,13 @@ type JobOrigin struct {
 	CancelAsked bool
 }
 
-// InsertJobOrigin records who started a job.
+// InsertJobOrigin records who started a job. An origin already there stays,
+// but one of no one's, which kept the follow-up of a job that ended first.
 func (d *DB) InsertJobOrigin(ctx context.Context, o JobOrigin) error {
 	_, err := d.w.ExecContext(ctx, `
 		INSERT INTO job_origins (pid, user_id, rule, detail, created_at_ns) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (pid) DO NOTHING`,
+		ON CONFLICT (pid) DO UPDATE SET user_id = excluded.user_id, rule = excluded.rule, detail = excluded.detail
+			WHERE job_origins.user_id = '' AND excluded.user_id != ''`,
 		o.PID, o.UserID, o.Rule, o.Detail, o.CreatedAtNS)
 	if err != nil {
 		return fmt.Errorf("db: recording job origin: %w", err)

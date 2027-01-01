@@ -434,6 +434,9 @@ void main() {
         ('decided', en.errorReviewDecided),
         ('busy', en.errorReviewBusy),
         ('later-decision', en.errorReviewLaterDecision),
+        ('songs-gone', en.errorReviewSongsGone),
+        ('waits-together', en.errorReviewWaitsTogether),
+        ('file-changed', en.errorReviewFileChanged),
         ('invite-revoked', en.errorInviteRevoked),
         ('invite-used', en.errorInviteUsedUp),
       ]) {

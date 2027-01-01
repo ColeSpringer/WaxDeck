@@ -79,18 +79,26 @@ func wantOwnTrack(t *testing.T, h *harness, entryID, pid string) {
 	}
 }
 
-// wantAsReturned checks an item reads, and locks, the fields it returned
-// with.
-func wantAsReturned(t *testing.T, h *harness, pid string, returned ItemMetadata) {
+// wantBackInQueue takes an entry's decision back and checks its song left the
+// library and the entry waits.
+func wantBackInQueue(t *testing.T, h *harness, entryID, pid string) {
 	t.Helper()
-	md := h.itemMeta(t, pid)
-	for _, f := range revivedFields {
-		if md.Fields[f] != returned.Fields[f] {
-			t.Errorf("%s after the revert = %q, want %q as the item returned", f, md.Fields[f], returned.Fields[f])
-		}
-		if locked, was := slices.Contains(md.LockedFields, f), slices.Contains(returned.LockedFields, f); locked != was {
-			t.Errorf("%s locked after the revert = %v, want %v as the item returned", f, locked, was)
-		}
+	wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+entryID+"/revert", nil), 200, "revert")
+	if e := getReview(t, h, entryID); e.Status != "pending" || derefBool(e.Revertible) {
+		t.Errorf("the undone entry = %s (revertible %v), want it waiting", e.Status, derefBool(e.Revertible))
+	}
+	if slices.ContainsFunc(h.items(t, "?limit=200").Items, func(it ItemSummary) bool { return it.Pid == pid }) {
+		t.Errorf("%s is in the library still", pid)
+	}
+}
+
+// wantSongsGone checks the revert of an entry whose own file was deleted is
+// refused, whatever brought its song back since.
+func wantSongsGone(t *testing.T, h *harness, entryID string) {
+	t.Helper()
+	e := refusedAs(t, h.postJSON(t, "/api/v1/review/queue/"+entryID+"/revert", nil), 409, "conflict", "reverting an entry whose file is gone")
+	if e.Params == nil || (*e.Params)["reason"] != "songs-gone" {
+		t.Errorf("refusal = %q %v, want it over the song that is gone", e.Message, e.Params)
 	}
 }
 
@@ -106,16 +114,15 @@ func releaseStatus(md ItemMetadata) string {
 
 // A download filed, deleted and downloaded again to file it right lands
 // as the entry's own item again: the approval writes the release over
-// the locks its first filing left, the item keeps its pid, and a revert
-// brings it back as it returned, locks included. The trash and a
-// permanent delete alike.
+// the locks its first filing left, and the item keeps its pid. So it does
+// taken back and approved again. The trash and a permanent delete alike.
 func TestADeletedDownloadFetchedAgainTakesTheApproval(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"permanent", "trash"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			h, src := acceptBestHarness(t, stillmaticRelease())
-			_, pid, returned := fileLivin(t, h, src)
+			_, pid, _ := fileLivin(t, h, src)
 			deleteItem(t, h, pid, mode)
 
 			again := acquireOneAs(t, h, h.token, map[string]any{"url": livinURL, "mediaType": "music"})
@@ -129,8 +136,12 @@ func TestADeletedDownloadFetchedAgainTakesTheApproval(t *testing.T) {
 			}
 			wantOwnTrack(t, h, again, pid)
 
-			wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+again+"/revert", nil), 200, "revert")
-			wantAsReturned(t, h, pid, returned)
+			wantBackInQueue(t, h, again, pid)
+			wantNoJoin(t, decideAs(t, h, h.token, again, map[string]any{"action": "approve", "candidateMbid": "rel-stillmatic"}))
+			wantOwnTrack(t, h, again, pid)
+			if got := h.itemMeta(t, pid).Fields["album"]; got != "Stillmatic" {
+				t.Errorf("album approved again = %q, want the release's", got)
+			}
 		})
 	}
 }
@@ -138,8 +149,8 @@ func TestADeletedDownloadFetchedAgainTakesTheApproval(t *testing.T) {
 // The same with the unofficial release, where the second download is
 // searched for by the title the person types: the entry files the item
 // under that name, over the title the first filing locked, records the
-// name it filed, and marks it; a revert puts the title back, locked as it
-// returned, and takes the mark off.
+// name it filed, and marks it. Taken back and kept as it is, it has the title
+// of the first filing and no mark.
 func TestADeletedDownloadFetchedAgainFilesItUnofficial(t *testing.T) {
 	t.Parallel()
 	h, src := acceptBestHarness(t, stillmaticRelease())
@@ -164,8 +175,11 @@ func TestADeletedDownloadFetchedAgainFilesItUnofficial(t *testing.T) {
 	}
 	wantOwnTrack(t, h, again, pid)
 
-	wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+again+"/revert", nil), 200, "revert")
-	wantAsReturned(t, h, pid, returned)
+	wantBackInQueue(t, h, again, pid)
+	decideAs(t, h, h.token, again, map[string]any{"action": "as-is"})
+	if md := h.itemMeta(t, pid); md.Fields["title"] != returned.Fields["title"] || md.Fields["artist"] != returned.Fields["artist"] {
+		t.Errorf("kept as it is = %q by %q, want %q by %q", md.Fields["title"], md.Fields["artist"], returned.Fields["title"], returned.Fields["artist"])
+	}
 	if s := releaseStatus(h.itemMeta(t, pid)); s != "" {
 		t.Errorf("release status after the revert = %q, want none", s)
 	}
@@ -302,14 +316,13 @@ func reviewEvents(t *testing.T, h *harness, entryID string) int {
 
 // An item a later entry took back is that entry's alone. A download filed
 // under its suggested name, deleted, downloaded again and approved leaves
-// the first entry nothing to revert: an open queue is told, listed or
-// opened it no longer offers to, a revert of it is refused and leaves the
-// approval standing, and the approval still reverts to what the item read
-// as it came back, which gives the first entry nothing back.
+// the first entry nothing to revert: an open queue is told, a revert of it is
+// refused and leaves the approval standing, and the approval still reverts,
+// which gives the first entry nothing back.
 func TestAnOlderEntryLetsGoOfAnItemALaterOneTookBack(t *testing.T) {
 	t.Parallel()
 	h, src := acceptBestHarness(t, stillmaticRelease())
-	filed, pid, returned := fileLivin(t, h, src)
+	filed, pid, _ := fileLivin(t, h, src)
 	if !derefBool(getReview(t, h, filed).Revertible) {
 		t.Fatal("the filed download does not revert before anything took its item back")
 	}
@@ -325,18 +338,10 @@ func TestAnOlderEntryLetsGoOfAnItemALaterOneTookBack(t *testing.T) {
 		t.Error("no review event told an open queue the filed download changed")
 	}
 
-	rows := decidedRows(t, h)
-	if listed, opened := derefBool(rows[filed].Revertible), derefBool(getReview(t, h, filed).Revertible); listed || opened {
-		t.Errorf("the filed download reverts (listed %v, opened %v), want neither once a later entry took its item back", listed, opened)
-	}
-	if !derefBool(rows[again].Revertible) {
+	if !derefBool(decidedRows(t, h)[again].Revertible) {
 		t.Error("the approval does not revert, listed")
 	}
-	resp := h.postJSON(t, "/api/v1/review/queue/"+filed+"/revert", nil)
-	if resp.StatusCode != 409 {
-		t.Errorf("reverting the filed download status = %d, want 409", resp.StatusCode)
-	}
-	resp.Body.Close()
+	wantSongsGone(t, h, filed)
 	md := h.itemMeta(t, pid)
 	for _, f := range revivedFields {
 		if md.Fields[f] != approved.Fields[f] {
@@ -347,17 +352,14 @@ func TestAnOlderEntryLetsGoOfAnItemALaterOneTookBack(t *testing.T) {
 		t.Errorf("the approval = %s (revertible %v), want applied and revertible", e.Status, derefBool(e.Revertible))
 	}
 
-	wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+again+"/revert", nil), 200, "revert the approval")
-	wantAsReturned(t, h, pid, returned)
-	if derefBool(getReview(t, h, filed).Revertible) {
-		t.Error("the filed download reverts again once the approval is reverted")
-	}
+	wantBackInQueue(t, h, again, pid)
+	wantSongsGone(t, h, filed)
 }
 
 // Where the later download only joins the item, an uploader's who may not
-// edit it, the item stays the first entry's: it still reverts, listed and
-// opened, and its revert puts back the name the download landed with.
-func TestAnOlderEntryKeepsAnItemALaterOneOnlyJoined(t *testing.T) {
+// edit it, the item keeps what the first entry filed it as. That one's own file
+// is gone, so its revert is refused and leaves the other's where it is.
+func TestAnOlderEntryLeavesTheFileOfALaterOneThatJoined(t *testing.T) {
 	t.Parallel()
 	h, src := acceptBestHarness(t, stillmaticRelease())
 	wantStatus(t, h.postJSON(t, "/api/v1/users", map[string]any{
@@ -375,23 +377,21 @@ func TestAnOlderEntryKeepsAnItemALaterOneOnlyJoined(t *testing.T) {
 		t.Fatalf("item after the uploader's approval = %q on %q, want it as it returned", md.Fields["title"], md.Fields["album"])
 	}
 
-	if listed, opened := derefBool(decidedRows(t, h)[filed].Revertible), derefBool(getReview(t, h, filed).Revertible); !listed || !opened {
-		t.Errorf("the filed download reverts listed %v, opened %v, want both after a download that only joined its item", listed, opened)
+	wantSongsGone(t, h, filed)
+	if files := h.itemFiles(t, h.token, pid); len(files) != 1 {
+		t.Errorf("the item's files = %+v, want the uploader's", files)
 	}
-	wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+filed+"/revert", nil), 200, "revert the filed download")
-	// As the download landed: the video's title without its suffix, by
-	// its channel.
-	if md := h.itemMeta(t, pid); md.Fields["title"] != "Nas - How Ya Livin'" || md.Fields["artist"] != "Blue Room Records" || len(md.LockedFields) > 0 {
-		t.Errorf("after the revert %q by %q locked %v, want the name the download landed with, unlocked", md.Fields["title"], md.Fields["artist"], md.LockedFields)
+	if md := h.itemMeta(t, pid); md.Fields["title"] != returned.Fields["title"] {
+		t.Errorf("after the refused revert it reads %q, want %q", md.Fields["title"], returned.Fields["title"])
 	}
 }
 
 // An as-is decision, or a download that declined identification, writes
 // nothing over the item it brings back: the item keeps the name the
-// earlier decision filed it under, locked, and that decision still
-// reverts, putting back the name the download landed with. The declined
-// download's notice says the file brought the item back.
-func TestAnItemBroughtBackAsItCameStaysTheEarlierEntrys(t *testing.T) {
+// earlier decision filed it under, locked. The file is the later one's, which
+// takes it back out, and the earlier one has none. The declined download's
+// notice says the file brought the item back.
+func TestAnItemBroughtBackAsItCameKeepsTheEarlierName(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name     string
@@ -410,8 +410,8 @@ func TestAnItemBroughtBackAsItCameStaysTheEarlierEntrys(t *testing.T) {
 			if !tc.declined {
 				wantNoJoin(t, decideAs(t, h, h.token, again, map[string]any{"action": "as-is"}))
 			}
-			if e := getReview(t, h, again); e.Status != "as-is" || derefBool(e.Revertible) {
-				t.Fatalf("the second download = %s (revertible %v), want as-is with nothing to revert", e.Status, derefBool(e.Revertible))
+			if e := getReview(t, h, again); e.Status != "as-is" || !derefBool(e.Revertible) {
+				t.Fatalf("the second download = %s (revertible %v), want as-is, its file there to take back", e.Status, derefBool(e.Revertible))
 			}
 			wantOwnTrack(t, h, again, pid)
 			md := h.itemMeta(t, pid)
@@ -435,15 +435,8 @@ func TestAnItemBroughtBackAsItCameStaysTheEarlierEntrys(t *testing.T) {
 				}
 			}
 
-			if listed, opened := derefBool(decidedRows(t, h)[filed].Revertible), derefBool(getReview(t, h, filed).Revertible); !listed || !opened {
-				t.Errorf("the filed download reverts listed %v, opened %v, want both: the second download wrote nothing over its item", listed, opened)
-			}
-			wantStatus(t, h.postJSON(t, "/api/v1/review/queue/"+filed+"/revert", nil), 200, "revert the filed download")
-			// As the download landed: the video's title without its
-			// suffix, by its channel.
-			if md := h.itemMeta(t, pid); md.Fields["title"] != "Nas - How Ya Livin'" || md.Fields["artist"] != "Blue Room Records" || len(md.LockedFields) > 0 {
-				t.Errorf("after the revert %q by %q locked %v, want the name the download landed with, unlocked", md.Fields["title"], md.Fields["artist"], md.LockedFields)
-			}
+			wantSongsGone(t, h, filed)
+			wantBackInQueue(t, h, again, pid)
 		})
 	}
 }
@@ -471,14 +464,7 @@ func TestAnOlderEntryLetsGoOfAnItemALaterNameFiles(t *testing.T) {
 			if got := h.itemMeta(t, pid).Fields["title"]; got != "How Ya Livin' (Clean)" {
 				t.Fatalf("title after the second decision = %q, want the name it filed", got)
 			}
-			if listed, opened := derefBool(decidedRows(t, h)[filed].Revertible), derefBool(getReview(t, h, filed).Revertible); listed || opened {
-				t.Errorf("the filed download reverts (listed %v, opened %v), want neither once a later name took its item", listed, opened)
-			}
-			resp := h.postJSON(t, "/api/v1/review/queue/"+filed+"/revert", nil)
-			if resp.StatusCode != 409 {
-				t.Errorf("reverting the filed download status = %d, want 409", resp.StatusCode)
-			}
-			resp.Body.Close()
+			wantSongsGone(t, h, filed)
 			if got := h.itemMeta(t, pid).Fields["title"]; got != "How Ya Livin' (Clean)" {
 				t.Errorf("title after reverting the filed download = %q, want the later name to stand", got)
 			}

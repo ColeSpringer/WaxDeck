@@ -58,7 +58,7 @@ func TestReviewStatsScopedToUploader(t *testing.T) {
 	ctx := context.Background()
 	for i, e := range []struct{ id, status, by string }{
 		{"rv-a1", "applied", "us-a"},
-		{"rv-a2", "reverted", "us-a"},
+		{"rv-a2", "skipped", "us-a"},
 		{"rv-a3", "pending", "us-a"},
 		{"rv-b1", "discarded", "us-b"},
 		{"rv-b2", "pending", "us-b"},
@@ -86,13 +86,81 @@ func TestReviewStatsScopedToUploader(t *testing.T) {
 	}
 }
 
+// An entry goes back to waiting with its upload or not at all: the file staged
+// for good, the item it was still named, the source's video waiting on it again,
+// and the search the decision had cut short queued.
+func TestAnEntryIsTakenBackWithItsUploads(t *testing.T) {
+	t.Parallel()
+	d, ctx := openTwoUsersTest(t), t.Context()
+	e := ReviewEntry{ID: "rv-1", Kind: "import", Status: "as-is", MediaType: "music", Origin: "acquisition", ArtRef: "tr-1"}
+	if err := d.InsertReviewEntry(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	was := Upload{ID: "up-1", UserID: "us-1", FileName: "a.mp3", State: "imported", StagingPath: "/old/a.mp3", ReviewEntryID: "rv-1", ItemPID: "IT1", ExpiresAtNS: 5}
+	if err := d.InsertUpload(ctx, was); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PutPlaylistSourceMapPending(ctx, "youtube", "vid", "us-1", "up-1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CompletePlaylistSourceMap(ctx, "up-1", "IT1", "audio", 2); err != nil {
+		t.Fatal(err)
+	}
+	state := func() (ReviewEntry, Upload, PlaylistSourceMapRow) {
+		t.Helper()
+		entry, err := d.ReviewEntryByID(ctx, "rv-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, err := d.UploadByID(ctx, "up-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := d.PlaylistSourceMapFor(ctx, "youtube", []string{"vid"})
+		if err != nil || len(rows["vid"]) != 1 {
+			t.Fatalf("source map = %v (%v)", rows, err)
+		}
+		return entry, up, rows["vid"][0]
+	}
+	e.Status, e.Identifying, e.ArtRef = "pending", true, "entry:abc"
+	back := map[string]string{"up-1": "/new/a.mp3"}
+	if _, err := d.Writer().ExecContext(ctx, `CREATE TRIGGER full BEFORE UPDATE ON review_entries BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ReturnReviewEntry(ctx, e, back); err == nil {
+		t.Fatal("the entry was taken back, want its write to fail")
+	}
+	if entry, up, row := state(); entry.Status != "as-is" || up.State != "imported" || up.ExpiresAtNS != 5 || row.ItemPID != "IT1" {
+		t.Errorf("after the failed write: %s, %+v, %+v; want all as it was", entry.Status, up, row)
+	}
+	if _, err := d.Writer().ExecContext(ctx, `DROP TRIGGER full`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ReturnReviewEntry(ctx, e, back); err != nil {
+		t.Fatal(err)
+	}
+	entry, up, row := state()
+	if entry.Status != "pending" || !entry.Identifying || entry.ArtRef != "entry:abc" {
+		t.Errorf("entry = %+v, want it waiting with its own picture", entry)
+	}
+	if up.State != "staged" || up.StagingPath != "/new/a.mp3" || up.ExpiresAtNS != 0 || up.ItemPID != "IT1" {
+		t.Errorf("upload = %+v, want it staged for good, naming its item", up)
+	}
+	if row.ItemPID != "" || row.Essence != "audio" {
+		t.Errorf("source row = %+v, want no item and its audio kept", row)
+	}
+	if jobs, err := d.MatchJobs(ctx, []string{"rv-1"}); err != nil || len(jobs) != 1 {
+		t.Errorf("jobs = %v (%v), want the search queued", jobs, err)
+	}
+}
+
 // What was taken back is counted off the marks a decision's undo leaves,
 // whatever the entry reads now, and kept through its later writes.
 func TestReviewStatsCountDecisionsTakenBack(t *testing.T) {
 	d := openTest(t)
 	ctx := context.Background()
 	for i, e := range []ReviewEntry{
-		{ID: "rv-import", Status: "reverted", Undone: true},
+		{ID: "rv-skipped", Status: "skipped", Undone: true},
 		{ID: "rv-waits", Status: "pending", Undone: true, AutoUndone: true},
 		{ID: "rv-again", Status: "pending", Undone: true, AutoUndone: true},
 		{ID: "rv-reopened", Status: "pending"},
@@ -641,7 +709,7 @@ func TestApprovalSnapshotsAreThoseThatStand(t *testing.T) {
 		{"first", "applied", "r1", `{"pid":"AL1"}`},
 		{"second", "auto-applied", "r2", `{"pid":"AL1","n":2}`},
 		{"other", "applied", "r1", `{"pid":"AL2"}`},
-		{"undone", "reverted", "r1", `{"pid":"AL1"}`},
+		{"skipped", "skipped", "r1", `{"pid":"AL1"}`},
 		{"stopped", "pending", "", `{"pid":"AL1"}`},
 		{"own", "applied", "r1", `{"pid":"AL1"}`},
 	} {
@@ -676,7 +744,7 @@ func TestApprovedTo(t *testing.T) {
 		{"one", "applied", "r1", `{"items":{"A":{},"B":{}}}`},
 		{"elsewhere", "auto-applied", "r2", `{"items":{"B":{}},"stood":[{"items":["A"]}]}`},
 		{"stopped", "pending", "", `{"items":{"A":{}}}`},
-		{"undone", "reverted", "r1", `{"tags":{"C":{}}}`},
+		{"skipped", "skipped", "r1", `{"tags":{"C":{}}}`},
 		{"kept", "applied", "r1", `{"tags":{"D":{}}}`},
 		{"named", "as-is", "", `{"artists":{"D":{}}}`},
 		{"own", "applied", "r1", `{"items":{"E":{}}}`},
@@ -712,7 +780,7 @@ func TestStoppedDecisions(t *testing.T) {
 		{"waiting", "pending", ""},
 		{"own", "pending", `{"n":3}`},
 		{"stands", "auto-applied", `{"n":4}`},
-		{"undone", "reverted", `{"n":5}`},
+		{"skipped", "skipped", `{"n":5}`},
 	} {
 		if err := d.InsertReviewEntry(ctx, ReviewEntry{
 			ID: e.id, Kind: "rematch", Status: e.status, MediaType: "music", Origin: "rematch",
@@ -742,7 +810,7 @@ func TestALaterDecisionOverTheSameTracks(t *testing.T) {
 		{"a suggested name", "as-is", over, 3, true},
 		{"an unofficial mark", "unofficial", `{"items":null,"tags":{"a":{"RELEASESTATUS":{}}}}`, 3, true},
 		{"artists alone", "applied", `{"items":{},"artists":{"b":{}}}`, 3, true},
-		{"one undone", "reverted", over, 3, false},
+		{"one skipped", "skipped", over, 3, false},
 		{"one that stopped", "pending", over, 0, false},
 		{"one made before", "applied", over, 1, false},
 		{"one that wrote nothing", "as-is", "", 3, false},
