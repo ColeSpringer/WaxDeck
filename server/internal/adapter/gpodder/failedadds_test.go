@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -47,17 +46,9 @@ func webPage(t *testing.T) string {
 	return ts.URL + "/"
 }
 
-// deadAddress is a loopback address nothing listens on.
-func deadAddress(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	return "http://" + addr
-}
+// deadAddress is a loopback address nothing listens on. Not a port opened
+// and closed again: another test's server can be handed that one.
+const deadAddress = "http://127.0.0.1:1"
 
 // failedAdds is the account's inbox rows for adds that did not land.
 func (e *env) failedAdds() []service.InboxNotification {
@@ -249,7 +240,7 @@ func TestAnAccountThatMayNotManagePodcastsChangesNothing(t *testing.T) {
 // refused rather than kept.
 func TestParkedFeedsAreCapped(t *testing.T) {
 	e := newEnv(t)
-	dead := deadAddress(t)
+	dead := deadAddress
 	add := make([]string, 0, 201)
 	for i := range 201 {
 		add = append(add, fmt.Sprintf("%s/feed-%d.xml", dead, i))
@@ -269,7 +260,7 @@ func TestParkedFeedsAreCapped(t *testing.T) {
 // inbox says so.
 func TestAParkedFeedIsGivenUpAfterAWeek(t *testing.T) {
 	e := newEnv(t)
-	dead := deadAddress(t) + "/feed.xml"
+	dead := deadAddress + "/feed.xml"
 	e.change("phone", []string{dead}, nil)
 	e.svc.Podcasts.RetryPendingGpodderAt(e.ctx, time.Now().Add(8*24*time.Hour))
 	rows := e.failedAdds()

@@ -155,11 +155,10 @@ func TestListenBrainzScrobbleFlow(t *testing.T) {
 		t.Fatalf("bad-token connect code = %q", e.Code)
 	}
 
-	// An unreachable service is the typed 502, not a token rejection.
-	dead := httptest.NewServer(http.NotFoundHandler())
-	dead.Close()
+	// An unreachable service is the typed 502, not a token rejection. Port
+	// 1, as a parallel test's server can be handed a port just closed.
 	resp = h.putJSON(t, "/api/v1/users/me/scrobblers/listenbrainz", map[string]any{
-		"token": "tok-good", "apiUrl": dead.URL,
+		"token": "tok-good", "apiUrl": "http://127.0.0.1:1",
 	})
 	if resp.StatusCode != 502 {
 		t.Fatalf("unreachable connect status = %d, want 502", resp.StatusCode)

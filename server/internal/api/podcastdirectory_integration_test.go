@@ -112,11 +112,10 @@ func TestPodcastDirectoryThrottleIsDirectoryUnavailable(t *testing.T) {
 
 func TestPodcastDirectoryUnreachableIsTyped(t *testing.T) {
 	t.Parallel()
-	directory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	// Port 1, as a parallel test's server can be handed a port just closed.
 	h := newHarnessWith(t, func(cfg *service.Config) {
-		cfg.PodcastDirectoryBase = directory.URL
+		cfg.PodcastDirectoryBase = "http://127.0.0.1:1"
 	})
-	directory.Close()
 
 	resp := get(t, h.ts, "/api/v1/podcasts/directory?query=unreachable", h.token)
 	if resp.StatusCode != 502 {

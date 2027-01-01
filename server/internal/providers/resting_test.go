@@ -22,11 +22,11 @@ func restOf(c *core, srv *httptest.Server) (rest hostRest) {
 	return rest
 }
 
-// endRest moves the rest of srv's host into the past, as if it had run out.
-func endRest(c *core, srv *httptest.Server) {
+// endRest moves host's rest into the past, as if it had run out.
+func endRest(c *core, host string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	h := c.hosts[srv.Listener.Addr().String()]
+	h := c.hosts[host]
 	if h == nil {
 		return
 	}
@@ -66,14 +66,14 @@ func TestAHostRestsAfterThreeFailures(t *testing.T) {
 	}
 
 	// Another host of its own is refused as well, and the source is still
-	// one row: the longest rest.
-	gone := httptest.NewServer(http.NotFoundHandler())
-	gone.Close()
+	// one row: the longest rest. Port 1, as a parallel test's server can be
+	// handed a port just closed.
+	const gone = "127.0.0.1:1"
 	for n := range 4 {
 		if n == 3 {
 			endRest(c, gone)
 		}
-		_, _, _ = c.get(t.Context(), gone.URL+"/x", 0)
+		_, _, _ = c.get(t.Context(), "http://"+gone+"/x", 0)
 	}
 	now := rests.Now(time.Now())
 	if len(now) != 1 || now[0].Source != "deezer" || now[0].Reason != "the connection was refused" ||
@@ -81,12 +81,12 @@ func TestAHostRestsAfterThreeFailures(t *testing.T) {
 		t.Fatalf("resting now: %+v, want deezer alone, by the refused host's two minutes", now)
 	}
 	c.mu.Lock()
-	delete(c.hosts, gone.Listener.Addr().String())
+	delete(c.hosts, gone)
 	c.mu.Unlock()
 
 	// Each failure past a rest doubles it, to half an hour.
 	for _, want := range []time.Duration{2, 4, 8, 16, 30, 30} {
-		endRest(c, srv)
+		endRest(c, srv.Listener.Addr().String())
 		was := restOf(c, srv)
 		if got := rests.Now(time.Now()); len(got) != 1 || got[0].Reason != "answered 502" {
 			t.Fatalf("a rest just run out shows %+v, want it until the next request settles it", got)
@@ -101,7 +101,7 @@ func TestAHostRestsAfterThreeFailures(t *testing.T) {
 			t.Fatalf("it rests for %v, want %v", got, want*time.Minute)
 		}
 	}
-	endRest(c, srv)
+	endRest(c, srv.Listener.Addr().String())
 	if err := ask(200); err != nil {
 		t.Fatal(err)
 	}

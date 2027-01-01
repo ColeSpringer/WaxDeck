@@ -63,7 +63,7 @@ func TestARefusalIsSaidOnceAMonthWhateverTheInbox(t *testing.T) {
 // can name it.
 func TestAnAddressWithoutAHostIsRefused(t *testing.T) {
 	e := newEnv(t)
-	dead := deadAddress(t)
+	dead := deadAddress
 	hostless := "http://user:pw@" + dead[strings.LastIndexByte(dead, ':'):] + "/feed?token=T"
 	ack := e.change("phone", []string{hostless}, nil)
 	if !slices.Equal(ack.UpdateURLs, [][2]string{{hostless, ""}}) {

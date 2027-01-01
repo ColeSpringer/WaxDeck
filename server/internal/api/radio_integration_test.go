@@ -714,10 +714,17 @@ func TestRadioDirectorySearch(t *testing.T) {
 	if e.Codec == nil || *e.Codec != "MP3" || e.BitrateKbps == nil || *e.BitrateKbps != 192 {
 		t.Fatalf("entry codec = %+v", e)
 	}
+}
 
-	// An unreachable directory answers the typed 502.
-	directory.Close()
-	resp = get(t, h.ts, "/api/v1/radio/directory?query=jazz", h.token)
+func TestRadioDirectoryUnreachableIsTyped(t *testing.T) {
+	t.Parallel()
+	// Port 1, as a parallel test's server can be handed a port just closed.
+	h := newHarnessWith(t, func(cfg *service.Config) {
+		cfg.AllowPrivateRadioHosts = true
+		cfg.RadioDirectoryBase = "http://127.0.0.1:1"
+	})
+
+	resp := get(t, h.ts, "/api/v1/radio/directory?query=jazz", h.token)
 	if resp.StatusCode != 502 {
 		t.Fatalf("unreachable directory status = %d, want 502", resp.StatusCode)
 	}

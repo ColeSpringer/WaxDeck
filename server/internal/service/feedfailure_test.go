@@ -57,17 +57,9 @@ func feedHost(t *testing.T) *httptest.Server {
 	return ts
 }
 
-// closedAddress is a loopback address nothing listens on.
-func closedAddress(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	return addr
-}
+// closedAddress is a loopback address nothing listens on. Not a port opened
+// and closed again: a parallel test's server can be handed that one.
+const closedAddress = "127.0.0.1:1"
 
 func openFeedClients(t *testing.T, allowPrivate bool) (context.Context, *Library) {
 	t.Helper()
@@ -85,7 +77,7 @@ func openFeedClients(t *testing.T, allowPrivate bool) (context.Context, *Library
 func TestFeedFailureReasonOfTheRealClients(t *testing.T) {
 	t.Parallel()
 	host := feedHost(t)
-	dead := "http://" + closedAddress(t)
+	dead := "http://" + closedAddress
 	ctx, svc := openFeedClients(t, true)
 	_, guarded := openFeedClients(t, false)
 
@@ -304,15 +296,9 @@ func TestAFeedFailureLogsItsCause(t *testing.T) {
 	host := feedHost(t)
 	tlsHost := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(tlsHost.Close)
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	refused := "http://" + closed.Addr().String()
-	closed.Close()
 	for _, c := range []struct{ url, cause string }{
 		{host.URL + "/status/503?token=s3cr3t", `cause="status 503"`},
-		{refused + "/s3cr3t/feed.xml", "cause=dial"},
+		{"http://" + closedAddress + "/s3cr3t/feed.xml", "cause=dial"},
 		{tlsHost.URL + "/s3cr3t/feed.xml", "cause=tls"},
 	} {
 		before := len(logged.String())
