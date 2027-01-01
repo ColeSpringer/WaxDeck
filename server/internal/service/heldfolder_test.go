@@ -11,7 +11,7 @@ import (
 	"github.com/colespringer/waxlabel/tag"
 )
 
-const idsOut = ": the release's MusicBrainz ids are not in the files of what was approved, so a song moved to another folder can leave the album: "
+const idsOut = ": the release's MusicBrainz ids are not in the files of what was approved: "
 
 // bulk approves songs to a release, each an entry of its own, in one bulk
 // decision.
@@ -50,9 +50,11 @@ func (r *joinRig) filed(when string, songs ...string) {
 
 // A Topic channel's songs of one album, delivered under its names into one
 // folder, with no copy in the library: approved one by one or in a bulk, the
-// first perhaps the day it came. While some wait none of their files is written,
-// and the decisions say what is not done. The last brings the release to all of
-// them, in every file, so that moved into place they are one album, which a song
+// first perhaps the day it came. While some wait none of their files is written.
+// Where the first came alone it has the release, which each of the others takes as it
+// is approved. Else the decisions say what is not done, and the last brings the
+// release to all of
+// them, in every file. Moved into place they are one album, which a song
 // of another channel joins. Each taken back, in any order, has its own file
 // again, and when none is approved any more the album is of no release.
 func TestTheLastOfAFoldersSongsBringsTheReleaseToAll(t *testing.T) {
@@ -86,9 +88,9 @@ func TestTheLastOfAFoldersSongsBringsTheReleaseToAll(t *testing.T) {
 			for _, n := range left {
 				came[n] = r.tags(n)
 			}
-			waits := "Album: the album has songs that were not approved here, so the release is not recorded on it. Rematch the album to match them all"
+			waits := []string{"Album: the album has songs that were not approved here, so the release is not recorded on it. Rematch the album to match them all"}
 			if first {
-				waits = "Album" + idsOut + "not all of the album's other files name them"
+				waits = nil
 			}
 			if bulk {
 				for i, d := range r.bulk(r.facted, left...) {
@@ -102,7 +104,7 @@ func TestTheLastOfAFoldersSongsBringsTheReleaseToAll(t *testing.T) {
 				}
 			}
 			for i, n := range left {
-				want := []string{waits}
+				want := waits
 				if i == len(left)-1 {
 					want = nil
 				}
@@ -137,8 +139,10 @@ func TestTheLastOfAFoldersSongsBringsTheReleaseToAll(t *testing.T) {
 					r.untouched(when, files)
 					if len(rest) > 0 {
 						r.filed(when, rest...)
+						r.inSync(when, rest...)
+					} else {
+						r.inSync(when, order...)
 					}
-					r.inSync(when, order...)
 					r.scan(true)
 				}
 			}
@@ -151,78 +155,40 @@ func TestTheLastOfAFoldersSongsBringsTheReleaseToAll(t *testing.T) {
 	}
 }
 
-// A rip Picard tagged, one file of it away while a channel's song is approved, or
-// the server stopped between the join and the ids: the song's file names nothing,
-// which is said. The next song approved brings the ids into both, and the rip is
-// what it was.
-func TestIDsLeftOutOfOneSongComeWithTheNext(t *testing.T) {
+// A rip Picard tagged, one file of it away while a channel's song is approved: the
+// song's file has the ids all the same, with nothing to say, and the next one's too.
+// The rip is what it was.
+func TestAFileOfTheRipThatIsAwayKeepsNoIDsOut(t *testing.T) {
 	t.Parallel()
-	for _, how := range []string{"a file away", "a stop"} {
-		t.Run(how, func(t *testing.T) {
-			t.Parallel()
-			r := newJoinRig(t)
-			r.owned("CDs/Band/Album", releaseIDs, "One", "Bonus")
-			songs := []string{"Two", "Three", "Four"}
-			for _, n := range songs {
-				r.put(n+" Channel", n, delivered(n+" Channel", "", n))
-			}
-			r.scan(true)
-			album, files := r.album("One"), r.bytes("One", "Bonus")
-			came, before := r.allTags(songs...), r.whole(album)
-			away := string(r.item("Bonus").Path)
-			two := r.entry(r.release("Two"), "Two")
-			if how == "a file away" {
-				r.must(os.Rename(away, away+".away"))
-				r.scan(false)
-				d, err := r.tryApprove(two)
-				r.must(err)
-				if got := told(d.warnings); len(got) != 1 || !strings.HasPrefix(got[0], "Album"+idsOut) {
-					t.Errorf("a file away, the approval said %q", got)
-				}
-				r.must(os.Rename(away+".away", away))
-				r.scan(true)
-			} else {
-				r.svc.Ingest.joinStepHook = func(what string) error {
-					if what == "ids" {
-						return fmt.Errorf("the server stopped")
-					}
-					return nil
-				}
-				if _, err := r.tryApprove(two); err == nil {
-					t.Fatal("nothing stopped")
-				}
-				r.goOn()
-			}
-			if got := r.file("Two", tag.MBReleaseID); got != "" {
-				t.Fatalf("Two's file names %q already", got)
-			}
-			three := r.approve(r.release("Three"), "Three")
-			if how == "a stop" {
-				// Two is nobody's decision yet.
-				if got, want := told(three.warnings), []string{"Album" + idsOut + "not all of the album's other files name them"}; !slices.Equal(got, want) {
-					t.Errorf("beside a stopped one, the approval said %q, want %q", got, want)
-				}
-				_, err := r.tryApprove(two)
-				r.must(err)
-			} else {
-				r.quiet("the next", three.warnings)
-			}
-			r.filed("two approved", "One", "Bonus", "Two", "Three")
-			four := r.approve(r.release("Four"), "Four")
-			r.quiet("the last", four.warnings)
-			all := []string{"One", "Bonus", "Two", "Three", "Four"}
-			r.move(songs...)
-			r.scan(true)
-			r.filed("moved into place, read again", all...)
-			r.untouched("approved", files)
-			for _, d := range []decided{{id: two}, four, three} {
-				r.quiet("an undo", r.undo(d))
-			}
-			r.scan(true)
-			r.same("undone", came, album, before)
-			r.untouched("undone", files)
-		})
+	r := newJoinRig(t)
+	r.owned("CDs/Band/Album", releaseIDs, "One", "Bonus")
+	songs := []string{"Two", "Three"}
+	for _, n := range songs {
+		r.put(n+" Channel", n, delivered(n+" Channel", "", n))
 	}
+	r.scan(true)
+	album, files := r.album("One"), r.bytes("One", "Bonus")
+	came, before := r.allTags(songs...), r.whole(album)
+	away := string(r.item("Bonus").Path)
+	r.must(os.Rename(away, away+".away"))
+	r.scan(false)
+	two := r.approve(r.release("Two"), "Two")
+	r.quiet("a file away, the approval", two.warnings)
+	r.filed("a file away", "One", "Two")
+	r.must(os.Rename(away+".away", away))
+	r.scan(true)
+	three := r.approve(r.release("Three"), "Three")
+	r.quiet("the next", three.warnings)
+	r.move(songs...)
+	r.scan(true)
+	r.filed("moved into place, read again", "One", "Bonus", "Two", "Three")
+	r.untouched("approved", files)
+	for _, d := range []decided{two, three} {
+		r.quiet("an undo", r.undo(d))
+	}
+	r.scan(true)
+	r.same("undone", came, album, before)
+	r.untouched("undone", files)
 }
 
 // What an account that is no administrator can do nothing about it is not told to
@@ -235,12 +201,6 @@ func TestOnlyAnAdministratorIsToldWhatOnlyOneCanDo(t *testing.T) {
 		advice  string
 	}{
 		"songs nobody approved": {func(r *joinRig) {}, "Album: the album has songs that were not approved here, so the release is not recorded on it", ". Rematch the album to match them all"},
-		"beside a rip that names nothing": {func(r *joinRig) {
-			r.owned("CDs/Band/Album", nil, "One")
-			r.scan(true)
-			r.known("One")
-		}, "Album: it stays beside the library's album of this release while other songs of its folder have its names. It joins once they are approved too",
-			", or once you move it into place and rematch it"},
 		"a second copy": {func(r *joinRig) { r.owned("CDs/Band/Album", releaseIDs, "M Two") },
 			`Album: the library's album of this release already has "Two", so what was approved stays beside it`,
 			". Delete the copies you do not want, then rematch to put the rest together"},
@@ -271,10 +231,10 @@ func TestOnlyAnAdministratorIsToldWhatOnlyOneCanDo(t *testing.T) {
 	}
 }
 
-// One of a folder's songs is never approved, a live version say, so the other
-// waits beside a rip that names nothing. Moved into place and matched again, as
-// the decision says, it joins.
-func TestASongMovedIntoPlaceJoinsWithoutItsFolder(t *testing.T) {
+// One of a folder's songs is never approved, a live version say. The other joins a
+// rip that names nothing without it, and stays there matched again and moved into
+// place.
+func TestASongJoinsWithoutItsFolder(t *testing.T) {
 	t.Parallel()
 	r := newJoinRig(t)
 	r.owned("CDs/Band/Album", nil, "One")
@@ -282,13 +242,13 @@ func TestASongMovedIntoPlaceJoinsWithoutItsFolder(t *testing.T) {
 		r.put("Band Topic/Album", n, delivered("Band", "Album", n))
 	}
 	r.scan(true)
-	album := r.known("One")
+	album, want := r.known("One"), map[string]bool{"One": true, "Two": true, "Late": false}
 	r.approve(r.release("Two"), "Two")
-	r.on("approved", album, map[string]bool{"One": true, "Two": false, "Late": false})
+	r.on("approved", album, want)
+	r.approve(r.release("Two"), "Two")
+	r.on("matched again", album, want)
 	r.move("Two")
-	r.scan(true)
-	r.approve(r.release("Two"), "Two")
-	r.on("moved into place and matched again", album, map[string]bool{"One": true, "Two": true, "Late": false})
+	r.on("moved into place", album, want)
 }
 
 // A rip with one song gone from disk, approved: no id goes into its files, which
@@ -406,12 +366,10 @@ func TestASongApprovedTwiceKeepsWhatItsFileSaid(t *testing.T) {
 }
 
 // A folder's songs approved one by one beside a rip whose files name nothing,
-// one of them before the others came: a fold of the folder is all that holds
-// them on the rip's album, and led the later ones there by itself. Taken back in
-// any order they stay while one that is approved rests on it, which is said of
-// one that was not there before its approval, and leave together with the last. A
-// person's own fold into the album stays.
-func TestAFoldersSongsLeaveARipThatNamesNothingTogether(t *testing.T) {
+// one of them before the others came: each joins the rip's album by itself, and
+// taken back in any order leaves it by itself. A person's own merge into the album
+// stays.
+func TestAFoldersSongsLeaveARipThatNamesNothingOneByOne(t *testing.T) {
 	t.Parallel()
 	for _, order := range [][]string{{"Two", "Three", "Four"}, {"Four", "Three", "Two"}, {"Three", "Two", "Four"}} {
 		t.Run(fmt.Sprint(order), func(t *testing.T) {
@@ -433,23 +391,18 @@ func TestAFoldersSongsLeaveARipThatNamesNothingTogether(t *testing.T) {
 				r.put("Band Topic/Album", n, delivered("Band", "Album", n))
 			}
 			r.scan(true)
+			on := map[string]bool{"One": true, "Bonus": true, "Two": true, "Three": false, "Four": false}
 			for _, n := range []string{"Three", "Four"} {
+				r.on(n+" waits", album, on)
 				came[n] = r.tags(n)
 				approvals[n] = r.approve(r.release(n), n)
+				on[n] = true
 			}
-			all := map[string]bool{"One": true, "Bonus": true, "Two": true, "Three": true, "Four": true}
-			r.on("approved", album, all)
-			for i, n := range order {
-				var want []string
-				if i < 2 && n == "Two" {
-					want = []string{r.name(n) + ": it stays on the album, where its own names and folder put it"}
-				} else if i == 2 {
-					all = map[string]bool{"One": true, "Bonus": true, "Two": false, "Three": false, "Four": false}
-				}
-				if said := r.undo(approvals[n]); !slices.Equal(said, want) {
-					t.Errorf("undoing %s said %q, want %q", n, said, want)
-				}
-				r.on(n+" undone", album, all)
+			r.on("approved", album, on)
+			for _, n := range order {
+				r.quiet("undoing "+n, r.undo(approvals[n]))
+				on[n] = false
+				r.on(n+" undone", album, on)
 				r.same(n+" undone", map[string]string{n: came[n]}, "", "")
 			}
 			r.recorded("all undone", "", order...)

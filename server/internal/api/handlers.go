@@ -1507,6 +1507,9 @@ func (s *Server) itemJSON(d service.ItemDetail) Item {
 	if d.ISRC != "" {
 		it.Isrc = new(d.ISRC)
 	}
+	if d.Advisory != "" {
+		it.Advisory = new(ItemAdvisory(d.Advisory))
+	}
 	it.ArtSource = s.artSourceJSON(d.ArtSource)
 	return it
 }

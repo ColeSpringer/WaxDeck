@@ -8,17 +8,17 @@ import (
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
 
-// repointHomePins moves every account's home pins along moves and tells
-// the accounts whose pins changed.
-func (l *core) repointHomePins(ctx context.Context, moves []wdb.PinMove) error {
+// repointHomePins moves the home pins of accounts along moves and tells
+// those whose pins changed, which it answers.
+func (l *core) repointHomePins(ctx context.Context, moves []wdb.PinMove) ([]string, error) {
 	pinners, err := l.db.RepointPins(ctx, moves)
 	if err != nil {
-		return &Error{Kind: KindInternal, Err: err}
+		return nil, &Error{Kind: KindInternal, Err: err}
 	}
 	for _, id := range pinners {
 		l.emitUserEvent(ctx, id, eventPrefs, "")
 	}
-	return nil
+	return pinners, nil
 }
 
 // repointMerged moves the home pins of every entity a write merged away
@@ -33,7 +33,7 @@ func (l *core) repointMerged(ctx context.Context, merges []model.EntityMerge) {
 		}
 		moves = append(moves, wdb.PinMove{From: apiPID(prefix, m.Loser), To: apiPID(prefix, m.Survivor)})
 	}
-	if err := l.repointHomePins(ctx, moves); err != nil {
+	if _, err := l.repointHomePins(ctx, moves); err != nil {
 		l.log.Warn("moving the home pins of merged entities", "err", err)
 	}
 }

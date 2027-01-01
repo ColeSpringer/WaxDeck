@@ -50,10 +50,9 @@ Accounts are managed in the admin console (People) or over the API.
 Wherever you say what an account may do (editing one, making one, an
 invite, approving a request), **What they may do** offers **Member**,
 **Child** and **Administrator**. **Child** sets no explicit content, no
-deleting, downloading, or uploading, no shared outputs or podcast
-management, and a deny rule for advisory-tagged tracks, and everything
-it set stays editable. Kids mode is administrator-configured - there is
-no separate kid-facing app. Every account has a role (`admin` or
+deleting, downloading, or uploading, and no shared outputs or podcast
+management, and everything it set stays editable. Kids mode is
+administrator-configured - there is no separate kid-facing app. Every account has a role (`admin` or
 `user`), library visibility (every library, or an explicit set), and a
 set of permission toggles:
 
@@ -75,16 +74,19 @@ set of permission toggles:
   bytes; that is what direct play is.
 - **Delete** - delete visible library items to the trash. Permanent
   deletion is always admin-only.
-- **Explicit content** - see and play content flagged explicit.
-  Podcasts carry the feed's own flag; turning this off hides flagged
-  shows and episodes. Music mostly has no canonical explicit flag, so
-  the honest music-side control is a tag rule (below).
+- **Explicit content** - see and play content marked explicit. Turning
+  this off hides every song marked so and every podcast show and episode
+  its feed flags, and an album or an artist with nothing else to show. A
+  song is marked by its file (an `ITUNESADVISORY` tag, or an MP4's
+  rating) or by you, in the metadata editor. Many files say nothing and
+  no match fills it in, so a song nobody marked stays visible.
 - **Shared outputs** - control shared device endpoints (cast targets,
   DLNA renderers, the jukebox). A user's own devices are always
   theirs to control.
 - **Manage podcasts** - subscribe, unsubscribe, and trigger episode
   fetches. Off leaves existing subscriptions playable but frozen.
-- **Tag allow / deny lists** - visibility rules over custom tags.
+- **Tag allow / deny lists** - visibility rules over custom tags, never
+  over a field the catalog keeps itself (genre, or the explicit mark).
   A deny rule hides items matching it; an allow list, when set, shows
   only items matching every rule. An item without the rule's tag
   passes a deny rule, which is exactly how a deny list should read.
@@ -522,6 +524,36 @@ naming it there.
 Things worth knowing before you take the upgrade this note is
 attached to:
 
+- **Before you upgrade, write out what your files still owe.** What was
+  corrected with **Write tags to files** off, or while a library was
+  read-only, is in the old catalog alone, and the new one is made from
+  the files. Make a read-only library writable, then run the fix of
+  **File tags out of sync with the catalog** on the Library health screen.
+  What it writes comes back with the first scan: titles, credits, genres
+  and ids. It leaves album covers, the sort names of albums and artists,
+  and lyrics, so save those again in their own editors with writing on.
+  Some things no file holds and nothing brings back: chapters typed for an
+  audiobook, locks, merges, an album's medium, a release group's type and
+  a picture chosen for an artist.
+- **Before you upgrade, take out what you want to keep.** Each user
+  exports their playlists, a static one with **Export M3U** and a smart
+  one with **Export as NSP**, which keeps the rules NSP can carry and
+  names the rest first, and their podcast subscriptions
+  (**Export OPML**), to bring back through **Import playlist** and
+  **Import OPML** once the new catalog has scanned. A rule on Year
+  comes back on Original year, which is what NSP means by it. Note down your
+  organize profiles, and save a genre tree you changed: what
+  `GET /api/v1/admin/genre-tree` answers goes back as it is with a
+  `PUT`. Decide every entry waiting in the review queue, and discard the
+  uploads you do not want: an upload or a download not yet imported
+  waits in the data directory's `staging` folder. Empty the trash, or
+  restore what you want from it: a file left there stays in its
+  library's `.waxbin-trash` folder, which the new catalog neither lists
+  nor empties. Clear each device's downloads (**Manage downloads**,
+  **Clear all**): the new catalog numbers every item afresh, so nothing
+  a device downloaded carries over, and the old copies are not reclaimed
+  on their own (afterwards, **Forget this server...** on the app's
+  server address screen drops them).
 - **The server database starts over.** The baseline of `waxdeck.db`
   moved, and it has no reset flag: the server stops with `db: this
   database was created by a different pre-release schema baseline` until
@@ -555,24 +587,6 @@ attached to:
   in `deploy/.env`, run `make up`, remove the line and run `make up`
   again. The flag does nothing to a catalog that is current. The old
   catalog is set aside as `<catalog>.stale-<ts>.bak`.
-- **Before you upgrade, take out what you want to keep.** Each user
-  exports their playlists, a static one with **Export M3U** and a smart
-  one with **Export as NSP**, which keeps the rules NSP can carry and
-  names the rest first, and their podcast subscriptions
-  (**Export OPML**), to bring back through **Import playlist** and
-  **Import OPML** once the new catalog has scanned. Note down your
-  organize profiles, and save a genre tree you changed: what
-  `GET /api/v1/admin/genre-tree` answers goes back as it is with a
-  `PUT`. Decide every entry waiting in the review queue, and discard the
-  uploads you do not want: an upload or a download not yet imported
-  waits in the data directory's `staging` folder. Empty the trash, or
-  restore what you want from it: a file left there stays in its
-  library's `.waxbin-trash` folder, which the new catalog neither lists
-  nor empties. Clear each device's downloads (**Manage downloads**,
-  **Clear all**): the new catalog numbers every item afresh, so nothing
-  a device downloaded carries over, and the old copies are not reclaimed
-  on their own (afterwards, **Forget this server...** on the app's
-  server address screen drops them).
 - **Every client starts over.** Sign in again, make new app passwords
   for Subsonic and gpodder apps, and download again what you want
   offline.
@@ -589,23 +603,31 @@ attached to:
   `/data/backups` of the data volume, where nothing lists them: copy the
   ones you want into the new folder and delete the rest.
 - **Rebuild the `waxbin` CLI from the new pin.** Its socket protocol is
-  27, and a CLI built before the upgrade does not connect.
-- **A book renamed and organized after it was sent again** is a case
-  of the other encodings kept elsewhere above: they stayed where they
-  stood, so delete them first.
-- **Libraries are rescanned on a timer.** The library watcher scans
-  each library whole 30 minutes after its last whole scan, whatever ran
-  it, as a backstop for events it misses, which on a network share
-  stats every file. `WAXDECK_LIBRARY_RESCAN_MINUTES` sets the interval
-  and 0 turns it off.
+  29, and a CLI built before the upgrade does not connect.
+- **Some albums come back as one, some elsewhere.** Songs by "A" and by
+  "A feat. B" in one folder are one album under A, where they used to be
+  two. An album whose files carry the compilation flag and no album
+  artist is under Various Artists, a best-of by one artist included: give
+  it an album artist to have it under theirs. An album in two folders
+  stays two until you organize it or merge it.
+- **Explicit songs are hidden where explicit content is off.** The
+  account switch covers songs now, by what their files say or what you
+  mark in the metadata editor, and not podcasts alone. A tag rule on
+  `ITUNESADVISORY`, which used to do this for music, can no longer be
+  saved.
+- **A custom provider is sent `catalogNumbers`.** The list takes the
+  place of `catalogNumber`, since a release can have several. Change a
+  provider of your own that reads it.
 
 ## Catalog check and repair
 
 The catalog keeps some values derived from its own records: the search
 index, the artist, genre and release-group totals, sort keys and the
 sort spellings albums, release groups and artists take from their
-tracks, book lengths and ISBN keys, album and release years, covers
-read from files, and playlist positions.
+tracks, book lengths and ISBN keys, album and release years, each
+album's artist, label, barcode, catalog number, country and medium,
+original release dates, each track's composers, covers read from files,
+and playlist positions.
 **Catalog check**, at the end of the Health screen (administrators
 only), compares each with a fresh count and lists what disagrees (for
 the search index, the items it has no entry for and the entries with no
@@ -689,8 +711,9 @@ leaves out its genres only; the identity lookups still run.
 
 **Last run** shows what the newest finished pass looked up and what some
 source answered, walk by walk, how many lookups a failing source left
-owed for the next pass, and which phases stopped early because every
-source serving them failed three times in a row, and with tag
+owed for the next pass, how many MusicBrainz gave no answer to, which no
+walk counts and a later pass asks, and which phases stopped early because
+every source serving them failed three times in a row, and with tag
 write-back on, how many files a read-only library kept unwritten and
 how many files wait on an album or release-group id, which goes on
 every member file in one pass or none.

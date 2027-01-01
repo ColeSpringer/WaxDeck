@@ -1,6 +1,14 @@
 {
   "@@locale": "en",
   "@@x-template": "en.arb",
+  "healthCatalogAlbumArtists": "Album artists out of date",
+  "@healthCatalogAlbumArtists": {
+    "description": "Row of the catalog check counting albums whose album artist is not the one most of their tracks state."
+  },
+  "healthCatalogAlbumDetails": "Album details out of date",
+  "@healthCatalogAlbumDetails": {
+    "description": "Row of the catalog check counting albums whose label, barcode, catalog number, country or medium is not what their tracks and edits give."
+  },
   "healthCatalogAlbumYears": "Album years out of date",
   "@healthCatalogAlbumYears": {
     "description": "Row of the catalog check counting albums whose year is not the one their tracks give."
@@ -31,6 +39,10 @@
   "@healthCatalogClean": {
     "description": "Result of a catalog check that found nothing out of step and nothing to tidy."
   },
+  "healthCatalogComposers": "Composers out of date",
+  "@healthCatalogComposers": {
+    "description": "Row of the catalog check counting tracks whose composers, stored one by one, are not the ones their composer text names."
+  },
   "healthCatalogCovers": "Covers out of date",
   "@healthCatalogCovers": {
     "description": "Row of the catalog check counting items whose cover from their files is not the picture those files now hold."
@@ -50,6 +62,10 @@
   "healthCatalogMissingFromSearch": "Items search cannot find",
   "@healthCatalogMissingFromSearch": {
     "description": "Row of the catalog check counting items with no search index entry."
+  },
+  "healthCatalogOriginalDates": "Original dates out of date",
+  "@healthCatalogOriginalDates": {
+    "description": "Row of the catalog check counting release groups whose original release date is not what their tracks and edits give."
   },
   "healthCatalogOrphanSearchRows": "Search entries with no item",
   "@healthCatalogOrphanSearchRows": {

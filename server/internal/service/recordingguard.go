@@ -117,8 +117,8 @@ func splitHeldRecordingIDs(ctx context.Context, lib *waxbin.Library, batch []mod
 			delete(fields, recordingIDField)
 			held = append(held, model.ItemFieldEdit{ItemPID: e.ItemPID, Fields: map[string]string{recordingIDField: id}})
 		}
-		if len(fields) > 0 {
-			rest = append(rest, model.ItemFieldEdit{ItemPID: e.ItemPID, Fields: fields})
+		if len(fields) > 0 || e.Album.Named() {
+			rest = append(rest, model.ItemFieldEdit{ItemPID: e.ItemPID, Fields: fields, Album: e.Album})
 		}
 	}
 	return rest, held, nil

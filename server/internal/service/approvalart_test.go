@@ -445,7 +445,7 @@ func TestApprovalKeepsCoversItMayNotReplace(t *testing.T) {
 			}},
 		{"a locked thumbnail", approvalSetup{origin: model.SourceYouTube, picture: thumbnailPNG(t, 200)},
 			func(t *testing.T, f approvalFixture) {
-				if _, err := f.svc.lib.SetArtLock(f.ctx, model.ArtTrack, f.it.PID, model.ArtRoleFront, true); err != nil {
+				if _, err := f.svc.lib.SetArtLock(f.ctx, model.ArtTrack, f.it.PID, model.ArtRoleFront, true, waxbin.LockOptions{}); err != nil {
 					t.Fatal(err)
 				}
 			}},
@@ -818,13 +818,15 @@ func TestATakenBackItemDropsTheFrontAnEarlierApprovalKept(t *testing.T) {
 const priorRelease = "1f2e3d4c-5b6a-4789-8a7b-6c5d4e3f2a1b"
 
 // approvalTrack is one file of a multi-track fixture; other places it in
-// a second library, picture is its front picture, none when nil, and tags
-// are what it carries beside its title, artist and album.
+// a second library, picture is its front picture, none when nil, tags are
+// what it carries beside its title, artist and album, and codec is FLAC
+// when empty.
 type approvalTrack struct {
 	title, album string
 	other        bool
 	picture      []byte
 	tags         map[string]string
+	codec        fixtures.Codec
 }
 
 type tracksFixture struct {
@@ -868,7 +870,7 @@ func openApprovalTracksWith(t *testing.T, covers *fakeReleaseCovers, with func(*
 			}
 			maps.Copy(tags, tr.tags)
 			paths, err := fixtures.Generate(dir, fixtures.Spec{
-				Name: fmt.Sprintf("cut%02d", i), Codec: fixtures.CodecFLAC, Duration: time.Second, Tags: tags,
+				Name: fmt.Sprintf("cut%02d", i), Codec: cmp.Or(tr.codec, fixtures.CodecFLAC), Duration: time.Second, Tags: tags,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -2123,10 +2125,10 @@ func TestASecondApprovalKeepsAnArtistIDThatIsNotTheFirstOnes(t *testing.T) {
 	})
 }
 
-// An artist id a person set or cleared in the artist editor after the
-// approval renamed the artist stays as they left it when the approval is
-// undone: the revert gives back no id the nightly pass gave it before.
-func TestARevertLeavesAnArtistIDAHandChangedSince(t *testing.T) {
+// An id a person set or cleared in the artist editor after the approval renamed
+// the artist was of the release's: undone, the song's own artist has the name and
+// the id it had before, as the nightly pass gave it.
+func TestARevertGivesAnArtistItsIDOverOneTypedSince(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name, id string
@@ -2156,8 +2158,8 @@ func TestARevertLeavesAnArtistIDAHandChangedSince(t *testing.T) {
 				t.Fatalf("revert: %v", err)
 			}
 			artist := creditedArtist(t, f.ctx, f.svc, f.it.PID, "Test Ensemble")
-			if got, row := artistID(t, f.ctx, f.svc, artist); got != c.id || row == nil || row.Source != model.SourceUser {
-				t.Errorf("Test Ensemble's id after the revert = %q (%+v), want the person's, %q", got, row, c.id)
+			if got, row := artistID(t, f.ctx, f.svc, artist); got != trackArtistID || row == nil || row.Source != model.SourceEnrichment || row.Locked {
+				t.Errorf("Test Ensemble's id after the revert = %q (%+v), want its own, %s", got, row, trackArtistID)
 			}
 		})
 	}
@@ -2226,7 +2228,7 @@ func TestARevertGivesASplitCreditBackAsItRead(t *testing.T) {
 			t.Parallel()
 			f := openApprovalFixture(t, approvalSetup{covers: &fakeReleaseCovers{}, artists: []string{c.file}})
 			if c.locked {
-				if err := f.svc.lib.Lock(f.ctx, f.it.PID, "artist"); err != nil {
+				if err := f.svc.lib.Lock(f.ctx, f.it.PID, waxbin.LockOptions{}, "artist"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2371,20 +2373,20 @@ const (
 )
 
 // approved is a release with every fact MusicBrainz knows of one: two
-// discs, the first of two tracks and the second, titled, of five, on which
+// discs, a CD of two tracks and a DVD, titled, of five, on which
 // titles are paired in turn.
 func approvedFacts(titles ...string) reviewCandidateDoc {
 	c := candidateOver(approvedRelease, approvedGroup, titles...)
 	c.Barcode, c.Label, c.CatalogNumber = "0-75992-74942-8", "Tidal Works; Breakwater", "TW019D"
-	c.Format, c.Country, c.ReleaseGroupType, c.MediaCount = "2xCD", "XW", "ep", 2
+	c.Format, c.Country, c.ReleaseGroupType, c.MediaCount = "CD + DVD-Video", "XW", "ep", 2
 	for i := range c.Pairings {
 		p := &c.Pairings[i]
 		p.RecordingMBID = fmt.Sprintf("8c3f6e40-ad5f-4071-9c2d-3e4f5a6b7c%02d", i)
 		if i%2 == 0 {
-			p.Disc, p.Position, p.TrackTotal = 1, 2, 2
+			p.Disc, p.Position, p.TrackTotal, p.Medium = 1, 2, 2, "CD"
 			continue
 		}
-		p.Disc, p.Position, p.TrackTotal, p.DiscSubtitle = 2, 3, 5, "Remixes"
+		p.Disc, p.Position, p.TrackTotal, p.DiscSubtitle, p.Medium = 2, 3, 5, "Remixes", "DVD-Video"
 		p.ISRCs = []string{"not a code", "gb-aye-67-00048"}
 	}
 	return c
@@ -2482,7 +2484,12 @@ func edition(info *read.EntityInfo) string {
 	return strings.Join([]string{info.Barcode, info.Label, info.CatalogNumber, info.Media, info.Country}, " | ")
 }
 
-const approvedEdition = approvedBarcode + " | Tidal Works; Breakwater | TW019D | 2xCD | XW"
+// approvedEdition is what an album of both discs of approvedFacts holds, and
+// approvedCD one of its first alone.
+const (
+	approvedEdition = approvedBarcode + " | Tidal Works; Breakwater | TW019D | CD; DVD-Video | XW"
+	approvedCD      = approvedBarcode + " | Tidal Works; Breakwater | TW019D | CD | XW"
+)
 
 func groupTypeOf(t *testing.T, ctx context.Context, svc *Library, pid model.PID) string {
 	t.Helper()
@@ -2568,6 +2575,9 @@ func TestAnApprovalFillsTheAlbumsEditionFacts(t *testing.T) {
 			t.Errorf("%s: totals = %d and %d of %d and %d discs, want each its own disc's, of 2",
 				when, one.TrackTotal, two.TrackTotal, one.DiscTotal, two.DiscTotal)
 		}
+		if one.Media != "CD" || two.Media != "DVD-Video" {
+			t.Errorf("%s: on %q and %q, want each on its own disc's medium", when, one.Media, two.Media)
+		}
 		if one.ISRC != "" || two.ISRC != approvedISRC {
 			t.Errorf("%s: isrc = %q and %q, want none and the first valid one", when, one.ISRC, two.ISRC)
 		}
@@ -2577,13 +2587,16 @@ func TestAnApprovalFillsTheAlbumsEditionFacts(t *testing.T) {
 	}
 	holds("approved")
 	album := f.item(t, 0).AlbumPID
-	for _, field := range []string{"barcode", "label", "catalog_number", "media", "country", "mbid"} {
+	for _, field := range []string{"barcode", "label", "catalog_number", "country", "mbid"} {
 		if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, field); row == nil || !row.Locked ||
 			row.Source != model.SourceEnrichment || row.Provider != reviewMatchProvider {
 			t.Errorf("album %s = %+v, want it MusicBrainz's, locked", field, row)
 		}
 	}
-	for _, field := range []string{"track_total", "disc_total", "isrc", model.TagLockField(discTitleKey)} {
+	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, "media"); row != nil {
+		t.Errorf("album media = %+v, want it left to the tracks", row)
+	}
+	for _, field := range []string{"track_total", "disc_total", "media", "isrc", model.TagLockField(discTitleKey)} {
 		if row := fieldRow(t, f.ctx, f.svc, f.items[1].PID, field); !row.Locked || row.Source != model.SourceEnrichment || row.Provider != reviewMatchProvider {
 			t.Errorf("%s = %+v, want it MusicBrainz's, locked", field, row)
 		}
@@ -2593,9 +2606,9 @@ func TestAnApprovalFillsTheAlbumsEditionFacts(t *testing.T) {
 		value string
 	}{
 		{tag.Barcode, approvedBarcode}, {tag.Label, "Tidal Works; Breakwater"}, {tag.CatalogNumber, "TW019D"},
-		{tag.ReleaseCountry, "XW"}, {tag.TrackTotal, "5"}, {tag.DiscTotal, "2"}, {tag.ISRC, approvedISRC}, {tag.DiscSubtitle, "Remixes"},
+		{tag.ReleaseCountry, "XW"}, {tag.TrackTotal, "5"}, {tag.DiscTotal, "2"}, {tag.Media, "DVD-Video"}, {tag.ISRC, approvedISRC}, {tag.DiscSubtitle, "Remixes"},
 	} {
-		if got := fileTag(t, f.paths[1], want.key); got != want.value {
+		if got := strings.Join(fileTags(t, f.paths[1], want.key), "; "); got != want.value {
 			t.Errorf("file %s = %q, want %q", want.key, got, want.value)
 		}
 	}
@@ -2617,6 +2630,64 @@ func TestAnApprovalFillsTheAlbumsEditionFacts(t *testing.T) {
 		if got := fileTag(t, f.paths[1], key); got != "" {
 			t.Errorf("file %s after the revert = %q, want none", key, got)
 		}
+	}
+}
+
+// A track says which medium of a CD and DVD set it is on, in its file too, and
+// the album each of them. An undo gives a file the medium it stated, or none.
+func TestAnApprovalSaysWhichMediumEachTrackIsOn(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, &fakeReleaseCovers{},
+		approvalTrack{title: "One", album: "Set", tags: map[string]string{"MEDIA": "Digital Media"}}, approvalTrack{title: "Two", album: "Set"})
+	wants := func(when, album string, tracks ...string) {
+		t.Helper()
+		for i, want := range tracks {
+			if it, file := f.item(t, i), fileTag(t, f.paths[i], tag.Media); it.Media != want || file != want {
+				t.Errorf("%s: track %d is on %q, and %q in its file, want %q", when, i, it.Media, file, want)
+			}
+		}
+		if got := albumFacts(t, f.ctx, f.svc, f.item(t, 0).AlbumPID).Media; got != album {
+			t.Errorf("%s: the album is on %q, want %q", when, got, album)
+		}
+	}
+	id, _ := f.approve(t, approvedFacts("One", "Two"), 0, 1)
+	wants("approved", "CD; DVD-Video", "CD", "DVD-Video")
+	f.revert(t, id)
+	wants("undone", "Digital Media", "Digital Media", "")
+	for i := range f.items {
+		if got := lockedFields(t, f.ctx, f.svc, f.items[i].PID); len(got) != 0 {
+			t.Errorf("track %d's locks after the undo = %v, want none", i, got)
+		}
+	}
+}
+
+// A song approved onto the wrong release and then onto one MusicBrainz names
+// no medium of goes back to the one its file came with, or to none.
+func TestAReleaseOfNoKnownMediumTakesBackAnEarlierApprovals(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string]string{"a file with one": "Vinyl", "a file with none": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tags := map[string]string{}
+			if own != "" {
+				tags["MEDIA"] = own
+			}
+			f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Before", tags: tags})
+			reads := func(when, want string) {
+				t.Helper()
+				if it, file := f.item(t, 0), fileTag(t, f.paths[0], tag.Media); it.Media != want || file != want {
+					t.Errorf("%s: on %q, and %q in its file, want %q", when, it.Media, file, want)
+				}
+			}
+			first, _ := f.approve(t, approvedFacts("One"), 0)
+			reads("the wrong release", "CD")
+			second, _ := f.approve(t, candidateOver(rematchRelease, rematchGroup, "One"), 0)
+			reads("the right one", own)
+			f.revert(t, second)
+			reads("one Revert", "CD")
+			f.revert(t, first)
+			reads("both", own)
+		})
 	}
 }
 
@@ -2654,7 +2725,7 @@ func TestAnApprovalKeepsAnAlbumFactAPersonSet(t *testing.T) {
 	edit(model.MergeAlbum, album, model.LockOn, map[string]string{"barcode": fileBarcode, "country": "", "mbid": priorRelease})
 	edit(model.MergeAlbum, album, model.LockOff, map[string]string{"label": "My Label"})
 	edit(model.MergeReleaseGroup, group, model.LockOn, map[string]string{"type": "single"})
-	if err := f.svc.lib.EditFields(f.ctx, f.items[1].PID, map[string]string{"isrc": "USRC17607839", "compilation": "true"}, waxbin.EditOptions{}); err != nil {
+	if err := f.svc.lib.EditFields(f.ctx, f.items[1].PID, map[string]string{"isrc": "USRC17607839", "compilation": "true", "media": "SACD"}, waxbin.EditOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.Editor.SetItemLocks(f.ctx, f.uc, apiPID(PrefixTrack, f.items[1].PID), []string{model.TagLockField(discTitleKey)}, true); err != nil {
@@ -2665,7 +2736,7 @@ func TestAnApprovalKeepsAnAlbumFactAPersonSet(t *testing.T) {
 	if one.AlbumPID != album || one.AlbumMBID != approvedRelease {
 		t.Fatalf("album = %s holding %q, want %s holding the approved release", one.AlbumPID, one.AlbumMBID, album)
 	}
-	if got, want := edition(albumFacts(t, f.ctx, f.svc, album)), fileBarcode+" | My Label | TW019D | 2xCD | "; got != want {
+	if got, want := edition(albumFacts(t, f.ctx, f.svc, album)), fileBarcode+" | My Label | TW019D | CD; SACD | "; got != want {
 		t.Errorf("album = %s, want %s", got, want)
 	}
 	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, "barcode"); row.Source != model.SourceUser || !row.Locked {
@@ -2674,8 +2745,8 @@ func TestAnApprovalKeepsAnAlbumFactAPersonSet(t *testing.T) {
 	if got := groupTypeOf(t, f.ctx, f.svc, one.ReleaseGroupPID); got != "single" {
 		t.Errorf("group type = %q, want the person's", got)
 	}
-	if two.ISRC != "USRC17607839" || !two.Compilation {
-		t.Errorf("isrc = %q, compilation %v, want the person's", two.ISRC, two.Compilation)
+	if two.ISRC != "USRC17607839" || !two.Compilation || two.Media != "SACD" {
+		t.Errorf("isrc = %q, compilation %v, on %q, want the person's", two.ISRC, two.Compilation, two.Media)
 	}
 	if got := customTag(t, f.ctx, f.svc, two.PID, discTitleKey); !slices.Equal(got, []string{"Bonus"}) {
 		t.Errorf("disc title = %q, want the one locked by hand", got)
@@ -2701,8 +2772,8 @@ func TestAnApprovalLeavesASharedAlbumsFactsAlone(t *testing.T) {
 		if one.AlbumPID != f.item(t, 1).AlbumPID {
 			t.Fatal("the approval took the track off the shared album")
 		}
-		if got := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)); got != " | Their Label |  |  | " {
-			t.Errorf("album = %s, want it as the files had it", got)
+		if got := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)); got != " | Their Label |  | CD | " {
+			t.Errorf("album = %s, want it as the files have it, the approved one's medium included", got)
 		}
 		if got := groupTypeOf(t, f.ctx, f.svc, one.ReleaseGroupPID); got != "album" {
 			t.Errorf("group type = %q, want it untouched", got)
@@ -2724,7 +2795,7 @@ func TestAnApprovalLeavesASharedAlbumsFactsAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.approve(t, approvedFacts("One"), 0)
-		if got, want := edition(albumFacts(t, f.ctx, f.svc, album)), approvedBarcode+" | Their Label | TW019D | 2xCD | "; got != want {
+		if got, want := edition(albumFacts(t, f.ctx, f.svc, album)), approvedBarcode+" | Their Label | TW019D | CD | "; got != want {
 			t.Errorf("album = %s, want %s", got, want)
 		}
 		if got := groupTypeOf(t, f.ctx, f.svc, group); got != "ep" {
@@ -2745,7 +2816,7 @@ func TestABadBarcodeCostsOnlyItself(t *testing.T) {
 	cand.Barcode = "12345678901234"
 	_, warnings := f.approve(t, cand, 0)
 	one := f.item(t, 0)
-	if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), " | Tidal Works; Breakwater | TW019D | 2xCD | XW"; got != want {
+	if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), " | Tidal Works; Breakwater | TW019D | CD | XW"; got != want {
 		t.Errorf("album = %s, want %s", got, want)
 	}
 	if one.AlbumMBID != approvedRelease {
@@ -2793,7 +2864,7 @@ func TestRevertRestoresTheAlbumsFactsAsTheyWere(t *testing.T) {
 	}
 	before := albumFacts(t, f.ctx, f.svc, album)
 	id, _ := f.approve(t, approvedFacts("One"), 0)
-	if got, want := edition(albumFacts(t, f.ctx, f.svc, album)), approvedBarcode+" | Tidal Works; Breakwater | TW019D | 2xCD | US & Europe"; got != want {
+	if got, want := edition(albumFacts(t, f.ctx, f.svc, album)), approvedBarcode+" | Tidal Works; Breakwater | TW019D | CD | US & Europe"; got != want {
 		t.Fatalf("approved album = %s, want %s", got, want)
 	}
 	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, album, map[string]string{"catalog_number": "MINE 1"},
@@ -2808,8 +2879,8 @@ func TestRevertRestoresTheAlbumsFactsAsTheyWere(t *testing.T) {
 	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, "label"); row == nil || row.Source != model.SourceEnrichment || row.Provider != "deezer" || row.Locked {
 		t.Errorf("label = %+v, want it Deezer's, unlocked", row)
 	}
-	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, "barcode"); row == nil || row.Source != model.SourceTag || row.Locked {
-		t.Errorf("barcode = %+v, want it the file's, unlocked", row)
+	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, "barcode"); row != nil {
+		t.Errorf("barcode = %+v, want it left to the file", row)
 	}
 	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, album, "catalog_number"); row == nil || row.Source != model.SourceUser || !row.Locked {
 		t.Errorf("catalog number = %+v, want the person's, locked", row)
@@ -2846,8 +2917,8 @@ func TestAReleaseAnotherAlbumHoldsCostsOnlyTheID(t *testing.T) {
 		t.Errorf("warnings = %v, want the held release named", warnings)
 	}
 	one := f.item(t, 1)
-	if got := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)); got != approvedEdition || one.AlbumMBID != "" {
-		t.Errorf("album = %s holding %q, want %s holding no id", got, one.AlbumMBID, approvedEdition)
+	if got := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)); got != approvedCD || one.AlbumMBID != "" {
+		t.Errorf("album = %s holding %q, want %s holding no id", got, one.AlbumMBID, approvedCD)
 	}
 	f.revert(t, id)
 	if got := edition(albumFacts(t, f.ctx, f.svc, f.item(t, 1).AlbumPID)); got != " |  |  |  | " {
@@ -2931,7 +3002,7 @@ func TestARematchTakesTheWrongReleasesFactsAway(t *testing.T) {
 		if one.AlbumPID != two.AlbumPID || one.Album != "The Release" {
 			t.Fatalf("albums = %s and %s (%q), want the wrong release's one album back", one.AlbumPID, two.AlbumPID, one.Album)
 		}
-		if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), approvedBarcode+" | File Label | TW019D | 2xCD | XW"; got != want {
+		if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), approvedBarcode+" | File Label | TW019D | CD; DVD-Video | XW"; got != want {
 			t.Errorf("album = %s, want %s", got, want)
 		}
 		if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, one.AlbumPID, "barcode"); row == nil || !row.Locked || row.Source != model.SourceEnrichment || row.Provider != reviewMatchProvider {
@@ -3413,9 +3484,9 @@ func TestAnUndoneAlbumKeepsNoApprovedIDWhereItsOwnIsTaken(t *testing.T) {
 	}
 }
 
-// A file names each label and catalog number in a tag of its own, and the
-// catalog reads the first. One the release lists stays, so neither the
-// approval nor its undo costs the file the others.
+// A file names each label and catalog number in a tag of its own, and the album
+// has them all. An approval puts the release's in their place, a tag for each,
+// and its undo gives the file its own again.
 func TestAFilesSecondLabelIsKept(t *testing.T) {
 	t.Parallel()
 	f := openApprovalTracksWith(t, &fakeReleaseCovers{}, nil, approvalTrack{title: "One", album: "Before"})
@@ -3425,10 +3496,7 @@ func TestAFilesSecondLabelIsKept(t *testing.T) {
 	if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	cand := approvedFacts("One")
-	cand.CatalogNumber = "TW 1; BW 1"
-	id, _ := f.approve(t, cand, 0)
-	check := func(when, want string) {
+	check := func(when, want string, labels, numbers []string) {
 		t.Helper()
 		if got := edition(albumFacts(t, f.ctx, f.svc, f.item(t, 0).AlbumPID)); got != want {
 			t.Errorf("%s: album = %s, want %s", when, got, want)
@@ -3440,15 +3508,18 @@ func TestAFilesSecondLabelIsKept(t *testing.T) {
 			t.Errorf("%s: file catalog numbers = %q, want %q", when, got, numbers)
 		}
 	}
-	check("approved", approvedBarcode+" | tidal works | TW 1 | 2xCD | XW")
+	check("scanned", " | tidal works; Breakwater | TW 1; BW 1 |  | ", labels, numbers)
+	cand := approvedFacts("One")
+	cand.Label, cand.CatalogNumber = "Tidal Works; Lighthouse", "TW 2; LH 2"
+	id, _ := f.approve(t, cand, 0)
+	check("approved", approvedBarcode+" | Tidal Works; Lighthouse | TW 2; LH 2 | CD | XW", []string{"Tidal Works", "Lighthouse"}, []string{"TW 2", "LH 2"})
 	f.revert(t, id)
-	check("undone", " | tidal works | TW 1 |  | ")
+	check("undone", " | tidal works; Breakwater | TW 1; BW 1 |  | ", labels, numbers)
 }
 
 // A wrong approval, or two, replaced what the files brought, and the right
-// release has nothing for it: the rematch puts the files' own back, under
-// their own source, in the files too, and each undo gives back the approval
-// before it.
+// release has nothing for it: the rematch puts the files' own back in the files,
+// for the album to read there, and each undo gives back the approval before it.
 func TestARematchPutsBackWhatAWrongApprovalReplaced(t *testing.T) {
 	t.Parallel()
 	wrong := func() reviewCandidateDoc {
@@ -3485,9 +3556,9 @@ func TestARematchPutsBackWhatAWrongApprovalReplaced(t *testing.T) {
 			if got, want := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)), fileBarcode+" | File Label | DEEZER 1 |  | GB"; got != want {
 				t.Errorf("album = %s, want %s", got, want)
 			}
-			for field, provider := range map[string]string{"barcode": "", "label": "", "catalog_number": "deezer"} {
-				if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, one.AlbumPID, field); row == nil || row.Provider != provider || row.Locked {
-					t.Errorf("%s = %+v, want it as it was before the approvals, unlocked", field, row)
+			for _, field := range []string{"barcode", "label", "catalog_number"} {
+				if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, one.AlbumPID, field); row != nil {
+					t.Errorf("%s = %+v, want it left to the file", field, row)
 				}
 			}
 			if got := customTag(t, f.ctx, f.svc, one.PID, discTitleKey); !slices.Equal(got, []string{"File Disc"}) {
@@ -3496,7 +3567,7 @@ func TestARematchPutsBackWhatAWrongApprovalReplaced(t *testing.T) {
 			if row := fieldRow(t, f.ctx, f.svc, one.PID, model.TagLockField(discTitleKey)); row.Source == model.SourceEnrichment || row.Locked {
 				t.Errorf("disc title = %+v, want it the file's, unlocked", row)
 			}
-			for key, want := range map[tag.Key]string{tag.Barcode: fileBarcode, tag.Label: "File Label", tag.DiscSubtitle: "File Disc"} {
+			for key, want := range map[tag.Key]string{tag.Barcode: fileBarcode, tag.Label: "File Label", tag.CatalogNumber: "DEEZER 1", tag.DiscSubtitle: "File Disc"} {
 				if got := fileTag(t, f.paths[0], key); got != want {
 					t.Errorf("file %s = %q, want its own %q", key, got, want)
 				}
@@ -3537,7 +3608,7 @@ func TestTwoSongsOfOneReleaseAreUndoneInEitherOrder(t *testing.T) {
 			}
 			f.revert(t, ids[order[0]])
 			left := f.item(t, order[1])
-			if got := f.releaseState(t, order[1]); left.AlbumMBID != approvedRelease || !strings.Contains(got, approvedEdition) {
+			if got := f.releaseState(t, order[1]); left.AlbumMBID != approvedRelease || !strings.Contains(got, approvedCD) {
 				t.Errorf("the song still approved is on:\n%s\nwant the release's album", got)
 			}
 			f.revert(t, ids[order[1]])
@@ -4199,9 +4270,9 @@ func TestASongApprovedBeforeAMatchOfTwoHasItsReleaseBack(t *testing.T) {
 	}
 }
 
-// A second song of a release whose file names two labels keeps both in the
-// file, and its album the first, where it is matched to a release that lists
-// none, and where it is undone.
+// A second song of a release whose file names two labels has both in the file
+// and on its album again, where it is matched to a release that lists none, and
+// where it is undone.
 func TestASecondSongsTwoLabelsStay(t *testing.T) {
 	t.Parallel()
 	for _, undone := range []bool{false, true} {
@@ -4224,8 +4295,8 @@ func TestASecondSongsTwoLabelsStay(t *testing.T) {
 				right.Title = "Two - Single"
 				f.approve(t, right, 1)
 			}
-			if got := albumFacts(t, f.ctx, f.svc, f.item(t, 1).AlbumPID).Label; got != "Second Label" {
-				t.Errorf("the second song's album label = %q, want its file's first", got)
+			if got := albumFacts(t, f.ctx, f.svc, f.item(t, 1).AlbumPID).Label; got != "Second Label; Its Other Label" {
+				t.Errorf("the second song's album label = %q, want its file's two", got)
 			}
 			if got := fileTags(t, f.paths[1], tag.Label); !slices.Equal(got, []string{"Second Label", "Its Other Label"}) {
 				t.Errorf("the second song's file labels = %q, want both", got)
@@ -4267,8 +4338,7 @@ func (f tracksFixture) retag(t *testing.T, tags map[tag.Key]string) {
 // file, and what still is as the approval left it goes back.
 func TestAnUndoKeepsWhatTheAlbumWasGivenSince(t *testing.T) {
 	t.Parallel()
-	const none = "/ locked false"
-	const typed, typedLocked = "user/ locked false", "user/ locked true"
+	const none, typedLocked = "/ locked false", "user/ locked true"
 	oneAlbum := func(tags map[string]string) []approvalTrack {
 		return []approvalTrack{{title: "One", album: "Before", tags: tags}, {title: "Two", album: "Before", tags: tags}}
 	}
@@ -4297,7 +4367,7 @@ func TestAnUndoKeepsWhatTheAlbumWasGivenSince(t *testing.T) {
 		}, "Tagger Label", none},
 		{"cleared", oneAlbum(own), false, func(t *testing.T, f tracksFixture) {
 			f.editAlbum(t, 0, false, map[string]string{"label": ""})
-		}, "", typed},
+		}, "", none},
 		{"cleared and locked", oneAlbum(own), false, func(t *testing.T, f tracksFixture) {
 			f.editAlbum(t, 0, true, map[string]string{"label": ""})
 		}, "", typedLocked},
@@ -4336,8 +4406,8 @@ func TestAnUndoKeepsWhatTheAlbumWasGivenSince(t *testing.T) {
 					t.Errorf("song %d is on %q, want %q", i, it.Album, tc.tracks[i].album)
 				}
 				info := albumFacts(t, f.ctx, f.svc, it.AlbumPID)
-				if info.Label != tc.label || fileTag(t, f.paths[i], tag.Label) != tc.label {
-					t.Errorf("song %d: label %q, in the file %q, want %q", i, info.Label, fileTag(t, f.paths[i], tag.Label), tc.label)
+				if file := strings.Join(fileTags(t, f.paths[i], tag.Label), "; "); info.Label != tc.label || file != tc.label {
+					t.Errorf("song %d: label %q, in the file %q, want %q", i, info.Label, file, tc.label)
 				}
 				var row model.EntityCuration
 				if r := curationOf(t, f.ctx, f.svc, model.MergeAlbum, it.AlbumPID, "label"); r != nil && r.Source != model.SourceTag {

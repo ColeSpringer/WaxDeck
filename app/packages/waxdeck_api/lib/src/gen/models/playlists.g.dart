@@ -80,8 +80,9 @@ class NspGap {
   /// language. The catalog's codes are `multiple_roots`, `missing_root`,
   /// `group_not_array`, `rule_shape`, `operator_shape`, `days_not_number`,
   /// `range_shape`, `bad_value`, `bad_limit`, `bad_offset`, `bad_sort`,
-  /// `bad_order`, `value_not_numeric`, `value_not_boolean`, `unsupported_key`,
-  /// `group_emptied`, `unsupported_node`, `negation`, `unsupported_field`,
+  /// `bad_order`, `value_not_numeric`, `value_not_boolean`,
+  /// `value_not_advisory`, `unsupported_key`, `group_emptied`,
+  /// `unsupported_node`, `negation`, `unsupported_field`, `edition_year`,
   /// `date_operator`, `scaled_text_operator`, `unsupported_operator`,
   /// `boolean_operator`, `presence_operator`, `window_too_large`,
   /// `window_not_whole_days`, `rating_not_whole_star`, `duration_not_whole_ms`,
@@ -770,10 +771,14 @@ class RuleField {
   /// Field name as used in conditions and sorts.
   final String name;
 
-  /// Value kind: `text`, `number`, `date`, `boolean`, `mediaType`, or
-  /// `playlist`. A string, not a closed enum. Editors render the value input
-  /// from this. A `playlist` value is a playlist pid (`pl-...`), so its editor
-  /// is a picker over the static playlists the caller can see; a pid naming a
+  /// Value kind: `text`, `number`, `date`, `partialDate`, `boolean`,
+  /// `mediaType`, `advisory`, or `playlist`. A string, not a closed enum.
+  /// Editors render the value input from this. A `partialDate` value is a year,
+  /// a month or a day (`2019`, `2019-03`, `2019-03-08`), compared as written:
+  /// `is 2019` finds a date that is the year alone and `startsWith 2019` every
+  /// date in it. An `advisory` value is `explicit`, `clean`, or empty for
+  /// neither. A `playlist` value is a playlist pid (`pl-...`), so its editor is
+  /// a picker over the static playlists the caller can see; a pid naming a
   /// deleted, smart, or self-referencing list is accepted and simply matches
   /// nothing.
   final String kind;

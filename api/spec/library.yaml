@@ -236,10 +236,9 @@ paths:
         alone, and drilling any of their buckets lists books alone.
 
         Counts are scoped to the libraries the caller may see and to
-        the caller's tag rules. They also count the explicit items a
-        caller without the explicit setting does not see and, under
-        `kind`, the episodes of shows the caller does not follow, so a
-        bucket can read higher than the list it opens.
+        the caller's content settings. Under `kind` they also count the
+        episodes of shows the caller does not follow, so that bucket can
+        read higher than the list it opens.
       tags: [library]
       parameters:
         - name: dimension
@@ -965,8 +964,9 @@ paths:
             which clears on its own, so an unattended retry is worth
             something. `storage-unwritable`: the library's folder refused
             every move (its permissions, or a read-only mount), so no file
-            went. `conflict`: a cue rip's tracks changed between the plan
-            and the delete, so nothing was deleted.
+            went. `conflict`: a cue rip's tracks, or the file on disk,
+            changed between the plan and the delete, so nothing was
+            deleted.
           content:
             application/json:
               schema:
@@ -1040,8 +1040,9 @@ paths:
             which clears on its own, so an unattended retry is worth
             something. `storage-unwritable`: the library's folder refused
             every move (its permissions, or a read-only mount), so no file
-            went. `conflict`: a cue rip's tracks changed between the plan
-            and the delete, so nothing was deleted.
+            went. `conflict`: a cue rip's tracks, or the file on disk,
+            changed between the plan and the delete, so nothing was
+            deleted.
           content:
             application/json:
               schema:
@@ -1467,7 +1468,7 @@ components:
             And an album's or release group's count is catalog-wide
             rather than scoped to what the caller may see, so it is
             answered only to a caller every library is open to and no
-            tag rule narrows (the explicit setting hides only podcasts) -
+            content setting narrows -
             a card advertising nine tracks that opens onto three would be
             worse than a card with no count on it.
         mediaTypes:
@@ -1571,17 +1572,20 @@ components:
           description: The release's barcode (UPC/EAN).
         label:
           type: string
-          description: The issuing label.
+          description: The issuing label, several joined with `; `.
         catalogNumber:
           type: string
-          description: The label's catalog number for this release.
+          description: >
+            The label's catalog number for this release, several joined
+            with `; `.
         media:
           type: string
           description: >
-            What the release was pressed on, as tagged - "CD", "2xVinyl",
-            "Digital Media". Stored as written: a scan keeps the tag
-            verbatim, so this is a description rather than an enum.
-          example: 2xVinyl
+            What the release was pressed on: the medium each of its
+            tracks names (`media` on a track's metadata), as tagged, each
+            once in disc order and joined with `; `, or what was typed for
+            the album instead. A description rather than an enum.
+          example: CD; DVD-Video
         country:
           type: string
           description: >
@@ -1633,7 +1637,7 @@ components:
           type: integer
           description: >
             Tracks on the release as the catalog holds it. Absent for a
-            caller whose library grants or tag rules narrow what they
+            caller whose library grants or content settings narrow what they
             see, because the count is not scoped to them and a
             number larger than what they can open would be worse than
             none.
@@ -1694,6 +1698,14 @@ components:
                 none, which is most of them; nothing measures it, so
                 this is the tag's number and not an analysis result.
               example: 128
+            advisory:
+              type: string
+              enum: [explicit, clean]
+              description: >
+                What a track or an episode says of its words: that they
+                are explicit, or that it is the clean version of a song
+                that has another. Absent for one that says neither, and
+                always for a book.
             trackTotal:
               type: integer
               description: >

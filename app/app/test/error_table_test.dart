@@ -301,6 +301,30 @@ void main() {
       expect(explainError(es, tooLong), es.errorListTooLong);
       expect(explainRefusal(en, tooLong), en.errorListTooLong);
 
+      // The operation's own list of the reasons a detach is refused for.
+      final detach = <String, String Function(AppLocalizations)>{
+        'detach-not-track': (l) => l.errorDetachNotTrack,
+        'detach-no-album': (l) => l.errorDetachNoAlbum,
+        'detach-no-id': (l) => l.errorDetachNoId,
+        'detach-own-tags': (l) => l.errorDetachOwnTags,
+        'detach-folded': (l) => l.errorDetachFolded,
+        'detach-strip-owed': (l) => l.errorDetachStripOwed,
+        'detach-unmoved': (l) => l.errorDetachUnmoved,
+      };
+      expect(detach.keys.toSet(), _specDetachReasons());
+      for (final MapEntry(key: reason, value: sentence) in detach.entries) {
+        final e = WaxDeckApiException(
+          code: 'invalid-request',
+          message: _serverMessage,
+          params: <String, String>{'reason': reason},
+        );
+        for (final l10n in <AppLocalizations>[en, es]) {
+          expect(explainError(l10n, e), sentence(l10n), reason: reason);
+          expect(explainRefusal(l10n, e), sentence(l10n), reason: reason);
+        }
+      }
+      expect(detach.values.map((s) => s(en)).toSet(), hasLength(7));
+
       const later = WaxDeckApiException(
         code: 'invalid-request',
         message: _serverMessage,
@@ -835,6 +859,13 @@ Set<String> _specCodes() {
       .map((m) => m.group(1)!)
       .toSet();
 }
+
+/// The reasons the committed bundle says a detach is refused for.
+Set<String> _specDetachReasons() =>
+    RegExp(r'`(detach-[a-z-]+)`')
+        .allMatches(specProse())
+        .map((m) => m.group(1)!)
+        .toSet();
 
 /// The reasons the committed bundle lists under `source-refused`, read out
 /// of its prose like the codes are.

@@ -23,6 +23,10 @@ Map<String, Object?> _after({
     'bookDurationDrift',
     'bookIsbnKeyDrift',
     'albumYearDrift',
+    'albumCreditDrift',
+    'albumValueDrift',
+    'originalDateDrift',
+    'composerDrift',
     'releaseYearDrift',
     'coverDrift',
     'playlistPositionDrift',
@@ -97,6 +101,10 @@ void main() {
               'itemsMissingFromSearch': 1,
               'sortSpellingDrift': 4,
               'coverDrift': 5,
+              'albumCreditDrift': 1,
+              'albumValueDrift': 2,
+              'originalDateDrift': 3,
+              'composerDrift': 4,
               // None of these counts against consistency.
               'playlistPositionDrift': 3,
               'rollupsPending': 6,
@@ -139,7 +147,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(inRow('tt-left', find.text('still out of step 12')), findsOneWidget);
+    expect(inRow('tt-left', find.text('still out of step 22')), findsOneWidget);
     expect(
       find.byKey(const Key('task-summary-tt-running')),
       findsNothing,

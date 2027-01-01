@@ -295,6 +295,15 @@ func TestBookSeriesDetail(t *testing.T) {
 			t.Errorf("the listing answers counts over a filtered series: %+v", sr)
 		}
 	}
+
+	// The explicit toggle hides no book, so an account without explicit
+	// content reads the whole counts.
+	sober := restrictedListener(t, h, "sober")
+	for _, sr := range decode[BookSeriesPage](t, get(t, h.ts, "/api/v1/books/series", sober)).Series {
+		if sr.Pid == series && (sr.BookCount == nil || *sr.BookCount != len(detail.Books)) {
+			t.Errorf("without explicit content the series counts %v books, want %d", sr.BookCount, len(detail.Books))
+		}
+	}
 }
 
 // seriesListed reports whether the series listing offers pid to token.
@@ -325,16 +334,16 @@ func TestBookRoutesHonourContentRules(t *testing.T) {
 	book := books.Items[0].Pid
 	kid := kidAccount(t, h, "reader")
 	for _, path := range []string{"/api/v1/books/" + book, "/api/v1/books/" + book + "/bookmarks"} {
-		wantStatus(t, get(t, h.ts, path, kid), 200, "before the flag: "+path)
+		wantStatus(t, get(t, h.ts, path, kid), 200, "before the tag: "+path)
 	}
-	flagExplicit(t, h, book)
+	tagNotForKids(t, h, book)
 	for _, path := range []string{
 		"/api/v1/items/" + book,
 		"/api/v1/books/" + book,
 		"/api/v1/books/" + book + "/resume",
 		"/api/v1/books/" + book + "/bookmarks",
 	} {
-		wantStatus(t, get(t, h.ts, path, kid), 404, "after the flag: "+path)
+		wantStatus(t, get(t, h.ts, path, kid), 404, "after the tag: "+path)
 	}
 }
 
@@ -358,7 +367,7 @@ func TestSeriesListingAndDetailAgreeOnTrashedBooks(t *testing.T) {
 	if len(detail.Books) != 2 {
 		t.Fatalf("series books = %d, want 2", len(detail.Books))
 	}
-	flagExplicit(t, h, detail.Books[0].Book.Pid)
+	tagNotForKids(t, h, detail.Books[0].Book.Pid)
 	wantStatus(t, h.postJSON(t, "/api/v1/library/items/delete", map[string]any{
 		"pids": []string{detail.Books[1].Book.Pid}, "mode": "trash",
 	}), 200, "trash the permitted book")

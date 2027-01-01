@@ -3,6 +3,7 @@ import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../metadata/metadata_form.dart' show metadataChoiceLabel;
 import '../music/entity_facts.dart';
 import '../player/play_state_controller.dart';
 import '../shell/async_box_face.dart';
@@ -76,7 +77,7 @@ class ItemFactsSheet extends ConsumerWidget {
             child: SectionHeader(title: l10n.libraryFactsTitle),
           ),
           // Only as tall as the rows need, and scrolling past that: a
-          // fully tagged track has thirteen rows, which on a short
+          // fully tagged track has fourteen rows, which on a short
           // phone is taller than a sheet may be.
           Flexible(
             child: SingleChildScrollView(
@@ -165,6 +166,12 @@ class ItemFactsSheet extends ConsumerWidget {
         key: 'genres',
         label: l10n.libraryFactsGenres,
         value: detail.genres.join(', '),
+      ),
+    if (mediaType == MediaType.music && detail.advisory != null)
+      (
+        key: 'advisory',
+        label: l10n.libraryFactsAdvisory,
+        value: metadataChoiceLabel(l10n, detail.advisory!),
       ),
     if (mediaType == MediaType.music && detail.trackNumber != null)
       (

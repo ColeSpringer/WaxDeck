@@ -12,7 +12,6 @@ import (
 	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
-	"github.com/colespringer/waxbin/scan"
 	"github.com/colespringer/waxbin/watch"
 	"github.com/colespringer/waxbin/waxerr"
 )
@@ -291,7 +290,7 @@ func (e watchEngine) rescan(ctx context.Context, req watch.Request) (watch.Outco
 // or with the start scan turned off, by nothing unless the library was
 // first registered at this start.
 func (e watchEngine) covered(ctx context.Context, pid model.PID) bool {
-	if e.l.lib.Scanned(pid).After(e.since) {
+	if _, ended := e.l.lib.Scanned(pid); ended.After(e.since) {
 		return true
 	}
 	return e.skipInitial && !e.l.registeredThisStart(ctx, pid)
@@ -309,9 +308,9 @@ func (l *Roots) registeredThisStart(ctx context.Context, pid model.PID) bool {
 	return i >= 0 && libs[i].CreatedAt >= l.Jobs.openedAtNS
 }
 
-// Scanned is when a library's last whole scan that reached its root ended,
-// whatever ran it.
-func (e watchEngine) Scanned(pid model.PID) time.Time { return e.l.lib.Scanned(pid) }
+// Scanned is when a library's last whole scan that reached its root began
+// and ended, whatever ran it.
+func (e watchEngine) Scanned(pid model.PID) (began, ended time.Time) { return e.l.lib.Scanned(pid) }
 
 // Analyze and SyncSources stay off: WaxDeck's own schedules own them.
 func (watchEngine) Analyze(context.Context) error     { return nil }
@@ -380,13 +379,13 @@ func (l *Roots) noteWatchReach(r watch.Reach) {
 	if !ok || !samePath(rootKey(root.Path), rootKey(r.Root.Path)) {
 		return
 	}
-	var reason scan.RootReason
+	var reason model.RootReason
 	switch {
 	case r.Reachable:
 	case errors.Is(r.Err, fs.ErrNotExist):
-		reason = scan.RootGone
+		reason = model.RootGone
 	case errors.Is(r.Err, fs.ErrPermission):
-		reason = scan.RootUnreadable
+		reason = model.RootUnreadable
 	}
 	l.tellReach(l.rootReach.noteWord(r.Root.LibraryPID, r.Reachable, reason, time.Now().UnixNano()))
 }

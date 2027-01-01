@@ -12,21 +12,22 @@ import (
 // rule-carrying account must never share the unrestricted entry, an
 // entry from another rule set, or its grant-mates' rule-free entry.
 func TestIndexScopeSeparatesContentRules(t *testing.T) {
-	unrestricted := &service.UserCtx{AllLibraries: true}
+	unrestricted := &service.UserCtx{AllLibraries: true, Explicit: true}
+	noExplicit := &service.UserCtx{AllLibraries: true}
 	denyOne := &service.UserCtx{AllLibraries: true, Explicit: true,
-		TagDeny: []service.TagRule{{Key: "ITUNESADVISORY", Value: "1"}}}
+		TagDeny: []service.TagRule{{Key: "KIDS", Value: "no"}}}
 	denyOther := &service.UserCtx{AllLibraries: true, Explicit: true,
 		TagDeny: []service.TagRule{{Key: "MOOD", Value: "loud"}}}
-	granted := &service.UserCtx{Libraries: map[string]bool{"lib-a": true}}
-	grantedRuled := &service.UserCtx{Libraries: map[string]bool{"lib-a": true},
-		TagDeny: []service.TagRule{{Key: "ITUNESADVISORY", Value: "1"}}}
+	granted := &service.UserCtx{Libraries: map[string]bool{"lib-a": true}, Explicit: true}
+	grantedRuled := &service.UserCtx{Libraries: map[string]bool{"lib-a": true}, Explicit: true,
+		TagDeny: []service.TagRule{{Key: "KIDS", Value: "no"}}}
 
 	if got := indexScope(unrestricted); got != "" {
 		t.Errorf("unrestricted scope = %q, want empty", got)
 	}
 	scopes := map[string]string{}
 	for name, uc := range map[string]*service.UserCtx{
-		"deny-advisory": denyOne, "deny-other": denyOther,
+		"no-explicit": noExplicit, "deny-kids": denyOne, "deny-other": denyOther,
 		"granted": granted, "granted-ruled": grantedRuled,
 	} {
 		s := indexScope(uc)
@@ -40,10 +41,10 @@ func TestIndexScopeSeparatesContentRules(t *testing.T) {
 		}
 		scopes[name] = s
 	}
-	// An administrator's rules are inert (contentRuleNode returns nil
-	// for them), so an admin shares the unrestricted entry.
+	// An administrator's rules are inert (contentNarrow is nil for
+	// them), so an admin shares the unrestricted entry.
 	admin := &service.UserCtx{Admin: true, AllLibraries: true,
-		TagDeny: []service.TagRule{{Key: "ITUNESADVISORY", Value: "1"}}}
+		TagDeny: []service.TagRule{{Key: "KIDS", Value: "no"}}}
 	if got := indexScope(admin); got != "" {
 		t.Errorf("admin scope = %q, want empty", got)
 	}

@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,10 +16,13 @@ import (
 	"github.com/colespringer/waxdeck/server/internal/supervise"
 )
 
+// notForKids is the rule an account in these tests is kept from songs by.
+var notForKids = TagRule{Key: "KIDS", Value: "no"}
+
 // newAdvisoryFixture is a scanned library whose files carry the
-// ITUNESADVISORY tag the way real encoders write it - in the freeform
-// tag long tail - so the flag travels the whole scan path rather than
-// being injected through the editor.
+// ITUNESADVISORY tag the way real encoders write it, so the flag travels
+// the whole scan path rather than being injected through the editor. The
+// file of "Flagged" carries what notForKids denies as well.
 func newAdvisoryFixture(t *testing.T) (context.Context, *Library, *UserCtx) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -32,6 +36,9 @@ func newAdvisoryFixture(t *testing.T) (context.Context, *Library, *UserCtx) {
 		}
 		if advisory != "" {
 			tags["ITUNESADVISORY"] = advisory
+		}
+		if title == "Flagged" {
+			tags[notForKids.Key] = notForKids.Value
 		}
 		return fixtures.Spec{Name: name, Codec: fixtures.CodecFLAC, Duration: d, Tags: tags}
 	}
@@ -82,14 +89,13 @@ func newAdvisoryFixture(t *testing.T) (context.Context, *Library, *UserCtx) {
 	return ctx, svc, uc
 }
 
-// TestTrackFactsExplicitFromAdvisoryTag pins the advisory contract the
-// Subsonic emission rides on: ITUNESADVISORY "1" and the legacy "4"
-// mark a track explicit. "2" is a declared clean and stays unasserted
-// rather than being truthy-parsed, and an edit through the tag surface
-// reaches the facts once the change feed consumes it - the cached
-// sweep keys on the feed position, so a tag write that failed to move
-// it would serve a stale advisory forever.
-func TestTrackFactsExplicitFromAdvisoryTag(t *testing.T) {
+// TestTrackFactsCarryTheAdvisory pins the advisory contract the Subsonic
+// emission rides on: ITUNESADVISORY "1" and the legacy "4" mark a track
+// explicit, "2" is clean, and an edit of the field reaches the facts once
+// the change feed consumes it - the cached sweep keys on the feed
+// position, so an edit that failed to move it would serve a stale
+// advisory forever.
+func TestTrackFactsCarryTheAdvisory(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newAdvisoryFixture(t)
 
@@ -97,29 +103,29 @@ func TestTrackFactsExplicitFromAdvisoryTag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TrackFacts: %v", err)
 	}
-	want := map[string]bool{
-		"Flagged": true, "Legacy Sticker": true,
-		"Declared Clean": false, "Unsaid": false,
+	want := map[string]string{
+		"Flagged": AdvisoryExplicit, "Legacy Sticker": AdvisoryExplicit,
+		"Declared Clean": AdvisoryClean, "Unsaid": "",
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("rows = %d, want the %d fixture tracks", len(rows), len(want))
 	}
 	var unsaidPID string
 	for _, tr := range rows {
-		wantExplicit, ok := want[tr.Title]
+		says, ok := want[tr.Title]
 		if !ok {
 			t.Fatalf("unexpected fixture track %q", tr.Title)
 		}
-		if tr.Explicit != wantExplicit {
-			t.Errorf("%q explicit = %t, want %t", tr.Title, tr.Explicit, wantExplicit)
+		if tr.Advisory != says {
+			t.Errorf("%q advisory = %q, want %q", tr.Title, tr.Advisory, says)
 		}
 		if tr.Title == "Unsaid" {
 			unsaidPID = tr.PID
 		}
 	}
 
-	if _, err := svc.Editor.SetItemTag(ctx, uc, unsaidPID, "ITUNESADVISORY", []string{"1"}, MetadataEditParams{Lock: true, Force: false}); err != nil {
-		t.Fatalf("tagging through the editor: %v", err)
+	if _, err := svc.Editor.EditItemMetadata(ctx, uc, unsaidPID, map[string]string{"explicit": "true"}, MetadataEditParams{Lock: true}); err != nil {
+		t.Fatalf("marking through the editor: %v", err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -130,7 +136,7 @@ func TestTrackFactsExplicitFromAdvisoryTag(t *testing.T) {
 		flagged := false
 		for _, tr := range rows {
 			if tr.PID == unsaidPID {
-				flagged = tr.Explicit
+				flagged = tr.Advisory == AdvisoryExplicit
 			}
 		}
 		if flagged {
@@ -143,13 +149,12 @@ func TestTrackFactsExplicitFromAdvisoryTag(t *testing.T) {
 	}
 }
 
-// TestTrackFactsCarryContentRules: a tag-deny account (the admin
-// screen's kids preset denies ITUNESADVISORY=1) must not receive the
-// tracks its rules hide - the compatibility surface's browse verbs all
-// render this sweep, and it used to apply library grants only. The
-// admin call ahead of it seeds the shared cache, so the restricted rows
-// also prove a narrowed sweep is never served from (or published to)
-// that entry.
+// TestTrackFactsCarryContentRules: an account must not receive the
+// tracks its content rules hide, by a tag rule or by the explicit content
+// it lacks - the compatibility surface's browse verbs all render this
+// sweep. The admin call ahead of it seeds the shared cache, so the
+// restricted rows also prove a narrowed sweep is never served from (or
+// published to) that entry.
 func TestTrackFactsCarryContentRules(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newAdvisoryFixture(t)
@@ -158,37 +163,32 @@ func TestTrackFactsCarryContentRules(t *testing.T) {
 		t.Fatalf("seeding the unrestricted cache: %v", err)
 	}
 
-	restricted := &UserCtx{
-		ID:           uc.ID,
-		CatalogPID:   uc.CatalogPID,
-		AllLibraries: true,
-		Explicit:     true,
-		TagDeny:      []TagRule{{Key: advisoryTagKey, Value: "1"}},
-	}
-	rows, err := svc.Reads.TrackFacts(ctx, restricted)
-	if err != nil {
-		t.Fatalf("restricted TrackFacts: %v", err)
-	}
-	// The rule denies the value "1" only, so the legacy-"4" track stays
-	// visible (and stays labeled): the rule narrows what its author
-	// wrote, not what the emission infers.
-	want := map[string]bool{"Legacy Sticker": true, "Declared Clean": false, "Unsaid": false}
-	if len(rows) != len(want) {
-		t.Fatalf("restricted rows = %d (%+v), want %d", len(rows), rows, len(want))
-	}
-	for _, tr := range rows {
-		wantExplicit, ok := want[tr.Title]
-		if !ok {
-			t.Errorf("restricted sweep leaked %q", tr.Title)
-			continue
+	for _, tc := range []struct {
+		name string
+		uc   *UserCtx
+		want []string
+	}{
+		// The rule hides what its author wrote, not what says explicit.
+		{"tag rule", &UserCtx{Explicit: true, TagDeny: []TagRule{notForKids}}, []string{"Declared Clean", "Legacy Sticker", "Unsaid"}},
+		{"no explicit content", &UserCtx{}, []string{"Declared Clean", "Unsaid"}},
+	} {
+		tc.uc.ID, tc.uc.CatalogPID, tc.uc.AllLibraries = uc.ID, uc.CatalogPID, true
+		rows, err := svc.Reads.TrackFacts(ctx, tc.uc)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if tr.Explicit != wantExplicit {
-			t.Errorf("%q explicit = %t, want %t", tr.Title, tr.Explicit, wantExplicit)
+		var got []string
+		for _, tr := range rows {
+			got = append(got, tr.Title)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: sweep = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 
 	// The narrowed sweep must not have poisoned the shared entry.
-	rows, err = svc.Reads.TrackFacts(ctx, uc)
+	rows, err := svc.Reads.TrackFacts(ctx, uc)
 	if err != nil {
 		t.Fatalf("unrestricted TrackFacts after the restricted one: %v", err)
 	}

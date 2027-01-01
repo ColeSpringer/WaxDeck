@@ -689,7 +689,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
         return sayWriteBack(
           asked,
           l10n,
-          parts: tagsOwedOfAll(now, changed.keys),
+          parts: tagsOwedOfAll(now, albumPartsInFiles(changed.keys)),
           failures: failures,
           titleOf: (_) => title,
           location: WaxRoute.metadata(now),

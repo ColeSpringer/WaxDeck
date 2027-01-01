@@ -88,7 +88,7 @@ func TestRecordRadioListenReachesStats(t *testing.T) {
 
 	// A station is not an item, so the recap counts its time without
 	// counting it as a different thing listened to.
-	recap, err := svc.Reads.UserYearInReview(ctx, admin, time.Now().Year())
+	recap, err := svc.Reads.UserYearInReview(ctx, admin, time.Now().UTC().Year())
 	if err != nil {
 		t.Fatal(err)
 	}

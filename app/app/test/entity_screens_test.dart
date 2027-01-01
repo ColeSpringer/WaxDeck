@@ -1325,6 +1325,41 @@ void main() {
       expect(repository.detachCalls.single.writeBack, isTrue);
     });
 
+    testWidgets('a refused detach says why in the reader\'s own language', (
+      tester,
+    ) async {
+      final repository = FakeRepository(sessionState: _adminSession)
+        ..facetItems['album 1'] = <ItemSummary>[_track('One', track: 1)]
+        ..metadataError = const WaxDeckApiException(
+          code: 'invalid-request',
+          message: 'the server\'s own words',
+          params: <String, String>{'reason': 'detach-own-tags'},
+        );
+      repository.albums['al-1'] = const AlbumDetail(
+        pid: 'al-1',
+        title: 'Long Exposure',
+        mbid: '33333333-3333-3333-3333-333333333333',
+      );
+      final container = await _pump(
+        tester,
+        const AlbumScreen(pid: 'al-1'),
+        repository,
+      );
+
+      await tester.tap(_byId(SemanticsIds.albumTrackMore(0)));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.itemMenuDetach));
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.itemMenuDetachConfirm));
+      await tester.pumpAndSettle();
+
+      expect(
+        shellMessageText(container.read(shellMessagesProvider)),
+        'The track\'s own album title and folder put it on this album, so it '
+        'would stay. Give it another album title to take it off.',
+      );
+    });
+
     testWidgets('a detach that left the file naming the release says so and '
         'offers to write, repeating only the detach with write-back', (
       tester,

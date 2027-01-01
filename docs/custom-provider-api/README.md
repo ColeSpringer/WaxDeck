@@ -16,7 +16,7 @@ optional `displayName` is how that reads on screen) and which kinds of
 enrichment it serves, optionally per target type.
 `POST /enrich` answers one lookup: WaxDeck sends the identity hints it
 holds for a target (titles, names, MBID/ASIN/ISBN/ISRC, a release's
-barcode and catalog number, a track duration) and which capabilities the
+barcode and catalog numbers, a track duration) and which capabilities the
 answer is wanted for (`wants`), and the service answers `200` with
 everything it found or `204` for a clean no-match. That is the whole
 surface - it mirrors WaxDeck's in-process provider port one-to-one, so

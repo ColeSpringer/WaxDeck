@@ -522,7 +522,7 @@ func TestALockedHeldRecordingIDRefusesTheWholeEdit(t *testing.T) {
 			t.Parallel()
 			f := openRecordingFixture(t, nil)
 			f.withRip(t, approvedTrack)
-			if err := f.svc.lib.Lock(f.ctx, f.item(t).PID, recordingIDField); err != nil {
+			if err := f.svc.lib.Lock(f.ctx, f.item(t).PID, waxbin.LockOptions{}, recordingIDField); err != nil {
 				t.Fatal(err)
 			}
 			apply(t, f)

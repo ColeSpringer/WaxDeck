@@ -20,7 +20,7 @@ const _healthRule = 'write-unsynced';
 
 /// Confirms and performs a per-member detach: the track leaves the
 /// release a MusicBrainz id pins it to and lands on the album its own
-/// tags imply.
+/// tags imply, an only track taking its album along.
 ///
 /// Write-back is a switch, defaulted on. On it is what makes the detach
 /// durable - the file still names the release otherwise, so the next
@@ -160,8 +160,8 @@ Future<void> confirmDetachItem(
         persist: owed && !strip,
       );
     } on WaxDeckApiException catch (e) {
-      // The first call's refusals name the case, so they keep the
-      // server's words. The repeat is a fixed request: the table's.
+      // A reason this build has no words for keeps the server's. The repeat
+      // is a fixed request: the table's.
       from.failed(
         repeat ? explainError(l10n, e) : explainRefusal(l10n, e),
         about: NotificationKind.library,

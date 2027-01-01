@@ -160,9 +160,7 @@ func (r *stopRig) back(dies bool, id string) {
 	r.plug.seal(0o755)
 	r.start()
 	for range 1000 {
-		left, err := r.svc.Ingest.madeUp(r.ctx)
-		r.must(err)
-		if len(left) == 0 {
+		if !r.aside() {
 			if free, ok := r.svc.Ingest.claimEntry(id); ok {
 				free()
 				return
@@ -170,7 +168,15 @@ func (r *stopRig) back(dies bool, id string) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	r.t.Error("the start left a song under a title or an id of the server's own")
+	r.t.Error("the start left a song under a title of the server's own")
+}
+
+// aside reports whether a song is under a title an undo gives one for a moment.
+func (r *stopRig) aside() bool {
+	r.t.Helper()
+	items, err := r.svc.lib.Query(r.ctx, query.New(query.EntityItems).Build(), "")
+	r.must(err)
+	return slices.ContainsFunc(items, func(it *model.ItemView) bool { return strings.HasSuffix(it.Album, asideTitle(it.PID)) })
 }
 
 // state is all there is to see of the library, by song: what the catalog and the
@@ -250,7 +256,7 @@ func stateDiff(want, got map[string]string, skip ...string) string {
 
 // approvalsGift is what the library's album keeps of a song that joined it and
 // left again: what it lacked of the release.
-var approvalsGift = []string{"One album barcode", "One album catalog_number", "One album country", "One album label", "One album media"}
+var approvalsGift = []string{"One album barcode", "One album catalog_number", "One album country", "One album label"}
 
 // stopStory is a library and the decision the server is stopped in.
 type stopStory struct {
@@ -351,6 +357,10 @@ func taggedStories() []stopStory {
 		}
 		tags := ripped(song)
 		tags["ALBUM"] = title
+		if id == rematchRelease {
+			// The release's, whichever of its songs has it.
+			tags["BARCODE"] = "4006381333931"
+		}
 		if how == "tagged" {
 			tags["MUSICBRAINZ_ALBUMID"], tags["MUSICBRAINZ_RELEASEGROUPID"] = id, group
 		}

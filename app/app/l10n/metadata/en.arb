@@ -13,6 +13,14 @@
   "@metadataAddTag": {
     "description": "Button that stores the typed custom tag."
   },
+  "metadataAdvisoryClean": "Clean",
+  "@metadataAdvisoryClean": {
+    "description": "What a song says of its words: it is the clean version of one that has an explicit one. A choice in the metadata editor beside Explicit and Not marked, and a value in the facts sheet."
+  },
+  "metadataAdvisoryUnmarked": "Not marked",
+  "@metadataAdvisoryUnmarked": {
+    "description": "The metadata editor's third choice for a song beside Explicit and Clean: the song says neither."
+  },
   "metadataArtistForbiddenTitle": "Only administrators can edit an artist",
   "@metadataArtistForbiddenTitle": {
     "description": "Heading of the refusal an account without the administrator role gets on the artist editor: who may."
@@ -281,6 +289,10 @@
   "metadataFieldMbid": "MusicBrainz ID",
   "@metadataFieldMbid": {
     "description": "Name of the editable metadata field the server calls `mbid`."
+  },
+  "metadataFieldMedia": "Media",
+  "@metadataFieldMedia": {
+    "description": "Name of the editable metadata field the server calls `media`: the medium the track is on, as CD or DVD."
   },
   "metadataFieldNarrator": "Narrator",
   "@metadataFieldNarrator": {
@@ -712,7 +724,7 @@
     "placeholders": {
       "key": {
         "type": "String",
-        "example": "ITUNESADVISORY"
+        "example": "MOOD"
       }
     }
   },
@@ -722,7 +734,7 @@
     "placeholders": {
       "key": {
         "type": "String",
-        "example": "ITUNESADVISORY"
+        "example": "MOOD"
       }
     }
   },

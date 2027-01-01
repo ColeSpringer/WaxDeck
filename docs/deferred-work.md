@@ -443,11 +443,10 @@ Every entry carries a gate tag saying what actually blocks it:
   release the library holds, both take the title, album artist and year
   of the album there, not the match's, and the song joins it as the
   approval writes them. Where that album is kept in a folder the layout
-  would not give it, the song starts one beside it, which is then merged
-  into it. "An edit cannot put a track on an album in another folder"
-  would make that one call. Meanwhile an administrator moves the file,
-  with Move into place under Health's path rule or from the Organize
-  screen.
+  would not give it, the approval puts the song on it by its pid, as it
+  does for a song of the library. Meanwhile an administrator moves the
+  file, with Move into place under Health's path rule or from the
+  Organize screen.
 
 - `[decision]` **Undoing the approval of an upload or a download leaves
   the song in the library.** Undo puts the song's tags and cover back and

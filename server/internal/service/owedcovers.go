@@ -430,10 +430,6 @@ func (l *Ingest) coverIntoFile(ctx context.Context, o *owedEntry, t *owedTrack, 
 			return nil, err
 		}
 	}
-	// A stop can have come between the picture and its record.
-	if err := l.db.RecordApprovalArt(ctx, t.row.ItemPID, t.SourceHash); err != nil {
-		return nil, err
-	}
 	if err := l.stopHere("late cover's file"); err != nil {
 		return nil, err
 	}
@@ -495,27 +491,26 @@ func (l *Ingest) notifyNoCover(ctx context.Context, e *wdb.ReviewEntry, silent b
 		entryWhat(e.BestArtist, e.BestTitle, e.TrackCount)+why, e.ID, to, NotifyKey("cover-not-found"))
 }
 
-// forgetApprovalFront makes a track's front no approval's: a person set,
-// cleared or pinned it, so no later approval may replace it, and none owes it
-// a cover any more. One pinned as the approval left it, in the catalog alone,
+// forgetApprovalFront ends what an approval owes a track's front, which a person
+// set, cleared or pinned. One pinned as the approval left it, in the catalog alone,
 // goes into the file.
 func (c *core) forgetApprovalFront(ctx context.Context, pid model.PID) {
 	l := c.Ingest
 	entry, err := l.db.ForgetOwedLookup(ctx, wdb.OwedCover, string(pid))
 	if err == nil && entry != "" {
-		var it *model.ItemView
-		if it, err = l.lib.Get(ctx, pid); err == nil {
-			var s coverStanding
-			s, err = l.coverStands(ctx, releaseAsk{}, it, reviewCoverDoc{}, true)
-			if err == nil && s.approvals && !s.kept {
-				err = l.frontIntoFile(ctx, approvalWant{it, s}, []model.PID{pid})
+		var own model.ArtRoleInfo
+		own, err = l.Editor.frontSlot(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid})
+		if err == nil && own.Source == model.SourceEnrichment && lockedByPerson(own.Locked, own.LockSource) {
+			var it *model.ItemView
+			if it, err = l.lib.Get(ctx, pid); err == nil {
+				err = l.frontIntoFile(ctx, approvalWant{it, coverStanding{ArtRoleInfo: own}}, []model.PID{pid})
 			}
 		}
 		if e, err := l.db.ReviewEntryByID(ctx, entry); err == nil {
 			l.tellReview(ctx, &e)
 		}
 	}
-	if err = errors.Join(err, l.db.ForgetApprovalArt(ctx, string(pid))); err != nil {
-		l.log.Warn("forgetting an approval's cover", "item", pid, "err", err)
+	if err != nil {
+		l.log.Warn("ending the cover an approval owes", "item", pid, "err", err)
 	}
 }

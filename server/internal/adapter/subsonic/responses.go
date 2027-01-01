@@ -256,9 +256,8 @@ type albumID3 struct {
 	// Genres is OpenSubsonic's list of every genre, where Genre is one.
 	Genres []itemGenre `xml:"genres,omitempty" json:"genres,omitempty"`
 
-	// ExplicitStatus follows the child field of the same name: any
-	// member track asserting the advisory marks the album, so a badge
-	// on song rows has one on the album card those rows sit under.
+	// ExplicitStatus is explicit where a member track is, else clean
+	// where one is, as OpenSubsonic derives an album's.
 	ExplicitStatus string `xml:"explicitStatus,attr,omitempty" json:"explicitStatus,omitempty"`
 
 	// Created is when the album's first track entered the library.
@@ -280,17 +279,11 @@ type albumList2 struct {
 
 // child is the Subsonic song shape (the protocol's directory-era name).
 //
-// ExplicitStatus is the OpenSubsonic content advisory. Episodes carry
-// their feed's declared flag, own or show-level (episodeShape and
-// entryChild's summary arm); music tracks carry an ITUNESADVISORY tag
-// asserting explicit, which the facts sweep resolves as one tag query
-// rather than a read per song; albums derive any-member. Emission is
-// positive-only everywhere: a feed flag is a bool that cannot tell
-// clean from unsaid, and on the tag side a declared clean ("2") is
-// deliberately not forwarded - the tag's value space is messy enough
-// (multi-valued files, the legacy "4", rtng/freeform disagreement)
-// that a wrong "clean" would be worse than the unknown an absent
-// attribute already reads as.
+// ExplicitStatus is the OpenSubsonic content advisory: "explicit",
+// "clean", or absent for unknown. A track says what the catalog holds of
+// it. An episode carries its feed's declared flag, own or show-level
+// (episodeShape and entryChild's summary arm), positive only: the feed
+// flag is a bool that cannot tell clean from unsaid.
 type child struct {
 	ID         string `xml:"id,attr" json:"id"`
 	Parent     string `xml:"parent,attr,omitempty" json:"parent,omitempty"`
@@ -447,7 +440,7 @@ func (a *artist) folder() folderArtist {
 }
 
 func (al *album) id3() albumID3 {
-	out := albumID3{
+	return albumID3{
 		ID:        al.id,
 		Name:      al.name,
 		SortName:  al.sortName,
@@ -461,11 +454,9 @@ func (al *album) id3() albumID3 {
 		Genres:    itemGenres(al.genres),
 		Created:   stamp(al.created),
 		tracks:    al.tracks,
+
+		ExplicitStatus: al.advisory,
 	}
-	if al.explicit {
-		out.ExplicitStatus = "explicit"
-	}
-	return out
 }
 
 // formatFacts derives a child's suffix and contentType from the stored
@@ -496,7 +487,7 @@ func formatFacts(container string) (suffix, mime string) {
 
 // albumDirChild renders an album as a folder-mode directory entry.
 func albumDirChild(al *album) child {
-	c := child{
+	return child{
 		ID:       al.id,
 		Parent:   al.artistID,
 		IsDir:    true,
@@ -513,11 +504,9 @@ func albumDirChild(al *album) child {
 		Type:     "music",
 		Created:  stamp(al.created),
 		tracks:   al.tracks,
+
+		ExplicitStatus: al.advisory,
 	}
-	if al.explicit {
-		c.ExplicitStatus = "explicit"
-	}
-	return c
 }
 
 func songChild(tr track, al *album) child {
@@ -541,6 +530,8 @@ func songChild(tr track, al *album) child {
 		Type:        "music",
 		BitRate:     tr.BitrateKbps,
 		Created:     stamp(tr.AddedAt),
+
+		ExplicitStatus: tr.Advisory,
 	}
 	if len(tr.Genres) > 0 {
 		// One name, never the tag's joined text: a client hands it back
@@ -549,13 +540,6 @@ func songChild(tr track, al *album) child {
 	}
 	if !tr.Virtual {
 		c.Size = tr.SizeBytes
-	}
-	if tr.Explicit {
-		// The facts sweep matches the tag values that assert explicit,
-		// never a truthy parse, and any asserting value wins even beside
-		// others - over-claiming explicit is an advisory's safe direction.
-		// Why clean is not emitted: the ExplicitStatus doc on child.
-		c.ExplicitStatus = "explicit"
 	}
 	if al != nil {
 		c.AlbumID = al.id

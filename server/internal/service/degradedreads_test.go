@@ -17,37 +17,6 @@ func failing(reads ...string) func(string) error {
 	}
 }
 
-// A sweep whose advisory read failed is served without its explicit
-// flags, and never kept: the next sweep, with the store well again,
-// carries them.
-func TestASweepOverAFailedAdvisoryReadIsNotKept(t *testing.T) {
-	t.Parallel()
-	ctx, svc, uc := newAdvisoryFixture(t)
-	settleCatalogFeed(t, svc)
-	flagged := func() bool {
-		t.Helper()
-		rows, err := svc.Reads.TrackFacts(ctx, uc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, r := range rows {
-			if r.Title == "Flagged" {
-				return r.Explicit
-			}
-		}
-		t.Fatal("no Flagged track in the sweep")
-		return false
-	}
-	svc.Reads.trackFacts.fallbackHook = failing("advisory tags")
-	if flagged() {
-		t.Fatal("a sweep whose advisory read failed still flagged the track")
-	}
-	svc.Reads.trackFacts.fallbackHook = nil
-	if !flagged() {
-		t.Fatal("the sweep made over the failed advisory read was kept")
-	}
-}
-
 // A genre enumeration whose vocabulary read failed shows the stored
 // labels for that request and is not kept for the next caller.
 func TestAGenreEnumerationOverAFailedVocabularyReadIsNotKept(t *testing.T) {
@@ -76,7 +45,7 @@ func TestAFallbackReachesItsWatchers(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newAdvisoryFixture(t)
 	kid := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, AllLibraries: true, Explicit: true,
-		TagDeny: []TagRule{{Key: advisoryTagKey, Value: "1"}}}
+		TagDeny: []TagRule{notForKids}}
 	svc.Reads.trackFacts.fallbackHook = failing("tag spellings")
 	outer, outerFell := WatchDegraded(ctx)
 	inner, innerFell := WatchDegraded(outer)
@@ -125,7 +94,7 @@ func TestTheFollowSetAndTagReadsReportTheirFallbacks(t *testing.T) {
 	}
 
 	kid := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, AllLibraries: true, Explicit: true,
-		TagDeny: []TagRule{{Key: advisoryTagKey, Value: "1"}}}
+		TagDeny: []TagRule{notForKids}}
 	_, pid := fixtureTrackPID(t, ctx, svc, uc, "Unsaid")
 	it, err := svc.lib.Get(ctx, pid)
 	if err != nil {

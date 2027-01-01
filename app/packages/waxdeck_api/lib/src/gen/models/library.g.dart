@@ -75,15 +75,16 @@ class AlbumDetail {
   /// The release's barcode (UPC/EAN).
   final String? barcode;
 
-  /// The issuing label.
+  /// The issuing label, several joined with `; `.
   final String? label;
 
-  /// The label's catalog number for this release.
+  /// The label's catalog number for this release, several joined with `; `.
   final String? catalogNumber;
 
-  /// What the release was pressed on, as tagged - "CD", "2xVinyl", "Digital
-  /// Media". Stored as written: a scan keeps the tag verbatim, so this is a
-  /// description rather than an enum.
+  /// What the release was pressed on: the medium each of its tracks names
+  /// (`media` on a track's metadata), as tagged, each once in disc order and
+  /// joined with `; `, or what was typed for the album instead. A description
+  /// rather than an enum.
   final String? media;
 
   /// Release country, as tagged. A scan stores the tag verbatim, so this can
@@ -120,9 +121,9 @@ class AlbumDetail {
   final bool mayFill;
 
   /// Tracks on the release as the catalog holds it. Absent for a caller whose
-  /// library grants or tag rules narrow what they see, because the count is not
-  /// scoped to them and a number larger than what they can open would be worse
-  /// than none.
+  /// library grants or content settings narrow what they see, because the count
+  /// is not scoped to them and a number larger than what they can open would be
+  /// worse than none.
   final int? itemCount;
 
   /// Total running time of those tracks, in milliseconds. Absent alongside
@@ -501,10 +502,9 @@ class EntityCard {
   /// not taken, because evaluating every stored rule to draw a card is work a
   /// listing row skips too. And an album's or release group's count is
   /// catalog-wide rather than scoped to what the caller may see, so it is
-  /// answered only to a caller every library is open to and no tag rule narrows
-  /// (the explicit setting hides only podcasts) - a card advertising nine
-  /// tracks that opens onto three would be worse than a card with no count on
-  /// it.
+  /// answered only to a caller every library is open to and no content setting
+  /// narrows - a card advertising nine tracks that opens onto three would be
+  /// worse than a card with no count on it.
   final int? itemCount;
 
   /// Present on `artist` cards only: the media the artist's items span among
@@ -655,6 +655,7 @@ class ItemDetail extends ItemSummary {
     this.genres = const [],
     this.year,
     this.bpm,
+    this.advisory,
     this.trackTotal,
     this.discTotal,
     this.partTotal,
@@ -681,6 +682,11 @@ class ItemDetail extends ItemSummary {
   /// most of them; nothing measures it, so this is the tag's number and not an
   /// analysis result.
   final int? bpm;
+
+  /// What a track or an episode says of its words: that they are explicit, or
+  /// that it is the clean version of a song that has another. Absent for one
+  /// that says neither, and always for a book.
+  final String? advisory;
 
   /// How many tracks the release holds, as the file states it beside
   /// `trackNumber`. Absent when the file states none.

@@ -994,10 +994,7 @@ func (l *Library) SyncCatalogSnapshot(ctx context.Context, uc *UserCtx, cursor s
 	}
 	// Content rules narrow the query itself: a tag rule per row would be
 	// one tag read for every item of a restricted caller's first sync.
-	b := visibleItems()
-	for _, n := range l.Grants.contentNarrow(ctx, uc) {
-		b.WhereNode(n)
-	}
+	b := visibleItems().WhereNode(l.Grants.contentNarrow(ctx, uc))
 	page, err := l.lib.QueryPage(ctx, b.Build(), inner, limit, false, model.PID(uc.CatalogPID))
 	if err != nil {
 		return CatalogSnapshotPage{}, classify(err)

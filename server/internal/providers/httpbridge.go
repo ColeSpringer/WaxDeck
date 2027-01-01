@@ -220,7 +220,7 @@ type bridgeRequest struct {
 	ISBN             string   `json:"isbn,omitempty"`
 	ISRC             string   `json:"isrc,omitempty"`
 	Barcode          string   `json:"barcode,omitempty"`
-	CatalogNumber    string   `json:"catalogNumber,omitempty"`
+	CatalogNumbers   []string `json:"catalogNumbers,omitempty"`
 	ReleaseGroupMBID string   `json:"releaseGroupMbid,omitempty"`
 	GroupFrontHash   string   `json:"groupFrontHash,omitempty"`
 	DurationSec      int      `json:"durationSec,omitempty"`
@@ -268,7 +268,7 @@ func (b *HTTPBridge) Enrich(ctx context.Context, req enrich.Request) (*enrich.Ca
 		Type: string(req.Type), Force: req.Force, Wants: CapabilityNames(req.Want),
 		Title: title, Artist: req.Artist, Album: req.Album,
 		MBID: req.MBID, ASIN: req.ASIN, ISBN: req.ISBN,
-		ISRC: req.ISRC, Barcode: req.Barcode, CatalogNumber: req.CatalogNumber,
+		ISRC: req.ISRC, Barcode: req.Barcode, CatalogNumbers: req.CatalogNumbers,
 		ReleaseGroupMBID: req.ReleaseGroupMBID, GroupFrontHash: req.GroupFrontHash,
 		DurationSec: req.DurationSec,
 	})

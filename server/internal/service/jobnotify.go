@@ -11,7 +11,6 @@ import (
 
 	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
-	"github.com/colespringer/waxbin/scan"
 	"github.com/colespringer/waxbin/waxerr"
 )
 
@@ -171,7 +170,7 @@ func unreachableFolders(r *ScanTallyDTO) string {
 		for _, run := range r.Runs {
 			switch {
 			case !run.RootUnreachable || run.Library == "":
-			case run.RootReason == string(scan.RootEmpty):
+			case run.RootReason == string(model.RootEmpty):
 				empty = append(empty, run.Library)
 			default:
 				out = append(out, run.Library)
@@ -197,7 +196,7 @@ func unreachableFolders(r *ScanTallyDTO) string {
 		}
 		return strings.Join(said, " and ")
 	}
-	if len(r.Runs) == 1 && r.Runs[0].RootReason == string(scan.RootEmpty) {
+	if len(r.Runs) == 1 && r.Runs[0].RootReason == string(model.RootEmpty) {
 		return "the library folder is empty (is its drive mounted?)"
 	}
 	return "the library folder is not reachable"

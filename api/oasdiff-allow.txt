@@ -61,3 +61,9 @@ POST /review/queue/{entryId}/revert removed the required property `status` from 
 POST /review/queue/{entryId}/revert removed the required property `trackCount` from the response with the `200` status
 # The order of every list that offers a choice is one map, by list.
 PUT /users/me/prefs removed the request property `browseSorts`
+# The enrichment pass fills an identified album's details from its release
+# as a phase of its own; a client that does not know a phase leaves it out.
+GET /library/enrichment added the new `album-facts` enum value to the `lastRun/stalled/items/` response property for the response status `200`
+GET /library/enrichment added the new `album-facts` enum value to the `phases/items/` response property for the response status `200`
+PUT /library/enrichment/sources added the new `album-facts` enum value to the `lastRun/stalled/items/` response property for the response status `200`
+PUT /library/enrichment/sources added the new `album-facts` enum value to the `phases/items/` response property for the response status `200`

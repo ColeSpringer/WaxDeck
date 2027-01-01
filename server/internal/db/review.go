@@ -321,31 +321,6 @@ const approvedTo = `SELECT e.decided_at_ns FROM review_entries AS e
 	WHERE e.status IN ('applied', 'auto-applied') AND e.id != ? AND e.applied_mbid = ? AND ` + holdsAny + `
 	ORDER BY e.decided_at_ns DESC LIMIT 1`
 
-// EntriesOver lists the entries with a snapshot that restores something of any of
-// items, newest first, those a decision stopped on part way among them.
-func (d *DB) EntriesOver(ctx context.Context, items []string) ([]string, error) {
-	pids, err := json.Marshal(items)
-	if err != nil {
-		return nil, fmt.Errorf("db: listing the entries over items: %w", err)
-	}
-	rows, err := d.r.QueryContext(ctx, `SELECT e.id FROM review_entries AS e
-		WHERE octet_length(e.snapshot) > 0 AND `+holdsAny+`
-		ORDER BY e.created_at_ns DESC, e.id DESC`, string(pids))
-	if err != nil {
-		return nil, fmt.Errorf("db: listing the entries over items: %w", err)
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("db: scanning the entries over items: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
 // StoredSnapshot is an entry's snapshot under its id.
 type StoredSnapshot struct{ ID, Snapshot string }
 

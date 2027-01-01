@@ -1725,7 +1725,7 @@ func TestSyncRunsPastAMemberItsOwnerCannotSee(t *testing.T) {
 		t.Fatalf("the downloading sync = %+v", task)
 	}
 
-	kid := kidAccount(t, h, "kit")
+	kid := restrictedListener(t, h, "kit")
 	mine := decodeStatus[Playlist](t, reqAs(t, h, "POST", "/api/v1/playlists", kid,
 		map[string]any{"name": "Mirror", "kind": "static"}), 201, "the kid's playlist")
 	wantStatus(t, reqAs(t, h, "PUT", "/api/v1/playlists/"+mine.Pid+"/source", kid, map[string]any{

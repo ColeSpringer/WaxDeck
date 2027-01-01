@@ -53,6 +53,8 @@ class EnrichmentLastRun {
     this.releaseGroupsMatched = 0,
     this.albumsSearched = 0,
     this.albumsMatched = 0,
+    this.albumFactsEnriched = 0,
+    this.albumFactsMatched = 0,
     this.booksEnriched = 0,
     this.booksMatched = 0,
     this.lyricsEnriched = 0,
@@ -71,6 +73,7 @@ class EnrichmentLastRun {
     this.albumFieldsMatched = 0,
     this.retried = 0,
     this.deferred = 0,
+    this.unanswered = 0,
     this.artFetched = 0,
     this.auxArtFetched = 0,
     this.artReused = 0,
@@ -103,6 +106,13 @@ class EnrichmentLastRun {
   /// Albums it pinned to a release. Searched without matched is a library whose
   /// albums carry no identifiers, not a broken pass.
   final int albumsMatched;
+
+  /// Albums with a release id whose release was looked up for the label,
+  /// catalog numbers, barcode, country and medium they lack.
+  final int albumFactsEnriched;
+
+  /// Albums whose release MusicBrainz knows.
+  final int albumFactsMatched;
 
   /// Audiobooks the identity walk looked up.
   final int booksEnriched;
@@ -170,6 +180,10 @@ class EnrichmentLastRun {
   /// applied, and a later pass asks again. The walks above count them too.
   final int deferred;
 
+  /// Targets MusicBrainz gave no answer about, busy or out of reach. They stay
+  /// due, and no walk above counts them.
+  final int unanswered;
+
   /// Front covers downloaded and handed to the catalog, across every walk. The
   /// catalog still fills only empty, unlocked slots.
   final int artFetched;
@@ -206,8 +220,8 @@ class EnrichmentLastRun {
   final int idsHeld;
 
   /// Phases that ended early because every source serving them failed three
-  /// times in a row and sat out the pass. The lookups they owe are asked once
-  /// more on the next pass.
+  /// times in a row and sat out the pass. What they did not reach waits for a
+  /// later pass.
   final List<String> stalled;
 
   /// When the pass finished.
@@ -343,8 +357,8 @@ class EnrichmentStatus {
   final bool musicbrainzConfigured;
 
   /// The phases a run started now would execute; empty exactly when
-  /// `configured` is false. `identity` and `releases` need the contact; the
-  /// rest need a source switched on that serves them.
+  /// `configured` is false. `identity`, `releases` and `album-facts` need the
+  /// contact; the rest need a source switched on that serves them.
   final List<String> phases;
 
   final EnrichmentLastRun? lastRun;

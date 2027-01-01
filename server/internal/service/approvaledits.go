@@ -28,15 +28,15 @@ type approvalEdits struct {
 	lists   map[model.PID][]string
 	credits map[model.PID][]reviewCreditDoc
 	tags    map[model.PID]map[string]approvedTag
-	// years is the year each item goes back to from an earlier approval's, as
-	// it was before that.
-	years  map[model.PID]entityFact
+	// back is the year and the medium each item goes back to from an earlier
+	// approval's, as they were before that.
+	back   map[model.PID]map[string]entityFact
 	agreed map[model.PID][]string
 	// agreedFacts is, by album and group, the facts there it leaves so, as
 	// their files are owed them (owedFact).
 	agreedFacts map[model.PID][]string
 	// along is the entry's items the match pairs with nothing that go where
-	// the others do (recordJoin).
+	// the others do (alongWith).
 	along []model.PID
 	// standing is the songs other approvals put to this very release.
 	standing *standingSongs
@@ -102,10 +102,10 @@ func (a approvalEdits) name(pid model.PID) string {
 // names now, and names the files it writes nothing on. Two pairings of one
 // file leave the last one's. What the review shows of a track is written
 // over whatever it holds. The rest, its recording's ISRC, its disc's title
-// and the compilation flag, keeps what a person set or locked: what an
-// earlier approval wrote gives way, or goes where this release has nothing
-// for it, a disc title or a year to the one it replaced. A field a person
-// holds that reads as the release has it is left out too: written, its lock
+// and medium and the compilation flag, keeps what a person set or locked: what
+// an earlier approval wrote gives way, or goes where this release has nothing
+// for it, a disc title, a medium or a year to the one it replaced. A field a
+// person holds that reads as the release has it is left out too: written, its lock
 // would be the approval's. A song that joins an album the library holds takes
 // that one's names.
 func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, payload *reviewPayload, join *heldJoin, records *approvalRecords, readers decisionReaders) (approvalEdits, []decisionWarning) {
@@ -114,7 +114,7 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 		before: make(map[model.PID]*model.ItemView, n), rows: make(map[model.PID]itemRows, n),
 		fields: make(map[model.PID]map[string]string, n), lists: map[model.PID][]string{},
 		credits: make(map[model.PID][]reviewCreditDoc, n), tags: map[model.PID]map[string]approvedTag{},
-		years:  map[model.PID]entityFact{},
+		back:   map[model.PID]map[string]entityFact{},
 		agreed: map[model.PID][]string{}, agreedFacts: map[model.PID][]string{},
 		standing: l.standing(records.entryID, cand.MBID), stale: map[model.PID]staleCredits{},
 	}
@@ -165,11 +165,11 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 			fields["disc_no"] = strconv.Itoa(p.Disc)
 		}
 		was := applyFields(it)
-		delete(a.years, pid)
-		if _, says := fields["year"]; !says && rows.approvals("year") && !rows.held["year"] {
+		a.back[pid] = map[string]entityFact{}
+		if _, says := fields["year"]; !says && rows.approvals("year") {
 			// An earlier approval's is another release's.
 			if before, ok := records.field(ctx, it.AlbumMBID, pid, "year", rows.fact("year", was["year"])); ok {
-				a.years[pid] = before
+				a.back[pid]["year"] = before
 			}
 		}
 		// A total the release does not give goes only where an earlier
@@ -177,6 +177,17 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 		for field, total := range map[string]int{"track_total": p.TrackTotal, "disc_total": discTotal(p.Disc, cand.MediaCount)} {
 			if total > 0 || was[field] != "" && rows.approvals(field) {
 				fields[field] = zeroableInt(total)
+			}
+		}
+		switch now := was["media"]; {
+		case rows.persons("media", now):
+		case p.Medium != "":
+			fields["media"] = p.Medium
+		case now != "" && rows.approvals("media"):
+			if before, ok := records.field(ctx, it.AlbumMBID, pid, "media", rows.fact("media", now)); ok {
+				a.back[pid]["media"] = before
+			} else {
+				fields["media"] = ""
 			}
 		}
 		if isUUID(p.RecordingMBID) {
@@ -259,6 +270,9 @@ func (l *Ingest) approvalEdits(ctx context.Context, cand *reviewCandidateDoc, pa
 	return a, warnings
 }
 
+// discFields is what a track says of its disc that a fill writes too.
+var discFields = []string{"track_total", "disc_total", "media"}
+
 // discTotal is the disc total of a track on disc, of discs: none for one
 // past them, as MusicBrainz numbers a set with a disc missing.
 func discTotal(disc, discs int) int {
@@ -300,17 +314,18 @@ func (l *Ingest) setDiscTitle(ctx context.Context, pid model.PID, t approvedTag,
 		Source: model.SourceEnrichment, Provider: reviewMatchProvider,
 	}
 	if t.as != nil {
-		opts.Lock, opts.Source, opts.Provider = model.LockOf(t.as.Locked), cmp.Or(t.as.Source, model.SourceTag), t.as.Provider
+		opts.Lock, opts.LockBy = model.LockOf(t.as.Locked), t.as.LockedBy.holder()
+		opts.Source, opts.Provider = cmp.Or(t.as.Source, model.SourceTag), t.as.Provider
 	}
 	_, err := l.lib.SetItemTags(ctx, pid, []model.TagEdit{{Key: discTitleKey, Values: t.wrote}}, opts)
 	return err
 }
 
-// setYearBack writes the year a track had before an earlier approval's, as it
-// was, in the files too with writeBack.
-func (l *Ingest) setYearBack(ctx context.Context, pid model.PID, was entityFact, writeBack bool) error {
-	return l.lib.EditFields(ctx, pid, map[string]string{"year": was.Value}, waxbin.EditOptions{
-		Lock: model.LockOf(was.Locked), Force: true, WriteBack: writeBack,
+// setFieldBack writes a field as a track had it before an earlier approval's,
+// in the files too with writeBack.
+func (l *Ingest) setFieldBack(ctx context.Context, pid model.PID, field string, was entityFact, writeBack bool) error {
+	return l.lib.EditFields(ctx, pid, map[string]string{field: was.Value}, waxbin.EditOptions{
+		Lock: model.LockOf(was.Locked), LockBy: was.lockedBy.holder(), Force: true, WriteBack: writeBack,
 		Source: cmp.Or(was.Source, model.SourceTag), Provider: was.Provider,
 	})
 }
@@ -429,7 +444,7 @@ func (l *Ingest) typedReleaseIDs(ctx context.Context, cand *reviewCandidateDoc, 
 			if !f.persons() || f.Value == e.id {
 				continue
 			}
-			if reach, writes := l.approvalReach(ctx, e.et, e.pid, a, f.Value, e.id); writes && f.takes("mbid", e.id, reach) {
+			if reach, writes, _ := l.approvalReach(ctx, e.et, e.pid, a, f.Value, e.id); writes && f.takes("mbid", e.id, reach) {
 				out = append(out, it.Album+": the match would change the "+e.words+", which somebody set")
 			}
 		}

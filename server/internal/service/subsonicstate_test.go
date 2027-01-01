@@ -205,7 +205,7 @@ func TestSubsonicBookmarksFollowContentRules(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newAdvisoryFixture(t)
 	restricted := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, AllLibraries: true, Explicit: true,
-		TagDeny: []TagRule{{Key: advisoryTagKey, Value: "1"}}}
+		TagDeny: []TagRule{notForKids}}
 	for _, title := range []string{"Flagged", "Unsaid"} {
 		pid, _ := fixtureTrackPID(t, ctx, svc, uc, title)
 		if err := svc.db.PutSubsonicBookmark(ctx, wdb.SubsonicBookmark{
@@ -431,7 +431,7 @@ func TestUnlistedBookmarkRowsDoNotCountTowardTheCap(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newAdvisoryFixture(t)
 	kid := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, AllLibraries: true, Explicit: true,
-		TagDeny: []TagRule{{Key: advisoryTagKey, Value: "1"}}}
+		TagDeny: []TagRule{notForKids}}
 	flagged, _ := fixtureTrackPID(t, ctx, svc, uc, "Flagged")
 	unsaid, _ := fixtureTrackPID(t, ctx, svc, uc, "Unsaid")
 	put := func(pid string) {
@@ -517,7 +517,7 @@ func TestSubsonicItemsOfferOnlyWhatTheCallerMay(t *testing.T) {
 	flagged, _ := fixtureTrackPID(t, ctx, svc, uc, "Flagged")
 	unsaid, _ := fixtureTrackPID(t, ctx, svc, uc, "Unsaid")
 	kid := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, AllLibraries: true, Explicit: true,
-		TagDeny: []TagRule{{Key: advisoryTagKey, Value: "1"}}}
+		TagDeny: []TagRule{notForKids}}
 	none := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, Libraries: map[string]bool{}}
 	ask := []string{flagged, unsaid, PrefixTrack + "-NOTAPID", "garbage", PrefixAlbum + "-" + ulid.Make().String()}
 	offered := func(who *UserCtx) []string {

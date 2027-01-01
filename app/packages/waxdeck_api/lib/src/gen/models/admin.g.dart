@@ -631,6 +631,10 @@ class CatalogConsistency {
     required this.bookDurationDrift,
     required this.bookIsbnKeyDrift,
     required this.albumYearDrift,
+    required this.albumCreditDrift,
+    required this.albumValueDrift,
+    required this.originalDateDrift,
+    required this.composerDrift,
     required this.releaseYearDrift,
     required this.coverDrift,
     required this.playlistPositionDrift,
@@ -675,6 +679,21 @@ class CatalogConsistency {
 
   /// Albums whose year is not the one their tracks give.
   final int albumYearDrift;
+
+  /// Albums whose album artist is not the one most of their tracks state.
+  final int albumCreditDrift;
+
+  /// Albums whose label, barcode, catalog number, country or medium is not what
+  /// their tracks and edits give.
+  final int albumValueDrift;
+
+  /// Release groups whose original date is not what their tracks and edits
+  /// give.
+  final int originalDateDrift;
+
+  /// Tracks whose composers, listed one by one, are not the ones their composer
+  /// names.
+  final int composerDrift;
 
   /// Items whose release year differs from their track's or book's year.
   final int releaseYearDrift;

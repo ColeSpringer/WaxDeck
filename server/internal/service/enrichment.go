@@ -118,6 +118,7 @@ type EnrichmentLastRunDTO struct {
 	ArtistsEnriched, ArtistsMatched             int
 	ReleaseGroupsEnriched, ReleaseGroupsMatched int
 	AlbumsSearched, AlbumsMatched               int
+	AlbumFactsEnriched, AlbumFactsMatched       int
 	BooksEnriched, BooksMatched                 int
 	LyricsEnriched, LyricsMatched               int
 	GroupArtEnriched, GroupArtMatched           int
@@ -131,6 +132,9 @@ type EnrichmentLastRunDTO struct {
 	// Deferred counts lookups left owed for a later pass to ask again,
 	// which the walks count too.
 	Deferred int
+	// Unanswered counts lookups MusicBrainz gave no answer to, in none of
+	// the walks' counts and still due.
+	Unanswered int
 	// Images handed to the catalog, and album fronts reused from the group's.
 	ArtFetched, AuxArtFetched, ArtReused int
 	// Zero unless the run wrote tags. TagsReadOnly counts files a
@@ -149,6 +153,7 @@ func lastRunFrom(r enrich.Result, finishedAtNS int64) *EnrichmentLastRunDTO {
 		ArtistsEnriched: r.ArtistsEnriched, ArtistsMatched: r.ArtistsMatched,
 		ReleaseGroupsEnriched: r.ReleaseGroupsEnriched, ReleaseGroupsMatched: r.ReleaseGroupsMatched,
 		AlbumsSearched: r.AlbumsSearched, AlbumsMatched: r.AlbumsMatched,
+		AlbumFactsEnriched: r.AlbumFactsEnriched, AlbumFactsMatched: r.AlbumFactsMatched,
 		BooksEnriched: r.BooksEnriched, BooksMatched: r.BooksMatched,
 		LyricsEnriched: r.LyricsEnriched, LyricsMatched: r.LyricsMatched,
 		GroupArtEnriched: r.GroupArtEnriched, GroupArtMatched: r.GroupArtMatched,
@@ -157,7 +162,7 @@ func lastRunFrom(r enrich.Result, finishedAtNS int64) *EnrichmentLastRunDTO {
 		TrackFieldsEnriched: r.TrackFieldsEnriched, TrackFieldsMatched: r.TrackFieldsMatched,
 		BookFieldsEnriched: r.BookFieldsEnriched, BookFieldsMatched: r.BookFieldsMatched,
 		AlbumFieldsEnriched: r.AlbumFieldsEnriched, AlbumFieldsMatched: r.AlbumFieldsMatched,
-		Retried: r.Retried, Deferred: r.Deferred,
+		Retried: r.Retried, Deferred: r.Deferred, Unanswered: r.Unanswered,
 		ArtFetched: r.ArtFetched, AuxArtFetched: r.AuxArtFetched, ArtReused: r.ArtReused,
 		TagsWritten: r.TagsWritten, TagsFailed: r.TagsFailed,
 		TagsUnrepresented: r.TagsUnrepresented, TagsSkipped: r.TagsSkipped, TagsReadOnly: r.TagsReadOnly,
@@ -279,7 +284,7 @@ func (l *Enrichment) phaseNeed(name string) (string, bool) {
 		return "it needs " + contactKnob + " or " + provider
 	}
 	switch name {
-	case "identity":
+	case "identity", "album-facts":
 		return "it needs " + contactKnob, true
 	case "releases":
 		if l.musicbrainzConfigured {
@@ -826,12 +831,17 @@ func (l *Enrichment) enrichItemCatalogPass(ctx context.Context, it *model.ItemVi
 		out.Applied = append(out.Applied, w+": "+l.ProviderName(cmp.Or(l.artifactProvider(ctx, it, w), name)))
 	}
 	// The pass counts the lookups it left owed without saying whose, so one
-	// sentence covers whatever came back empty.
-	if len(unsaid) > 0 && pass.Result.Deferred > 0 {
+	// sentence covers whatever came back empty. Unanswered ones are all
+	// MusicBrainz's.
+	if len(unsaid) > 0 && pass.Result.Deferred+pass.Result.Unanswered > 0 {
+		source := "a source"
+		if pass.Result.Deferred == 0 {
+			source = l.ProviderName(enrich.ProviderMusicBrainz)
+		}
 		for _, w := range unmet {
 			out.retire(w)
 		}
-		out.Warnings = append(out.Warnings, unanswered(strings.Join(unmet, ", "), []string{"a source"}))
+		out.Warnings = append(out.Warnings, unanswered(strings.Join(unmet, ", "), []string{source}))
 		return
 	}
 	for _, w := range unsaid {
@@ -1604,7 +1614,7 @@ func (l *Enrichment) commitLyrics(ctx context.Context, it *model.ItemView, propo
 	if !ly.HasContent() {
 		return "", "lyrics: the proposal carries no text", ""
 	}
-	if err := l.lib.SetLyrics(ctx, it.PID, ly, model.LockUnchanged, false); err != nil {
+	if err := l.lib.SetLyrics(ctx, it.PID, ly, model.LockUnchanged.By(nil), false); err != nil {
 		l.log.Warn("enrich: applying lyrics", "provider", proposal.Provider, "item", it.PID, "err", err)
 		return "", "", "lyrics: could not be stored"
 	}

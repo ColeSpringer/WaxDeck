@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/colespringer/waxbin/model"
+
 	"github.com/colespringer/waxdeck/server/internal/match"
 )
 
@@ -719,7 +721,7 @@ func mapMBRelease(rel *mbRelease, groupMBID string) *match.Release {
 			out.Year = yearFromDate(rel.ReleaseGroup.FirstReleaseDate)
 			out.GroupYear = out.Year > 0
 		}
-		out.GroupType = groupType(rel.ReleaseGroup)
+		out.GroupType = model.ReleaseGroupTypeOf(rel.ReleaseGroup.PrimaryType, rel.ReleaseGroup.SecondaryTypes)
 		out.Compilation = isCompilation(rel.ReleaseGroup.SecondaryTypes)
 	}
 	var labels, numbers []string
@@ -729,7 +731,8 @@ func mapMBRelease(rel *mbRelease, groupMBID string) *match.Release {
 			labels = append(labels, li.Label.Name)
 		}
 	}
-	out.Label, out.CatalogNumber = joinNamed(labels), joinNamed(numbers)
+	out.Label = model.JoinEditionValues(model.ReleaseLabels(labels))
+	out.CatalogNumber = model.JoinEditionValues(model.ReleaseNumbers(numbers))
 	for di, medium := range rel.Media {
 		disc := cmp.Or(medium.Position, di+1)
 		total := cmp.Or(medium.TrackCount, len(medium.Tracks))
@@ -740,6 +743,7 @@ func mapMBRelease(rel *mbRelease, groupMBID string) *match.Release {
 				Position:     tr.Position,
 				TrackTotal:   total,
 				DiscSubtitle: strings.TrimSpace(medium.Title),
+				Medium:       medium.Format,
 			}
 			length := tr.Length
 			if tr.Recording != nil {
@@ -774,39 +778,6 @@ func variousArtists(credits []mbArtistCredit) bool {
 		return true
 	}
 	return strings.EqualFold(joinCredit(credits), "Various Artists")
-}
-
-// groupType is a release group's type as WaxBin stores one, by the rule of
-// its own MusicBrainz provider (enrich's mapReleaseGroupType, unexported).
-func groupType(rg *mbReleaseGroup) string {
-	for _, s := range rg.SecondaryTypes {
-		switch strings.ToLower(s) {
-		case "compilation":
-			return "compilation"
-		case "audiobook", "audio drama", "spokenword":
-			return "audiobook"
-		}
-	}
-	switch primary := strings.ToLower(rg.PrimaryType); primary {
-	case "", "ep", "single":
-		return primary
-	default:
-		return "album"
-	}
-}
-
-// joinNamed joins a release's labels or catalog numbers with "; ", each once,
-// leaving out MusicBrainz's words for having none.
-func joinNamed(values []string) string {
-	var named []string
-	for _, v := range values {
-		v = strings.TrimSpace(v)
-		if v == "" || strings.EqualFold(v, "[no label]") || strings.EqualFold(v, "[none]") || slices.Contains(named, v) {
-			continue
-		}
-		named = append(named, v)
-	}
-	return strings.Join(named, "; ")
 }
 
 // joinCredit renders an artist-credit list as MusicBrainz displays it:

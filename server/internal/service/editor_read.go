@@ -424,12 +424,14 @@ func editorScalarFields(it *model.ItemView, prov []model.FieldProvenance) map[st
 		setInt("track_total", it.TrackTotal)
 		setInt("disc_no", it.DiscNo)
 		setInt("disc_total", it.DiscTotal)
+		set("media", it.Media)
 		setInt("bpm", it.BPM)
 		set("isrc", it.ISRC)
 		set("mbid", it.MBID)
 		if it.Compilation {
 			fields["compilation"] = "true"
 		}
+		set("explicit", string(it.Advisory))
 	}
 	// Curated values cover the vocabulary the view does not surface
 	// (comment, the episode extras); a tag-sourced value for those
@@ -449,19 +451,23 @@ func editorScalarFields(it *model.ItemView, prov []model.FieldProvenance) map[st
 	return fields
 }
 
-// groupCredits folds contributor rows into per-role name lists,
-// preserving stored order.
+// groupCredits folds contributor rows into per-role name lists, preserving
+// stored order, each name as a credit edit takes it. The album's artists are
+// left to the album artist field.
 func groupCredits(rows []model.Contributor) []CreditDTO {
 	out := []CreditDTO{}
 	index := map[model.ContributorRole]int{}
 	for _, c := range rows {
+		if c.Role == model.RoleAlbumArtist {
+			continue
+		}
 		i, ok := index[c.Role]
 		if !ok {
 			i = len(out)
 			index[c.Role] = i
 			out = append(out, CreditDTO{Role: string(c.Role), Names: []string{}})
 		}
-		out[i].Names = append(out[i].Names, c.Name)
+		out[i].Names = append(out[i].Names, c.Credited())
 	}
 	return out
 }

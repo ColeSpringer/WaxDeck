@@ -12,16 +12,18 @@ import (
 )
 
 // PinMove is one entity whose home pins follow it to another pid, as API
-// pids ("al-...", "pl-...").
-type PinMove struct{ From, To string }
+// pids ("al-...", "pl-..."), those of the accounts in Of, or with none of all.
+type PinMove struct {
+	From, To string
+	Of       []string
+}
 
-// RepointPins rewrites every account's home pins named in moves to name
-// the pid they moved to, for entities that were replaced or merged into
-// another, and answers the accounts whose pins changed. A moved pin keeps
-// its place; an account that held both ends keeps one, at the place of
-// whichever came first. Only the document's pinned list is rewritten, in
-// one transaction with the read, so nothing an account saved meanwhile is
-// overwritten.
+// RepointPins rewrites the home pins named in moves to name the pid they moved
+// to, for entities that were replaced, merged into another or left empty, and
+// answers the accounts whose pins changed. A moved pin keeps its place; an
+// account that held both ends keeps one, at the place of whichever came first.
+// Only the document's pinned list is rewritten, in one transaction with the
+// read, so nothing an account saved meanwhile is overwritten.
 func (d *DB) RepointPins(ctx context.Context, moves []PinMove) ([]string, error) {
 	fail := func(err error) ([]string, error) {
 		return nil, fmt.Errorf("db: repointing pins: %w", err)
@@ -29,14 +31,14 @@ func (d *DB) RepointPins(ctx context.Context, moves []PinMove) ([]string, error)
 	if len(moves) == 0 {
 		return nil, nil
 	}
-	to := make(map[string]string, len(moves))
+	to := make(map[string]PinMove, len(moves))
 	where := make([]string, 0, len(moves))
 	args := make([]any, 0, len(moves))
 	for _, m := range moves {
 		if m.From == m.To {
 			continue
 		}
-		to[m.From] = m.To
+		to[m.From] = m
 		where = append(where, "instr(json, ?) > 0")
 		args = append(args, quoted(m.From))
 	}
@@ -69,7 +71,13 @@ func (d *DB) RepointPins(ctx context.Context, moves []PinMove) ([]string, error)
 	var out []string
 	now := time.Now().UnixNano()
 	for _, id := range slices.Sorted(maps.Keys(docs)) {
-		doc, moved, err := repointPinnedList(docs[id], to)
+		theirs := map[string]string{}
+		for from, m := range to {
+			if len(m.Of) == 0 || slices.Contains(m.Of, id) {
+				theirs[from] = m.To
+			}
+		}
+		doc, moved, err := repointPinnedList(docs[id], theirs)
 		if err != nil {
 			return fail(fmt.Errorf("account %s: %w", id, err))
 		}

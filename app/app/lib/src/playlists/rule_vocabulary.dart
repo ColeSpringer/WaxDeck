@@ -10,6 +10,10 @@ import '../l10n/l10n.dart';
 /// The `tag.` prefix a custom tag key wears as a rule field.
 const ruleTagPrefix = 'tag.';
 
+/// The advisory a picker or a phrase names [value]: the empty value is a
+/// track marked neither way.
+String ruleAdvisoryName(String value) => value.isEmpty ? 'none' : value;
+
 /// Operators that take no value.
 const ruleUnaryOps = <String>{'isPresent', 'isMissing'};
 
@@ -48,6 +52,17 @@ String ruleFieldLabel(AppLocalizations l10n, String field) {
     'artist' => l10n.playlistRuleFieldArtist,
     'albumArtist' => l10n.playlistRuleFieldAlbumArtist,
     'composer' => l10n.playlistRuleFieldComposer,
+    // A credit's role reads as the metadata editor names it.
+    'lyricist' => l10n.metadataRoleLyricist,
+    'writer' => l10n.metadataRoleWriter,
+    'arranger' => l10n.metadataRoleArranger,
+    'conductor' => l10n.metadataRoleConductor,
+    'performer' => l10n.metadataRolePerformer,
+    'producer' => l10n.metadataRoleProducer,
+    'engineer' => l10n.metadataRoleEngineer,
+    'mixer' => l10n.metadataRoleMixer,
+    'djMixer' => l10n.metadataRoleDjmixer,
+    'remixer' => l10n.metadataRoleRemixer,
     'album' => l10n.playlistRuleFieldAlbum,
     'podcast' => l10n.playlistRuleFieldPodcast,
     'author' => l10n.playlistRuleFieldAuthor,
@@ -55,8 +70,13 @@ String ruleFieldLabel(AppLocalizations l10n, String field) {
     'series' => l10n.playlistRuleFieldSeries,
     'genre' => l10n.playlistRuleFieldGenre,
     'year' => l10n.playlistRuleFieldYear,
+    'releaseDate' => l10n.playlistRuleFieldReleaseDate,
+    'originalYear' => l10n.playlistRuleFieldOriginalYear,
+    'originalDate' => l10n.playlistRuleFieldOriginalDate,
     'trackNumber' => l10n.playlistRuleFieldTrackNumber,
     'discNumber' => l10n.playlistRuleFieldDiscNumber,
+    'discMedia' => l10n.playlistRuleFieldDiscMedia,
+    'advisory' => l10n.playlistRuleFieldAdvisory,
     'bpm' => l10n.playlistRuleFieldBpm,
     'season' => l10n.playlistRuleFieldSeason,
     'publishedAt' => l10n.playlistRuleFieldPublishedAt,
@@ -219,12 +239,14 @@ String describeCondition(
     );
   }
   final value = node.values.isNotEmpty ? node.values.first : (node.value ?? '');
-  // A media type reads the way its picker draws it. Keyed on the field
-  // rather than on the value, which `ruleValueLabel` only ever sees on
-  // its own: a genre called "music" is not a media type.
-  final worded = node.field == 'mediaType'
-      ? l10n.playlistRuleMediaType(value)
-      : ruleValueLabel(l10n, value, op, playlistName: playlistName);
+  // A media type and an advisory read the way their pickers draw them.
+  // Keyed on the field rather than on the value, which `ruleValueLabel`
+  // only ever sees on its own: a genre called "music" is not a media type.
+  final worded = switch (node.field) {
+    'mediaType' => l10n.playlistRuleMediaType(value),
+    'advisory' => l10n.playlistRuleAdvisory(ruleAdvisoryName(value)),
+    _ => ruleValueLabel(l10n, value, op, playlistName: playlistName),
+  };
   return l10n.playlistRuleCondition(field, phrase, worded);
 }
 

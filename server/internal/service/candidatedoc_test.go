@@ -24,7 +24,7 @@ func TestCandidateDocCarriesEditionFacts(t *testing.T) {
 		Credits: []match.ArtistCredit{daftPunk}, Front: &front,
 		Tracks: []match.ReleaseTrack{
 			{Title: "Get Lucky", Artist: "Daft Punk feat. Pharrell Williams", Credits: []match.ArtistCredit{daftPunk, pharrell}, Disc: 1, Position: 8,
-				TrackTotal: 13, DiscSubtitle: "Side One", ISRCs: []string{"USQX91300108", "USQX91300809"}},
+				TrackTotal: 13, DiscSubtitle: "Side One", Medium: "Digital Media", ISRCs: []string{"USQX91300108", "USQX91300809"}},
 			{Title: "Beyond", Disc: 1, Position: 9},
 		},
 	}
@@ -38,8 +38,8 @@ func TestCandidateDocCarriesEditionFacts(t *testing.T) {
 	if doc.Label != "Columbia; Daft Life" || doc.CatalogNumber != "88883716862" || doc.Barcode != "0888837168625" || doc.ReleaseGroupType != "album" {
 		t.Fatalf("label/catalog number/barcode/type = %q/%q/%q/%q", doc.Label, doc.CatalogNumber, doc.Barcode, doc.ReleaseGroupType)
 	}
-	if p := doc.Pairings[0]; p.TrackTotal != 13 || p.DiscSubtitle != "Side One" || !reflect.DeepEqual(p.ISRCs, []string{"USQX91300108", "USQX91300809"}) {
-		t.Fatalf("pairing 0 total/disc title/ISRCs = %d/%q/%q", p.TrackTotal, p.DiscSubtitle, p.ISRCs)
+	if p := doc.Pairings[0]; p.TrackTotal != 13 || p.DiscSubtitle != "Side One" || p.Medium != "Digital Media" || !reflect.DeepEqual(p.ISRCs, []string{"USQX91300108", "USQX91300809"}) {
+		t.Fatalf("pairing 0 total/disc title/medium/ISRCs = %d/%q/%q/%q", p.TrackTotal, p.DiscSubtitle, p.Medium, p.ISRCs)
 	}
 	if want := []reviewCreditDoc{{Name: "Daft Punk", MBID: daftPunk.MBID}}; !reflect.DeepEqual(doc.Credits, want) {
 		t.Fatalf("Credits = %+v, want %+v", doc.Credits, want)

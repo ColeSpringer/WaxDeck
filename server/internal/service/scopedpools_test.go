@@ -92,7 +92,7 @@ func TestAMetadataMixKeepsTheCallersContentRules(t *testing.T) {
 	t.Parallel()
 	ctx, svc, uc := newAdvisoryFixture(t)
 	kid := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, AllLibraries: true, Explicit: true,
-		TagDeny: []TagRule{{Key: advisoryTagKey, Value: "1"}}}
+		TagDeny: []TagRule{notForKids}}
 	seed, _ := fixtureTrackPID(t, ctx, svc, uc, "Unsaid")
 	res, err := svc.Similarity.SimilarTracksFor(ctx, kid, seed, 10)
 	if err != nil {

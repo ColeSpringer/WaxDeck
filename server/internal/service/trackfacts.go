@@ -2,29 +2,22 @@ package service
 
 import (
 	"context"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/colespringer/waxbin/model"
-	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
 	"github.com/colespringer/waxbin/waxerr"
 
 	"github.com/colespringer/waxdeck/server/internal/genre"
 )
 
-// advisoryTagKey is the custom tag the content-advisory surfaces read:
-// the kids-mode deny rule the admin screen offers targets it, and the
-// Subsonic explicitStatus emission below queries it.
-const advisoryTagKey = "ITUNESADVISORY"
-
-// advisoryExplicitValues are the values that assert explicit: "1", and
-// the legacy "4" older iTunes wrote for the same fact. "2" is a
-// declared clean and "0" says nothing; neither is matched, and the
-// emission stays positive-only.
-var advisoryExplicitValues = []string{"1", "4"}
+// What a track or an episode says of its words.
+const (
+	AdvisoryExplicit = string(model.AdvisoryExplicit)
+	AdvisoryClean    = string(model.AdvisoryClean)
+)
 
 // TrackFacts is the flat per-track shape the Subsonic adapter groups
 // into its artist and album views. The display strings carry the
@@ -63,11 +56,9 @@ type TrackFacts struct {
 	BitrateKbps int
 	AddedAt     time.Time
 
-	// Explicit reports an ITUNESADVISORY custom tag asserting explicit
-	// (advisoryExplicitValues); a declared clean and an absent tag both
-	// stay false, and the adapter's emission is positive-only, so false
-	// reads as unasserted rather than clean.
-	Explicit bool
+	// Advisory is what the track says of its words: AdvisoryExplicit,
+	// AdvisoryClean, or empty for neither.
+	Advisory string
 
 	// API-form entity pids (ar-..., al-...). AlbumArtistPID carries the same
 	// fallback as the AlbumArtist display string above, so it is the
@@ -266,7 +257,7 @@ func (l *Reads) CatalogPlaysSeq(ctx context.Context) (int64, bool) {
 }
 
 // TrackFacts sweeps every music track visible to the caller. Only the
-// unrestricted sweep is cached - full visibility and no tag rules, the
+// unrestricted sweep is cached - a caller who sees everything, the
 // same predicate the facet cache applies - because a narrowed sweep
 // published under the shared entry would hand everyone the narrowed
 // rows. Everyone else pays the sweep each time, keeping visibility
@@ -274,8 +265,7 @@ func (l *Reads) CatalogPlaysSeq(ctx context.Context) (int64, bool) {
 // builds on the caller's grants and rules.
 func (l *Reads) TrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts, error) {
 	tail := l.CatalogContentSeq(ctx)
-	ruleFree := uc.Admin || (len(uc.TagAllow) == 0 && len(uc.TagDeny) == 0)
-	cacheable := uc.AllLibraries && ruleFree
+	cacheable := seesEverything(uc)
 	if cacheable {
 		l.trackFacts.mu.Lock()
 		if l.trackFacts.valid && l.trackFacts.tail == tail {
@@ -285,17 +275,15 @@ func (l *Reads) TrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts, erro
 		}
 		l.trackFacts.mu.Unlock()
 	}
-	sweep, fell := WatchDegraded(ctx)
-	rows, err := l.sweepTrackFacts(sweep, uc)
+	rows, err := l.sweepTrackFacts(ctx, uc)
 	if err != nil {
 		return nil, err
 	}
 	// Published only while the catalog still stands where the sweep began
 	// (the adapter's index cache and publishFacetBuckets hold the same
 	// rule): rows computed across a moving catalog would be stamped with a
-	// position they no longer answer for. A sweep a read fell back under
-	// is this caller's alone.
-	if cacheable && !fell() && l.CatalogContentSeq(ctx) == tail {
+	// position they no longer answer for.
+	if cacheable && l.CatalogContentSeq(ctx) == tail {
 		l.publishTrackFacts(tail, rows)
 	}
 	return rows, nil
@@ -314,13 +302,12 @@ func (l *Reads) publishTrackFacts(tail int64, rows []TrackFacts) {
 }
 
 func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts, error) {
-	explicit := l.explicitTrackPIDs(ctx)
-	// The caller's tag rules ride the query, as they do on the
+	// The caller's content rules ride the query, as they do on the
 	// first-party listing path: viewVisible below covers library grants
-	// only, and without the node a tag-deny account would browse tracks
-	// through the compatibility surface that every other surface hides
-	// and the stream refuses.
-	q := visibleTracks().WhereNode(l.Grants.contentRuleNode(ctx, uc)).Build()
+	// only, and without the node an account would browse tracks through
+	// the compatibility surface that every other surface hides and the
+	// stream refuses.
+	q := visibleTracks().WhereNode(l.Grants.contentNarrow(ctx, uc)).Build()
 	var out []TrackFacts
 	splits := map[string][]string{} // by tag text, which tracks share
 	cursor := read.Cursor("")
@@ -381,9 +368,7 @@ func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts,
 				SizeBytes:   it.FileSize,
 				BitrateKbps: it.Bitrate,
 				AddedAt:     time.Unix(0, it.CreatedAt).UTC(),
-				// Deliberately not it.Explicit, which is the episode
-				// advisory pair's item half and always false for tracks.
-				Explicit: explicit[it.PID],
+				Advisory:    string(it.Advisory),
 
 				AlbumArtistPID: entityAPIPID(PrefixArtist, albumArtistPID),
 				AlbumPID:       entityAPIPID(PrefixAlbum, it.AlbumPID),
@@ -397,45 +382,6 @@ func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts,
 		}
 		cursor = page.Next
 	}
-}
-
-// explicitTrackPIDs gathers the tracks asserting the explicit advisory
-// as one tag query rather than a per-track tag read, which would be an
-// N+1 on the compatibility surface's request path whenever the sweep
-// re-runs. The key check keeps the common no-advisory library from
-// paying the tag walk at all. Failures degrade to no labels with a
-// warning rather than failing the sweep: the flag is a decoration on
-// rows the sweep still owns, and 24 handler sites answer "reading the
-// library failed" when the index cannot build (the genre-label
-// fallback in facets is the same call). No per-item visibility pass:
-// the set is only consulted for rows the sweep itself admits.
-func (l *Reads) explicitTrackPIDs(ctx context.Context) map[model.PID]bool {
-	out := map[model.PID]bool{}
-	var keys []read.TagKeyCount
-	err := l.fallbackFault("advisory tags")
-	if err == nil {
-		keys, err = l.lib.TagKeys(ctx)
-	}
-	if err != nil {
-		l.log.Warn("track facts: advisory tag keys unreadable; serving no explicit flags", "err", err)
-		noteDegraded(ctx)
-		return out
-	}
-	if !slices.ContainsFunc(keys, func(k read.TagKeyCount) bool { return k.Key == advisoryTagKey }) {
-		return out
-	}
-	items, err := l.lib.Query(ctx, visibleTracks().
-		WhereValues("tag."+advisoryTagKey, query.OpIn, query.Values(advisoryExplicitValues)...).
-		Build(), "")
-	if err != nil {
-		l.log.Warn("track facts: advisory tag query failed; serving no explicit flags", "err", err)
-		noteDegraded(ctx)
-		return out
-	}
-	for _, it := range items {
-		out[it.PID] = true
-	}
-	return out
 }
 
 // EntityFacts is what the compatibility surface shows of one artist or

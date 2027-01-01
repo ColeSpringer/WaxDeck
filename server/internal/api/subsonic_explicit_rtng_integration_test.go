@@ -12,11 +12,9 @@ import (
 	"github.com/colespringer/waxdeck/fixtures"
 )
 
-// The advisory on the other side of the tag surface: an MP4 whose own
-// rtng atom says explicit, with no API tag write anywhere. The tag
-// library projects rtng as ITUNESADVISORY now, which is what makes a
-// file ripped or bought as explicit answer the OpenSubsonic advisory
-// without anyone re-tagging it through WaxDeck.
+// The advisory read off a file: an MP4 whose own rtng atom says
+// explicit, with no edit anywhere, answers the OpenSubsonic advisory, so
+// a file ripped or bought as explicit needs nobody to mark it.
 //
 // The atom is written here rather than by the fixture generator because
 // the encoder does not write rtng; waxlabel's editor does, which is
@@ -103,18 +101,8 @@ func TestSubsonicExplicitStatusFromTheRtngAtom(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// The projection lands as the scan-read custom tag the facts sweep
-	// queries, which is what the advisory above was answered from -
-	// nothing in this test wrote it through the tag endpoint. Asserting
-	// it here is what separates "the atom was read" from "the demo
-	// library happened to answer explicit".
-	advisory := ""
-	for _, ct := range h.itemMeta(t, pid).CustomTags {
-		if ct.Key == "ITUNESADVISORY" && len(ct.Values) > 0 {
-			advisory = ct.Values[0]
-		}
-	}
-	if advisory != "1" {
-		t.Errorf("ITUNESADVISORY read off the file = %q, want 1", advisory)
+	// And the editor opens on it.
+	if got := h.itemMeta(t, pid).Fields["explicit"]; got != "explicit" {
+		t.Errorf("the editor's explicit field = %q, want explicit", got)
 	}
 }

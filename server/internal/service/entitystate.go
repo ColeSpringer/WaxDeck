@@ -214,7 +214,7 @@ func (l *Identity) StarredEntities(ctx context.Context, uc *UserCtx) (StarredEnt
 			return StarredEntities{}, classify(err)
 		}
 		var visible map[model.PID]bool
-		if !fullReach(uc) {
+		if !seesEverything(uc) {
 			if visible, err = l.Reads.visibleEntities(ctx, uc, k.prefix, pids); err != nil {
 				return StarredEntities{}, err
 			}
@@ -233,6 +233,11 @@ func (l *Identity) StarredEntities(ctx context.Context, uc *UserCtx) (StarredEnt
 				continue
 			}
 			if visible != nil && !visible[st.EntityPID] {
+				continue
+			}
+			if k.prefix == PrefixAlbum && info.ItemCount == 0 {
+				// It keeps the star for the songs an approval put on another
+				// album, or for those in the trash.
 				continue
 			}
 			*k.hits = append(*k.hits, SearchHit{

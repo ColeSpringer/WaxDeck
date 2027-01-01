@@ -29,7 +29,7 @@ func TestRepointPinsFollowsAPlaylistToItsNewPid(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	who, err := d.RepointPins(ctx, []PinMove{{oldPlaylist, newPlaylist}})
+	who, err := d.RepointPins(ctx, []PinMove{{From: oldPlaylist, To: newPlaylist}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,15 +44,38 @@ func TestRepointPinsFollowsAPlaylistToItsNewPid(t *testing.T) {
 	}
 
 	// Run again, as a retry does: nothing names the old pid any more.
-	if who, err := d.RepointPins(ctx, []PinMove{{oldPlaylist, newPlaylist}}); err != nil || len(who) != 0 {
+	if who, err := d.RepointPins(ctx, []PinMove{{From: oldPlaylist, To: newPlaylist}}); err != nil || len(who) != 0 {
 		t.Errorf("a second run = %v (%v), want no one to tell", who, err)
 	}
 	// And back, as a rollback does.
-	if who, err := d.RepointPins(ctx, []PinMove{{newPlaylist, oldPlaylist}}); err != nil || !slices.Equal(who, []string{"us-B"}) {
+	if who, err := d.RepointPins(ctx, []PinMove{{From: newPlaylist, To: oldPlaylist}}); err != nil || !slices.Equal(who, []string{"us-B"}) {
 		t.Errorf("the way back = %v (%v), want bob's pin again", who, err)
 	}
 	if doc, _ := d.PrefsJSON(ctx, "us-B"); doc != pinned {
 		t.Errorf("bob's prefs after the way back = %s, want %s", doc, pinned)
+	}
+}
+
+// A move of some accounts' pins leaves the others' where they are.
+func TestRepointPinsMovesThoseOfTheAccountsNamed(t *testing.T) {
+	d := openTest(t)
+	ctx := context.Background()
+	shareUser(t, d, "us-B", "bob")
+	shareUser(t, d, "us-C", "carol")
+	pinned := `{"pinned":["` + oldPlaylist + `"]}`
+	for _, id := range []string{"us-B", "us-C"} {
+		if err := d.PutPrefsJSON(ctx, id, pinned); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if who, err := d.RepointPins(ctx, []PinMove{{From: oldPlaylist, To: newPlaylist, Of: []string{"us-C"}}}); err != nil || !slices.Equal(who, []string{"us-C"}) {
+		t.Errorf("pinners = %v (%v), want carol alone", who, err)
+	}
+	if doc, _ := d.PrefsJSON(ctx, "us-B"); doc != pinned {
+		t.Errorf("bob's prefs = %s, want %s", doc, pinned)
+	}
+	if doc, _ := d.PrefsJSON(ctx, "us-C"); doc != `{"pinned":["`+newPlaylist+`"]}` {
+		t.Errorf("carol's prefs = %s, want the pin moved", doc)
 	}
 }
 
@@ -76,7 +99,7 @@ func TestRepointPinsMovesSeveralAndFoldsDuplicates(t *testing.T) {
 	if err := d.PutPrefsJSON(ctx, "us-C", untouched); err != nil {
 		t.Fatal(err)
 	}
-	who, err := d.RepointPins(ctx, []PinMove{{a, b}, {c, e}})
+	who, err := d.RepointPins(ctx, []PinMove{{From: a, To: b}, {From: c, To: e}})
 	if err != nil || !slices.Equal(who, []string{"us-B"}) {
 		t.Fatalf("pinners = %v (%v), want bob alone", who, err)
 	}

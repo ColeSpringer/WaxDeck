@@ -115,24 +115,30 @@ release. Decisions:
   applied fields are locked so a rescan cannot undo the acceptance (a
   lock of this kind keeps nobody from editing the field, see below).
   Beside the names and numbers each track takes its disc's track total,
-  the disc total, the disc's title where it has one, and an ISRC where
+  the disc total, the disc's title and its medium (CD, DVD-Video) where
+  it has them, and an ISRC where
   the track has none. A release MusicBrainz has no date for is shown with
   the year its group first came out, and leaves the tracks their own
   year, taking back one an earlier approval wrote. The album takes the
-  release's barcode, label, catalog number, media and country, several
+  release's barcode, label, catalog number and country, several
   labels or catalog numbers joined with a semicolon, and the release
   group its type. All but the
-  media and the type go into the files. An album's field or a disc title
+  type go into the files. An album's medium is what its tracks say, each
+  once in disc order, unless somebody typed one for the album. Songs that
+  joined an album with tracks of its own have no say in it. An album's
+  field, a disc title or a track's medium
   somebody typed or locked stays, and one the release has nothing for
   keeps what it held, unless an earlier approval wrote it: a rematch that
   corrects a wrong approval takes the wrong release's barcode away with
   it, and brings back what the files said before where the right release
-  is silent. A label or catalog number the files state stays where the
-  release lists it among several. An approval marks tracks as part of a
+  is silent. The release's labels and catalog numbers take the place of
+  all a file names. An approval marks tracks as part of a
   compilation only where the release is credited to Various Artists, so
   one artist's greatest hits stay that artist's; a mark the files bring
   stays. The release and
-  release group ids go into the files too, and so does the recording
+  release group ids go into the files too, locked as the fields are,
+  also where the nightly pass had matched the album to that release
+  before, and so does the recording
   id, unless another track in the library already holds it - a
   download of a song the library has as a CD rip, say: written into
   the download's file, it would make the next scan merge the two, so
@@ -143,18 +149,23 @@ release. Decisions:
   Where an album of the same library holds the release already, the
   tracks join it, whatever folder they lie in, and stay on it when the
   files are read again or moved. They take the title, album artist and
-  year its own tracks state, and the release's ids and the album's
-  fields go into their files. The album keeps its own fields, locks and
+  year its own tracks state. The release's ids go into their files where
+  the album's own files name them, and so does what an approval or
+  somebody gave the album, such as a label, but nothing that only its
+  files say. The album keeps its own fields, locks and
   cover, and those of the release's it lacks are filled in, in WaxDeck
   alone: an approval writes no file but its entry's own, and those of
-  songs approved to the same release before. So a field the
-  album's files say otherwise, or lack, is left out of the new ones, and
-  the ids go into them only where the album's other files name them
-  already or are of songs approved to the release too, or where the
-  server lets enrichment write tags. Songs of one folder approved one by
-  one so get the release with the last of them. Else the
-  decision says once that the song can come off the album when it is
-  moved to another folder, and a Rematch puts it back.
+  songs approved to the same release before. What is filled in so belongs
+  to the album's release ID: it needs no MusicBrainz contact, no file is
+  listed in Library health for it, and it goes when the album is given
+  another ID or none. Where every other track of the album was approved to
+  the release too, the album takes its fields as one of the entry's own
+  does, the files included. The album a track came from
+  keeps its star and its cover for the day the approval is taken back.
+  With no track left on it its Home tile is the joined album's until
+  then, and the joined album has the star and the rating of each account
+  that had given it none. An album with no tracks is not listed among
+  the favourites.
 
   The tracks stay an album of their own where that album has one of the
   songs already, and the decision names the song: delete one of the two
@@ -166,14 +177,16 @@ release. Decisions:
   land in several folders are one album. An album or release group shared
   with tracks that are not approved to the release, and that names none
   or another one, takes neither the ids nor the fields, and the decision
-  says so of an album.
+  says so of an album. Songs of one folder approved one by one so get the
+  release with the last of them.
 
   An approval also gives the tracks the release's cover (its front, else
   its release group's, else a cover provider's) where an item has none,
   a download's thumbnail, or an earlier approval's cover. The release's
   own front also replaces a provider's cover found by name or by release
-  group, a looser match. A cover someone set or locked, on the track or
-  on its album, and a file's own art stay. The approval waits for no
+  group, a looser match, and another release's. A cover someone set or
+  locked, on the track or on its album, and a file's own art stay. The
+  approval waits for no
   cover. The small one the queue drew shows at once, and the full-sized
   one is fetched right after and written into the files, locked. While a
   source does not answer, the next best cover stands in, the entry says
@@ -196,13 +209,18 @@ release. Decisions:
   artists the tracks credit, as
   performers and
   as album artist, wherever such an artist holds no id of its own: an
-  id already there is never replaced. An artist the approval renames,
-  because these tracks were its only ones, first gives up the id it
-  held under its old name, one an earlier approval gave it included,
-  unless someone set or locked it, and takes
-  the release's. A track marked unofficial loses
-  the mark, unless MusicBrainz lists the approved release as
-  a bootleg.
+  id already there is never replaced. An id goes into the files where
+  these tracks are all the library has of the artist. Of one with other
+  tracks it stays in WaxDeck, and Library health lists no file for it.
+  An artist who has an id from an earlier approval is another matter:
+  these tracks' files take it with the artist's name, and no other file
+  is written. They keep it after a Revert where they credit that artist
+  still.
+  An artist the approval renames, because these tracks were its only
+  ones, first gives up the id it held under its old name, one an earlier
+  approval gave it included, unless someone set or locked it, and takes
+  the release's. A track marked unofficial loses the mark, unless
+  MusicBrainz lists the approved release as a bootleg.
 - **The suggested name**, a row offered for a single song downloaded
   as music whose own tags do not read it already, files the track under
   the artist and title parsed from its
@@ -261,39 +279,45 @@ release. Decisions:
   that shares the release's album with others comes off it, whichever of
   them began it, with the release's ids and fields out of its file, and
   goes back to the album it was on. The others stay, and so does what
-  the approval filled in on their album, since it is that release's. An
-  album title or album artist those others state too came with the album
-  and goes with it. A song whose own names and folder are that album's
-  stays on it, which the Revert says. Revert puts back the cover the approval
-  replaced, or removes one it added, however late it came, with the late
-  genres and credits, and nothing still awaited comes any more. A song
-  still on the album the approval put it on keeps a cover you set for
-  that album since. It takes off an artist id the
-  approval gave wherever no other track credits that artist. An artist
-  the approval renamed gets back the id it held under its old name,
-  attributed and locked as it was, unless someone changed that id
-  since. A second label or catalog number a file stated beside the first
-  is gone from it once an approval wrote another, since the catalog keeps
-  the first alone. Where a decision of another entry stopped part way over the
-  same tracks, Revert and any decision but Skip and Discard first take
-  back what it left, and that entry waits as before. An approval that wrote its tags into
-  the files took out the
-  MusicBrainz artist and album artist ids they listed beside an artist
-  it replaced, and Revert does not write those back, so a catalog
-  rebuilt from the files lacks them. A track
-  deleted, then brought back by a later upload or download whose
-  decision wrote it as its own (an approval, the suggested name or the
-  unofficial mark), is that decision's alone: Revert on an earlier
-  entry leaves it as it is, and an earlier entry left with nothing else
-  to undo has no Revert. A later decision for the tags as delivered,
-  unmarked, or a download that declined identification, leaves the track
-  it brought back as it came back, so the earlier entry still reverts
-  it. A reverted
-  download is unmatched again, so one left without an album gets the
-  "<Title> - Single" album. Reverts of entries the matcher applied at its own threshold
-  feed a calibration statistic the API answers (`GET /review/stats`), so
-  trust in auto-apply is measured, not asserted; an
-  accept-the-best-match
+  the approval filled in on their album, since it is that release's and
+  goes with its ID. An album title or album artist those others state
+  too came with the album and goes with it. A song whose own names and
+  folder are that album's stays on it, which the Revert says. Revert
+  puts back the cover the approval replaced, or removes one it added,
+  however late it came, with the late genres and credits, and nothing
+  still awaited comes any more. One you pinned since stays. A star or a
+  rating the joined album took along goes off it again, unless that
+  account changed it since. A song still
+  on the album the approval put it on keeps a cover you set for that
+  album since. It takes off an artist id the approval gave wherever no
+  other track credits that artist. An artist the approval renamed is the
+  one it was, with its name, its star and the id it held under that
+  name, attributed and locked as it was, whatever id somebody gave the
+  release's artist since. A file names every label, catalog number and
+  artist it named before, with the MusicBrainz ids it listed for those
+  artists. The sort names of the title and the album come back with
+  them, and the artist's where the library has no other tracks of the
+  artist. Beside songs by the artist alone, one with a guest is then
+  sorted as they are. The sort name of an album artist
+  (`ALBUMARTISTSORT`) stays out of a file the approval gave another album
+  artist, and so does that of an artist with other tracks. One somebody
+  set since stays. What the files say of the album is theirs again, so a later
+  retag changes the album, and what the nightly pass had found by its
+  release ID comes back with that. Where a decision of another entry
+  stopped part way over the same tracks, Revert and any decision but
+  Skip and Discard first take back what it left, and that entry waits as
+  before. A track deleted, then brought back by a later upload or
+  download whose decision wrote it as its own (an approval, the
+  suggested name or the unofficial mark), is that decision's alone:
+  Revert on an earlier entry leaves it as it is, and an earlier entry
+  left with nothing else to undo has no Revert. A later decision for the
+  tags as delivered, unmarked, or a download that declined
+  identification, leaves the track it brought back as it came back, so
+  the earlier entry still reverts it. A reverted download is unmatched
+  again, so one left without an album gets the "<Title> - Single" album.
+  Reverts of entries the matcher applied at its own threshold feed a
+  calibration statistic the API answers (`GET /review/stats`), so trust
+  in auto-apply is measured, not asserted; an accept-the-best-match
   apply, which also reads auto-applied, does not count.
 
   What becomes of the entry goes by where its files were. One over files
@@ -804,7 +828,9 @@ by.
 Each field is edited with the control its type wants rather than a
 bare text box: counts (year, track and disc numbers and totals,
 seasons) take digits only, booleans (compilation, an episode's
-explicit flag) are switches, an episode's type is a closed choice over the three values
+explicit flag) are switches, a song is Explicit, Clean (the clean version
+of a song that has an explicit one) or Not marked, an episode's type is a
+closed choice over the three values
 the server accepts, and genres are chips backed by a picker. An administrator's
 picker lists the canonical genre tree - the vocabulary the normalizer
 rewrites onto - and finds a genre by its aliases too, so typing "Rap"
@@ -814,7 +840,9 @@ role, driven by the same per-kind role vocabulary the server
 advertises: remove a name from its chip, add names under a chosen
 role, and only the roles that changed are written. Several names typed
 at once are parted by semicolons only: a comma stays in the name, as in
-"Tyler, The Creator". So are a custom tag's values. A track's `artist` credit is shown but not
+"Tyler, The Creator". So are a custom tag's values. A performer is shown
+and typed with what they play, "Ann (guitar, lead vocals)", and one typed
+by name alone has no instrument. A track's `artist` credit is shown but not
 chip-edited - the artist field is what resolves it. Re-crediting a track so that an artist loses its last
 track renames that artist, and the rename drops the id, names and
 fetched pictures it had under the old name unless someone set or
@@ -849,11 +877,13 @@ their fields by default so scans and enrichment respect curation.
 A lock somebody set, by an edit or with the lock button, holds against
 other edits too, which take **Force** to pass it. A rename, an album's
 genres, the removal of a custom tag and the unofficial mark pass it
-without. A lock that came with an approved match keeps out scans and
-enrichment alone, over a field
-somebody had locked too: the next edit of the field goes through, and is
-locked as that person's, and so is the match's value once it is unlocked
-and locked again with the lock button. Locks are visible and reversible
+without. Each lock says who set it last, a person or an approved match.
+A match's keeps out scans and enrichment alone, over a field somebody
+had locked too: the next edit of the field goes through, and is locked
+as that person's. A match's value somebody locks with the lock button,
+or merges a duplicate into whose value they had locked, is theirs: no
+match applies itself over it, and no Revert takes it away. A date and
+its year are under one lock. Locks are visible and reversible
 in the editor, and each field and
 credit role names where its value came from: the file's tags, a hand
 edit, the provider by name, the organizer, a podcast's feed, or the
@@ -997,21 +1027,24 @@ The album form holds the cover in the same artwork grid the item editor
 uses (set, clear, the source mark, and the pin), the release's own name
 and handle (**Sort name** and the **MusicBrainz release ID**), and its
 edition columns (barcode, label, catalog number, media, country), each
-showing where its current value came from and whether it is locked. On a
+showing where its current value came from and whether it is locked. The
+media are those its tracks name, each once, until one is typed here. On a
 release with an ID, **Fill in from the release** asks MusicBrainz for
 that release and fills in the edition columns that are empty, and its
-tracks' missing track and disc totals, genres and credits: for an album
+tracks' missing track and disc totals, media, genres and credits: for an album
 approved before approvals wrote these, or whose release ID was typed by
 hand. The genres and credits are a second question to MusicBrainz, and
 one it does not answer is said, with the rest filled in. It writes over
 nothing but what MusicBrainz gave earlier, so it can be pressed again
-once a wrong ID is put right: the edition columns and the totals are
-corrected where the right release has them, while genres and credits the
+once a wrong ID is put right: the edition columns, the totals and the
+media are corrected where the right release has them, while genres and credits the
 wrong one gave stay. A field somebody cleared and locked stays
 empty. The values go into the files with the write-back switch on.
 Behind the write-back switch the sort name, the release ID and every
 edition column but media reach the member files' tags, the release ID
-only when every file can take it. Clearing the release ID with
+only when every file can take it. A track's file takes its medium from
+the track's own editor or the bulk form, which is how to say that disc 2
+is a DVD. Clearing the release ID with
 write-back off leaves it in the member files: the form counts the files
 that still name it and offers to write the clear now. A clear of an ID
 the enrichment pass matched, with its tag writes off, owes nothing: no
@@ -1088,9 +1121,10 @@ own pids. An artist's editor is headed by the artist's own name and
 holds their picture (see Pinned covers), the sort name - the one artist
 field that fans out to the crediting files' tags, behind the same
 write-back switch - the MusicBrainz artist ID, and the rename, which
-starts from that name and has a write-back switch of its own. A credit
-the artist shares comes out of a rename with a semicolon between the
-names: with Alpha renamed Gamma, "Alpha feat. Beta" reads "Gamma; Beta".
+starts from that name and has a write-back switch of its own. In a
+credit the artist shares, only their name changes: with Alpha renamed
+Gamma, "Alpha feat. Beta" reads "Gamma feat. Beta". A name that a credit
+reads as several artists, such as "Gamma feat. Delta", is refused.
 A release group's holds its sort name, its MusicBrainz ID, and its type
 (album, EP, single, compilation, audiobook). Behind its own write-back
 switch the ID reaches every file of its releases, only when every file can
@@ -1166,10 +1200,17 @@ damaged part flags the book. Tags lag the catalog when a write-back
 was refused or failed, when a format could not store a value, and when
 an edit changed a value in the catalog without writing it; a value the
 genre clean-up rewrote is the catalog's alone by design and does not
-count. Fixing that rule writes each lagging value through the editor
-that owns it (fields, credits, custom tags, the item's own cover, its
-release's and release group's MusicBrainz ids, and its album's barcode,
-label, catalog number and country), keeping who set it,
+count. An artist's MusicBrainz id counts where a person set or cleared
+it, not where an approval gave it. A file lists an id for everybody it
+credits or for nobody, so one with a guest whose id is not known refuses
+the artist's: it is not listed after that, the item editor goes on
+saying who is missing, and setting the guest's id brings it back.
+Fixing that rule writes each lagging value through the editor
+that owns it (fields, credits with a performer's instruments, custom
+tags, the item's own cover, its release's and release group's
+MusicBrainz ids, its album's barcode, label, catalog number and country,
+and its artists' ids, each of which goes into every file crediting that
+artist), keeping who set it,
 and counts an item only once nothing is left owed; an album's or an
 artist's sort name, an album's cover and an origin are written by their
 own editors. A release or release group id cleared in the catalog alone,
@@ -1177,7 +1218,10 @@ or a track detached
 without writing its file, counts too: the fix strips the old id
 through the album or release group the files sit under now, clearing
 its id again with write-back, which changes nothing in the catalog, or
-setting the id that entity holds. One payment settles every file
+setting the id that entity holds. What enrichment wrote into the files
+by a release ID the album has since lost comes off the same way, and a
+label or catalog number a file states of its own stays, so the discs of
+a set keep their own numbers. One payment settles every file
 under the entity, so the fix counts each track it settled as filled. A
 clear or a detach owes the strip only on files that name the id, those
 whose tags gave it and those a write put it on. An entity edit or a
@@ -1442,7 +1486,8 @@ time.
 
 The pass runs in two halves, and they are configured separately. The
 MusicBrainz identity phases - matching artists, release groups and
-books, and resolving which pressing the library holds - need
+books, resolving which pressing the library holds, and filling an
+identified album's details from its release - need
 `WAXDECK_ENRICHMENT_CONTACT`, because MusicBrainz requires an
 identifying agent before anything is sent. The contact gates the
 catalog's key-free sources as well (the Cover Art Archive's covers,
@@ -1555,7 +1600,9 @@ durable. A lookup a source failed (a timeout, a server error, a page
 where an answer was promised) is not a miss: it stays owed and is asked
 once more on the next pass, after that pass's new targets, which settles
 it even if it fails again, or as it stands if a week goes by with no
-pass asking. A source that fails three times in a row sits out the rest
+pass asking. One MusicBrainz gives no answer to, in the lookups that are
+its alone, leaves its target as it was, due until it does answer. A
+source that fails three times in a row sits out the rest
 of the pass, the slots it serves marked as misses on the targets after
 it, and a phase left with no source still answering stops early; the
 last run reports both. To ask sooner, `forcePhases` on the enrichment

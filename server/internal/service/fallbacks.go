@@ -7,8 +7,7 @@ import (
 
 // Some reads fall back to a partial answer rather than failing: a tag
 // spelling read compiles a content rule to match-nothing (contentRuleNode),
-// an advisory tag read drops the explicit flags (explicitTrackPIDs), a
-// vocabulary read leaves the stored genre labels (facetBuckets), a follow
+// a vocabulary read leaves the stored genre labels (facetBuckets), a follow
 // set read hides every episode (subscriptionFilter.ensure), a library list
 // read hides every episode from a reader with library grants
 // (podcastsVisible), and an item's tag read refuses the item

@@ -395,9 +395,9 @@ class Permissions {
   /// needs the admin role.
   final bool delete;
 
-  /// May see and play content flagged explicit. False hides RSS-flagged podcast
-  /// shows and episodes; for music the honest control is a tag deny rule on the
-  /// advisory tag, because most music has no canonical explicit flag.
+  /// May see and play content marked explicit. False hides the songs marked so,
+  /// by their file or in the metadata editor, and the podcast shows and
+  /// episodes their feed flags. An audiobook has no such mark.
   final bool explicitContent;
 
   /// May control shared device endpoints (cast targets, DLNA renderers, the
@@ -434,7 +434,8 @@ class Permissions {
 class TagRule {
   const TagRule({required this.key, this.value});
 
-  /// Custom tag key, e.g. `ITUNESADVISORY`.
+  /// Custom tag key, e.g. `KIDS`. One the catalog keeps as a field of its own
+  /// (`MetadataFields.reservedTagKeys`) is no custom tag and is refused.
   final String key;
 
   /// Tag value to match; absent matches any value.

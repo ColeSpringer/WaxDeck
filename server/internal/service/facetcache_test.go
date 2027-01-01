@@ -119,7 +119,7 @@ func TestADenyRuleCatchesAValueATrackGainsLater(t *testing.T) {
 	ctx, svc, uc := newCatalogFixture(t)
 	settleCatalogFeed(t, svc)
 	kid := &UserCtx{ID: uc.ID, CatalogPID: uc.CatalogPID, AllLibraries: true, Explicit: true,
-		TagDeny: []TagRule{{Key: advisoryTagKey, Value: "1"}}}
+		TagDeny: []TagRule{notForKids}}
 	shows := func(title string) (listed, swept bool) {
 		t.Helper()
 		page, err := svc.Reads.Items(ctx, kid, ItemFilter{MediaType: "music"}, "", 50)
@@ -164,7 +164,7 @@ func TestADenyRuleCatchesAValueATrackGainsLater(t *testing.T) {
 		t.Fatalf("a play moved the spellings memo from %+v to %+v", filled, got)
 	}
 
-	if _, err := svc.Editor.SetItemTag(ctx, uc, amber, advisoryTagKey, []string{"1"}, MetadataEditParams{}); err != nil {
+	if _, err := svc.Editor.SetItemTag(ctx, uc, amber, notForKids.Key, []string{notForKids.Value}, MetadataEditParams{}); err != nil {
 		t.Fatal(err)
 	}
 	settleCatalogFeed(t, svc)

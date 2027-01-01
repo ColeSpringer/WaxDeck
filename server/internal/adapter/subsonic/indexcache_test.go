@@ -10,25 +10,25 @@ import (
 // granted nothing must not read as an administrator - the empty scope
 // is the full-visibility one.
 func TestIndexScopeKeysOnGrantsAlone(t *testing.T) {
-	admin := indexScope(&service.UserCtx{AllLibraries: true})
+	admin := indexScope(&service.UserCtx{Explicit: true, AllLibraries: true})
 	if admin != "" {
 		t.Fatalf("full visibility scope = %q, want empty", admin)
 	}
-	none := indexScope(&service.UserCtx{})
+	none := indexScope(&service.UserCtx{Explicit: true})
 	if none == admin {
 		t.Fatal("an account granted no library shares the administrator's index")
 	}
 	// Grant order is a map's, so the key has to sort.
-	a := indexScope(&service.UserCtx{Libraries: map[string]bool{"lib-a": true, "lib-b": true}})
-	b := indexScope(&service.UserCtx{Libraries: map[string]bool{"lib-b": true, "lib-a": true}})
+	a := indexScope(&service.UserCtx{Explicit: true, Libraries: map[string]bool{"lib-a": true, "lib-b": true}})
+	b := indexScope(&service.UserCtx{Explicit: true, Libraries: map[string]bool{"lib-b": true, "lib-a": true}})
 	if a != b {
 		t.Fatalf("the same grants keyed two ways: %q vs %q", a, b)
 	}
-	if c := indexScope(&service.UserCtx{Libraries: map[string]bool{"lib-a": true}}); c == a {
+	if c := indexScope(&service.UserCtx{Explicit: true, Libraries: map[string]bool{"lib-a": true}}); c == a {
 		t.Fatal("a narrower grant set shares the wider one's index")
 	}
 	// A revoked grant is a false value, not an absent key.
-	if d := indexScope(&service.UserCtx{Libraries: map[string]bool{"lib-a": true, "lib-b": false}}); d != indexScope(&service.UserCtx{Libraries: map[string]bool{"lib-a": true}}) {
+	if d := indexScope(&service.UserCtx{Explicit: true, Libraries: map[string]bool{"lib-a": true, "lib-b": false}}); d != indexScope(&service.UserCtx{Explicit: true, Libraries: map[string]bool{"lib-a": true}}) {
 		t.Fatalf("a revoked grant still keys the index: %q", d)
 	}
 }

@@ -17,7 +17,7 @@ class AlbumFill {
   });
 
   /// The fields that took the release's value: `barcode`, `label`,
-  /// `catalog_number`, `media`, `country`, and `track_total`, `disc_total`,
+  /// `catalog_number`, `country`, and `track_total`, `disc_total`, `media`,
   /// `genre` and `credits` where any track took one. Empty when none did.
   final List<String> filled;
 
@@ -42,8 +42,7 @@ class AlbumFill {
 class AlbumFillRequest {
   const AlbumFillRequest({this.writeBack = false});
 
-  /// Also write the values into the tracks' files, all but the media, which no
-  /// file carries for its album.
+  /// Also write the values into the tracks' files.
   final bool writeBack;
 }
 
@@ -231,7 +230,9 @@ class CommitCredits {
   /// The role, from the kind's role vocabulary.
   final String role;
 
-  /// The people; empty clears the role.
+  /// The people; empty clears the role. A `performer` is named with what they
+  /// play, "Ann (guitar, lead vocals)", and one named alone is stored with no
+  /// instrument.
   final List<String> names;
 }
 
@@ -256,7 +257,8 @@ class Credit {
   /// The role name.
   final String role;
 
-  /// The credited people, in stored order.
+  /// The credited people, in stored order. A `performer` carries what they play
+  /// where the credit says, as in "Ann (guitar, lead vocals)".
   final List<String> names;
 }
 
@@ -273,7 +275,9 @@ class CreditsEdit {
   /// The role, from the kind's role vocabulary.
   final String role;
 
-  /// The people; empty clears the role.
+  /// The people; empty clears the role. A `performer` is named with what they
+  /// play, "Ann (guitar, lead vocals)", and one named alone is stored with no
+  /// instrument.
   final List<String> names;
 
   /// Write the role's tag keys where a form exists.
@@ -324,20 +328,21 @@ class DetachResult {
   /// The detached track.
   final String itemPid;
 
-  /// The album it left, absent when the call only stripped what the file still
-  /// named.
+  /// The album it left, absent when the call moved nothing: the track was off
+  /// its release already.
   final String? oldAlbumPid;
 
-  /// The album it landed on, or sits on when the call only stripped. Absent
-  /// when the track's own tags carry no grouping evidence beyond the release
-  /// id, which leaves it ungrouped exactly as a scan of those tags would.
+  /// The album it landed on, or sits on when the call moved nothing. The one it
+  /// left where it was that album's only track. Absent when the track's own
+  /// tags carry no grouping evidence beyond the release id, which leaves it
+  /// ungrouped exactly as a scan of those tags would.
   final String? newAlbumPid;
 
   /// The release group above that album, when there is one.
   final String? newReleaseGroupPid;
 
-  /// How many of the track's files still name a release id the detach left,
-  /// once the call is done: the strip is owed on the files that name one.
+  /// How many files still name a release id the detach left, once the call is
+  /// done: the track's, and those of tracks put on its album that went along.
   /// Absent when none. The same call made again with `writeBack` strips them,
   /// unless `readOnly` is set.
   final int? stripsOwed;
@@ -578,7 +583,9 @@ class EntityEdit {
 
   /// Field name to new value (empty clears): `sort` and `mbid` for any entity,
   /// `type` for release groups, and `barcode`, `label`, `catalog_number`,
-  /// `media` and `country` for albums.
+  /// `media` and `country` for albums. Several labels, catalog numbers or media
+  /// are parted by `;`, and a file names each label and catalog number in a tag
+  /// of its own.
   final Map<String, String> edits;
 
   /// Push tag-formed values into member files, an album's or release group's
@@ -669,9 +676,10 @@ class EntityRenameResult {
   /// How many items carried the rename.
   final int members;
 
-  /// How many contributor-role credits (producer, composer, narrator,
-  /// translator, editor) moved with an artist rename. An item can be counted in
-  /// both `members` and here.
+  /// How many credits beside a track's artist and album artist (a book's author
+  /// or narrator, a composer, producer or any other role) moved with an artist
+  /// rename, one that read the new name already included. An item can be
+  /// counted in both `members` and here.
   final int credits;
 
   /// Files whose tags could not be updated.
@@ -955,7 +963,8 @@ class ItemMetadata {
   /// arrived with, read from its file or, for an episode, from its feed.
   final List<FieldProvenance> provenance;
 
-  /// Credits by role.
+  /// Credits by role, those the files name included. The album's artists are
+  /// not among them: `fields` has them under `album_artist`.
   final List<Credit> credits;
 
   final LyricsState? lyrics;

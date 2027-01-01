@@ -7,7 +7,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/colespringer/waxbin"
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxlabel/tag"
+
+	"github.com/colespringer/waxdeck/fixtures"
 )
 
 func TestIdentifierValidators(t *testing.T) {
@@ -205,6 +209,68 @@ func TestGroupCredits(t *testing.T) {
 	}
 	if out[1].Role != "composer" || len(out[1].Names) != 1 {
 		t.Fatalf("composer group = %+v", out[1])
+	}
+}
+
+// A performer is shown with what they play, so that saving the others after one
+// is removed leaves their instruments in the catalog and the file.
+func TestRemovingAPerformerKeepsTheOthersInstruments(t *testing.T) {
+	t.Parallel()
+	var path string
+	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
+		paths, err := fixtures.Generate(c.Roots[0].Path, fixtures.Spec{
+			Name: "quartet", Codec: fixtures.CodecMP3,
+			Tags: map[string]string{"TITLE": "Quartet", "ARTIST": "The Band", "ALBUM": "Record", "ALBUMARTIST": "The Band"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path = paths[0]
+		setFileTag(t, path, "TMCL", "guitar", "Gui Tarist", "lead vocals", "Gui Tarist", "drums", "Drum Mer")
+	})
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	apiPID, pid := fixtureTrackPID(t, ctx, svc, uc, "Quartet")
+	shown := func() []string {
+		t.Helper()
+		doc, err := svc.Editor.ItemMetadataFor(ctx, uc, apiPID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var performers []string
+		for _, c := range doc.Credits {
+			switch c.Role {
+			case "performer":
+				performers = c.Names
+			case "album_artist":
+				t.Errorf("the album's artists are among the credits: %q", c.Names)
+			}
+		}
+		return performers
+	}
+	read := shown()
+	if want := []string{"Gui Tarist (guitar, lead vocals)", "Drum Mer (drums)"}; !slices.Equal(read, want) {
+		t.Fatalf("performers = %q, want %q", read, want)
+	}
+	out, err := svc.Editor.SetItemCredits(ctx, uc, apiPID, "performer", read[:1], MetadataEditParams{WriteBack: true, Lock: true})
+	if err != nil || len(out.Failures) != 0 || len(out.Warnings) != 0 {
+		t.Fatalf("removing the drummer: %+v, %v", out, err)
+	}
+	if got, want := shown(), []string{"Gui Tarist (guitar, lead vocals)"}; !slices.Equal(got, want) {
+		t.Errorf("performers once saved = %q, want %q", got, want)
+	}
+	credits, err := svc.lib.Credits(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range credits {
+		if c.Role == model.RolePerformer && c.Instruments != "guitar, lead vocals" {
+			t.Errorf("the catalog has %s playing %q", c.Name, c.Instruments)
+		}
+	}
+	if got, want := fileTags(t, path, tag.Key("TMCL")), []string{"guitar", "Gui Tarist", "lead vocals", "Gui Tarist"}; !slices.Equal(got, want) {
+		t.Errorf("the file's musicians = %q, want %q", got, want)
 	}
 }
 

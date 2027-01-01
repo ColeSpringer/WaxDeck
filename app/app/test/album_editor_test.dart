@@ -526,15 +526,15 @@ void main() {
     final media = tester.widget<WaxTextField>(
       waxControl<WaxTextField>(SemanticsIds.metadataField('media')),
     );
-    expect(media.hint, 'CD, 2xVinyl, Digital Media');
+    expect(media.hint, 'CD, Vinyl, Digital Media');
     expect(media.helperText, isNull);
     expect(find.textContaining('A-to-Z'), findsNothing);
     expect(find.textContaining('Counted from the tracks'), findsNothing);
     // The write-back consequence rides an info tip beside its switch.
     expect(
       infoTipHolding(
-        'Also rewrites the matching tags in every track on this release. '
-        'Media stays here.',
+        'Also rewrites the matching tags in every track. '
+        'Each track has its own Media.',
       ),
       findsOneWidget,
     );
@@ -630,7 +630,14 @@ void main() {
           'barcode': '036000291452',
         }
         ..albumFillResult = const AlbumFill(
-          filled: ['label', 'barcode', 'track_total', 'genre', 'credits'],
+          filled: [
+            'label',
+            'barcode',
+            'track_total',
+            'media',
+            'genre',
+            'credits',
+          ],
           unanswered: false,
         );
       await _pump(tester, repo);
@@ -659,7 +666,7 @@ void main() {
       expect(find.text('Save 1 change'), findsOneWidget);
       expect(
         said(tester),
-        'Filled in: Label, Barcode, Track total, Genre, Credits',
+        'Filled in: Label, Barcode, Track total, Media, Genre, Credits',
       );
     });
 

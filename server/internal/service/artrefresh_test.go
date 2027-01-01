@@ -207,7 +207,7 @@ func TestAnArtistsPictureIsFetchedIntoAnEmptySlot(t *testing.T) {
 func TestAnArtistKeptEmptyIsAskedOnlyWithReplace(t *testing.T) {
 	t.Parallel()
 	f := openArtistArt(t)
-	if _, err := f.svc.lib.SetArtLock(f.ctx, f.ref.Type, f.ref.PID, model.ArtRoleFront, true); err != nil {
+	if _, err := f.svc.lib.SetArtLock(f.ctx, f.ref.Type, f.ref.PID, model.ArtRoleFront, true, waxbin.LockOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.refresh(false); KindOf(err) != KindLocked {
@@ -225,7 +225,7 @@ func TestAnArtistKeptEmptyIsAskedOnlyWithReplace(t *testing.T) {
 
 	// A source that does not answer changes nothing. Unpinned, the slot is
 	// the next pass's to fill.
-	if _, err := f.svc.lib.SetArtLock(f.ctx, f.ref.Type, f.ref.PID, model.ArtRoleFront, true); err != nil {
+	if _, err := f.svc.lib.SetArtLock(f.ctx, f.ref.Type, f.ref.PID, model.ArtRoleFront, true, waxbin.LockOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	f.source.answer(nil, errors.New("the source is down"))
@@ -233,7 +233,7 @@ func TestAnArtistKeptEmptyIsAskedOnlyWithReplace(t *testing.T) {
 		t.Fatalf("replacing nothing with the source down = %q, %v; want unanswered", got, err)
 	}
 	checkFront(t, f.svc, f.ref, heldPicture{pinned: true})
-	if _, err := f.svc.lib.SetArtLock(f.ctx, f.ref.Type, f.ref.PID, model.ArtRoleFront, false); err != nil {
+	if _, err := f.svc.lib.SetArtLock(f.ctx, f.ref.Type, f.ref.PID, model.ArtRoleFront, false, waxbin.LockOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	portrait := coverPNG(t, 90)

@@ -133,10 +133,12 @@ type ReleaseTrack struct {
 	// Disc and Position locate the track (1 based).
 	Disc     int
 	Position int
-	// TrackTotal is how many tracks this one's disc holds (0 = unknown) and
-	// DiscSubtitle the disc's own title, "" when it has none.
+	// TrackTotal is how many tracks this one's disc holds (0 = unknown),
+	// DiscSubtitle the disc's own title and Medium its format as MusicBrainz
+	// names it ("CD", "DVD-Video"), each "" when it has none.
 	TrackTotal   int
 	DiscSubtitle string
+	Medium       string
 	// ISRCs are the recording's codes as MusicBrainz lists them.
 	ISRCs []string
 	// DurationSec is the track length in seconds (0 = unknown).

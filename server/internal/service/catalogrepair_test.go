@@ -107,6 +107,11 @@ func seedCatalogDrift(t *testing.T, ctx context.Context, svc *Library, uc *UserC
 	plant(t, db, 5, "UPDATE release_group_rollup SET track_count = track_count + 7 WHERE release_group_id IN (SELECT id FROM release_group ORDER BY id LIMIT 5)")
 	plant(t, db, 6, "UPDATE playable_item SET sort_key = 'zzzz ' || sort_key WHERE id IN (SELECT id FROM playable_item ORDER BY id LIMIT 6)")
 	plant(t, db, 7, "UPDATE album SET year = 1901 WHERE id IN (SELECT id FROM album ORDER BY id LIMIT 7)")
+	plant(t, db, 6, "UPDATE album SET album_artist = 'Nobody' WHERE id IN (SELECT id FROM album ORDER BY id LIMIT 6)")
+	plant(t, db, 5, "UPDATE album SET label = 'Stale', country = 'GB' WHERE id IN (SELECT id FROM album ORDER BY id LIMIT 5)")
+	plant(t, db, 4, "UPDATE release_group SET original_date = '1903' WHERE id IN (SELECT id FROM release_group ORDER BY id LIMIT 4)")
+	plant(t, db, 3, `INSERT INTO track_composer (item_id, position, name, match_key)
+		SELECT item_id, 0, 'Nobody', 'nobody' FROM track ORDER BY item_id LIMIT 3`)
 	plant(t, db, 8, "UPDATE playable_item SET release_year = 1902 WHERE id IN (SELECT id FROM playable_item ORDER BY id LIMIT 8)")
 	plant(t, db, 2, "UPDATE playlist_item SET position = position + 10 WHERE playlist_id = (SELECT id FROM playlist WHERE name = 'Gappy')")
 	thumbs := thumbsDB(t, svc)
@@ -139,6 +144,7 @@ func seedCatalogDrift(t *testing.T, ctx context.Context, svc *Library, uc *UserC
 	return CatalogConsistencyDTO{
 		ItemsMissingFromSearch: 9, OrphanSearchRows: 2, ArtistRollupDrift: 3, GenreRollupDrift: 4,
 		ReleaseGroupRollupDrift: 5, SortKeyDrift: 16, AlbumYearDrift: 7, ReleaseYearDrift: 8,
+		AlbumCreditDrift: 6, AlbumValueDrift: 5, OriginalDateDrift: 4, ComposerDrift: 3,
 		PlaylistPositionDrift: 1, OrphanArtSources: 11, OrphanThumbnails: 12, OrphanTagProvenance: 13,
 		StrandedTagRows: 14, StrandedAssignments: 15, RollupsPending: 4, SortSpellingDrift: 10, Reclaimable: true,
 	}

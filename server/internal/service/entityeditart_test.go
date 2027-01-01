@@ -27,7 +27,7 @@ func TestAnIdentifierEditDropsEnrichmentArtButNotAPin(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := svc.lib.SetArtLock(ctx, model.ArtAlbum, album, model.ArtRoleBack, true); err != nil {
+	if _, err := svc.lib.SetArtLock(ctx, model.ArtAlbum, album, model.ArtRoleBack, true, waxbin.LockOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.lib.SetEntityArt(ctx, model.ArtAlbum, album, model.ArtRoleDisc, coverPNG(t, 200), waxbin.ArtEditOptions{}); err != nil {

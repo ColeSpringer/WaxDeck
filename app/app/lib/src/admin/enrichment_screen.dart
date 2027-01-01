@@ -190,6 +190,10 @@ class _Coverage extends StatelessWidget {
         title: l10n.adminEnrichmentPhaseReleases,
         info: l10n.adminEnrichmentPhaseReleasesHelp,
       ),
+      'album-facts' => (
+        title: l10n.adminEnrichmentPhaseAlbumFacts,
+        info: l10n.adminEnrichmentPhaseAlbumFactsHelp,
+      ),
       'group-art' => (
         title: l10n.adminEnrichmentPhaseGroupArt,
         info: l10n.adminEnrichmentPhaseGroupArtHelp,
@@ -630,6 +634,11 @@ class _LastRun extends StatelessWidget {
         run.releaseGroupsMatched,
       ),
       (l10n.adminEnrichmentWalkAlbums, run.albumsSearched, run.albumsMatched),
+      (
+        l10n.adminEnrichmentPhaseAlbumFacts,
+        run.albumFactsEnriched,
+        run.albumFactsMatched,
+      ),
       (l10n.adminEnrichmentCoverageBooks, run.booksEnriched, run.booksMatched),
       (
         l10n.adminEnrichmentCoverageLyrics,
@@ -670,6 +679,7 @@ class _LastRun extends StatelessWidget {
     final tallies = <(String, int)>[
       (l10n.adminEnrichmentRetried, run.retried),
       (l10n.adminEnrichmentDeferred, run.deferred),
+      (l10n.adminEnrichmentUnanswered, run.unanswered),
       (l10n.adminEnrichmentArtFetched, run.artFetched),
       (l10n.adminEnrichmentAuxArtFetched, run.auxArtFetched),
       (l10n.adminEnrichmentArtReused, run.artReused),

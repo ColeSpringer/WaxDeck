@@ -104,13 +104,13 @@ func TestEnrichmentPhasesFollowTheCatalogsOwnRule(t *testing.T) {
 			// has an identifying agent to dial with.
 			name:       "contact alone",
 			contact:    "waxdeck@example.test",
-			wantPhases: []string{"identity", "group-art", "album-art", "lyrics"},
+			wantPhases: []string{"identity", "album-facts", "group-art", "album-art", "lyrics"},
 		},
 		{
 			name:       "contact with the release match",
 			contact:    "waxdeck@example.test",
 			match:      true,
-			wantPhases: []string{"identity", "releases", "group-art", "album-art", "lyrics"},
+			wantPhases: []string{"identity", "releases", "album-facts", "group-art", "album-art", "lyrics"},
 		},
 		{
 			// And an injected lyrics provider opens the phase without
@@ -324,7 +324,7 @@ func TestEveryCatalogPhaseHasAnAPIName(t *testing.T) {
 			t.Errorf("%s maps to %q, which the API does not list", p, apiPhaseOf(p))
 		}
 	}
-	want := []string{"identity", "releases", "group-art", "artist-art", "album-art", "lyrics", "track-fields", "book-fields", "album-fields"}
+	want := []string{"identity", "releases", "album-facts", "group-art", "artist-art", "album-art", "lyrics", "track-fields", "book-fields", "album-fields"}
 	if got := apiPhases(); !slices.Equal(got, want) {
 		t.Errorf("API phases = %v, want %v", got, want)
 	}

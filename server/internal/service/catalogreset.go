@@ -12,7 +12,6 @@ import (
 
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/port"
-	"github.com/colespringer/waxbin/waxerr"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
 )
@@ -22,11 +21,9 @@ import (
 // Pre-1.0 WaxBin edits its v1 baseline in place rather than migrating, and
 // stamps the baseline's fingerprint into the catalog so a build whose schema
 // has moved refuses the catalog at open instead of failing on whichever write
-// first reaches a column that is not there. The refusal names `waxbin db reset`
-// as its cure, which is the right instruction for someone holding the WaxBin
-// CLI and no instruction at all for a WaxDeck operator: they run one server
-// binary, usually in a container, and reach the catalog only through it. So
-// WaxDeck carries the same recovery itself.
+// first reaches a column that is not there. It has to be made again from its
+// files, and a WaxDeck operator reaches the catalog only through this server,
+// so WaxDeck carries the recovery itself.
 
 // CatalogResetReport is what a stale-baseline reset discarded, read from the
 // catalog before it was moved aside.
@@ -50,18 +47,6 @@ type CatalogResetReport struct {
 	// configuration does not name -- added at runtime, and the part of a
 	// reset that startup will not put back.
 	UnconfiguredRoots []string
-}
-
-// staleBaseline reports whether path's baseline fingerprint is not this
-// build's. Probed rather than matched on the refusal's wording, so a schema
-// downgrade (which keeps the v1 fingerprint) answers false and is refused
-// rather than discarded. It cannot tell a baseline that moved forward from one
-// that moved back, so a rollback across a baseline edit discards -- the
-// accepted pre-1.0 cost, and why the flag is opt-in. Anything unreadable
-// answers false, which keeps a catalog nobody has diagnosed.
-func staleBaseline(ctx context.Context, path string) bool {
-	_, err := port.ValidateBackup(ctx, path)
-	return waxerr.Is(err, waxerr.CodeUnsupported)
 }
 
 // resetStaleCatalog moves the catalog and its WAL/shm sidecars aside and

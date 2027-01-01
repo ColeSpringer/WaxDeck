@@ -40,7 +40,7 @@ func (l *Editor) SetBookChapters(ctx context.Context, uc *UserCtx, apiPID string
 		return EditOutcomeDTO{}, classify(err)
 	}
 	stored = catalogMarks(bd, stored)
-	if err := l.lib.SetChapters(ctx, it.PID, stored, model.LockOf(lock), force); err != nil {
+	if err := l.lib.SetChapters(ctx, it.PID, stored, model.LockOf(lock).By(nil), force); err != nil {
 		return EditOutcomeDTO{}, classify(err)
 	}
 	return EditOutcomeDTO{}, nil

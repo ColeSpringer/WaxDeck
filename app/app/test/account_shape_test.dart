@@ -10,10 +10,6 @@ import 'app_host.dart';
 import 'fakes.dart';
 import 'wax_finders.dart';
 
-final _advisory = find.bySemanticsIdentifier(
-  SemanticsIds.tagRule('tag-deny', 0),
-);
-
 Finder _id(String id) => find.bySemanticsIdentifier(id);
 
 Future<GlobalKey<AccountShapeFieldsState>> _mount(
@@ -79,13 +75,9 @@ void main() {
       expect(asked.explicitContent, isFalse);
       expect(asked.sharedOutputs, isFalse);
       expect(asked.managePodcasts, isFalse);
-      expect(asked.tagDeny.map((r) => '${r.key}=${r.value}'), [
-        'ITUNESADVISORY=1',
-      ]);
-      // Twice adds the rule once.
-      shape.apply(AccountPreset.child);
-      expect(shape.tagDeny, hasLength(1));
-      // And back to a member takes it off again.
+      // Explicit content hides songs too, so no tag rule stands in for it.
+      expect(asked.tagDeny, isEmpty);
+      // And back to a member takes them off again.
       shape.apply(AccountPreset.member);
       expect(shape.permissionsAsked, isNull);
     });
@@ -152,9 +144,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(_id(SemanticsIds.permDownload), findsOneWidget);
     expect(_id(SemanticsIds.permMaxServe), findsOneWidget);
-    // The flag is the feeds'; music carries none, so off hides no music.
     expect(
-      infoTipHolding('Podcasts only. Music needs a content deny rule.'),
+      infoTipHolding('Off hides songs, shows and episodes marked explicit.'),
       findsOneWidget,
     );
   });
@@ -217,7 +208,7 @@ void main() {
     await tester.tap(_id(SemanticsIds.accountPreset('child')));
     await tester.pumpAndSettle();
     expect(_checked(tester, 'child'), isTrue);
-    expect(_advisory, findsOneWidget);
+    expect(_id(SemanticsIds.tagRule('tag-deny', 0)), findsNothing);
     await tester.tap(_id(SemanticsIds.permDownload));
     await tester.pumpAndSettle();
     expect(shape.download, isTrue);

@@ -86,7 +86,9 @@ abstract interface class MetadataApi {
   /// scans and enrichment; editing a field someone locked earlier requires
   /// `force` or answers `field-locked`. Unknown fields for the item's kind
   /// answer `invalid-request`. Identifier fields (ISRC, ISBN, ASIN, barcode)
-  /// are format-checked here because upstream stores them unvalidated.
+  /// are format-checked here because upstream stores them unvalidated. A
+  /// track's `explicit` is `explicit`, `clean` or empty for neither; an
+  /// episode's is a yes or a no.
   Future<MetadataEditResult> editItemMetadata(
     String pid, {
     required Map<String, String> fields,
@@ -224,8 +226,10 @@ abstract interface class MetadataApi {
   /// stars, rather than being left behind while a fresh artist takes the
   /// credit. Naming several people renames onto the first of them and forks the
   /// rest onto new artists; a first name already taken by another artist merges
-  /// the old one into it instead. An artist with credits this call does not
-  /// touch is not renamed - the credit simply moves.
+  /// the old one into it instead. An artist also credited on what this call
+  /// does not touch is not renamed - the credit simply moves. Credits for work
+  /// behind tracks (composer, producer and the like) are the exception: they do
+  /// not hold back an artist who has tracks or books of their own.
   Future<MetadataEditResult> setItemCredits(
     String pid, {
     required String role,
@@ -534,9 +538,9 @@ abstract interface class MetadataApi {
   /// `POST /albums/{pid}/fill`: Fill an album in from its release.
   ///
   /// Looks up the MusicBrainz release the album's id names and fills in what
-  /// the album lacks: its barcode, label, catalog number, media and country,
-  /// the track and disc totals of its tracks, and their credits and genres as
-  /// an approved match gives them (`decideReviewEntry`). A field is written
+  /// the album lacks: its barcode, label, catalog number and country, the track
+  /// and disc totals and the media of its tracks, and their credits and genres
+  /// as an approved match gives them (`decideReviewEntry`). A field is written
   /// where it is empty, or holds another value MusicBrainz gave it earlier, as
   /// after a wrong release id is put right. One a person set or locked is not,
   /// nor one from the files or another provider. The values are recorded as
@@ -589,13 +593,20 @@ abstract interface class MetadataApi {
   /// entity folded into the incumbent named by `mergedInto`, `refreshed` when
   /// the new key equals the old one (a case-only rename).
   ///
+  /// An artist's name is replaced where it stands in each credit, the rest of
+  /// the credit left as written: with "Alpha" renamed "Gamma", "Alpha feat.
+  /// Beta" becomes "Gamma feat. Beta". A track put on an album under a title of
+  /// its own keeps that title.
+  ///
   /// The refusals are the cases that would otherwise split the entity silently:
-  /// an empty name, a member whose keying field a person locked (without
-  /// `force`), an archived member with no primary file, members that would land
-  /// on different keys, and a release group whose albums are titled apart.
-  /// `writeBack` also writes the new values into every member file's tags,
-  /// which is what makes the rename survive the next scan; a file that cannot
-  /// be written is reported in `failures` while the rename stands.
+  /// an empty name, a name for an artist that a credit reads as several artists
+  /// ("Gamma feat. Delta"), a member whose keying field a person locked
+  /// (without `force`), an album whose tracks lie in different folders with
+  /// neither a release id nor a merge to hold them together, and a release
+  /// group whose albums are titled apart. `writeBack` also writes the new
+  /// values into every member file's tags, which is what makes the rename
+  /// survive the next scan; a file that cannot be written is reported in
+  /// `failures` while the rename stands.
   ///
   /// An album takes `writeBack` with an empty `fields` too, which renames
   /// nothing: the title and album artist its tracks hold go into the files an
@@ -622,23 +633,36 @@ abstract interface class MetadataApi {
   /// `POST /items/{pid}/detach`: Detach a track from its release.
   ///
   /// Pulls one track off an album chain a MusicBrainz id pins it to - the
-  /// album's own release id, or an mbid-keyed release group above it - and onto
-  /// the heuristic album its own tags and folder imply. This is the per-member
-  /// counterpart of clearing that id on the whole entity, which is what a
-  /// mis-scanned track sitting on the wrong release needs.
+  /// album's own release id, or its release group's - and onto the heuristic
+  /// album its own tags and folder imply. This is the per-member counterpart of
+  /// clearing that id on the whole entity, which is what a mis-scanned track
+  /// sitting on the wrong release needs.
   ///
-  /// Refused with `invalid-request` for an item that is not a track, one on no
-  /// album, and an album's last member - that last one has nothing to detach
-  /// onto, so clear the album's `mbid` instead. A track whose own tags and
-  /// folder key an album that holds its id in its column alone, as a match or a
-  /// hand leaves it, is refused too, and so is one a merge's fold leads back to
-  /// its album: a detach would leave either where it is. A track whose chain
-  /// carries no MusicBrainz id is refused as well. Each of those is answered
-  /// instead when `writeBack` is set and the file still names an id the catalog
+  /// An album's only track takes the album off the release with it: the album
+  /// keeps its pid, star and chosen cover, `oldAlbumPid` and `newAlbumPid` are
+  /// the same, and its MusicBrainz id is gone. Where its tags name an album
+  /// that is there already, it joins that one. Tracks an approval put on the
+  /// album stay on it when the last of the others leaves, and it keeps its
+  /// release.
+  ///
+  /// A track a detach would leave where it is, or that has no release to leave,
+  /// is refused with `invalid-request`, `params.reason` saying which case it
+  /// is: `detach-not-track` (an item that is not a track), `detach-no-album` (a
+  /// track on no album), `detach-no-id` (no MusicBrainz id ties it to its
+  /// album), `detach-own-tags` (its own album title and folder put it on the
+  /// album, beside other tracks), `detach-folded` (a merged name leads it back
+  /// there), `detach-strip-owed` (it is off its release already, and its file
+  /// still names an id the catalog gave up) and `detach-unmoved` (it stayed on
+  /// its album all the same). Another album title takes a track off in the
+  /// `detach-own-tags` and `detach-folded` cases.
+  ///
+  /// With `writeBack` set, a track whose file still names an id the catalog
   /// gave up, by a detach or an `mbid` clear whose strip never reached the
-  /// file. Such a call only strips, so an album's last member is not refused:
-  /// nothing in the catalog moves, the file loses those ids, `oldAlbumPid` is
-  /// absent and `newAlbumPid` names the album the track sits on.
+  /// file, only has that id stripped: nothing in the catalog moves,
+  /// `oldAlbumPid` is absent and `newAlbumPid` names the album the track sits
+  /// on. Without it, where the track's library or the server is read-only, such
+  /// a track is answered with `stripsOwed` and `readOnly` in place of
+  /// `detach-strip-owed`.
   ///
   /// `writeBack` strips `MUSICBRAINZ_ALBUMID` from the track's file, and
   /// `MUSICBRAINZ_RELEASEGROUPID` too when the track left the release group,

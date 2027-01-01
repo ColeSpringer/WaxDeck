@@ -578,9 +578,10 @@ func TestPlaylistPreviewAndRuleFields(t *testing.T) {
 		t.Fatalf("title field = %+v, want catalog text", title)
 	}
 
-	// The release-identity fields and the MusicBrainz ids: catalog text,
-	// never sortable (identifiers, not orderings), and each has to
-	// evaluate, or the editor offers a rule the server refuses.
+	// The release-identity fields and the MusicBrainz ids: catalog text, not
+	// sortable (identifiers, not orderings) but for the catalog number, by
+	// which a label numbers its series, and each has to evaluate, or the
+	// editor offers a rule the server refuses.
 	for _, name := range []string{
 		"albumBarcode", "albumLabel", "albumCatalogNumber",
 		"albumMedia", "albumCountry",
@@ -591,8 +592,8 @@ func TestPlaylistPreviewAndRuleFields(t *testing.T) {
 			t.Errorf("%s missing from the rule vocabulary", name)
 			continue
 		}
-		if f.Kind != "text" || f.UserState || f.Sortable {
-			t.Errorf("%s = %+v, want unsortable catalog text", name, f)
+		if f.Kind != "text" || f.UserState || f.Sortable != (name == "albumCatalogNumber") {
+			t.Errorf("%s = %+v, want catalog text, sortable for a catalog number alone", name, f)
 		}
 		resp := h.postJSON(t, "/api/v1/playlists/preview", map[string]any{
 			"root": map[string]any{

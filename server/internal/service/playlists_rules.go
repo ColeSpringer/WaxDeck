@@ -29,6 +29,10 @@ const (
 	ruleKindBoolean   = "boolean"
 	ruleKindMediaType = "mediaType"
 	ruleKindPlaylist  = "playlist"
+	// A release date: a year, a month or a day, compared as written.
+	ruleKindPartialDate = "partialDate"
+	// A track's or an episode's explicit or clean marking.
+	ruleKindAdvisory = "advisory"
 )
 
 // Operator sets by value kind. Tag fields reuse the text set minus
@@ -48,7 +52,9 @@ var ruleOpsByKind = map[string][]string{
 	// `isMissing` never: "in any playlist" would reach across every
 	// other user's private lists, which is not a question a rule gets
 	// to ask.
-	ruleKindPlaylist: {"is", "isNot"},
+	ruleKindPlaylist:    {"is", "isNot"},
+	ruleKindPartialDate: {"startsWith", "is", "isNot", "before", "after", "inTheRange", "isPresent", "isMissing"},
+	ruleKindAdvisory:    {"is", "isNot", "isPresent", "isMissing"},
 }
 
 // presenceOps take no value.
@@ -92,19 +98,35 @@ type ruleFieldSpec struct {
 var ruleFieldSpecs = []ruleFieldSpec{
 	{api: "mediaType", engine: "kind", kind: ruleKindMediaType, sortable: false, desc: "music, podcast, or audiobook"},
 	{api: "title", engine: "title", kind: ruleKindText, sortable: true, desc: "item title"},
-	{api: "artist", engine: "artist", kind: ruleKindText, sortable: true, desc: "artist, author, or show"},
-	{api: "albumArtist", engine: "album_artist", kind: ruleKindText, sortable: true, desc: "album artist"},
-	{api: "composer", engine: "composer", kind: ruleKindText, sortable: true, desc: "composer (music)"},
+	{api: "artist", engine: "artist", kind: ruleKindText, sortable: true, desc: "artist, author, or show; each name of several is matched"},
+	{api: "albumArtist", engine: "album_artist", kind: ruleKindText, sortable: true, desc: "album artist; each name of several is matched"},
+	{api: "composer", engine: "composer", kind: ruleKindText, sortable: true, desc: "composer (music); each name of several is matched"},
+	// The people a track's file credits behind it, matched name by name.
+	{api: "lyricist", engine: "lyricist", kind: ruleKindText, sortable: true, desc: "lyricist (music)"},
+	{api: "writer", engine: "writer", kind: ruleKindText, sortable: true, desc: "writer (music)"},
+	{api: "arranger", engine: "arranger", kind: ruleKindText, sortable: true, desc: "arranger (music)"},
+	{api: "conductor", engine: "conductor", kind: ruleKindText, sortable: true, desc: "conductor (music)"},
+	{api: "performer", engine: "performer", kind: ruleKindText, sortable: true, desc: "performer (music)"},
+	{api: "producer", engine: "producer", kind: ruleKindText, sortable: true, desc: "producer (music)"},
+	{api: "engineer", engine: "engineer", kind: ruleKindText, sortable: true, desc: "engineer (music)"},
+	{api: "mixer", engine: "mixer", kind: ruleKindText, sortable: true, desc: "mixer (music)"},
+	{api: "djMixer", engine: "djmixer", kind: ruleKindText, sortable: true, desc: "DJ mixer (music)"},
+	{api: "remixer", engine: "remixer", kind: ruleKindText, sortable: true, desc: "remixer (music)"},
 	{api: "album", engine: "album", kind: ruleKindText, sortable: true, desc: "album, series, or show"},
 	{api: "podcast", engine: "podcast", kind: ruleKindText, sortable: true, desc: "show title (episodes)"},
 	{api: "author", engine: "author", kind: ruleKindText, sortable: true, desc: "author (audiobooks); several names read as one"},
 	{api: "narrator", engine: "narrator", kind: ruleKindText, sortable: true, desc: "narrator (audiobooks); several names read as one"},
 	{api: "series", engine: "series", kind: ruleKindText, sortable: true, desc: "series (audiobooks)"},
-	{api: "genre", engine: "genre", kind: ruleKindText, sortable: true, desc: "genre"},
-	{api: "year", engine: "year", kind: ruleKindNumber, sortable: true, desc: "release or publication year"},
+	{api: "genre", engine: "genre", kind: ruleKindText, sortable: true, desc: "genre; each name of several is matched"},
+	{api: "year", engine: "year", kind: ruleKindNumber, sortable: true, desc: "release or publication year of this edition"},
+	{api: "releaseDate", engine: "date", kind: ruleKindPartialDate, sortable: true, desc: "release date of this edition (music and books)"},
+	{api: "originalYear", engine: "original_year", kind: ruleKindNumber, sortable: true, desc: "year the work first came out, else this edition's"},
+	{api: "originalDate", engine: "original_date", kind: ruleKindPartialDate, sortable: true, desc: "date the work first came out, else this edition's"},
 	{api: "trackNumber", engine: "track_no", kind: ruleKindNumber, sortable: true, desc: "track number (music)"},
 	{api: "discNumber", engine: "disc_no", kind: ruleKindNumber, sortable: true, desc: "disc number (music)"},
+	{api: "discMedia", engine: "media", kind: ruleKindText, sortable: false, desc: "medium of the track's own disc (CD, vinyl, digital)"},
 	{api: "bpm", engine: "bpm", kind: ruleKindNumber, sortable: true, desc: "tempo in beats per minute (music); 0 when untagged"},
+	{api: "advisory", engine: "advisory", kind: ruleKindAdvisory, sortable: true, desc: "explicit, clean, or empty for neither (tracks and episodes)"},
 	{api: "season", engine: "season", kind: ruleKindNumber, sortable: true, desc: "season number (episodes)"},
 	{api: "publishedAt", engine: "published", kind: ruleKindDate, sortable: true, desc: "episode publication time"},
 	{api: "durationMs", engine: "duration_ms", kind: ruleKindNumber, sortable: true, desc: "duration in milliseconds"},
@@ -121,7 +143,7 @@ var ruleFieldSpecs = []ruleFieldSpec{
 	// "the Japanese pressings"), which is what they are here for.
 	{api: "albumBarcode", engine: "album_barcode", kind: ruleKindText, sortable: false, desc: "album barcode (UPC/EAN)"},
 	{api: "albumLabel", engine: "album_label", kind: ruleKindText, sortable: false, desc: "record label"},
-	{api: "albumCatalogNumber", engine: "album_catalog_number", kind: ruleKindText, sortable: false, desc: "label catalog number"},
+	{api: "albumCatalogNumber", engine: "album_catalog_number", kind: ruleKindText, sortable: true, desc: "label catalog number"},
 	{api: "albumMedia", engine: "album_media", kind: ruleKindText, sortable: false, desc: "release medium (CD, vinyl, digital)"},
 	{api: "albumCountry", engine: "album_country", kind: ruleKindText, sortable: false, desc: "release country"},
 	{api: "recordingMbid", engine: "recording_mbid", kind: ruleKindText, sortable: false, desc: "MusicBrainz recording id (music)"},
@@ -195,7 +217,7 @@ func (l *Playlists) RuleVocabulary(ctx context.Context, uc *UserCtx) (RuleFields
 	if err != nil {
 		return RuleFields{}, classify(err)
 	}
-	if !fullReach(uc) {
+	if !seesEverything(uc) {
 		if keys, err = l.tagKeysInReach(ctx, uc, keys); err != nil {
 			return RuleFields{}, err
 		}
@@ -482,6 +504,17 @@ func ruleValueToEngine(kind, field, v string) (any, error) {
 			return nil, errInvalid("value for mediaType must be music, podcast, or audiobook")
 		}
 		return mv, nil
+	case ruleKindPartialDate:
+		if !model.ValidPartialDate(v) {
+			return nil, errInvalid("value for " + field + " must be a year, month or day, as 2019, 2019-03 or 2019-03-08")
+		}
+		return v, nil
+	case ruleKindAdvisory:
+		switch model.Advisory(v) {
+		case "", model.AdvisoryExplicit, model.AdvisoryClean:
+			return v, nil
+		}
+		return nil, errInvalid("value for " + field + " must be explicit, clean or empty")
 	case ruleKindPlaylist:
 		// Syntactic only. A pid naming a playlist that was deleted, or
 		// one that is smart or is this list itself, matches nothing -

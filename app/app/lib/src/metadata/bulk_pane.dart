@@ -60,9 +60,7 @@ enum BulkLockedPolicy { fail, skip, force }
 
 const _genreField = 'genre';
 
-/// A boolean field's three bulk states. An enum rather than `bool?`
-/// because the choice menu reports a dismissal as null, so a nullable
-/// "leave as is" could never be picked back once left.
+/// A boolean field's three bulk states.
 enum _BulkToggle { leave, on, off }
 
 /// The bulk half of the release workbench: one form over the checked
@@ -117,6 +115,9 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
   /// default - keeps each track as it is, which is the third state a
   /// switch cannot say.
   final _toggles = <String, _BulkToggle>{};
+
+  /// The value staged per choice field; a field without one is left as is.
+  final _choices = <String, String>{};
 
   /// The staged change of the tracks' genres.
   var _genres = const GenreChange();
@@ -222,7 +223,7 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
   Map<String, String> _staged(BulkSeed seed) {
     final staged = <String, String>{};
     for (final field in seed.kindFields.fields) {
-      switch (metadataFieldType(field.name)) {
+      switch (metadataFieldType(field.name, seed.kindFields.kind)) {
         case MetadataFieldType.text || MetadataFieldType.count:
           final controller = _controllers[field.name];
           if (controller == null) break;
@@ -239,10 +240,12 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
             case _BulkToggle.off:
               staged[field.name] = 'false';
           }
-        // [_genres] has those. No closed-choice field exists on music; a
-        // vocabulary that grows one is left to the per-item editor rather
-        // than guessed at here.
-        case MetadataFieldType.genres || MetadataFieldType.choice:
+        case MetadataFieldType.choice:
+          if (_choices[field.name] case final value?) {
+            staged[field.name] = value;
+          }
+        // [_genres] has those.
+        case MetadataFieldType.genres:
           break;
       }
     }
@@ -393,7 +396,8 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     final l10n = context.l10n;
     final common = _common(seed.items, field);
     final mixed = common == null;
-    final isGenres = metadataFieldType(field) == MetadataFieldType.genres;
+    final type = metadataFieldType(field, seed.kindFields.kind);
+    final isGenres = type == MetadataFieldType.genres;
     // The counts on the genres' own chips say where those differ.
     final chip = mixed
         ? isGenres
@@ -410,7 +414,7 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
               dirty: isGenres ? !genres.isEmpty : staged.containsKey(field),
             ),
     );
-    final control = switch (metadataFieldType(field)) {
+    final control = switch (type) {
       MetadataFieldType.text => WaxTextField(
         label: metadataFieldLabel(l10n, field),
         controller: _controllerFor(field, common ?? ''),
@@ -425,25 +429,51 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
       // Three states, not two: a switch cannot say "leave each track
       // as it is", and a bulk form that cannot say it would flatten
       // the selection on every save.
-      MetadataFieldType.toggle => WaxChoice<_BulkToggle>(
+      MetadataFieldType.toggle => MetadataFieldNamed(
         label: metadataFieldLabel(l10n, field),
-        value: _toggles[field] ?? _BulkToggle.leave,
-        semanticsId: SemanticsIds.workbenchBulkField(field),
-        options: _BulkToggle.values,
-        labelFor: (value) => switch (value) {
-          _BulkToggle.leave => l10n.metadataBulkLeaveAsIs,
-          _BulkToggle.on => l10n.metadataBulkOn,
-          _BulkToggle.off => l10n.metadataBulkOff,
-        },
-        onChanged: _busy
-            ? null
-            : (v) {
-                setState(() => _toggles[field] = v);
-                _reportDirty();
-              },
+        child: WaxChoice<_BulkToggle>(
+          label: metadataFieldLabel(l10n, field),
+          value: _toggles[field] ?? _BulkToggle.leave,
+          semanticsId: SemanticsIds.workbenchBulkField(field),
+          options: _BulkToggle.values,
+          labelFor: (value) => switch (value) {
+            _BulkToggle.leave => l10n.metadataBulkLeaveAsIs,
+            _BulkToggle.on => l10n.metadataBulkOn,
+            _BulkToggle.off => l10n.metadataBulkOff,
+          },
+          onChanged: _busy
+              ? null
+              : (v) {
+                  setState(() => _toggles[field] = v);
+                  _reportDirty();
+                },
+        ),
       ),
       MetadataFieldType.genres => _genreChips(genres),
-      MetadataFieldType.choice => const SizedBox.shrink(),
+      MetadataFieldType.choice => MetadataFieldNamed(
+        label: metadataFieldLabel(l10n, field),
+        child: WaxChoice<String?>(
+          label: metadataFieldLabel(l10n, field),
+          value: _choices[field],
+          semanticsId: SemanticsIds.workbenchBulkField(field),
+          options: [null, ...metadataChoiceOptions(field)],
+          labelFor: (value) => value == null
+              ? l10n.metadataBulkLeaveAsIs
+              : metadataChoiceLabel(l10n, value),
+          onChanged: _busy
+              ? null
+              : (v) {
+                  setState(() {
+                    if (v == null) {
+                      _choices.remove(field);
+                    } else {
+                      _choices[field] = v;
+                    }
+                  });
+                  _reportDirty();
+                },
+        ),
+      ),
     };
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -455,34 +485,18 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
     );
   }
 
-  Widget _genreChips(GenreEdit genres) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: <Widget>[
-      Padding(
-        padding: const EdgeInsetsDirectional.only(
-          bottom: WaxSpace.s4,
-          start: WaxSpace.s12,
-        ),
-        child: ExcludeSemantics(
-          child: Text(
-            metadataFieldLabel(context.l10n, _genreField),
-            style: WaxType.label.copyWith(
-              color: WaxColors.of(context).textSecondary,
-            ),
-          ),
-        ),
-      ),
-      GenreChangeField(
-        edit: genres,
-        semanticsId: SemanticsIds.workbenchBulkField(_genreField),
-        onChanged: _busy
-            ? null
-            : (staged) {
-                setState(() => _genres = staged);
-                _reportDirty();
-              },
-      ),
-    ],
+  Widget _genreChips(GenreEdit genres) => MetadataFieldNamed(
+    label: metadataFieldLabel(context.l10n, _genreField),
+    child: GenreChangeField(
+      edit: genres,
+      semanticsId: SemanticsIds.workbenchBulkField(_genreField),
+      onChanged: _busy
+          ? null
+          : (staged) {
+              setState(() => _genres = staged);
+              _reportDirty();
+            },
+    ),
   );
 
   Future<void> _save(Map<String, String> staged, GenreEdit genres) async {
@@ -626,7 +640,7 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
   /// still reading dirty after its save would offer the write for ever.
   void _markSaved(Map<String, String> staged) {
     for (final entry in staged.entries) {
-      switch (metadataFieldType(entry.key)) {
+      switch (metadataFieldType(entry.key, MediaType.music)) {
         case MetadataFieldType.text || MetadataFieldType.count:
           _seeded[entry.key] = entry.value;
           // Written, so touching stops meaning "wipe": the value now
@@ -635,7 +649,9 @@ class _WorkbenchBulkPaneState extends ConsumerState<WorkbenchBulkPane> {
         case MetadataFieldType.toggle:
           // Sent, so "leave as is" now leaves the sent value.
           _toggles.remove(entry.key);
-        case MetadataFieldType.genres || MetadataFieldType.choice:
+        case MetadataFieldType.choice:
+          _choices.remove(entry.key);
+        case MetadataFieldType.genres:
           break;
       }
     }

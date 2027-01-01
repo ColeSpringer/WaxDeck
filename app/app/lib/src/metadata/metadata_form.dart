@@ -49,6 +49,7 @@ String metadataFieldLabel(AppLocalizations l10n, String name) => switch (name) {
   'track_total' => l10n.metadataFieldTrackTotal,
   'disc_no' => l10n.metadataFieldDiscNo,
   'disc_total' => l10n.metadataFieldDiscTotal,
+  'media' => l10n.metadataFieldMedia,
   'bpm' => l10n.metadataFieldBpm,
   'isrc' => l10n.metadataFieldIsrc,
   'mbid' => l10n.metadataFieldMbid,
@@ -107,20 +108,24 @@ const _genresField = 'genre';
 /// the type says what control stands in front of that string.
 enum MetadataFieldType { text, count, toggle, genres, choice }
 
-MetadataFieldType metadataFieldType(String name) => switch (name) {
-  'year' ||
-  'track_no' ||
-  'track_total' ||
-  'disc_no' ||
-  'disc_total' ||
-  'bpm' ||
-  'season' ||
-  'episode_no' => MetadataFieldType.count,
-  'compilation' || 'explicit' || 'pinned' => MetadataFieldType.toggle,
-  _genresField => MetadataFieldType.genres,
-  'episode_type' => MetadataFieldType.choice,
-  _ => MetadataFieldType.text,
-};
+/// The type of [name] on an item of [kind]: a song is explicit, clean or
+/// neither, where an episode's feed says yes or no.
+MetadataFieldType metadataFieldType(String name, MediaType kind) =>
+    switch (name) {
+      'year' ||
+      'track_no' ||
+      'track_total' ||
+      'disc_no' ||
+      'disc_total' ||
+      'bpm' ||
+      'season' ||
+      'episode_no' => MetadataFieldType.count,
+      'explicit' when kind != MediaType.podcast => MetadataFieldType.choice,
+      'compilation' || 'explicit' || 'pinned' => MetadataFieldType.toggle,
+      _genresField => MetadataFieldType.genres,
+      'episode_type' => MetadataFieldType.choice,
+      _ => MetadataFieldType.text,
+    };
 
 /// The closed vocabulary behind a choice field, with the value an empty
 /// store means first. The server refuses anything else
@@ -128,6 +133,7 @@ MetadataFieldType metadataFieldType(String name) => switch (name) {
 /// was a refusal of the whole unified save waiting to be typed.
 List<String> metadataChoiceOptions(String name) => switch (name) {
   'episode_type' => const ['full', 'trailer', 'bonus'],
+  'explicit' => const ['', 'explicit', 'clean'],
   _ => const [],
 };
 
@@ -138,6 +144,9 @@ String metadataChoiceLabel(AppLocalizations l10n, String value) =>
       'full' => l10n.metadataEpisodeTypeFull,
       'trailer' => l10n.metadataEpisodeTypeTrailer,
       'bonus' => l10n.metadataEpisodeTypeBonus,
+      'explicit' => l10n.podcastExplicit,
+      'clean' => l10n.metadataAdvisoryClean,
+      '' => l10n.metadataAdvisoryUnmarked,
       _ => value,
     };
 
@@ -812,7 +821,7 @@ class MetadataDraft {
   void _adopt(MetadataEditorState state) {
     for (final field in state.kindFields.fields) {
       final stored = state.metadata.fields[field.name];
-      switch (metadataFieldType(field.name)) {
+      switch (metadataFieldType(field.name, state.kindFields.kind)) {
         case MetadataFieldType.text || MetadataFieldType.count:
           final controller = _controllers[field.name];
           if (controller == null) continue;
@@ -951,7 +960,7 @@ class MetadataDraft {
   /// what [state] stores.
   String? _fieldChange(MetadataEditorState state, String field) {
     final stored = state.metadata.fields[field];
-    switch (metadataFieldType(field)) {
+    switch (metadataFieldType(field, state.kindFields.kind)) {
       case MetadataFieldType.text || MetadataFieldType.count:
         final controller = _controllers[field];
         return controller != null && controller.text != (stored ?? '')
@@ -1051,9 +1060,9 @@ class MetadataDraft {
   /// discipline the album editor applies for the same reason. Called
   /// only on a save that fully committed - after a refusal, the parts
   /// that did not land must stay the user's.
-  void markSaved(MetadataChanges changes) {
+  void markSaved(MetadataEditorState state, MetadataChanges changes) {
     for (final entry in changes.fields.entries) {
-      switch (metadataFieldType(entry.key)) {
+      switch (metadataFieldType(entry.key, state.kindFields.kind)) {
         case MetadataFieldType.text || MetadataFieldType.count:
           if (_controllers.containsKey(entry.key)) {
             _seeded[entry.key] = entry.value;
@@ -1199,7 +1208,10 @@ class MetadataFieldRow extends StatelessWidget {
       ),
     );
     final stored = state.metadata.fields[field.name];
-    final control = switch (metadataFieldType(field.name)) {
+    final control = switch (metadataFieldType(
+      field.name,
+      state.kindFields.kind,
+    )) {
       MetadataFieldType.text => WaxTextField(
         label: fieldLabel,
         controller: draft.controllerFor(field.name, stored ?? ''),
@@ -1241,13 +1253,16 @@ class MetadataFieldRow extends StatelessWidget {
         onRemove: busy ? null : draft.removeGenre,
         onAdd: busy ? null : onAddGenre,
       ),
-      MetadataFieldType.choice => WaxChoice<String>(
+      MetadataFieldType.choice => MetadataFieldNamed(
         label: fieldLabel,
-        value: draft.choiceValue(field.name, stored),
-        semanticsId: SemanticsIds.metadataField(field.name),
-        options: metadataChoiceOptions(field.name),
-        labelFor: (value) => metadataChoiceLabel(l10n, value),
-        onChanged: busy ? null : (v) => draft.setChoice(field.name, v),
+        child: WaxChoice<String>(
+          label: fieldLabel,
+          value: draft.choiceValue(field.name, stored),
+          semanticsId: SemanticsIds.metadataField(field.name),
+          options: metadataChoiceOptions(field.name),
+          labelFor: (value) => metadataChoiceLabel(l10n, value),
+          onChanged: busy ? null : (v) => draft.setChoice(field.name, v),
+        ),
       ),
     };
     return Row(
@@ -1259,6 +1274,41 @@ class MetadataFieldRow extends StatelessWidget {
       ],
     );
   }
+}
+
+/// A field's name over a control that draws none of its own, as a text field
+/// has its. A screen reader hears it from the control.
+class MetadataFieldNamed extends StatelessWidget {
+  const MetadataFieldNamed({
+    required this.label,
+    required this.child,
+    super.key,
+  });
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      Padding(
+        padding: const EdgeInsetsDirectional.only(
+          bottom: WaxSpace.s4,
+          start: WaxSpace.s12,
+        ),
+        child: ExcludeSemantics(
+          child: Text(
+            label,
+            style: WaxType.label.copyWith(
+              color: WaxColors.of(context).textSecondary,
+            ),
+          ),
+        ),
+      ),
+      child,
+    ],
+  );
 }
 
 /// The staged genres as removable chips, with the picker behind Add.
@@ -1279,50 +1329,35 @@ class _GenreChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsetsDirectional.only(
-            bottom: WaxSpace.s4,
-            start: WaxSpace.s12,
-          ),
-          child: ExcludeSemantics(
-            child: Text(
-              label,
-              style: WaxType.label.copyWith(color: colors.textSecondary),
-            ),
-          ),
-        ),
-        Semantics(
-          container: true,
-          explicitChildNodes: true,
-          identifier: SemanticsIds.metadataField('genre'),
-          child: Wrap(
-            spacing: WaxSpace.s8,
-            runSpacing: WaxSpace.s8,
-            children: <Widget>[
-              for (final name in genres)
-                RemovableChip(
-                  text: name,
-                  label: l10n.metadataRemoveGenre(name),
-                  semanticsId: SemanticsIds.metadataGenreRemove(name),
-                  onRemove: switch (onRemove) {
-                    final remove? => () => remove(name),
-                    null => null,
-                  },
-                ),
-              WaxPill(
-                label: l10n.metadataAddGenre,
-                semanticsId: SemanticsIds.metadataGenreAdd,
-                onPressed: onAdd,
+    return MetadataFieldNamed(
+      label: label,
+      child: Semantics(
+        container: true,
+        explicitChildNodes: true,
+        identifier: SemanticsIds.metadataField('genre'),
+        child: Wrap(
+          spacing: WaxSpace.s8,
+          runSpacing: WaxSpace.s8,
+          children: <Widget>[
+            for (final name in genres)
+              RemovableChip(
+                text: name,
+                label: l10n.metadataRemoveGenre(name),
+                semanticsId: SemanticsIds.metadataGenreRemove(name),
+                onRemove: switch (onRemove) {
+                  final remove? => () => remove(name),
+                  null => null,
+                },
               ),
-            ],
-          ),
+            WaxPill(
+              label: l10n.metadataAddGenre,
+              semanticsId: SemanticsIds.metadataGenreAdd,
+              onPressed: onAdd,
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }

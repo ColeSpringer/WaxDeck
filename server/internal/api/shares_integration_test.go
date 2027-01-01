@@ -327,15 +327,14 @@ func TestShareStopsWhenItsOwnerIsDisabled(t *testing.T) {
 	}
 }
 
-// kidAccount creates an account whose only narrowing is a tag deny on
-// the advisory flag (the admin screen's kids preset) and returns its
-// token.
+// kidAccount creates an account whose only narrowing is a rule denying
+// KIDS=no, and returns its token.
 func kidAccount(t *testing.T, h *harness, username string) string {
 	t.Helper()
 	resp := h.postJSON(t, "/api/v1/users", map[string]any{
 		"username": username, "password": testPassword,
 		"permissions": map[string]any{
-			"tagDeny": []map[string]string{{"key": "ITUNESADVISORY", "value": "1"}},
+			"tagDeny": []map[string]string{{"key": "KIDS", "value": "no"}},
 		},
 	})
 	if resp.StatusCode != 201 {
@@ -347,19 +346,39 @@ func kidAccount(t *testing.T, h *harness, username string) string {
 	return loginAs(t, h.ts, username, testPassword).Token
 }
 
-// flagExplicit tags the items explicit as the administrator.
-func flagExplicit(t *testing.T, h *harness, pids ...string) {
+// tagNotForKids gives the items what kidAccount's rule denies.
+func tagNotForKids(t *testing.T, h *harness, pids ...string) {
 	t.Helper()
 	for _, pid := range pids {
-		wantStatus(t, putJSON(t, h.ts, "/api/v1/items/"+pid+"/tags/ITUNESADVISORY", h.token,
-			map[string]any{"values": []string{"1"}}), 200, "flagging "+pid)
+		wantStatus(t, putJSON(t, h.ts, "/api/v1/items/"+pid+"/tags/KIDS", h.token,
+			map[string]any{"values": []string{"no"}}), 200, "tagging "+pid)
 	}
 }
 
-// A kids preset account cannot share an album its deny rule hides, and a
-// link it minted before the rule stops too.
+// flagExplicit marks the songs explicit as the administrator.
+func flagExplicit(t *testing.T, h *harness, pids ...string) {
+	t.Helper()
+	for _, pid := range pids {
+		wantStatus(t, h.patchJSON(t, "/api/v1/items/"+pid+"/metadata",
+			map[string]any{"fields": map[string]string{"explicit": "true"}}), 200, "flagging "+pid)
+	}
+}
+
+// eachContentRule runs a test for both ways an account is kept from a
+// song: the explicit permission it lacks, and a tag rule.
+func eachContentRule(t *testing.T, test func(t *testing.T, kid func(*testing.T, *harness, string) string, hide func(*testing.T, *harness, ...string))) {
+	t.Run("explicit", func(t *testing.T) { t.Parallel(); test(t, restrictedListener, flagExplicit) })
+	t.Run("tag rule", func(t *testing.T) { t.Parallel(); test(t, kidAccount, tagNotForKids) })
+}
+
+// An account cannot share an album whose every song is kept from it, and
+// a link it minted before that stops too.
 func TestKidCannotShareAnAlbumItCannotHear(t *testing.T) {
 	t.Parallel()
+	eachContentRule(t, kidCannotShareAnAlbumItCannotHear)
+}
+
+func kidCannotShareAnAlbumItCannotHear(t *testing.T, kidAccount func(*testing.T, *harness, string) string, hide func(*testing.T, *harness, ...string)) {
 	h := newHarness(t)
 	items := h.items(t, "?mediaType=music").Items
 	album := deref(items[0].AlbumPid)
@@ -378,9 +397,9 @@ func TestKidCannotShareAnAlbumItCannotHear(t *testing.T) {
 	}
 	early := decode[Share](t, resp)
 
-	flagExplicit(t, h, members...)
+	hide(t, h, members...)
 	wantStatus(t, reqAs(t, h, "POST", "/api/v1/shares", kid, map[string]any{"pid": album}),
-		404, "sharing an album every track of which the account's rules deny")
+		404, "sharing an album every track of which is kept from the account")
 	wantStatus(t, get(t, h.ts, early.Url+"/stream?i=0", ""), 404, "the earlier link's anonymous stream")
 	wantStatus(t, reqAs(t, h, "GET", "/api/v1/albums/"+album, kid, nil), 404, "the denied album's detail")
 	hits := decode[SearchResults](t, reqAs(t, h, "GET", "/api/v1/library/search?q="+url.QueryEscape(title), kid, nil))

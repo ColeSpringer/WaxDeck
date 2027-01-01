@@ -341,7 +341,7 @@ func TestARecheckCountsWhatPassesAndLeavesTheGoneOut(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.lib.SetLyrics(ctx, track, &model.Lyrics{Unsynced: "la la"}, model.LockUnchanged, false); err != nil {
+	if err := svc.lib.SetLyrics(ctx, track, &model.Lyrics{Unsynced: "la la"}, model.LockUnchanged.By(nil), false); err != nil {
 		t.Fatal(err)
 	}
 	res, err := svc.Health.recheckHealthRule(ctx, ruleMissingLyrics, nil)

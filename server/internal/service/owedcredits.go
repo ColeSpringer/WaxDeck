@@ -9,9 +9,7 @@ import (
 	"time"
 
 	"github.com/colespringer/waxbin"
-	"github.com/colespringer/waxbin/meta"
 	"github.com/colespringer/waxbin/model"
-	waxlabel "github.com/colespringer/waxlabel"
 	"github.com/colespringer/waxlabel/tag"
 
 	wdb "github.com/colespringer/waxdeck/server/internal/db"
@@ -76,28 +74,26 @@ func (l *Ingest) lacksCredits(ctx context.Context, it *model.ItemView) (noGenre 
 	_, locked := locks["genre"]
 	for _, role := range providers.CreditRoles {
 		_, locked := locks[model.CreditField(role)]
-		// A scan reads a file's composer into the field alone.
-		if !locked && len(creditNames(credits, role)) == 0 && (role != model.RoleComposer || it.Composer == "") {
+		if !locked && len(creditNames(credits, role)) == 0 {
 			roles = append(roles, role)
 		}
 	}
 	return it.Genre == "" && !locked, roles, nil
 }
 
-// creditNames is the names an item credits in a role, in order.
+// creditNames is the names an item credits in a role, in order, as a credit
+// edit takes them.
 func creditNames(credits []model.Contributor, role model.ContributorRole) []string {
 	var names []string
 	for _, c := range credits {
 		if c.Role == role {
-			names = append(names, c.Name)
+			names = append(names, c.Credited())
 		}
 	}
 	return names
 }
 
-// lateFor is what an item takes of rec: what it lacks. The catalog reads no
-// role but the artist and composer from a file, so one the file names people
-// in already is left to it.
+// lateFor is what an item takes of rec: what it lacks.
 func (l *Ingest) lateFor(ctx context.Context, it *model.ItemView, rec providers.RecordingCredits) (lateCredits, error) {
 	var late lateCredits
 	noGenre, roles, err := l.lacksCredits(ctx, it)
@@ -108,22 +104,11 @@ func (l *Ingest) lateFor(ctx context.Context, it *model.ItemView, rec providers.
 		names := l.Reads.normalizeProviderGenres(ctx, rec.Genres)
 		late.genre = genre.Join(names[:min(len(names), enrichGenreCap)])
 	}
-	roles = slices.DeleteFunc(roles, func(r model.ContributorRole) bool { return len(rec.Roles[r]) == 0 })
-	if len(roles) == 0 {
-		return late, nil
-	}
-	doc, err := waxlabel.ParseFile(ctx, string(it.Path), waxlabel.WithUnmeasuredAudio())
-	if err != nil {
-		return late, err
-	}
 	late.roles = map[model.ContributorRole][]string{}
 	for _, role := range roles {
-		if key, ok := meta.RoleTagKey(role); ok {
-			if theirs, _ := doc.Get(tag.Key(key)); len(theirs) > 0 {
-				continue
-			}
+		if len(rec.Roles[role]) > 0 {
+			late.roles[role] = rec.Roles[role]
 		}
-		late.roles[role] = rec.Roles[role]
 	}
 	return late, nil
 }
@@ -150,9 +135,6 @@ func (l *Ingest) writeLate(ctx context.Context, late map[model.PID]lateCredits, 
 	}
 	if len(pids) == 0 {
 		return nil, nil
-	}
-	if err := l.dropLooseHandLocks(ctx, pids); err != nil {
-		return nil, err
 	}
 	var failures []*waxbin.WriteBackError
 	failed := func(errs map[model.PID]*waxbin.WriteBackError) {
@@ -338,12 +320,7 @@ func (l *Ingest) giveOwedCredits(ctx context.Context, entryID string, due []wdb.
 		}
 		c, err := l.lateFor(ctx, it, credits[it.MBID])
 		if err != nil {
-			// Its file is out of reach, say.
-			l.log.Info("a track's credits and genres are given later", "item", it.PID, "err", err)
-			if !l.creditsFailed(ctx, o, "", err) {
-				return err
-			}
-			continue
+			return err
 		}
 		done = append(done, it.PID)
 		if snap.hasLate(string(it.PID)) {
@@ -467,7 +444,7 @@ func (l *Ingest) staleCreditsOf(ctx context.Context, it *model.ItemView, rows it
 		stale.from = reviewAttribution{Source: model.SourceEnrichment, Provider: providers.Respelled(reviewMatchProvider)}
 	}
 	for _, role := range providers.CreditRoles {
-		if field := model.CreditField(role); !rows.approvals(field) || rows.held[field] {
+		if !rows.approvals(model.CreditField(role)) {
 			continue
 		}
 		doc, err := l.creditState(ctx, it.PID, role)
@@ -559,7 +536,7 @@ func (s reviewSnapshot) hasLate(pid string) bool {
 func (l *Ingest) restoreCredits(ctx context.Context, snap reviewSnapshot, writeBack bool, said *undoWords) error {
 	type as struct {
 		locked, file bool
-		from         reviewAttribution
+		by, from     reviewAttribution
 	}
 	batches := map[as][]model.ItemCreditEdit{}
 	for pid, roles := range snap.Credits {
@@ -569,10 +546,10 @@ func (l *Ingest) restoreCredits(ctx context.Context, snap reviewSnapshot, writeB
 			if err != nil {
 				return classify(err)
 			}
-			if sameArtists(now.Names, doc.Names) && now.Locked == doc.Locked && now.Provided == doc.Provided {
+			if sameArtists(now.Names, doc.Names) && now.Locked == doc.Locked && now.LockedBy == doc.LockedBy && now.Provided == doc.Provided {
 				continue
 			}
-			key := as{doc.Locked, file, doc.Provided}
+			key := as{doc.Locked, file, doc.LockedBy, doc.Provided}
 			batches[key] = append(batches[key], model.ItemCreditEdit{ItemPID: model.PID(pid), Role: role, Names: doc.Names})
 		}
 	}
@@ -582,7 +559,7 @@ func (l *Ingest) restoreCredits(ctx context.Context, snap reviewSnapshot, writeB
 			source = model.SourceTag
 		}
 		res, err := l.lib.SetCreditsBatch(ctx, batch, waxbin.CreditEditOptions{
-			WriteBack: key.file, Lock: model.LockOf(key.locked), Force: true, Source: source, Provider: key.from.Provider,
+			WriteBack: key.file, Lock: model.LockOf(key.locked), LockBy: key.by.holder(), Force: true, Source: source, Provider: key.from.Provider,
 		})
 		if err != nil {
 			return classify(err)

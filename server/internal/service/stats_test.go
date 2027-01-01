@@ -850,7 +850,8 @@ func TestTopEntriesOpenOnlyWhatTheCallerCanOpen(t *testing.T) {
 		closed(t, episodes["Ep Two"], "Ep Two", 2*minute)
 		book := f.view(t, "The Fixture Book")
 		open(t, top(t, music, "books")[book.Title], itemAPIPID(book), itemAPIPID(book))
-		recap, err := svc.Reads.UserYearInReview(ctx, music, f.now.Year())
+		// The episodes were heard five days ago, in January the year before.
+		recap, err := svc.Reads.UserYearInReview(ctx, music, f.now.AddDate(0, 0, -5).Year())
 		if err != nil {
 			t.Fatal(err)
 		}

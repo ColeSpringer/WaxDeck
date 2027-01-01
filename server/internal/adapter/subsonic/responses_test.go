@@ -38,17 +38,18 @@ func TestFormatFacts(t *testing.T) {
 	}
 }
 
-// The music advisory is positive-only on every shape: an asserting
-// track emits "explicit", everything else emits nothing (empty means
-// unasserted, never clean), and an album derives any-member.
-func TestExplicitStatusPositiveOnly(t *testing.T) {
-	if got := songChild(track{PID: "tr-1", Explicit: true}, nil); got.ExplicitStatus != "explicit" {
-		t.Errorf("explicit track advisory = %q, want explicit", got.ExplicitStatus)
+// A song says what the catalog holds of it, and nothing where it says
+// neither. An album is explicit where a song is, else clean where one is.
+func TestExplicitStatusOfSongsAndAlbums(t *testing.T) {
+	for _, says := range []string{"explicit", "clean"} {
+		if got := songChild(track{PID: "tr-1", Advisory: says}, nil); got.ExplicitStatus != says {
+			t.Errorf("%s track advisory = %q", says, got.ExplicitStatus)
+		}
 	}
 	if got := songChild(track{PID: "tr-2"}, nil); got.ExplicitStatus != "" {
 		t.Errorf("unasserted track advisory = %q, want empty", got.ExplicitStatus)
 	}
-	flagged := &album{id: "al-1", explicit: true}
+	flagged := &album{id: "al-1", advisory: "explicit"}
 	if got := flagged.id3(); got.ExplicitStatus != "explicit" {
 		t.Errorf("flagged album id3 advisory = %q, want explicit", got.ExplicitStatus)
 	}
@@ -62,12 +63,17 @@ func TestExplicitStatusPositiveOnly(t *testing.T) {
 	if got := albumDirChild(plain); got.ExplicitStatus != "" {
 		t.Errorf("plain album dir advisory = %q, want empty", got.ExplicitStatus)
 	}
-	// One flagged member marks the group at build time.
 	idx := buildIndex([]track{
-		{PID: "tr-3", AlbumArtist: "X", Album: "A", Explicit: true},
-		{PID: "tr-4", AlbumArtist: "X", Album: "A"},
+		{PID: "tr-3", AlbumArtist: "X", Album: "A", Advisory: "clean"},
+		{PID: "tr-4", AlbumArtist: "X", Album: "A", Advisory: "explicit"},
+		{PID: "tr-5", AlbumArtist: "X", Album: "A", Advisory: "clean"},
+		{PID: "tr-6", AlbumArtist: "X", Album: "B"},
+		{PID: "tr-7", AlbumArtist: "X", Album: "B", Advisory: "clean"},
+		{PID: "tr-8", AlbumArtist: "X", Album: "B"},
 	}, nil)
-	if al := idx.albumForTrack(track{PID: "tr-4"}); al == nil || !al.explicit {
-		t.Error("an album with a flagged member did not derive explicit")
+	for pid, want := range map[string]string{"tr-3": "explicit", "tr-6": "clean"} {
+		if al := idx.albumForTrack(track{PID: pid}); al == nil || al.advisory != want {
+			t.Errorf("the album of %s = %+v, want %s", pid, al, want)
+		}
 	}
 }

@@ -52,9 +52,8 @@ type ItemSummary struct {
 	AlbumArtistKey string
 	DurationMS     int64
 	Virtual        bool
-	// AdvisoryFlagged folds the episode advisory pair (the episode's
-	// own feed flag or its show's). Always false for other kinds, whose
-	// advisory lives in the ITUNESADVISORY custom tag instead.
+	// AdvisoryFlagged is a track that says it is explicit, or an episode
+	// flagged by its feed or its show's. Never a book.
 	AdvisoryFlagged bool
 	ArtistSortKey   string
 	// ArtHash is the version of the item's cover, empty when it has none.
@@ -88,6 +87,9 @@ type ItemDetail struct {
 	TrackTotal int
 	DiscTotal  int
 	PartTotal  int
+	// Advisory is what a track or an episode says of its words, as
+	// TrackFacts has it.
+	Advisory string
 }
 
 // AlbumDetail is one album entity's identity and counts. Everything

@@ -529,6 +529,7 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
       copies: itemDetailCopies[pid] ?? 0,
       mbid: itemDetailMbid[pid],
       isrc: itemDetailIsrc[pid],
+      advisory: itemDetailAdvisory[pid],
     );
   }
 
@@ -548,6 +549,7 @@ mixin FakeLibrary on FakeRepositoryState implements LibraryApi {
   final Map<String, int> itemDetailPartTotal = {};
   final Map<String, String> itemDetailMbid = {};
   final Map<String, String> itemDetailIsrc = {};
+  final Map<String, String> itemDetailAdvisory = {};
 
   /// Holds [getItemLyrics] until completed, with the call
   /// already recorded.

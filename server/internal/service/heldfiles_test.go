@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -77,12 +78,21 @@ func (r *joinRig) untouched(what string, was map[string]string) {
 func (r *joinRig) inSync(what string, songs ...string) {
 	r.t.Helper()
 	for _, n := range songs {
-		d, err := r.svc.Ingest.itemWriteDrift(r.ctx, r.item(n))
-		r.must(err)
-		if d.any() {
-			r.t.Errorf("%s: %s's file owes %v", what, n, d.owed)
+		if owed := r.owes(n); len(owed) > 0 {
+			r.t.Errorf("%s: %s's file owes %v", what, n, owed)
 		}
 	}
+}
+
+// owes is what Health would list of a song's file.
+func (r *joinRig) owes(song string) []string {
+	r.t.Helper()
+	d, err := r.svc.Ingest.itemWriteDrift(r.ctx, r.item(song))
+	r.must(err)
+	if d.unsynced {
+		return append(d.owed, "unsynced")
+	}
+	return d.owed
 }
 
 // writesTags has the server let enrichment write into files.
@@ -174,13 +184,13 @@ func TestASongFromASecondCopyJoinsAlone(t *testing.T) {
 func TestAnApprovalWritesNoFileButItsEntrys(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		tags        tagSet
-		known, on   bool // the ids in the catalog alone; tags are written by enrichment
-		ids, writes bool // the ids go into the song's file, and into the rip's
+		tags      tagSet
+		known, on bool // the ids in the catalog alone; tags are written by enrichment
+		ids       bool // the ids go into the song's file
 	}{
 		"tagged by Picard":                      {tags: releaseIDs, ids: true},
 		"known to the pass alone":               {known: true},
-		"known to the pass, which writes tags":  {known: true, on: true, ids: true, writes: true},
+		"known to the pass, which writes tags":  {known: true, on: true},
 		"tagged with the release and no group":  {tags: tagSet{"MUSICBRAINZ_ALBUMID": approvedRelease}, ids: true},
 		"tagged with its label by another name": {tags: tagSet{"MUSICBRAINZ_ALBUMID": approvedRelease, "MUSICBRAINZ_RELEASEGROUPID": approvedGroup, "LABEL": "Own Label"}, ids: true},
 	} {
@@ -199,30 +209,26 @@ func TestAnApprovalWritesNoFileButItsEntrys(t *testing.T) {
 				r.writesTags()
 			}
 			files, tags := r.bytes(rip...), r.allTags("Two")
-			d := r.approve(r.facted("Two"), "Two")
+			cand := r.facted("Two")
+			cand.Format = "CD"
+			d := r.approve(cand, "Two")
 			want := map[string]bool{"One": true, "Three": true, "Two": true}
 			r.on("approved", album, want)
-			if !c.writes {
-				r.untouched("approved", files)
-			}
-			var said []string
-			for _, w := range d.warnings {
-				if !strings.Contains(w, "cover") {
-					said = append(said, w)
-				}
-			}
-			if c.ids {
-				r.quiet("the approval", said)
-				if got := r.file("Two", tag.MBReleaseID); got != approvedRelease {
-					t.Errorf("the song's file names the release %q", got)
-				}
-			} else if len(said) != 1 || !strings.Contains(said[0], "not all of the album's other files name them") || r.file("Two", tag.MBReleaseID) != "" {
-				t.Errorf("the approval said %q, its file names %q, want the ids kept out and that said once", said, r.file("Two", tag.MBReleaseID))
+			r.untouched("approved", files)
+			r.quiet("the approval", d.warnings)
+			if got := r.file("Two", tag.MBReleaseID); (got == approvedRelease) != c.ids {
+				t.Errorf("the song's file names the release %q, want it = %t", got, c.ids)
 			}
 			facts, err := r.svc.Ingest.entityFacts(r.ctx, model.MergeAlbum, album)
 			r.must(err)
-			if f := facts["barcode"]; f.Value != "602537347377" || !f.approvals() || !f.Locked {
-				t.Errorf("the album's barcode is %+v, want the release's", f)
+			if f := facts["barcode"]; f.Value != "602537347377" || !f.approvals() || f.Locked {
+				t.Errorf("the album's barcode is %+v, want the release's, as found by its id", f)
+			}
+			if f := facts["label"]; f.Value != cmp.Or(c.tags["LABEL"], "The Label") || f.Locked {
+				t.Errorf("the album's label is %+v, want its files' own or the release's", f)
+			}
+			if f := facts["media"]; f.Value != "CD" {
+				t.Errorf("the album's medium is %+v, want the release's", f)
 			}
 			r.inSync("approved", "One", "Two", "Three")
 			filled := r.whole(album)
@@ -231,18 +237,22 @@ func TestAnApprovalWritesNoFileButItsEntrys(t *testing.T) {
 			r.on("undone", album, want)
 			r.same("undone", tags, album, filled)
 			r.inSync("undone", "One", "Two", "Three")
-			if !c.writes {
-				r.untouched("undone", files)
+			r.untouched("undone", files)
+			// What it was filled in with goes once it is that release no more.
+			_, err = r.svc.Editor.EditEntity(r.ctx, "album", apiPID(PrefixAlbum, album), tagSet{"mbid": ""}, MetadataEditParams{})
+			r.must(err)
+			if facts, err = r.svc.Ingest.entityFacts(r.ctx, model.MergeAlbum, album); err != nil || facts["barcode"].Value != "" || facts["label"].Value != c.tags["LABEL"] {
+				t.Errorf("without the release, the album has barcode %q and label %q (%v)", facts["barcode"].Value, facts["label"].Value, err)
 			}
+			r.untouched("without the release", files)
 		})
 	}
 }
 
 // A Topic channel's songs of one album, delivered under the release's own names,
-// and a rip of it whose files name nothing: with no id in its file only its
-// folder can hold a song on the rip's album, and the folder's other songs would
-// come along. So the first stays, which is said, and the last brings all.
-func TestSongsOfOneFolderJoinARipThatNamesNothingTogether(t *testing.T) {
+// and a rip of it whose files name nothing: each joins it as it is approved, the
+// other of its folder staying where it waits, and the rip is what it was.
+func TestSongsOfOneFolderJoinARipThatNamesNothingOneByOne(t *testing.T) {
 	t.Parallel()
 	r := newJoinRig(t)
 	r.owned("CDs/Band/Album", nil, "One")
@@ -252,12 +262,11 @@ func TestSongsOfOneFolderJoinARipThatNamesNothingTogether(t *testing.T) {
 	r.scan(true)
 	album := r.known("One")
 	files, before := r.bytes("One"), r.whole(album)
-	first := r.approve(r.release("Two"), "Two")
-	if want := "Album: it stays beside the library's album of this release while other songs of its folder have its names. It joins once they are approved too, or once you move it into place and rematch it"; !slices.Contains(first.warnings, want) {
-		t.Errorf("the first approval said %q, want %q", first.warnings, want)
-	}
-	r.on("the first approved", album, map[string]bool{"One": true, "Two": false, "Three": false})
-	r.approve(r.release("Three"), "Three")
+	r.quiet("the first approval", r.approve(r.release("Two"), "Two").warnings)
+	r.on("the first approved", album, map[string]bool{"One": true, "Two": true, "Three": false})
+	r.move("Two")
+	r.on("moved into place", album, map[string]bool{"One": true, "Two": true, "Three": false})
+	r.quiet("the second approval", r.approve(r.release("Three"), "Three").warnings)
 	r.on("both approved", album, map[string]bool{"One": true, "Two": true, "Three": true})
 	r.untouched("approved", files)
 	if got := r.whole(album); got != before {
@@ -301,18 +310,8 @@ func TestAnotherEditionsRipIsNotDrawnOntoTheAlbum(t *testing.T) {
 				r.owned("CDs/Band/Deluxe", tagSet{"ALBUM": "Album (Deluxe)", "MUSICBRAINZ_ALBUMID": rematchRelease, "MUSICBRAINZ_RELEASEGROUPID": group}, "Three", "Four")
 				r.scan(false)
 				r.on("the other edition ripped", album, map[string]bool{"Two": true, "Three": false, "Four": false})
-				said := r.undo(d)
+				r.quiet("the undo", r.undo(d))
 				r.on("undone", r.album("Three"), map[string]bool{"Two": true, "Four": true})
-				if name == "known to the pass alone" && group == approvedGroup {
-					// An id goes into every file of a group or none, and the rip's
-					// name none.
-					if !hasWarning(said, "Two.flac: the MusicBrainz release group id it had is not back in it") {
-						t.Errorf("the undo said %q", said)
-					}
-					was["Two"] = strings.ReplaceAll(was["Two"], fmt.Sprintf("%s=%s\n", tag.MBReleaseGroupID, group), "")
-				} else {
-					r.quiet("the undo", said)
-				}
 				r.same("undone", was, "", "")
 			})
 		}
@@ -439,8 +438,8 @@ func TestASongOfALibraryThatIsOnlyScannedHoldsNoApplyBack(t *testing.T) {
 }
 
 // The album a child's upload joins has songs hidden from them by a tag rule, and
-// the file of one is gone from the disk: the entry names neither it nor where it
-// lay.
+// the file of one is gone from the disk: the upload has the ids all the same, and
+// the entry says nothing of the album's files.
 func TestAJoinNamesNoFileItsUploaderMayNotSee(t *testing.T) {
 	t.Parallel()
 	r := newJoinRig(t)
@@ -459,12 +458,12 @@ func TestAJoinNamesNoFileItsUploaderMayNotSee(t *testing.T) {
 	sentInBy(t, r.ctx, r.svc, &e, sam)
 	d, err := r.tryApprove(e.ID)
 	r.must(err)
-	if !hasWarning(d.warnings, "Three.flac is not on disk") {
-		t.Errorf("the administrator was answered %q, want the missing file named", d.warnings)
+	r.quiet("the approval", d.warnings)
+	if got := r.file("Two", tag.MBReleaseID); got != approvedRelease {
+		t.Errorf("the song's file names the release %q", got)
 	}
-	kept := strings.Join(detailOf(t, r.ctx, r.svc, sam, e.ID).Warnings, "\n")
-	if strings.Contains(kept, "Three") || strings.Contains(kept, "Secret") || !strings.Contains(kept, "MusicBrainz ids") {
-		t.Errorf("the entry says to its uploader\n%s\nwant the ids kept out, and no file of the album named", kept)
+	if kept := strings.Join(detailOf(t, r.ctx, r.svc, sam, e.ID).Warnings, "\n"); strings.Contains(kept, "Three") || strings.Contains(kept, "Secret") {
+		t.Errorf("the entry says to its uploader\n%s\nwant no file of the album named", kept)
 	}
 }
 
@@ -532,9 +531,11 @@ func TestASecondCopyInTheAlbumsFolderIsOnItAndSaysSo(t *testing.T) {
 			said := r.undo(d)
 			if !topic {
 				r.quiet("the undo", said)
+			} else if len(said) != 1 || !strings.Contains(said[0], "where its own names and folder put it") && !strings.Contains(said[0], "where their own names and folder put them") {
+				t.Errorf("the undo said %q, want that they stay by their own names", said)
 			}
 			for _, n := range songs {
-				on[n] = false
+				on[n] = topic
 			}
 			r.on("undone", album, on)
 			r.same("undone", tags, album, before)
@@ -545,7 +546,7 @@ func TestASecondCopyInTheAlbumsFolderIsOnItAndSaysSo(t *testing.T) {
 
 // A song delivered under the release's names into the album's folder, so on the
 // album before anybody approved it, approved and that undone: it is on it still,
-// which is said, and its file says what it did as it came.
+// which is said, and its file says what it did as it came, and owes what it did.
 func TestAnUndoneSongOfTheAlbumsOwnNamesSaysWhatItDid(t *testing.T) {
 	t.Parallel()
 	r := newJoinRig(t)
@@ -556,7 +557,7 @@ func TestAnUndoneSongOfTheAlbumsOwnNamesSaysWhatItDid(t *testing.T) {
 	r.scan(true)
 	on := map[string]bool{"One": true, "Two": true}
 	r.on("delivered", album, on)
-	was, files := r.allTags("Two"), r.bytes("One")
+	was, owed, files := r.allTags("Two"), r.owes("Two"), r.bytes("One")
 	title := func() model.Attribution {
 		rows, err := r.svc.Ingest.itemRowsOf(r.ctx, r.pid["Two"])
 		r.must(err)
@@ -577,7 +578,9 @@ func TestAnUndoneSongOfTheAlbumsOwnNamesSaysWhatItDid(t *testing.T) {
 	if got := title(); got != own && got.Source != model.SourceTag {
 		t.Errorf("undone, its album title is from %+v, want %+v", got, own)
 	}
-	r.inSync("undone", "Two")
+	if got := r.owes("Two"); !slices.Equal(got, owed) {
+		t.Errorf("undone, its file owes %v, want %v", got, owed)
+	}
 	r.untouched("undone", files)
 }
 
@@ -657,7 +660,7 @@ func TestAnAbsentSongKeepsNoReleaseForTheOthers(t *testing.T) {
 						if got := r.item("Three").AlbumMBID; absent == "there" && got != rematchRelease {
 							t.Errorf("%s, the song left out is recorded as %q", when, got)
 						}
-						if absent != "there" && !held && r.album("One") != album {
+						if absent != "there" && !held && r.album("One") != album && (title == "Album" || absent == "in the trash") {
 							t.Errorf("%s, the songs left their album to one that is gone", when)
 						}
 						r.scan(true)

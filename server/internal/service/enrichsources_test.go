@@ -760,6 +760,33 @@ func TestAnItemPassWarnsOfWhatItCouldNotAsk(t *testing.T) {
 	}
 }
 
+// A lookup MusicBrainz sheds is no answer: a fetch of the genres it would
+// have given says so, rather than that no source has any.
+func TestAnItemPassWarnsWhereMusicBrainzDidNotAnswer(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc := openEnrichFixture(t, func(c *Config) {
+		c.EnrichmentContact = "waxdeck@example.test"
+		c.enrichmentPace.Before = func(context.Context, string) error { return errors.New("status 503") }
+		if _, err := fixtures.Generate(c.Roots[0].Path, fixtures.Spec{
+			Name: "amber", Codec: fixtures.CodecFLAC, Duration: 2 * time.Second,
+			Tags: map[string]string{"TITLE": "Amber Waves", "ARTIST": "Test Ensemble", "ALBUM": "Signal Garden"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := svc.lib.Scan(ctx, waxbin.ScanRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	apiPID, _ := fixtureTrackPID(t, ctx, svc, uc, "Amber Waves")
+	out, err := svc.Enrichment.EnrichItemFor(ctx, uc, apiPID, []string{enrichWantGenres}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"genres: MusicBrainz did not answer"}; !slices.Equal(out.Warnings, want) || len(out.Skipped) != 0 {
+		t.Errorf("warnings %q, skipped %q, want %q alone", out.Warnings, out.Skipped, want)
+	}
+}
+
 // downArt is a cover source whose service is down.
 type downArt struct{ asked atomic.Int32 }
 

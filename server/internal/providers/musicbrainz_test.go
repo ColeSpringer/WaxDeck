@@ -18,8 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/colespringer/waxbin/model"
-
 	"github.com/colespringer/waxdeck/server/internal/match"
 )
 
@@ -1510,11 +1508,11 @@ const mbTwoDiscJSON = `{
     {"catalog-number": "9 46236-2", "label": {"name": "Reprise Records"}},
     {"catalog-number": "[none]", "label": {"name": "[no label]"}},
     {"catalog-number": "9 46236-2", "label": {"name": "Sire"}},
-    {"catalog-number": "", "label": {"name": "Reprise Records"}},
+    {"catalog-number": "", "label": {"name": "REPRISE Records"}},
     {"catalog-number": "REP 46236", "label": null}
   ],
   "media": [
-    {"position": 1, "title": "Party Disc", "format": "CD", "track-count": 2, "tracks": [
+    {"position": 1, "title": "Party Disc", "format": "DVD-Video", "track-count": 2, "tracks": [
       {"position": 1, "title": "Misunderstood", "length": 388000,
        "recording": {"id": "rec-1", "length": 388000, "isrcs": ["USRE19600785", "USRE19601785"]},
        "artist-credit": [{"name": "Wilco", "joinphrase": ""}]},
@@ -1545,7 +1543,7 @@ func serveMBRelease(t *testing.T, body string, incs *[]string) *MusicBrainz {
 }
 
 // TestMusicBrainzReleaseCountsEachDiscsTracks: a track carries its own
-// disc's number, total and title and its recording's ISRCs, on a fresh
+// disc's number, total, title and medium and its recording's ISRCs, on a fresh
 // lookup and on one the cache answers. A disc with no count takes the tracks
 // it lists.
 func TestMusicBrainzReleaseCountsEachDiscsTracks(t *testing.T) {
@@ -1560,13 +1558,13 @@ func TestMusicBrainzReleaseCountsEachDiscsTracks(t *testing.T) {
 			t.Fatalf("from %s: %d tracks, want 3", from, len(rel.Tracks))
 		}
 		for i, want := range []match.ReleaseTrack{
-			{Disc: 1, Position: 1, TrackTotal: 2, DiscSubtitle: "Party Disc", ISRCs: []string{"USRE19600785", "USRE19601785"}},
-			{Disc: 1, Position: 2, TrackTotal: 2, DiscSubtitle: "Party Disc"},
-			{Disc: 3, Position: 1, TrackTotal: 1, ISRCs: []string{"USRE19600795"}},
+			{Disc: 1, Position: 1, TrackTotal: 2, DiscSubtitle: "Party Disc", Medium: "DVD-Video", ISRCs: []string{"USRE19600785", "USRE19601785"}},
+			{Disc: 1, Position: 2, TrackTotal: 2, DiscSubtitle: "Party Disc", Medium: "DVD-Video"},
+			{Disc: 3, Position: 1, TrackTotal: 1, Medium: "CD", ISRCs: []string{"USRE19600795"}},
 		} {
 			got := rel.Tracks[i]
 			if got.Disc != want.Disc || got.Position != want.Position || got.TrackTotal != want.TrackTotal ||
-				got.DiscSubtitle != want.DiscSubtitle || !slices.Equal(got.ISRCs, want.ISRCs) {
+				got.DiscSubtitle != want.DiscSubtitle || got.Medium != want.Medium || !slices.Equal(got.ISRCs, want.ISRCs) {
 				t.Errorf("from %s: track %d = %+v, want %+v", from, i, got, want)
 			}
 		}
@@ -1580,7 +1578,7 @@ func TestMusicBrainzReleaseCountsEachDiscsTracks(t *testing.T) {
 }
 
 // TestMusicBrainzReleaseJoinsItsLabels: a release two labels issued names
-// both, each once, and MusicBrainz's words for having none are no label.
+// both, each once whatever its case, and MusicBrainz's words for having none are no label.
 func TestMusicBrainzReleaseJoinsItsLabels(t *testing.T) {
 	rel, err := serveMBRelease(t, mbTwoDiscJSON, nil).ReleaseByMBID(context.Background(), "rel-2cd")
 	if err != nil {
@@ -1595,33 +1593,6 @@ func TestMusicBrainzReleaseJoinsItsLabels(t *testing.T) {
 	}
 	if rel.Label != "" || rel.CatalogNumber != "" {
 		t.Errorf("a release with no label reads %q/%q", rel.Label, rel.CatalogNumber)
-	}
-}
-
-// TestMusicBrainzGroupType: the type is WaxBin's word for the group, a
-// compilation or an audiobook whatever its primary type.
-func TestMusicBrainzGroupType(t *testing.T) {
-	for _, c := range []struct {
-		primary   string
-		secondary []string
-		want      string
-	}{
-		{"Album", nil, "album"},
-		{"EP", nil, "ep"},
-		{"Single", nil, "single"},
-		{"Album", []string{"Live"}, "album"},
-		{"Album", []string{"Live", "Compilation"}, "compilation"},
-		{"Album", []string{"Audiobook"}, "audiobook"},
-		{"Other", []string{"Audio drama"}, "audiobook"},
-		{"Album", []string{"Spokenword"}, "audiobook"},
-		{"Broadcast", nil, "album"},
-		{"", nil, ""},
-		{"", []string{"Compilation"}, "compilation"},
-	} {
-		got := groupType(&mbReleaseGroup{PrimaryType: c.primary, SecondaryTypes: c.secondary})
-		if got != c.want || (got != "" && !model.ValidReleaseGroupType(got)) {
-			t.Errorf("%q %q = %q, want %q", c.primary, c.secondary, got, c.want)
-		}
 	}
 }
 

@@ -18,7 +18,10 @@ import (
 // facted is release with what MusicBrainz has of the edition.
 func (r *joinRig) facted(songs ...string) reviewCandidateDoc {
 	c := r.release(songs...)
-	c.Barcode, c.Label, c.CatalogNumber, c.Format, c.Country = "602537347377", "The Label", "CAT 1", "CD", "GB"
+	c.Barcode, c.Label, c.CatalogNumber, c.Country = "602537347377", "The Label", "CAT 1", "GB"
+	for i := range c.Pairings {
+		c.Pairings[i].Medium = "CD"
+	}
 	return c
 }
 
@@ -53,61 +56,85 @@ func (r *joinRig) allTags(songs ...string) map[string]string {
 	return out
 }
 
-// Two downloads approved to one release, and the first, whose album the second
-// joined, turns out wrong: undone, it is a single again with nothing of the
-// release in its file, and the second stays. Undoing that one too leaves two
-// plain downloads.
+// Two downloads approved to one release, one by one, and one of them turns out
+// wrong: it is undone, taken off its release from the item's menu, or given another
+// album by hand. The other keeps the release, in the catalog and in its file, and the
+// album what it had, though the first is the one that began it. Undone, the wrong one,
+// whichever it is, is the download it was, and with the other undone too both are.
 func TestUndoingTheFirstSongLeavesTheOneThatJoined(t *testing.T) {
 	t.Parallel()
-	for _, delivery := range []string{"", "Hits"} {
-		for _, moved := range []bool{false, true} {
-			for _, first := range []string{"One", "Two"} {
-				t.Run(fmt.Sprintf("on %q, moved %t, %s undone first", delivery, moved, first), func(t *testing.T) {
-					t.Parallel()
-					r := newJoinRig(t)
-					for _, n := range []string{"One", "Two"} {
-						r.put(n+" Channel/Unknown Album", n, delivered(n+" Channel", delivery, n))
-					}
-					r.scan(false)
-					tags, approvals := r.allTags("One", "Two"), map[string]decided{}
-					for _, n := range []string{"One", "Two"} {
-						approvals[n] = r.approve(r.facted(n), n)
-						r.quiet("the approval of "+n, approvals[n].warnings)
-					}
-					album := r.album("One")
-					want := map[string]bool{"One": true, "Two": true}
-					r.on("approved", album, want)
-					if moved {
-						r.move("One", "Two")
-						r.on("moved into place", album, want)
-					}
-					before := r.whole(album)
-					second := map[string]string{"One": "Two", "Two": "One"}[first]
-					r.quiet("the undo of "+first, r.undo(approvals[first]))
-					want[first] = false
-					r.on(first+" undone", album, want)
-					r.same(first+" undone", map[string]string{first: tags[first]}, album, before)
-					r.quiet("the undo of "+second, r.undo(approvals[second]))
-					r.scan(true)
-					r.same("both undone", tags, "", "")
-					for _, n := range []string{"One", "Two"} {
-						if it := r.item(n); it.AlbumMBID != "" || it.ReleaseGroupMBID != "" {
-							t.Errorf("%s is recorded as %q in group %q", n, it.AlbumMBID, it.ReleaseGroupMBID)
-						}
-					}
-					if delivery != "" && r.album("One") == r.album("Two") {
-						t.Error("the two downloads are on one album")
-					}
-				})
+	for i := range 32 {
+		delivery, apart, written := []string{"", "Hits"}[i%2], i/2%2 == 1, i/4%2 == 1
+		first, how := []string{"One", "One", "One", "Two"}[i/8], []string{"undone", "detached", "retitled", "undone"}[i/8]
+		t.Run(fmt.Sprintf("%s %s, on %q, in folders of their own %t, written %t", first, how, delivery, apart, written), func(t *testing.T) {
+			t.Parallel()
+			r := newJoinRig(t)
+			for _, n := range []string{"One", "Two"} {
+				dir := "Channel/Unknown Album"
+				if apart {
+					dir = n + " " + dir
+				}
+				r.put(dir, n, delivered("Channel", delivery, n))
 			}
-		}
+			r.scan(false)
+			if !written {
+				r.must(r.svc.Settings.LibraryReadOnlySet(r.ctx, r.uc, libraryAt(t, r.ctx, r.svc, r.root).PID, true))
+			}
+			tags, began, approvals := r.allTags("One", "Two"), r.album("One") == r.album("Two"), map[string]decided{}
+			for _, n := range []string{"One", "Two"} {
+				approvals[n] = r.approve(r.facted(n), n)
+			}
+			album, want := r.album("One"), map[string]bool{"One": true, "Two": true}
+			r.on("approved", album, want)
+			before, second := r.whole(album), map[string]string{"One": "Two", "Two": "One"}[first]
+			facts := r.facts(second)
+			switch how {
+			case "undone":
+				r.undo(approvals[first])
+			case "detached":
+				_, err := r.svc.Editor.DetachItem(r.ctx, r.uc, itemAPIPID(r.item(first)), written)
+				r.must(err)
+			case "retitled":
+				_, err := r.svc.Editor.EditItemMetadata(r.ctx, r.uc, itemAPIPID(r.item(first)), tagSet{"album": "Mine"}, MetadataEditParams{WriteBack: written, Lock: true, Force: true})
+				r.must(err)
+			}
+			want[first] = false
+			for _, when := range []string{how, how + ", read again"} {
+				r.on(when, album, want)
+				if got := r.whole(album); got != before {
+					t.Errorf("%s, the album reads\n%swant\n%s", when, got, before)
+				}
+				if got := r.facts(second); got != facts || written != strings.Contains(got, approvedRelease) {
+					t.Errorf("%s, the other's file says\n%swant\n%s", when, got, facts)
+				}
+				if it := r.item(first); it.AlbumMBID != "" || r.file(first, tag.MBReleaseID) != "" {
+					t.Errorf("%s, it is on %q recorded as %q, its file says\n%s", when, it.Album, it.AlbumMBID, r.facts(first))
+				}
+			}
+			if how != "undone" {
+				return
+			}
+			r.same("undone", map[string]string{first: tags[first]}, "", "")
+			r.undo(approvals[second])
+			r.scan(true)
+			r.same("both undone", tags, "", "")
+			for _, n := range []string{"One", "Two"} {
+				if it := r.item(n); it.AlbumMBID != "" || it.ReleaseGroupMBID != "" {
+					t.Errorf("%s is recorded as %q in group %q", n, it.AlbumMBID, it.ReleaseGroupMBID)
+				}
+			}
+			if delivery != "" && (r.album("One") == r.album("Two")) != began {
+				t.Errorf("the two downloads are on one album = %t, want %t", !began, began)
+			}
+		})
 	}
 }
 
 // The library's album has a barcode of its files, a label somebody typed and
 // locked, and no catalog number. A song approved before to another edition,
 // with that one's facts locked on its album, joins: nothing on the album moves,
-// and its values go into the song's file.
+// and the ids go into the song's file with what somebody gave the album, not what its
+// files say.
 func TestAJoinedAlbumKeepsItsOwnFactsAndLocks(t *testing.T) {
 	t.Parallel()
 	eachHeld(t, func(t *testing.T, how heldHow) {
@@ -126,22 +153,27 @@ func TestAJoinedAlbumKeepsItsOwnFactsAndLocks(t *testing.T) {
 		if got := r.whole(album); got != before {
 			t.Errorf("joined, the album reads\n%swant\n%s", got, before)
 		}
-		want := fmt.Sprintf("%s=%s\n%s=%s\n%s=075678164125\n%s=My Label\n", tag.MBReleaseID, approvedRelease, tag.MBReleaseGroupID, approvedGroup, tag.Barcode, tag.Label)
+		want := fmt.Sprintf("%s=%s\n%s=%s\n%s=My Label\n", tag.MBReleaseID, approvedRelease, tag.MBReleaseGroupID, approvedGroup, tag.Label)
 		if got := r.facts("Two"); got != want {
 			t.Errorf("the song's file says\n%swant\n%s", got, want)
 		}
 		r.quiet("the undo", r.undo(d))
 		r.on("undone", album, map[string]bool{"One": true, "Two": false})
-		r.same("undone", tags, album, before)
+		// Its own release is of the same group, whose id its file can keep.
+		group := fmt.Sprintf("%s=%s\n", tag.MBReleaseGroupID, approvedGroup)
+		if got, want := strings.ReplaceAll(r.tags("Two"), group, ""), strings.ReplaceAll(tags["Two"], group, ""); got != want {
+			t.Errorf("undone, the song's file says\n%swant\n%s", got, want)
+		}
+		r.same("undone", nil, album, before)
 		if it := r.item("Two"); it.AlbumMBID != rematchRelease {
 			t.Errorf("undone, the song's album is recorded as %q, want the first approval's", it.AlbumMBID)
 		}
 	})
 }
 
-// One song of the library's album is gone from the disk, which keeps the ids
-// out of every file that joins it: said once, not once per file.
-func TestAnIDTheAlbumCannotTakeIsSaidOnce(t *testing.T) {
+// One song of the library's album is gone from the disk: the songs that join it have
+// the ids in their files all the same, with nothing to say of it.
+func TestAMissingFileOfTheAlbumKeepsNoIDsOut(t *testing.T) {
 	t.Parallel()
 	r := newJoinRig(t)
 	r.put("First Channel/Album", "Gone", ripped("Gone"))
@@ -154,16 +186,9 @@ func TestAnIDTheAlbumCannotTakeIsSaidOnce(t *testing.T) {
 	r.scan(true)
 	tags := r.allTags("Two", "Three")
 	d := r.approve(r.release("Two", "Three"), "Two", "Three")
-	var ids []string
-	for _, w := range d.warnings {
-		if strings.Contains(w, "MusicBrainz id") || strings.Contains(w, "every member file") {
-			ids = append(ids, w)
-		}
-	}
-	if len(ids) != 1 || !strings.HasPrefix(ids[0], "Album: ") || !strings.Contains(ids[0], "Gone.flac is not on disk") {
-		t.Errorf("the approval said %q of the ids, want one sentence naming the missing file", ids)
-	}
+	r.quiet("the approval", d.warnings)
 	r.on("approved", album, map[string]bool{"One": true, "Two": true, "Three": true})
+	r.filed("approved", "Two", "Three")
 	r.undo(d)
 	r.on("undone", album, map[string]bool{"One": true, "Two": false, "Three": false})
 	r.same("undone", tags, "", "")
@@ -252,10 +277,10 @@ func TestUndoingACorrectionKeepsTheReleaseTheAlbumHad(t *testing.T) {
 	})
 }
 
-// A library the server may not write, so the album holds its songs by their
-// folders alone: two channels' songs and a second of one folder, one of them
-// undone. The others stay, and so on until the last.
-func TestUndoingOneSongLeavesTheFoldsOthersRestOn(t *testing.T) {
+// A library the server may not write: two channels' songs and a second of one folder
+// join an album whose file has the ids, theirs without, and one of them is undone. The
+// others stay, and so on until the last, with no fold made for any.
+func TestUndoingOneSongInAReadOnlyLibraryLeavesTheOthers(t *testing.T) {
 	t.Parallel()
 	for _, undone := range []string{"Two", "Four", "Three"} { // Four is of Two's folder
 		t.Run(undone, func(t *testing.T) {
@@ -285,7 +310,7 @@ func TestUndoingOneSongLeavesTheFoldsOthersRestOn(t *testing.T) {
 			folds, err := r.svc.Reads.allEntityFolds(r.ctx, model.MergeAlbum)
 			r.must(err)
 			if len(folds) > 0 {
-				t.Errorf("folds left that nobody rests on: %+v", folds)
+				t.Errorf("folds were made: %+v", folds)
 			}
 		})
 	}
@@ -315,8 +340,11 @@ func TestAnUndoneSongGivesUpTheReleasesFacts(t *testing.T) {
 				d := r.approve(r.facted("Two"), "Two")
 				r.quiet("the approval", d.warnings)
 				r.on("approved", album, map[string]bool{"One": true, "Two": true, "Three": false, "Twin": false})
-				if before = strings.Replace(before, `album.media "" tag  locked false`, `album.media "CD" enrichment musicbrainz locked true`, 1); r.whole(album) != before {
-					t.Errorf("approved, the album reads\n%swant its medium filled in alone\n%s", r.whole(album), before)
+				if got := r.whole(album); got != before {
+					t.Errorf("approved, the album reads\n%swant\n%s", got, before)
+				}
+				if got := r.file("Two", tag.Media); got != "CD" {
+					t.Errorf("approved, the file says it is on %q, want the release's CD", got)
 				}
 				if got := r.file("Two", tag.CatalogNumber); got != "CAT 1" {
 					t.Errorf("approved, the file's catalog number is %q", got)
@@ -499,9 +527,8 @@ func TestUndoLeavesOutAFactAnEditRefuses(t *testing.T) {
 }
 
 // One song approved to an edition of an album whose rip the library has, and
-// another that joins the rip since, whose approval writes the id of the group
-// into every file of it where the server lets files be written: undone, neither the first one's file nor its album has
-// anything of the group.
+// another that joins the rip since: undone, neither the first one's file nor its album
+// has anything of the group.
 func TestAnUndoneSongLeavesTheGroupOfARipBesideIt(t *testing.T) {
 	t.Parallel()
 	eachHeld(t, func(t *testing.T, how heldHow) {
@@ -520,11 +547,7 @@ func TestAnUndoneSongLeavesTheGroupOfARipBesideIt(t *testing.T) {
 					if a, b := r.item("Two"), r.item("One"); a.AlbumPID == b.AlbumPID || how.place != "by id" && a.ReleaseGroupPID != b.ReleaseGroupPID {
 						t.Fatal("the song is not on an edition of its own beside the rip")
 					}
-					r.writesTags()
 					r.quiet("the other approval", r.approve(r.release("Three"), "Three").warnings)
-					if how.place != "by id" && r.file("Two", tag.MBReleaseGroupID) != approvedGroup {
-						t.Fatal("the song's file does not name the group")
-					}
 					r.stopAfter(stop)
 					said, err := r.tryUndo(d)
 					r.goOn()
@@ -809,9 +832,9 @@ func TestAnAlbumIdentifiedMeanwhileIsJoined(t *testing.T) {
 	r.on("approved", album, map[string]bool{"One": true, "Two": true})
 }
 
-// An album two channels' songs joined lies in two folders, and a rename of it
-// says what to do first.
-func TestRenamingAnAlbumInTwoFoldersSaysToMoveItFirst(t *testing.T) {
+// An album two channels' songs joined lies in two folders, and is renamed as
+// one all the same.
+func TestAnAlbumOfTwoFoldersIsRenamed(t *testing.T) {
 	t.Parallel()
 	r := newJoinRig(t)
 	for _, n := range []string{"One", "Two"} {
@@ -821,20 +844,56 @@ func TestRenamingAnAlbumInTwoFoldersSaysToMoveItFirst(t *testing.T) {
 	for _, n := range []string{"One", "Two"} {
 		r.approve(r.release(n), n)
 	}
-	album := apiPID(PrefixAlbum, r.album("One"))
+	album := r.album("One")
+	_, err := r.svc.Editor.RenameEntity(r.ctx, "album", apiPID(PrefixAlbum, album), tagSet{"album": "Album (Deluxe)"}, MetadataEditParams{WriteBack: true, Lock: true})
+	r.must(err)
+	for _, when := range []string{"renamed", "read again", "moved into place"} {
+		for _, n := range []string{"One", "Two"} {
+			if it := r.item(n); it.Album != "Album (Deluxe)" || it.AlbumPID != album || r.file(n, tag.Album) != "Album (Deluxe)" {
+				t.Errorf("%s, %s is on %q (%s), its file on %q", when, n, it.Album, it.AlbumPID, r.file(n, tag.Album))
+			}
+		}
+		if when == "renamed" {
+			r.scan(true)
+		} else {
+			r.move("One", "Two")
+		}
+	}
+}
+
+// With its release id cleared in the catalog alone, the album form's default,
+// nothing but its name holds an album of two folders together: a rename says
+// to move it first.
+func TestRenamingAnAlbumInTwoFoldersSaysToMoveItFirst(t *testing.T) {
+	t.Parallel()
+	r := newJoinRig(t)
+	for _, n := range []string{"One", "Two"} {
+		tags := ripped(n)
+		tags["MUSICBRAINZ_ALBUMID"] = approvedRelease
+		r.put(n+" Channel", n, tags)
+	}
+	r.scan(false)
+	album := r.album("One")
+	_, err := r.svc.lib.EditEntity(r.ctx, model.MergeAlbum, album, tagSet{"mbid": ""}, waxbin.EntityEditOptions{})
+	r.must(err)
 	rename := func() error {
-		_, err := r.svc.Editor.RenameEntity(r.ctx, "album", album, tagSet{"album": "Album (Deluxe)"}, MetadataEditParams{WriteBack: true, Lock: true})
+		_, err := r.svc.Editor.RenameEntity(r.ctx, "album", apiPID(PrefixAlbum, album), tagSet{"album": "Album (Deluxe)"}, MetadataEditParams{WriteBack: true, Lock: true})
 		return err
 	}
 	want := "the songs of this album are in different folders, so a rename would split it. Move them into place first, then rename it"
 	if err := rename(); KindOf(err) != KindConflict || err.Error() != want {
 		t.Errorf("the rename answered %v, want %q", err, want)
 	}
+	for _, n := range []string{"One", "Two"} {
+		if it := r.item(n); it.Album != "Album" || it.AlbumPID != album {
+			t.Errorf("the refused rename left %s on %q (%s)", n, it.Album, it.AlbumPID)
+		}
+	}
 	r.move("One", "Two")
 	r.must(rename())
 	for _, n := range []string{"One", "Two"} {
-		if it := r.item(n); it.Album != "Album (Deluxe)" {
-			t.Errorf("%s is on %q", n, it.Album)
+		if it := r.item(n); it.Album != "Album (Deluxe)" || it.AlbumPID != album {
+			t.Errorf("%s is on %q (%s)", n, it.Album, it.AlbumPID)
 		}
 	}
 }
@@ -862,7 +921,7 @@ func TestASongGivenAnotherAlbumByHandKeepsNoneOfTheReleasesIDs(t *testing.T) {
 				if got := r.album("Two") == r.album("Mix"); got != shared {
 					t.Fatalf("the song is on the other album = %t", got)
 				}
-				r.stopAfter(3)
+				r.stopAfter(1)
 				if _, err := r.tryUndo(d); err == nil {
 					t.Error("the undo did not stop where it was to")
 				}
@@ -1146,20 +1205,133 @@ func TestAJoinLeavesEachAlbumItsCover(t *testing.T) {
 	}
 }
 
-// An album pinned to Home that joins another keeps its place there.
-func TestAJoinTakesHomePinsAlong(t *testing.T) {
+// An album pinned to Home whose song joins another keeps its place there, and has it
+// back once that is undone. Who pinned the other album has that pinned throughout.
+func TestAJoinTakesHomePinsAlongAndBack(t *testing.T) {
 	t.Parallel()
 	r := newJoinRig(t)
 	album := r.held(heldHow{place: "elsewhere"})
 	r.put("Channel/Two", "Two", delivered("Channel", "Hits", "Two"))
 	r.scan(true)
-	_, err := r.svc.Identity.PutPrefs(r.ctx, r.uc, Prefs{Pinned: []string{apiPID(PrefixAlbum, r.album("Two"))}})
+	acct, err := r.svc.Identity.CreateAccount(r.ctx, AccountCreate{Username: "sam", Password: "correct-horse"})
 	r.must(err)
-	r.approve(r.release("Two"), "Two")
-	prefs, err := r.svc.Identity.Prefs(r.ctx, r.uc)
+	sam, err := r.svc.Grants.UserCtxFor(r.ctx, acct.User)
 	r.must(err)
-	if want := []string{apiPID(PrefixAlbum, album)}; !slices.Equal(prefs.Pinned, want) {
-		t.Errorf("pinned %v, want %v", prefs.Pinned, want)
+	theirs, own := apiPID(PrefixAlbum, album), apiPID(PrefixAlbum, r.album("Two"))
+	for uc, pin := range map[*UserCtx]string{r.uc: own, sam: theirs} {
+		_, err := r.svc.Identity.PutPrefs(r.ctx, uc, Prefs{Pinned: []string{pin}})
+		r.must(err)
+	}
+	pinned := func(when, want string) {
+		t.Helper()
+		for uc, want := range map[*UserCtx]string{r.uc: want, sam: theirs} {
+			prefs, err := r.svc.Identity.Prefs(r.ctx, uc)
+			r.must(err)
+			if !slices.Equal(prefs.Pinned, []string{want}) {
+				t.Errorf("%s, pinned %v, want %s", when, prefs.Pinned, want)
+			}
+		}
+	}
+	d := r.approve(r.release("Two"), "Two")
+	pinned("approved", theirs)
+	r.undo(d)
+	if got := apiPID(PrefixAlbum, r.album("Two")); got != own {
+		t.Errorf("undone, the song is on %s, want the album it began on, %s", got, own)
+	}
+	pinned("undone", own)
+}
+
+// A star and a rating on the album a download came with are on the library's album
+// once its song joins that, for the account that had none there, and off it again with
+// the undo but where that account changed it since. The album it came with keeps its own.
+func TestAJoinTakesStarsAndRatingsAlongAndBack(t *testing.T) {
+	t.Parallel()
+	rate := func(n int) *int { return &n }
+	type marks struct {
+		starred bool
+		rating  int // 0 for none
+	}
+	for name, c := range map[string]struct {
+		own, theirs marks
+		since       func(r *joinRig, album string)
+		joined      marks // on the library's album, approved
+		undone      marks // and then undone
+	}{
+		"on the download's alone":   {own: marks{true, 80}, joined: marks{true, 80}},
+		"a star alone":              {own: marks{true, 0}, joined: marks{true, 0}},
+		"on both":                   {own: marks{true, 80}, theirs: marks{true, 20}, joined: marks{true, 20}, undone: marks{true, 20}},
+		"a rating on the library's": {own: marks{true, 80}, theirs: marks{false, 20}, joined: marks{true, 20}, undone: marks{false, 20}},
+		"on the library's alone":    {theirs: marks{true, 20}, joined: marks{true, 20}, undone: marks{true, 20}},
+		"rated another way since": {own: marks{true, 80}, joined: marks{true, 80}, undone: marks{false, 40}, since: func(r *joinRig, album string) {
+			_, err := r.svc.Identity.SetEntityRating(r.ctx, r.uc, album, rate(40), nil)
+			r.must(err)
+		}},
+		"starred once more since": {own: marks{true, 80}, joined: marks{true, 80}, undone: marks{true, 0}, since: func(r *joinRig, album string) {
+			for _, on := range []bool{false, true} {
+				_, err := r.svc.Identity.SetEntityStar(r.ctx, r.uc, album, on, nil)
+				r.must(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newJoinRig(t)
+			album := r.held(heldHow{place: "elsewhere"})
+			r.put("Channel/Two", "Two", delivered("Channel", "Hits", "Two"))
+			r.scan(true)
+			acct, err := r.svc.Identity.CreateAccount(r.ctx, AccountCreate{Username: "sam", Password: "correct-horse"})
+			r.must(err)
+			sam, err := r.svc.Grants.UserCtxFor(r.ctx, acct.User)
+			r.must(err)
+			theirs, own := apiPID(PrefixAlbum, album), apiPID(PrefixAlbum, r.album("Two"))
+			for pid, m := range map[string]marks{own: c.own, theirs: c.theirs} {
+				if m.starred {
+					_, err := r.svc.Identity.SetEntityStar(r.ctx, r.uc, pid, true, nil)
+					r.must(err)
+				}
+				if m.rating > 0 {
+					_, err := r.svc.Identity.SetEntityRating(r.ctx, r.uc, pid, rate(m.rating), nil)
+					r.must(err)
+				}
+			}
+			check := func(when, pid string, want marks) {
+				t.Helper()
+				for uc, want := range map[*UserCtx]marks{r.uc: want, sam: {}} {
+					st, err := r.svc.Identity.EntityPlayStateFor(r.ctx, uc, pid)
+					r.must(err)
+					got := marks{starred: st.Starred}
+					if st.Rating != nil {
+						got.rating = *st.Rating
+					}
+					list, err := r.svc.Identity.StarredEntities(r.ctx, uc)
+					r.must(err)
+					listed := slices.ContainsFunc(list.Albums, func(h SearchHit) bool { return h.PID == pid })
+					if got != want || listed != want.starred {
+						t.Errorf("%s, %s has %+v of sam %t, listed %t, want %+v", when, map[bool]string{true: "the library's album", false: "the download's"}[pid == theirs], got, uc == sam, listed, want)
+					}
+				}
+			}
+			cand := r.release("Two")
+			for _, round := range []string{"", ", a second time"} {
+				d := r.approve(cand, "Two")
+				check("approved"+round, theirs, c.joined)
+				if list, err := r.svc.Identity.StarredEntities(r.ctx, r.uc); err != nil || slices.ContainsFunc(list.Albums, func(h SearchHit) bool { return h.PID == own }) {
+					t.Errorf("approved%s, the album with no songs is among the favourites: %+v, %v", round, list.Albums, err)
+				}
+				if c.since != nil {
+					c.since(r, theirs)
+				}
+				r.undo(d)
+				if got := apiPID(PrefixAlbum, r.album("Two")); got != own {
+					t.Fatalf("undone%s, the song is on %s, want %s", round, got, own)
+				}
+				check("undone"+round, theirs, c.undone)
+				check("undone"+round, own, c.own)
+				if c.since != nil {
+					break
+				}
+			}
+		})
 	}
 }
 
@@ -1196,12 +1368,104 @@ func TestAnAlbumTheUploaderMayNotSeeIsNotNamed(t *testing.T) {
 	}
 }
 
-// The server stops once a song is on the album and before its file has the
-// album's values, and a rescan gives the album, which names no label, the one of
-// the song's file. The next try leaves the album without one.
+// A stop right after the home pin, the star and the rating of a download's own album
+// went along to the library's leaves them known: the undo takes them back.
+func TestAStopAfterTheMarksWentAlongTakesThemBack(t *testing.T) {
+	t.Parallel()
+	r := newJoinRig(t)
+	album := r.held(heldHow{place: "elsewhere"})
+	r.put("Channel/Two", "Two", delivered("Channel", "Hits", "Two"))
+	r.scan(true)
+	theirs, own := apiPID(PrefixAlbum, album), apiPID(PrefixAlbum, r.album("Two"))
+	_, err := r.svc.Identity.PutPrefs(r.ctx, r.uc, Prefs{Pinned: []string{own}})
+	r.must(err)
+	_, err = r.svc.Identity.SetEntityStar(r.ctx, r.uc, own, true, nil)
+	r.must(err)
+	rating := 80
+	_, err = r.svc.Identity.SetEntityRating(r.ctx, r.uc, own, &rating, nil)
+	r.must(err)
+	marked := func(when, pinned string, star bool) {
+		t.Helper()
+		prefs, err := r.svc.Identity.Prefs(r.ctx, r.uc)
+		r.must(err)
+		st, err := r.svc.Identity.EntityPlayStateFor(r.ctx, r.uc, theirs)
+		r.must(err)
+		if !slices.Equal(prefs.Pinned, []string{pinned}) || st.Starred != star || (st.Rating != nil) != star {
+			t.Errorf("%s, %v is pinned and the library's album starred %t, rated %t, want %s and %t", when, prefs.Pinned, st.Starred, st.Rating != nil, pinned, star)
+		}
+	}
+	id := r.entry(r.release("Two"), "Two")
+	r.svc.Ingest.joinStepHook = func(what string) error {
+		if what == "marks" {
+			return errors.New("the server stopped")
+		}
+		return nil
+	}
+	if _, err := r.tryApprove(id); err == nil {
+		t.Fatal("the approval did not stop")
+	}
+	marked("stopped", theirs, true)
+	r.goOn()
+	d, err := r.tryApprove(id)
+	r.must(err)
+	marked("approved", theirs, true)
+	r.undo(d)
+	marked("undone", own, false)
+}
+
+// Two undos at once, of two releases, one of them going on after a stop. It leaves the
+// song that the other has by itself for a moment alone: given its title back, that
+// one would be on the shared album again, whose files would then all take its words.
+func TestAnUndoGoingOnLeavesAnothersSongAlone(t *testing.T) {
+	t.Parallel()
+	r := newJoinRig(t)
+	tags := delivered("Channel", "", "Two")
+	tags["LABEL"] = "Own Label"
+	r.put("Channel", "One", delivered("Channel", "", "One"))
+	r.put("Channel", "Two", tags)
+	r.put("Elsewhere", "Five", delivered("Elsewhere", "", "Five"))
+	r.scan(true)
+	was := r.allTags("Two", "Five")
+	r.approve(r.facted("One"), "One")
+	two := r.approve(r.facted("Two"), "Two")
+	five := r.approve(r.edition(rematchRelease, rematchGroup, "Other", "Five"), "Five")
+	if r.album("One") != r.album("Two") {
+		t.Fatal("the two are not on one album")
+	}
+	r.stopAfter(0)
+	if _, err := r.tryUndo(five); err == nil {
+		t.Fatal("the undo did not stop")
+	}
+	one := r.allTags("One")
+	met := false
+	r.svc.Ingest.joinStepHook = func(what string) error {
+		if what != "words" || met {
+			return nil
+		}
+		met = true
+		title := r.item("Two").Album
+		if _, err := r.tryUndo(five); err != nil {
+			return err
+		}
+		if now := r.item("Two").Album; title == "Album" || now != title {
+			t.Errorf("the other undo left the song by itself called %q, want %q", now, title)
+		}
+		return nil
+	}
+	r.quiet("the undo", r.undo(two))
+	r.goOn()
+	if !met {
+		t.Fatal("no song was by itself")
+	}
+	r.same("both undone", was, "", "")
+	r.same("both undone", one, "", "")
+}
+
+// The server stops at any write of a join and a rescan reads the song's file, which
+// names a label. The library's album, which names none, has none then nor after the
+// next try.
 func TestAStoppedJoinLeavesTheAlbumNoLabelOfTheSongs(t *testing.T) {
 	t.Parallel()
-	filled := false
 	for stop := 0; ; stop++ {
 		r := newJoinRig(t)
 		album := r.held(heldHow{place: "elsewhere"})
@@ -1215,10 +1479,15 @@ func TestAStoppedJoinLeavesTheAlbumNoLabelOfTheSongs(t *testing.T) {
 		_, err := r.tryApprove(id)
 		r.goOn()
 		if err == nil {
+			if stop == 0 {
+				t.Fatal("nothing to stop ahead of")
+			}
 			break
 		}
 		r.scan(true)
-		filled = filled || strings.Contains(r.whole(album), "Channel Records")
+		if got := r.whole(album); got != before {
+			t.Errorf("stopped after %d, the album reads\n%swant\n%s", stop, got, before)
+		}
 		d, err := r.tryApprove(id)
 		r.must(err)
 		r.quiet("the approval", d.warnings)
@@ -1227,7 +1496,59 @@ func TestAStoppedJoinLeavesTheAlbumNoLabelOfTheSongs(t *testing.T) {
 			t.Errorf("stopped after %d and approved again, the album reads\n%swant\n%s", stop, got, before)
 		}
 	}
-	if !filled {
-		t.Error("no stop left the song's label on the album")
+}
+
+// lockHolders is whose each lock is on a song, its album and its group.
+func (r *joinRig) lockHolders(song string) map[string]string {
+	r.t.Helper()
+	it, out := r.item(song), map[string]string{}
+	prov, err := r.svc.lib.Provenance(r.ctx, it.PID)
+	r.must(err)
+	for _, p := range prov {
+		if p.Locked {
+			out[p.Field] = fmt.Sprint(p.LockSource, " ", p.LockProvider)
+		}
+	}
+	for _, et := range []model.MergeEntity{model.MergeAlbum, model.MergeReleaseGroup} {
+		rows, err := r.svc.lib.EntityCuration(r.ctx, et, entityOf(it, et))
+		r.must(err)
+		for _, c := range rows {
+			if c.Locked {
+				out[string(et)+"."+c.Field] = fmt.Sprint(c.LockSource, " ", c.LockProvider)
+			}
+		}
+	}
+	return out
+}
+
+// A download approved to a release, a value of its and one of its album's locked by a
+// person since, then approved to another release, the library's or one nobody has:
+// that undone, each lock is whose it was, the first approval's or the person's.
+func TestAnUndoGivesEachLockBackAsWhoseItWas(t *testing.T) {
+	t.Parallel()
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the release in the library %t", held), func(t *testing.T) {
+			t.Parallel()
+			r := newJoinRig(t)
+			if held {
+				r.held(heldHow{place: "elsewhere"})
+			}
+			r.put("Channel/Two", "Two", delivered("Channel", "Hits", "Two"))
+			r.scan(true)
+			first := r.facted("Two")
+			first.MBID, first.ReleaseGroupMBID, first.Title = rematchRelease, rematchGroup, "Other"
+			r.approve(first, "Two")
+			_, err := r.svc.Editor.SetItemLocks(r.ctx, r.uc, itemAPIPID(r.item("Two")), []string{"title"}, true)
+			r.must(err)
+			r.must(r.svc.lib.LockEntity(r.ctx, model.MergeAlbum, r.album("Two"), waxbin.LockOptions{}, "label"))
+			before := r.lockHolders("Two")
+			if before["title"] != "user " || before["album.label"] != "user " || before["album"] != "enrichment "+reviewMatchProvider || before["album.mbid"] != "enrichment "+reviewMatchProvider {
+				t.Fatalf("the locks are %v", before)
+			}
+			r.undo(r.approve(r.release("Two"), "Two"))
+			if got := r.lockHolders("Two"); !maps.Equal(got, before) {
+				t.Errorf("undone, the locks are\n%v\nwant\n%v", got, before)
+			}
+		})
 	}
 }

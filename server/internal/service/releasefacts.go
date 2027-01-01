@@ -8,16 +8,14 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/colespringer/waxbin"
-	"github.com/colespringer/waxbin/meta"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
 	"github.com/colespringer/waxbin/waxerr"
-	waxlabel "github.com/colespringer/waxlabel"
-	"github.com/colespringer/waxlabel/tag"
 
 	"github.com/colespringer/waxdeck/server/internal/providers"
 )
@@ -27,19 +25,21 @@ import (
 const discTitleKey = "DISCSUBTITLE"
 
 // entityFact is one field of an album, a release group or an artist as it
-// stands, and where it came from. unset marks a release group's "album"
-// nobody stated: the catalog files every group it scans as one.
+// stands, and where it came from. lockedBy is whose lock it is under, and
+// unset marks a release group's "album" nobody stated: the catalog files every
+// group it scans as one.
 type entityFact struct {
 	Value    string
 	Source   model.ProvenanceSource
 	Provider string
 	Locked   bool
+	lockedBy reviewAttribution
 	unset    bool
 }
 
 // entityFacts reads the fields an approval may write of an entity, its id as
-// idOf has it, and the sort name an album was given, which a merge takes along:
-// nothing in any for no entity.
+// idOf has it, and the sort name and the medium an album was given, its tracks'
+// own left to them: nothing in any for no entity.
 func (l *Ingest) entityFacts(ctx context.Context, et model.MergeEntity, pid model.PID) (map[string]entityFact, error) {
 	info, rows := &read.EntityInfo{Type: defaultGroupType}, []model.EntityCuration(nil)
 	if pid != "" {
@@ -55,7 +55,7 @@ func (l *Ingest) entityFacts(ctx context.Context, et model.MergeEntity, pid mode
 	switch et {
 	case model.MergeAlbum:
 		values["barcode"], values["label"], values["catalog_number"] = info.Barcode, info.Label, info.CatalogNumber
-		values["media"], values["country"], values["sort"] = info.Media, info.Country, ""
+		values["country"], values["media"], values["sort"] = info.Country, "", ""
 	case model.MergeReleaseGroup:
 		values["type"] = info.Type
 	}
@@ -64,8 +64,12 @@ func (l *Ingest) entityFacts(ctx context.Context, et model.MergeEntity, pid mode
 		f := entityFact{Value: value, Source: model.SourceTag}
 		if i := slices.IndexFunc(rows, func(r model.EntityCuration) bool { return r.Field == field }); i >= 0 {
 			f.Source, f.Provider, f.Locked = rows[i].Source, rows[i].Provider, rows[i].Locked
-			if field == "sort" {
+			f.lockedBy = reviewAttribution{Source: rows[i].LockSource, Provider: rows[i].LockProvider}
+			switch field {
+			case "sort":
 				f.Value = rows[i].Value
+			case "media":
+				f.Value = info.Media
 			}
 		} else if field == "type" && value != "" && value != defaultGroupType {
 			// Only the nightly pass types a group without a row.
@@ -94,16 +98,30 @@ const defaultGroupType = "album"
 // where the review does not show it. One they cleared and left unlocked is
 // free to fill.
 func (f entityFact) persons() bool {
-	return f.Locked && f.Source != model.SourceEnrichment || f.Source == model.SourceUser && f.Value != ""
+	return lockedByPerson(f.Locked, f.lockedBy.Source) || f.Source == model.SourceUser && f.Value != ""
 }
 
 // approvals reports a fact an approval wrote, or the nightly pass from the
-// same service, which the next approval replaces or clears.
+// same service, which the next approval replaces or clears, unless a person
+// locked it since.
 func (f entityFact) approvals() bool {
-	return f.Source == model.SourceEnrichment && f.Provider == reviewMatchProvider
+	return !f.persons() && f.Source == model.SourceEnrichment && f.Provider == reviewMatchProvider
 }
 
+// found reports a value of an album the nightly pass has by its id, which goes with
+// that and is owed by no file.
+func (f entityFact) found() bool {
+	return !f.Locked && f.Source == model.SourceEnrichment && (f.Provider == reviewMatchProvider || f.Provider == model.EnrichProviderMBEdition)
+}
+
+// stated reports what the files say of a field, and nobody else.
+func (f entityFact) stated() bool { return f.Source == model.SourceTag && !f.Locked }
+
 func (f entityFact) empty() bool { return f.Value == "" || f.unset }
+
+// editionFields is what an album's files state of it, which it reads again once
+// nothing else gives it one.
+var editionFields = []string{"barcode", "label", "catalog_number", "country", "media"}
 
 // factReach is how much of an entity a release's facts are written over.
 type factReach int
@@ -111,9 +129,11 @@ type factReach int
 const (
 	// reachWhole: an approval, on what its items hold alone. What an earlier
 	// one wrote is replaced, or cleared where the release is silent, and
-	// any other value but a person's is replaced.
+	// any other value but a person's is replaced. One the nightly pass found
+	// becomes the approval's, for the files to have.
 	reachWhole factReach = iota
-	// reachEmpty: an approval, on what other tracks share.
+	// reachEmpty: an approval, on what other tracks share. Of an album what it
+	// lacks is the catalog's to fill ([waxbin.Library.ApplyAlbumFacts]).
 	reachEmpty
 	// reachFill: filling an album in, which corrects what an earlier release
 	// gave it and clears nothing.
@@ -128,17 +148,13 @@ func (f entityFact) takes(field, want string, reach factReach) bool {
 	case want == "":
 		return reach == reachWhole && field != "mbid" && f.Value != "" && f.approvals()
 	case want == f.Value && !f.unset:
-		return false
+		return reach == reachWhole && f.found() && (field == "mbid" || slices.Contains(editionFields, field))
 	case field == "mbid" && reach == reachWhole:
 		return true
 	case f.persons():
 		return false
 	case f.empty():
 		return true
-	case (field == "label" || field == "catalog_number") && f.Source == model.SourceTag && releaseLists(want, f.Value):
-		// A file names each in a tag of its own, of which the catalog reads
-		// the first: written over, it would lose the others.
-		return false
 	case reach == reachEmpty, reach == reachFill && !f.approvals():
 		return false
 	}
@@ -146,17 +162,6 @@ func (f entityFact) takes(field, want string, reach factReach) bool {
 	// back.
 	was, ok := model.NormalizeIdentifierField(field, f.Value)
 	return ok && was != want
-}
-
-// releaseLists reports whether value is one of those a release's label or
-// catalog number joins.
-func releaseLists(joined, value string) bool {
-	for v := range strings.SplitSeq(joined, ";") {
-		if strings.EqualFold(strings.TrimSpace(v), strings.TrimSpace(value)) {
-			return true
-		}
-	}
-	return false
 }
 
 // refusedFact is a value MusicBrainz has that the catalog takes for none.
@@ -176,9 +181,9 @@ func releaseFacts(et model.MergeEntity, cand *reviewCandidateDoc) (want map[stri
 	default:
 		want = map[string]string{
 			"barcode": cand.Barcode, "label": cand.Label, "catalog_number": cand.CatalogNumber,
-			"media": cand.Format, "country": cand.Country,
+			"country": cand.Country,
 		}
-		for _, field := range []string{"barcode", "country"} {
+		for _, field := range slices.Sorted(maps.Keys(want)) {
 			v, ok := model.NormalizeIdentifierField(field, want[field])
 			if !ok {
 				refused = append(refused, refusedFact{field: field, value: want[field]})
@@ -195,6 +200,22 @@ func releaseFacts(et model.MergeEntity, cand *reviewCandidateDoc) (want map[stri
 	return want, refused
 }
 
+// sharedFacts is what a candidate's release says of its edition for an album that
+// other tracks share to take what it lacks. Every candidate is a whole lookup of its
+// release, so the nightly pass has nothing to ask for again.
+func sharedFacts(cand *reviewCandidateDoc) model.ReleaseFacts {
+	media := cand.Format
+	if cand.MediaCount > 1 {
+		// One format for all of its discs, or none.
+		of, all := strings.CutPrefix(cand.Format, strconv.Itoa(cand.MediaCount)+"x")
+		if media = ""; all {
+			media = of
+		}
+	}
+	return model.ReleaseFacts{MBID: cand.MBID, Labels: []string{cand.Label}, CatalogNumbers: []string{cand.CatalogNumber},
+		Barcode: cand.Barcode, Country: cand.Country, Media: media, Whole: true}
+}
+
 // entityEditAs are the options of an entity edit an approval, or its
 // revert, makes.
 func entityEditAs(source model.ProvenanceSource, provider string, locked, writeBack bool) waxbin.EntityEditOptions {
@@ -209,48 +230,71 @@ type factEdit struct {
 	opts   waxbin.EntityEditOptions
 }
 
+// lockBy names whose lock each of edits puts back, by the holder of each.
+func lockBy(edits []factEdit, by []reviewAttribution) []factEdit {
+	for i := range edits {
+		if edits[i].opts.Lock == model.LockOn {
+			edits[i].opts.LockBy = by[i].holder()
+		}
+	}
+	return edits
+}
+
 // factEdits is the edits that leave an entity holding facts, one for each
 // source and lock. An id that is cleared goes last and alone: that can merge
 // the entity into another, which refuses any other field beside it.
 func factEdits(facts map[string]entityFact, writeBack bool) []factEdit {
 	var edits, last []factEdit
+	var by, lastBy []reviewAttribution
 	for _, field := range slices.Sorted(maps.Keys(facts)) {
 		f := facts[field]
 		opts := entityEditAs(cmp.Or(f.Source, model.SourceTag), f.Provider, f.Locked, writeBack)
 		if field == "mbid" && f.Value == "" {
-			last = append(last, factEdit{map[string]string{field: ""}, opts})
+			last, lastBy = append(last, factEdit{map[string]string{field: ""}, opts}), append(lastBy, f.lockedBy)
 			continue
 		}
-		i := slices.IndexFunc(edits, func(e factEdit) bool { return e.opts == opts })
-		if i < 0 {
-			i = len(edits)
-			edits = append(edits, factEdit{map[string]string{}, opts})
+		i := 0
+		for i < len(edits) && (edits[i].opts != opts || by[i] != f.lockedBy) {
+			i++
+		}
+		if i == len(edits) {
+			edits, by = append(edits, factEdit{map[string]string{}, opts}), append(by, f.lockedBy)
 		}
 		edits[i].fields[field] = f.Value
 	}
-	return append(edits, last...)
+	return lockBy(append(edits, last...), append(by, lastBy...))
 }
 
-// backEdits is factEdits for values put back. A label or catalog number an
-// album's files name already, ahead of others of their own, goes into the
-// catalog alone, which keeps that first one: written, the others would go.
-func (l *Ingest) backEdits(ctx context.Context, et model.MergeEntity, pid model.PID, facts map[string]entityFact, writeBack bool) []factEdit {
-	if et != model.MergeAlbum || !writeBack {
-		return factEdits(facts, writeBack)
-	}
-	named, rest := map[string]entityFact{}, maps.Clone(facts)
-	for _, field := range []string{"label", "catalog_number"} {
-		if f := facts[field]; f.Value != "" && l.filesNameMore(ctx, pid, field, f.Value) {
-			named[field] = f
-			delete(rest, field)
+// backEdits is the edits that leave an entity holding facts it held before. What an
+// album's files said goes into them with writeBack, and is then theirs to say: with
+// nothing in the catalog over it the album follows a later retag. What the nightly pass
+// had found only goes, as it comes again by the id (foundAgain).
+func backEdits(et model.MergeEntity, facts map[string]entityFact, writeBack bool) []factEdit {
+	into, off, id := map[string]entityFact{}, map[string]entityFact{}, map[string]entityFact{}
+	for field, f := range facts {
+		edition := et == model.MergeAlbum && slices.Contains(editionFields, field)
+		switch {
+		case field == "mbid" && f.Value == "":
+			id[field] = f
+			continue
+		case edition && f.found():
+			f = entityFact{Source: model.SourceTag}
 		}
+		if edition && f.stated() {
+			off[field] = entityFact{Source: model.SourceTag}
+			if !writeBack {
+				continue
+			}
+		}
+		into[field] = f
 	}
-	return append(unowedEdits(named), factEdits(rest, true)...)
+	// The id last: without it the album can go into another, rows and all.
+	return slices.Concat(factEdits(into, writeBack), factEdits(off, false), factEdits(id, writeBack))
 }
 
-// unowedEdits is factEdits into the catalog alone, with no file owing the
-// values: as a clean-up pass's first, which none is owed, and then as they
-// are, which changes no value.
+// unowedEdits is factEdits of an id into the catalog alone, with no file owing it: as
+// a clean-up pass's first, which none is owed, and then as it is, which changes no
+// value.
 func unowedEdits(facts map[string]entityFact) []factEdit {
 	pass := make(map[string]entityFact, len(facts))
 	for field, f := range facts {
@@ -260,35 +304,12 @@ func unowedEdits(facts map[string]entityFact) []factEdit {
 	return append(factEdits(pass, false), factEdits(facts, false)...)
 }
 
-// filesNameMore reports whether each file of an album has value first in the
-// field's tag, and one of them others behind it.
-func (l *Ingest) filesNameMore(ctx context.Context, pid model.PID, field, value string) bool {
-	key, ok := meta.EntityFieldTagKey(model.MergeAlbum, field)
-	members, err := l.membersOf(ctx, model.MergeAlbum, pid)
-	if !ok || err != nil {
-		return false
-	}
-	more := false
-	for _, it := range members {
-		doc, err := waxlabel.ParseFile(ctx, string(it.Path), waxlabel.WithUnmeasuredAudio())
-		if err != nil {
-			return false
-		}
-		vals, _ := doc.Get(tag.Key(key))
-		if len(vals) == 0 || strings.TrimSpace(vals[0]) != value {
-			return false
-		}
-		more = more || len(vals) > 1
-	}
-	return more
-}
-
 // putBack leaves an entity holding facts it held before an approval. An id
 // another entity holds since is cleared, not left as the approval's. A file
 // that does not take a value, and a value the catalog refuses, are said; a
 // catalog that cannot be written fails it.
 func (l *Ingest) putBack(ctx context.Context, et model.MergeEntity, pid model.PID, facts map[string]entityFact, writeBack bool, said *undoWords) error {
-	edits := l.backEdits(ctx, et, pid, facts, writeBack)
+	edits := backEdits(et, facts, writeBack)
 	if writeBack && facts["mbid"].Value != "" && l.fileGone(ctx, et, pid) {
 		// An id goes into all of their files or none: the approval's, which
 		// they would keep, comes out first.
@@ -296,7 +317,32 @@ func (l *Ingest) putBack(ctx context.Context, et model.MergeEntity, pid model.PI
 			edits = slices.Insert(edits, 0, factEdit{map[string]string{"mbid": ""}, entityEditAs(model.SourceTag, "", false, true)})
 		}
 	}
-	return l.makeBackEdits(ctx, et, pid, edits, said)
+	if err := l.makeBackEdits(ctx, et, pid, edits, said); err != nil || et != model.MergeAlbum {
+		return err
+	}
+	return l.foundAgain(ctx, pid, facts["mbid"].Value, facts)
+}
+
+// foundAgain gives an album that holds the release id again what the nightly pass had
+// found of that, as found: it would look it up only in its next run.
+func (l *Ingest) foundAgain(ctx context.Context, pid model.PID, id string, facts map[string]entityFact) error {
+	value := func(field string) string {
+		if f := facts[field]; f.found() {
+			return f.Value
+		}
+		return ""
+	}
+	again := model.ReleaseFacts{MBID: id, Labels: []string{value("label")}, CatalogNumbers: []string{value("catalog_number")},
+		Barcode: value("barcode"), Country: value("country"), Media: value("media")}
+	if id == "" || !slices.ContainsFunc(editionFields, func(field string) bool { return value(field) != "" }) {
+		return nil
+	}
+	_, err := l.lib.ApplyAlbumFacts(ctx, pid, again)
+	if waxerr.ReasonOf(err) == model.ReasonFactsOtherID || KindOf(classify(err)) == KindNotFound {
+		// Another album has the id by now, or this one is gone.
+		return nil
+	}
+	return classify(err)
 }
 
 // membersOf is the tracks on an album or group.
@@ -493,9 +539,8 @@ func (r *approvalRecords) field(ctx context.Context, release string, pid model.P
 		if !ok || s.Applying[string(pid)][field] != f.Value {
 			return f, false
 		}
-		// An approval's own was locked, which kept where it came from.
 		from := s.Provided[string(pid)][field]
-		return entityFact{Value: was, Source: from.Source, Provider: from.Provider, Locked: slices.Contains(s.Locked[string(pid)], field)}, true
+		return entityFact{Value: was, Source: from.Source, Provider: from.Provider, Locked: has(s.Locked[string(pid)], field), lockedBy: s.Locked[string(pid)][field]}, true
 	}, entityFact.approvals, entityFact.empty)
 }
 
@@ -508,7 +553,7 @@ func (r *approvalRecords) tag(ctx context.Context, release string, pid model.PID
 		}
 		return d, true
 	}, func(t reviewTagDoc) bool {
-		return entityFact{Source: t.Source, Provider: t.Provider}.approvals()
+		return entityFact{Source: t.Source, Provider: t.Provider, Locked: t.Locked, lockedBy: t.LockedBy}.approvals()
 	}, func(t reviewTagDoc) bool { return len(t.Values) == 0 })
 }
 
@@ -540,11 +585,7 @@ func (c *core) itemRowsOf(ctx context.Context, pid model.PID) (itemRows, error) 
 	if err != nil {
 		return itemRows{}, classify(err)
 	}
-	notes, err := c.handNotes(ctx, []model.PID{pid})
-	if err != nil {
-		return itemRows{}, err
-	}
-	return itemRows{rows: provenanceByField(prov), held: locksByHand(prov, notes[string(pid)])}, nil
+	return itemRows{rows: provenanceByField(prov), held: locksByHand(prov)}, nil
 }
 
 func provenanceByField(prov []model.FieldProvenance) map[string]model.FieldProvenance {
@@ -555,21 +596,28 @@ func provenanceByField(prov []model.FieldProvenance) map[string]model.FieldProve
 	return out
 }
 
-// locks is the item's locked fields, each under every name its lock goes
-// by: where its value came from for a lock that came with it, zero for one
-// a person holds.
-func (r itemRows) locks() map[string]reviewAttribution {
-	out := map[string]reviewAttribution{}
+// fieldLock is the lock of an item's field: whose it is, and where the value under
+// it came from.
+type fieldLock struct{ by, from reviewAttribution }
+
+// lockHolder is whose lock a row is under.
+func lockHolder(p model.FieldProvenance) reviewAttribution {
+	return reviewAttribution{Source: p.LockSource, Provider: p.LockProvider}
+}
+
+// locks is the item's locked fields, each under every name its lock goes by, of
+// which one with a lock of its own says itself what that is.
+func (r itemRows) locks() map[string]fieldLock {
+	out := map[string]fieldLock{}
 	for field, p := range r.rows {
 		if !p.Locked {
 			continue
 		}
-		var from reviewAttribution
-		if !r.held[field] {
-			from = reviewAttribution{Source: p.Source, Provider: p.Provider}
-		}
+		lock := fieldLock{by: lockHolder(p), from: reviewAttribution{Source: p.Source, Provider: p.Provider}}
 		for _, name := range lockNames(field) {
-			out[name] = from
+			if name == field || !r.rows[name].Locked {
+				out[name] = lock
+			}
 		}
 	}
 	return out
@@ -595,7 +643,7 @@ func (r itemRows) persons(field, value string) bool {
 // approvals is [entityFact.approvals] for a field of an item.
 func (r itemRows) approvals(field string) bool {
 	p := r.rows[field]
-	return p.Source == model.SourceEnrichment && p.Provider == reviewMatchProvider
+	return !r.held[field] && p.Source == model.SourceEnrichment && p.Provider == reviewMatchProvider
 }
 
 // fact is a field of an item holding value, with where it came from.

@@ -70,7 +70,7 @@
   "@musicAlbumEditorTracksTitle": {
     "description": "Section over the track list an album edit reaches."
   },
-  "musicAlbumEditorWriteBackHelp": "Also rewrites the matching tags in every track on this release. Media stays here.",
+  "musicAlbumEditorWriteBackHelp": "Also rewrites the matching tags in every track. Each track has its own Media.",
   "@musicAlbumEditorWriteBackHelp": {
     "description": "Info tip beside the release editor's write-back switch."
   },
@@ -434,7 +434,7 @@
   "@musicFieldMedia": {
     "description": "What a release was pressed on, on the release editor and on the album screen."
   },
-  "musicFieldMediaHint": "CD, 2xVinyl, Digital Media",
+  "musicFieldMediaHint": "CD, Vinyl, Digital Media",
   "@musicFieldMediaHint": {
     "description": "Placeholder in the media field of the release editor, naming formats as they are tagged."
   },

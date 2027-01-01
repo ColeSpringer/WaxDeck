@@ -317,9 +317,18 @@ type healthFixSummary struct {
 	JobPIDs []string       `json:"jobPids,omitempty"`
 	// Scoped is how many items a fix queued for chosen items names.
 	Scoped int `json:"scoped,omitempty"`
-	// paidEntities is the albums and release groups whose ids a write
-	// fix wrote again this run, which pays every member file at once.
+	// paidEntities is the albums, release groups and artists a write fix
+	// wrote again this run, which pays every file of theirs at once.
 	paidEntities map[model.PID]bool
+	// oweArtistIDs is the items of a write fix that wait for fixArtistIDs.
+	oweArtistIDs []*model.ItemView
+}
+
+func (s *healthFixSummary) paid(entity model.PID) {
+	if s.paidEntities == nil {
+		s.paidEntities = map[model.PID]bool{}
+	}
+	s.paidEntities[entity] = true
 }
 
 // runHealthFixTask works a health-fix task's items, then re-checks the
@@ -355,6 +364,10 @@ func (l *Health) runHealthFixTask(ctx context.Context, t *wdb.ToolTask, p toolTa
 			}
 			l.fixHealthItem(ctx, p.Rule, model.PID(pid), &sum)
 			prog.report(ctx, 100*float64(i+1)/float64(len(scope)))
+		}
+		if err := l.Ingest.fixArtistIDs(ctx, &sum); err != nil {
+			l.Tools.keepAttemptSummary(ctx, t, sum)
+			return err
 		}
 	}
 	t.Summary = marshalJSON(sum)

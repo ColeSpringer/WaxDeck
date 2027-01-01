@@ -13,17 +13,16 @@ import (
 	"time"
 )
 
-// TestSubsonicExplicitStatusFromAdvisoryTag pins the OpenSubsonic
-// advisory for music: a track tagged ITUNESADVISORY=1 answers
-// explicitStatus="explicit" on the song shape and marks its album, a
-// "2" (a declared clean) and an absent tag both stay empty - the
-// emission is positive-only and never truthy-parses - a playlist entry
-// inherits the same answer because it renders through the same song
-// mapping, and the XML rendering carries the attribute the JSON one
-// does. A tag-deny account (the admin screen's kids preset) then
-// browses the same album and must not receive the flagged track at
-// all, even though the admin's browsing has already warmed the caches.
-func TestSubsonicExplicitStatusFromAdvisoryTag(t *testing.T) {
+// TestSubsonicExplicitStatusFromTheField pins the OpenSubsonic advisory
+// for music: a track marked explicit answers explicitStatus="explicit"
+// on the song shape and marks its album, one marked clean answers
+// "clean", an unmarked one stays empty, a playlist entry inherits the
+// same answer because it renders through the same song mapping, and the
+// XML rendering carries the attribute the JSON one does. An account
+// without explicit content then browses the same album and must not
+// receive the flagged track at all, even though the admin's browsing has
+// already warmed the caches.
+func TestSubsonicExplicitStatusFromTheField(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	secret := newSubsonicSecret(t, h)
@@ -45,25 +44,9 @@ func TestSubsonicExplicitStatusFromAdvisoryTag(t *testing.T) {
 		t.Fatalf("demo tracks unresolved: explicit=%q clean=%q album=%q", explicitPID, cleanPID, albumID)
 	}
 
-	resp := putJSON(t, h.ts, "/api/v1/items/"+explicitPID+"/tags/ITUNESADVISORY", h.token,
-		map[string]any{"values": []string{"1"}})
-	if resp.StatusCode != 200 {
-		t.Fatalf("tagging the explicit track: status %d", resp.StatusCode)
-	}
-	if out := decode[TagEditResult](t, resp); out.Stored != 1 {
-		t.Fatalf("explicit tag stored = %d, want 1", out.Stored)
-	}
-	resp = putJSON(t, h.ts, "/api/v1/items/"+cleanPID+"/tags/ITUNESADVISORY", h.token,
-		map[string]any{"values": []string{"2"}})
-	if resp.StatusCode != 200 {
-		t.Fatalf("tagging the clean track: status %d", resp.StatusCode)
-	}
-	// Asserted stored so the clean leg means something: a rejected or
-	// misfiled "2" would leave its later empty-advisory assertion
-	// identical to the untagged tracks'.
-	if out := decode[TagEditResult](t, resp); out.Stored != 1 {
-		t.Fatalf("clean tag stored = %d, want 1", out.Stored)
-	}
+	flagExplicit(t, h, explicitPID)
+	wantStatus(t, h.patchJSON(t, "/api/v1/items/"+cleanPID+"/metadata",
+		map[string]any{"fields": map[string]string{"explicit": "clean"}}), 200, "marking the clean track")
 
 	// The facts sweep is cached against the change-feed position and a
 	// background consumer advances it, so poll the edit into view
@@ -95,11 +78,11 @@ func TestSubsonicExplicitStatusFromAdvisoryTag(t *testing.T) {
 			byID[s.ID] = s.ExplicitStatus
 		}
 		albumStatus = album.Album.ExplicitStatus
-		if byID[explicitPID] == "explicit" {
+		if byID[explicitPID] == "explicit" && byID[cleanPID] == "clean" {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the tagged track never reported explicit: %v", byID)
+			t.Fatalf("the marked track never reported explicit: %v", byID)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -107,8 +90,8 @@ func TestSubsonicExplicitStatusFromAdvisoryTag(t *testing.T) {
 		t.Fatalf("getAlbum songs = %v, want the 4 demo tracks", byID)
 	}
 	for id, status := range byID {
-		if id != explicitPID && status != "" {
-			t.Errorf("track %s advisory = %q, want empty (declared clean and unsaid both stay unasserted)", id, status)
+		if id != explicitPID && id != cleanPID && status != "" {
+			t.Errorf("unmarked track %s advisory = %q, want empty", id, status)
 		}
 	}
 	if albumStatus != "explicit" {
@@ -149,7 +132,7 @@ func TestSubsonicExplicitStatusFromAdvisoryTag(t *testing.T) {
 		t.Fatalf("playlist entries = %+v", got.Playlist.Entries)
 	}
 	for _, e := range got.Playlist.Entries {
-		want := ""
+		want := "clean"
 		if e.ID == explicitPID {
 			want = "explicit"
 		}
@@ -158,22 +141,11 @@ func TestSubsonicExplicitStatusFromAdvisoryTag(t *testing.T) {
 		}
 	}
 
-	// A tag-deny account must not receive the flagged track from any
-	// browse verb - the sweep behind them all carries the caller's
-	// rules now - and must not be handed the admin's cached index,
-	// which the polling above has warmed.
-	resp = h.postJSON(t, "/api/v1/users", map[string]any{
-		"username": "kid", "password": testPassword,
-		"permissions": map[string]any{
-			"tagDeny": []map[string]string{{"key": "ITUNESADVISORY", "value": "1"}},
-		},
-	})
-	if resp.StatusCode != 201 {
-		t.Fatalf("create restricted user status = %d", resp.StatusCode)
-	}
-	resp.Body.Close()
-	kid := loginAs(t, h.ts, "kid", testPassword)
-	appPw := postJSON(t, h.ts.URL+"/api/v1/users/me/app-passwords", kid.Token, `{"label":"subsonic kid"}`)
+	// An account without explicit content must not receive the flagged
+	// track from any browse verb, and must not be handed the admin's
+	// cached index, which the polling above has warmed.
+	kid := restrictedListener(t, h, "kid")
+	appPw := postJSON(t, h.ts.URL+"/api/v1/users/me/app-passwords", kid, `{"label":"subsonic kid"}`)
 	if appPw.StatusCode != 201 {
 		t.Fatalf("kid app password status = %d", appPw.StatusCode)
 	}
@@ -204,11 +176,11 @@ func TestSubsonicExplicitStatusFromAdvisoryTag(t *testing.T) {
 	}
 	for _, s := range kidAlbum.Album.Songs {
 		if s.ID == explicitPID {
-			t.Error("the deny rule's track reached the restricted account")
+			t.Error("the flagged track reached the restricted account")
 		}
 	}
-	if kidAlbum.Album.ExplicitStatus != "" {
-		t.Errorf("kid album advisory = %q, want empty (derived from the tracks they can see)", kidAlbum.Album.ExplicitStatus)
+	if kidAlbum.Album.ExplicitStatus != "clean" {
+		t.Errorf("kid album advisory = %q, want clean (derived from the tracks they can see)", kidAlbum.Album.ExplicitStatus)
 	}
 }
 
@@ -230,7 +202,7 @@ func TestSubsonicDenyRuleCatchesATagAddedAfterTheFirstRead(t *testing.T) {
 	resp := h.postJSON(t, "/api/v1/users", map[string]any{
 		"username": "kid", "password": testPassword,
 		"permissions": map[string]any{
-			"tagDeny": []map[string]string{{"key": "ITUNESADVISORY", "value": "1"}},
+			"tagDeny": []map[string]string{{"key": "KIDS", "value": "no"}},
 		},
 	})
 	wantStatus(t, resp, 201, "creating the restricted account")
@@ -268,8 +240,7 @@ func TestSubsonicDenyRuleCatchesATagAddedAfterTheFirstRead(t *testing.T) {
 	if !sees() {
 		t.Fatal("the restricted account does not see the track before it carries the value")
 	}
-	resp = putJSON(t, h.ts, "/api/v1/items/"+flagged+"/tags/ITUNESADVISORY", h.token, map[string]any{"values": []string{"1"}})
-	wantStatus(t, resp, 200, "tagging the track")
+	tagNotForKids(t, h, flagged)
 	// The edit reaches the content position through a background consumer.
 	for deadline := time.Now().Add(30 * time.Second); sees(); {
 		if time.Now().After(deadline) {
@@ -306,14 +277,18 @@ func unmarshalSubsonic(body []byte, out any) error {
 	return json.Unmarshal(env, out)
 }
 
-// Another account's shared list shows a tag-deny reader neither the
-// denied track nor a count that includes it, on REST and on /rest alike.
+// Another account's shared list shows a reader neither the track kept
+// from it nor a count that includes it, on REST and on /rest alike.
 func TestSharedListHidesTagDeniedTracksOnBothAPIs(t *testing.T) {
 	t.Parallel()
+	eachContentRule(t, sharedListHidesTracksOnBothAPIs)
+}
+
+func sharedListHidesTracksOnBothAPIs(t *testing.T, kidAccount func(*testing.T, *harness, string) string, hide func(*testing.T, *harness, ...string)) {
 	h := newHarness(t)
 	items := h.items(t, "?mediaType=music").Items
 	flagged, clean := items[0].Pid, items[1].Pid
-	flagExplicit(t, h, flagged)
+	hide(t, h, flagged)
 	resp := h.postJSON(t, "/api/v1/playlists", map[string]any{
 		"name": "Shared", "kind": "static", "visibility": "shared", "itemPids": []string{flagged, clean},
 	})
@@ -370,8 +345,8 @@ func TestSharedListHidesTagDeniedTracksOnBothAPIs(t *testing.T) {
 }
 
 // Subsonic's playlist totals follow the reader's rules: the cache keys
-// on the reader's scope, so a deny rule added between two reads changes
-// the next count rather than leaving the old one up for its minute.
+// on the reader's scope, so explicit content taken away between two reads
+// changes the next count rather than leaving the old one up for its minute.
 func TestSubsonicPlaylistTotalsFollowARuleChange(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -414,11 +389,10 @@ func TestSubsonicPlaylistTotalsFollowARuleChange(t *testing.T) {
 	}
 	resp = h.patchJSON(t, "/api/v1/users/"+rowan.Id, map[string]any{
 		"permissions": map[string]any{
-			"download": true, "explicitContent": true, "sharedOutputs": true, "managePodcasts": true,
-			"tagDeny": []map[string]string{{"key": "ITUNESADVISORY", "value": "1"}},
+			"download": true, "explicitContent": false, "sharedOutputs": true, "managePodcasts": true,
 		},
 	})
-	wantStatus(t, resp, 200, "adding the deny rule")
+	wantStatus(t, resp, 200, "taking explicit content away")
 	if got := count(); got != 1 {
 		t.Errorf("songCount right after the rule = %d, want 1", got)
 	}

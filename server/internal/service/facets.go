@@ -20,11 +20,9 @@ package service
 // restricted caller's answer is not a function of the position alone. A
 // restricted caller's enumeration is computed live every time.
 //
-// Bucket counts carry the caller's granted libraries and their tag
-// rules, which is everything that hides an item except two residuals,
-// both per-item decisions no aggregation expresses: an episode's
-// feed-declared advisory flag, and the podcast-subscription scoping
-// that narrows the `kind` dimension's episode bucket. So a music
+// Bucket counts carry the caller's granted libraries and content rules,
+// which is everything that hides an item except the podcast-subscription
+// scoping that narrows the `kind` dimension's episode bucket. So a music
 // dimension's count and the list it opens agree exactly, and only the
 // `kind` dimension can still read high.
 
@@ -533,18 +531,12 @@ func (l *Reads) facetBuckets(ctx context.Context, uc *UserCtx, dimension string,
 	// kinds, and a music index's kind is most of the library, as
 	// expensive as the unscoped read and paged the same way.
 	//
-	// The content-rule half of the gate is newer than the library half
-	// and matters for the same reason: the scope query carries the
-	// caller's tag rules now, so an account holding every library but a
-	// deny rule computes a narrowed enumeration, and publishing that
-	// under a key naming only the dimension would hand everyone else the
-	// narrowed one. The predicate is "no tag rules", exactly when
-	// contentRuleNode is nil: the advisory flag never enters this query,
-	// so an ordinary rule-free account computes the same enumeration an
-	// explicit one does and shares its cache line.
-	ruleFree := uc.Admin || (len(uc.TagAllow) == 0 && len(uc.TagDeny) == 0)
+	// Only a caller who sees everything takes part: the scope query
+	// carries the caller's grants and content rules, so anyone else
+	// computes a narrowed enumeration, and publishing that under a key
+	// naming only the dimension would hand everyone else the narrowed one.
 	kind, keyed := scope.cacheKind()
-	cacheable := uc.AllLibraries && ruleFree && keyed
+	cacheable := seesEverything(uc) && keyed
 	if cacheable {
 		l.facets.mu.Lock()
 		if l.facets.gen == gen {

@@ -19,6 +19,7 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
+	"github.com/colespringer/waxbin/waxerr"
 	waxlabel "github.com/colespringer/waxlabel"
 	"github.com/colespringer/waxlabel/tag"
 
@@ -46,8 +47,8 @@ const reviewCoverDirName = "review-covers"
 
 // reviewCoverDoc is the front an approval replaced on one item, its
 // bytes kept under reviewCoverDir. Had is false for an item with no
-// front of its own, which a revert leaves with none. Locked and Approval
-// say the slot was locked and the front an earlier approval's, and
+// front of its own, which a revert leaves with none. Locked and LockedBy
+// say the slot was locked and by whom, as by an earlier approval, and
 // Placeholder that it was a download's stand-in, a mark a catalog repair
 // drops once nothing maps the picture. Applied is the hash of the cover
 // the approval set, and Coming that of the one about to take its place, which
@@ -61,7 +62,7 @@ type reviewCoverDoc struct {
 	Provider    string                 `json:"provider,omitempty"`
 	SourceURL   string                 `json:"sourceUrl,omitempty"`
 	Locked      bool                   `json:"locked,omitempty"`
-	Approval    bool                   `json:"approval,omitempty"`
+	LockedBy    reviewAttribution      `json:"lockedBy,omitzero"`
 	Placeholder bool                   `json:"placeholder,omitempty"`
 	Applied     string                 `json:"applied"`
 	Coming      string                 `json:"coming,omitempty"`
@@ -78,31 +79,28 @@ func (d reviewCoverDoc) gave(hash string) bool {
 // (reviewSnapshot.Left, with no PID for tracks on none) and one it left them
 // on (reviewSnapshot.Stood), those of them that were on it. Of one they began
 // on, Shared says other tracks were too, Files is what each item's own file
-// said of it, by field, Since the fields an undo that stopped found changed
-// since, whose values go along, Folds the names and folders whose songs a merge
-// led to it (foldName), but for an approval's own, ByNames that they were on it
-// by its own name, in a folder others of it are in, and Silent that the catalog
+// said of it, by field, Name what it was called, Since the fields an undo that
+// stopped found changed since, whose values go along, and Silent that the catalog
 // alone had its id, as the nightly pass leaves one where no tags are written.
 type reviewEntityDoc struct {
 	Type   model.MergeEntity        `json:"type"`
 	PID    string                   `json:"pid"`
+	Name   string                   `json:"name,omitempty"`
 	Items  []string                 `json:"items,omitempty"`
 	Shared bool                     `json:"shared,omitempty"`
 	Fields map[string]reviewFactDoc `json:"fields"`
 
-	Files map[string]map[string]string `json:"files,omitempty"`
-	Since []string                     `json:"since,omitempty"`
-	Folds []string                     `json:"folds,omitempty"`
-
-	ByNames bool `json:"byNames,omitempty"`
-	Silent  bool `json:"silent,omitempty"`
+	Files  map[string]map[string]string `json:"files,omitempty"`
+	Since  []string                     `json:"since,omitempty"`
+	Silent bool                         `json:"silent,omitempty"`
 }
 
 // reviewFactDoc is one field of an entity before an approval wrote it,
 // attributed as it was. Applied is what the approval gave it, "" for a
 // clear: a revert leaves a value that changed since alone. Joined marks one
 // it wrote nothing over, as an earlier approval had given it already to the
-// album its tracks joined: Value is then what the tracks' own files say.
+// album its tracks joined, Value being then what the tracks' own files say, or to
+// the artist they came to credit.
 // Handed is, while the approval is under way, what it first puts back there
 // (planHandBack), which a stop can leave standing. InFile is, of an album
 // the approval renamed its tracks off, what their files said in place of an
@@ -112,6 +110,7 @@ type reviewFactDoc struct {
 	Source   model.ProvenanceSource `json:"source,omitempty"`
 	Provider string                 `json:"provider,omitempty"`
 	Locked   bool                   `json:"locked,omitempty"`
+	LockedBy reviewAttribution      `json:"lockedBy,omitzero"`
 	Applied  string                 `json:"applied,omitempty"`
 	Joined   bool                   `json:"joined,omitempty"`
 	Handed   *string                `json:"handed,omitempty"`
@@ -120,17 +119,17 @@ type reviewFactDoc struct {
 
 // before is the field as it was.
 func (d reviewFactDoc) before() entityFact {
-	return entityFact{Value: d.Value, Source: cmp.Or(d.Source, model.SourceTag), Provider: d.Provider, Locked: d.Locked}
+	return entityFact{Value: d.Value, Source: cmp.Or(d.Source, model.SourceTag), Provider: d.Provider, Locked: d.Locked, lockedBy: d.LockedBy}
 }
 
 // factDocOf keeps a fact as it stands.
 func factDocOf(f entityFact) reviewFactDoc {
-	return reviewFactDoc{Value: f.Value, Source: f.Source, Provider: f.Provider, Locked: f.Locked}
+	return reviewFactDoc{Value: f.Value, Source: f.Source, Provider: f.Provider, Locked: f.Locked, LockedBy: f.lockedBy}
 }
 
 // same reports whether the entity holds the field as kept.
 func (d reviewFactDoc) same(now entityFact) bool {
-	return now.stillAs(d.before(), false)
+	return now.stillAs(d.before())
 }
 
 // kept is same, or that the files alone still say the value, as they do once the
@@ -140,36 +139,36 @@ func (d reviewFactDoc) kept(now entityFact) bool {
 }
 
 // stillAs reports whether a field is as a decision left it: the same value of
-// the same source, with no lock a person put on it since (held, for a lock
-// the source does not tell of). One taken off what an approval wrote only
+// the same source, under the same lock. One taken off what an approval wrote only
 // says that it may be replaced.
-func (f entityFact) stillAs(left entityFact, held bool) bool {
+func (f entityFact) stillAs(left entityFact) bool {
 	f.unset, left.unset = false, false
-	if f.approvals() {
-		f.Locked = left.Locked
+	if f.approvals() && left.approvals() {
+		f.Locked, f.lockedBy = left.Locked, left.lockedBy
 	}
-	return !held && f == left
+	return f == left
 }
 
 // stands reports whether the entity still holds what the approval gave it,
 // of an attempt that stopped before it could keep how it left the entity.
 func (d reviewFactDoc) stands(now entityFact) bool {
-	return (now.Value == d.Applied || d.Handed != nil && now.Value == *d.Handed) && now.Source != model.SourceUser
+	return (now.Value == d.Applied && !lockedByPerson(now.Locked, now.lockedBy.Source) || d.Handed != nil && now.Value == *d.Handed) && now.Source != model.SourceUser
 }
 
 // entityWrite is what an approval records on an album, group or artist.
 // name is what the warnings call it, the album's title or the artist's
 // name. back is the fields put back as they were before an earlier approval.
 // earlier is, per field an earlier attempt's snapshot doc names, what that
-// attempt gave it. shared says other tracks are on it, whose files the approval
-// does not write.
+// attempt gave it. facts is, of an album other tracks are on, what the release says
+// of it in the place of all those: what it lacks goes with the id it holds.
 type entityWrite struct {
 	et              model.MergeEntity
 	pid             model.PID
 	name            string
-	shared          bool
+	keyed           bool // by another id, which its files gave it (unkey)
 	fields, earlier map[string]string
 	back            map[string]entityFact
+	facts           *model.ReleaseFacts
 }
 
 // planEntity keeps in the snapshot what an entity holds of fields and back,
@@ -221,21 +220,22 @@ func (s *reviewSnapshot) entityDocs(et model.MergeEntity, pid model.PID) map[str
 
 // approvalReach is how much of an album or group holding the id has an approval
 // of the release or group want writes: all of one its tracks hold alone, or with
-// others approved to the release that none of them recorded, as it waited for the
-// last. Of one other tracks share, whose id it leaves, only what that lacks, and
-// only where it is recorded as this release already. writes is false where it
-// writes nothing.
-func (l *Ingest) approvalReach(ctx context.Context, et model.MergeEntity, pid model.PID, edits approvalEdits, has, want string) (reach factReach, writes bool) {
+// others approved to the release. Of one that tracks nobody approved share, whose id
+// it leaves, only what that lacks, and only where it is recorded as this release
+// already. writes is false where it writes nothing, and shared says other tracks are
+// on it.
+func (l *Ingest) approvalReach(ctx context.Context, et model.MergeEntity, pid model.PID, edits approvalEdits, has, want string) (reach factReach, writes, shared bool) {
 	shared, err := l.entityHoldsOthers(ctx, et, pid, edits.order)
-	if err == nil && shared && want != "" && has != want {
-		shared, err = l.approvedApart(ctx, et, pid, edits.order, edits.standing)
+	apart := shared
+	if err == nil && shared && want != "" {
+		apart, err = l.approvedApart(ctx, et, pid, edits.order, edits.standing)
 	}
 	if err != nil {
 		l.log.Warn("reading an approved release's members", "entity", et, "pid", pid, "err", err)
-	} else if !shared {
-		return reachWhole, true
+	} else if !apart {
+		return reachWhole, true, shared
 	}
-	return reachEmpty, want != "" && has == want
+	return reachEmpty, want != "" && has == want, shared
 }
 
 // handBack is what an album or group an approval renames held as it began,
@@ -248,10 +248,13 @@ type handBack struct {
 }
 
 // facts is what goes back, each as the files': a merge moves an attribution
-// and a lock onto the album that stands.
+// and a lock onto the album that stands. What the nightly pass had found goes.
 func (h handBack) facts() map[string]entityFact {
 	out := make(map[string]entityFact, len(h.before))
 	for field, f := range h.before {
+		if f.found() && field != "mbid" {
+			f.Value = ""
+		}
 		out[field] = entityFact{Value: f.Value, Source: model.SourceTag}
 	}
 	return out
@@ -261,9 +264,7 @@ func (h handBack) facts() map[string]entityFact {
 // items are on (leave), and picks what earlier approvals wrote on those the
 // items hold alone and are renamed off, or merged with into join's: the new
 // name can be another album's, and the merge into it would give that album the
-// earlier release's id, locks and type. Another id that the files of an album or
-// group gave it goes too, whatever its name: it is keyed by that, and that
-// release's own rip would land there later.
+// earlier release's id, locks and type.
 func (l *Ingest) planHandBack(ctx context.Context, edits approvalEdits, join *heldJoin, records *approvalRecords, snap *reviewSnapshot) ([]handBack, error) {
 	var out []handBack
 	seen := map[string]bool{}
@@ -290,10 +291,6 @@ func (l *Ingest) planHandBack(ctx context.Context, edits approvalEdits, join *he
 				continue
 			}
 			before := map[string]entityFact{}
-			if id := was["mbid"]; id.Value != "" && id.Source == model.SourceTag && snap.Release != "" && id.Value != map[model.MergeEntity]string{
-				model.MergeAlbum: snap.Release, model.MergeReleaseGroup: snap.Group}[et] {
-				before["mbid"] = entityFact{Source: model.SourceTag}
-			}
 			for field, f := range was {
 				if stays || f.Value == "" || !f.Locked || !f.approvals() {
 					continue
@@ -351,29 +348,7 @@ func (l *Ingest) leave(ctx context.Context, s *reviewSnapshot, et model.MergeEnt
 		if e.Shared, err = l.othersOn(ctx, et, pid, edits.moved()); err != nil {
 			return err
 		}
-	}
-	if pid != "" && et == model.MergeAlbum {
-		folds, err := l.foldsInto(ctx, pid, edits.standing)
-		if err != nil {
-			return err
-		}
-		for f, approvals := range folds {
-			if !approvals {
-				e.Folds = append(e.Folds, foldName(f.Name, l.foldedFolder(ctx, f)))
-			}
-		}
-		slices.Sort(e.Folds)
-		if there, err := l.membersOf(ctx, et, pid); err != nil {
-			return classify(err)
-		} else if e.Shared {
-			name := l.entityName(ctx, et, pid)
-			e.ByNames = slices.ContainsFunc(there, func(o *model.ItemView) bool {
-				as := foldName(name, filepath.Dir(string(o.Path)))
-				return !slices.Contains(e.Items, string(o.PID)) && !slices.Contains(e.Folds, as) && slices.ContainsFunc(items, func(it *model.ItemView) bool {
-					return as == foldName(it.Album, filepath.Dir(string(it.Path)))
-				})
-			})
-		}
+		e.Name = l.entityName(ctx, et, pid)
 	}
 	e.Silent = facts["mbid"].Value != ""
 	for _, it := range items {
@@ -394,7 +369,7 @@ func (l *Ingest) leave(ctx context.Context, s *reviewSnapshot, et model.MergeEnt
 		d := factDocOf(f)
 		// The catalog knows nothing of the release of a track an edit took to an
 		// album of its own, whatever its file says.
-		others := f.Value != "" && f.Locked && f.approvals() || f.Source == model.SourceTag && !f.Locked && field != "mbid"
+		others := f.Value != "" && (f.approvals() || f.found()) && (f.Locked || field != "mbid") || f.stated() && field != "mbid"
 		if _, ok := meta.EntityFieldTagKey(et, field); ok && others {
 			if own := files()[field].Value; own != f.Value {
 				d.InFile = &own
@@ -446,13 +421,14 @@ func (s reviewSnapshot) stood(et model.MergeEntity, pid model.PID, items []model
 
 // untouched reports whether a field of the album or group items are on now
 // is as the decision left it. An undo's own doing counts as that: an empty
-// value, which no scan makes of one, and one from the files of an album the
-// decision never left the items on; so does what an undo that stopped had put
-// back. A decision that stopped kept no word of how it left the album, so
-// there all but a person's does.
+// value, and one from the files of an album the decision never left the items
+// on; so does what an undo that stopped had put back. An edition field that is
+// empty ahead of any undo is one somebody cleared, which leaves no other trace.
+// A decision that stopped kept no word of how it left the album, so there all
+// but a person's does.
 func (s reviewSnapshot) untouched(et model.MergeEntity, pid model.PID, items []model.PID, field string, now entityFact) bool {
 	d, kept := s.stood(et, pid, items)
-	if now.Source == model.SourceTag && !now.Locked && (now.empty() || d.PID != string(pid)) {
+	if cleared := kept && !s.Undoing && slices.Contains(editionFields, field); now.stated() && (now.empty() && !cleared || d.PID != string(pid)) {
 		return true
 	}
 	if s.gaveBack(et, field, now) {
@@ -545,7 +521,7 @@ type leftEntity struct {
 	// joins says others are on the album or group items go back to. parted says
 	// those the approval left on one are on several now: by an undo that
 	// stopped, their files hold still what it first gave them all. off says they
-	// come off an album others stay on (comeOff), and one that they go back
+	// come off an album others stay on, and one that they go back
 	// under one name in one folder, which keeps them one album with no id.
 	joins, parted, off, one bool
 	// since is the fields somebody changed since on the one they are on, whose
@@ -563,7 +539,7 @@ type leftEntity struct {
 // with them as theirs, but for an id, which is one album's alone. changed says
 // there were such fields, which the snapshot then holds as they are now: once
 // the tracks have parted, nothing else would tell. joining is the items that go
-// back to an album others are on, off those that come off one (comeOff).
+// back to an album others are on, off those that come off one.
 func (l *Ingest) planLeft(ctx context.Context, snap reviewSnapshot, joining map[model.PID]bool, off []model.PID) (out []leftEntity, changed bool, err error) {
 	// Kept at the end: each album's are told by what all of them held.
 	since := make([]map[string]reviewFactDoc, len(snap.Left))
@@ -852,43 +828,21 @@ func (l *Ingest) putBackOn(ctx context.Context, snap reviewSnapshot, e leftEntit
 	if err != nil {
 		return err
 	}
-	var folds []string
-	if id := e.facts["mbid"].Value; !others && id != "" && id != now["mbid"].Value {
-		into, err := l.holding(ctx, e, id, items[0])
+	if id := e.facts["mbid"].Value; e.et == model.MergeReleaseGroup && id != "" && id != now["mbid"].Value {
+		into, err := l.groupHolding(ctx, id)
 		if err != nil {
 			return err
 		}
-		if into != "" && into != pid {
-			members, err := l.membersOf(ctx, e.et, into)
-			if err != nil {
-				return classify(err)
-			}
-			if len(members) == 0 {
-				// The songs' own has their name, and that one the release's.
-				if folds, err = l.mergeBack(ctx, e.et, pid, into); err == nil {
-					err = classify(l.lib.UnfoldEntity(ctx, e.et, folds...))
-				}
-			} else {
-				folds, err = l.mergeBack(ctx, e.et, into, pid)
-				pid, others = into, true
-			}
-			if err != nil {
-				return err
-			}
-			if now, err = l.entityFacts(ctx, e.et, pid); err != nil {
-				return err
-			}
+		if into != "" && into != pid && !others {
+			return l.mergeGroup(ctx, e, into, pid, items, words)
 		}
 	}
 	if others {
-		if err := l.putIDBack(ctx, e, pid, items, now["mbid"], words); err != nil {
-			return err
-		}
-		return l.unfoldNamed(ctx, e.et, items, now["mbid"].Value, folds)
+		return l.putIDBack(ctx, e, pid, items, now["mbid"], words)
 	}
 	// Into the files what they said, then into the catalog alone what the
-	// album held over it, which they owed as little as before. One that said
-	// something else has its own by now (stepAside).
+	// album held over it. One that said something else has its own by now
+	// (ownWords).
 	writeBack := l.unitWritable(ctx, items)
 	together := l.entitiesOf(ctx, e.et, undone)[pid]
 	otherwise := func(field, v string) bool {
@@ -906,9 +860,12 @@ func (l *Ingest) putBackOn(ctx context.Context, snap reviewSnapshot, e leftEntit
 		case own && writeBack:
 			over[field] = f
 		// One the undo left on its album has it in the files already, but for an
-		// id a detach took off (stepOff).
+		// id the edit took off with it.
 		case pid != e.was || f != now[field] || e.parted || field == "mbid" && l.idLost(ctx, e, items):
-			said[field] = f
+			if said[field] = f; f.found() && field != "mbid" {
+				// A pass that writes tags had it in the files too.
+				said[field], over[field] = entityFact{Value: f.Value, Source: model.SourceTag}, f
+			}
 		}
 	}
 	for field, own := range e.own {
@@ -919,7 +876,56 @@ func (l *Ingest) putBackOn(ctx context.Context, snap reviewSnapshot, e leftEntit
 	if err := l.putBack(ctx, e.et, pid, said, writeBack, words); err != nil {
 		return err
 	}
-	return l.makeBackEdits(ctx, e.et, pid, unowedEdits(over), words)
+	if f, ok := over["mbid"]; ok {
+		// The catalog alone had it, and no file owed it.
+		if err := l.makeBackEdits(ctx, e.et, pid, unowedEdits(map[string]entityFact{"mbid": f}), words); err != nil {
+			return err
+		}
+		delete(over, "mbid")
+	}
+	if err := l.makeBackEdits(ctx, e.et, pid, backEdits(e.et, over, false), words); err != nil || e.et != model.MergeAlbum {
+		return err
+	}
+	return l.foundAgain(ctx, pid, e.facts["mbid"].Value, over)
+}
+
+// mergeGroup makes one of the release group an undo gave items and the one that has
+// the id theirs had. The files that name it again hold them there, and no fold does.
+func (l *Ingest) mergeGroup(ctx context.Context, e leftEntity, into, from model.PID, items []model.PID, said *undoWords) error {
+	if err := l.stopHere("merge groups"); err != nil {
+		return err
+	}
+	rep, err := l.lib.Merge(ctx, e.et, into, from)
+	if err != nil {
+		return classify(err)
+	}
+	now, err := l.entityFacts(ctx, e.et, into)
+	if err != nil {
+		return err
+	}
+	if err := l.putIDBack(ctx, e, into, items, now["mbid"], said); err != nil {
+		return err
+	}
+	for _, pid := range items {
+		if it, err := l.lib.Get(ctx, pid); err != nil || l.wordsInFile(ctx, it, e.et)["mbid"] != now["mbid"].Value {
+			return classify(err)
+		}
+	}
+	if len(rep.Folds) == 0 {
+		return nil
+	}
+	return classify(l.lib.UnfoldEntity(ctx, e.et, rep.Folds...))
+}
+
+// groupHolding is the release group that holds an id, "" for none.
+func (l *Ingest) groupHolding(ctx context.Context, id string) (model.PID, error) {
+	var group model.PID
+	err := l.Reads.withHeld(ctx, func(m *heldMap) {
+		if pids := m.byGroupID[id]; len(pids) > 0 {
+			group = pids[0]
+		}
+	})
+	return group, err
 }
 
 // putIDBack writes an id into the files of items back on the album or group
@@ -993,6 +999,9 @@ func (l *Ingest) planReleaseIdentity(ctx context.Context, cand *reviewCandidateD
 		l.log.Warn("reading which album holds an approved release", "release", cand.MBID, "err", err)
 	}
 	apart := func(album model.PID) bool { return len(holders) > 0 && !slices.Contains(holders, album) }
+	put := func(it *model.ItemView) bool {
+		return join != nil && it.AlbumPID == join.album && edits.before[it.PID].AlbumPID != join.album
+	}
 	seen := map[model.PID]bool{}
 	plan := func(et model.MergeEntity, pid model.PID, album string) {
 		if pid == "" || seen[pid] {
@@ -1015,8 +1024,8 @@ func (l *Ingest) planReleaseIdentity(ctx context.Context, cand *reviewCandidateD
 			delete(want, "mbid")
 			warnings = append(warnings, l.apartWords(ctx, cand, album, join, readers))
 		}
-		has := facts["mbid"]
-		reach, ok := l.approvalReach(ctx, et, pid, edits, has.Value, want["mbid"])
+		has, id := facts["mbid"], want["mbid"]
+		reach, ok, shared := l.approvalReach(ctx, et, pid, edits, has.Value, id)
 		if !ok {
 			l.log.Info("an approved release is not recorded: other items share it", "entity", et, "pid", pid)
 			if et == model.MergeAlbum && want["mbid"] != "" {
@@ -1036,24 +1045,29 @@ func (l *Ingest) planReleaseIdentity(ctx context.Context, cand *reviewCandidateD
 		}
 		on := slices.DeleteFunc(slices.Clone(items), func(it *model.ItemView) bool { return entityOf(it, et) != pid })
 		files := sync.OnceValue(func() map[string]fileFact { return l.fileFacts(ctx, et, pid, on, edits) })
+		joined := slices.ContainsFunc(on, put)
 		// The release whose approval wrote what is replaced here.
 		release := edits.before[on[0].PID].AlbumMBID
 		before := maps.Clone(facts)
 		fields, back := map[string]string{}, map[string]entityFact{}
+		if et == model.MergeAlbum && reach == reachEmpty {
+			lacks := sharedFacts(cand)
+			writes = append(writes, entityWrite{et: et, pid: pid, name: album, facts: &lacks})
+			clear(want)
+		}
 		for field, v := range want {
+			if v == "" && shared && has.Value == id {
+				// The others' approvals of it gave what there is.
+				continue
+			}
 			f, holder := facts[field], pid
-			if field != "mbid" && et == model.MergeAlbum && f.Value == "" && f.Source == model.SourceTag {
-				if b, ok := files()[field]; ok {
+			if field != "mbid" && et == model.MergeAlbum && f.stated() {
+				if b, ok := files()[field]; ok && (f.Value == "" || f.Value == b.Value) {
 					if v != "" && !b.valid {
 						// No revert could put the file's own back.
 						continue
 					}
-					own := b.Value
-					if b.several && releaseLists(v, own) {
-						// Joined they are all kept, the first alone would not be.
-						own = v
-					}
-					before[field] = entityFact{Value: own, Source: model.SourceTag}
+					before[field] = entityFact{Value: b.Value, Source: model.SourceTag}
 					if v == "" {
 						f, holder = b.entityFact, b.left
 					}
@@ -1063,8 +1077,9 @@ func (l *Ingest) planReleaseIdentity(ctx context.Context, cand *reviewCandidateD
 				edits.agreedFacts[pid] = append(edits.agreedFacts[pid], string(et)+"."+field)
 			}
 			if !f.takes(field, v, reach) {
-				// Handed back, a value the two releases share.
-				if now[field] != facts[field] {
+				// Handed back, a value the two releases share, or the id of an album with
+				// no song of its own left whose file would lend it.
+				if now[field] != facts[field] || field == "mbid" && joined && reach == reachWhole && v != "" && files()[field].Value != v {
 					fields[field] = v
 				}
 				continue
@@ -1074,24 +1089,31 @@ func (l *Ingest) planReleaseIdentity(ctx context.Context, cand *reviewCandidateD
 				if !ok {
 					was, _ = records.fact(ctx, edits, release, et, holder, field, f)
 				}
-				if !was.empty() {
-					if now[field] != was {
-						back[field] = was
-					}
-					continue
+				if was.empty() || was.found() {
+					// Nobody's: the files' again, or the next pass's to find.
+					was = entityFact{Source: model.SourceTag}
 				}
+				if now[field] != was {
+					back[field] = was
+				}
+				continue
 			}
 			fields[field] = v
 		}
 		if len(fields)+len(back) > 0 {
 			w := snap.planEntity(et, pid, album, before, fields, back)
-			w.shared = reach == reachEmpty
+			if id := now["mbid"]; id.Value != "" && id.Source == model.SourceTag && fields["mbid"] != "" && fields["mbid"] != id.Value {
+				w.keyed = true
+				docs, none := snap.entityDocs(et, pid), ""
+				d := docs["mbid"]
+				d.Handed = &none
+				docs["mbid"] = d
+			}
 			writes = append(writes, w)
 		}
-		joined := join != nil && slices.ContainsFunc(on, func(it *model.ItemView) bool { return it.AlbumPID == join.album })
-		if reach == reachEmpty && (joined || has.Locked && has.approvals()) {
+		if shared && has.Value == id && has.Locked && has.approvals() {
 			came := slices.ContainsFunc(on, func(it *model.ItemView) bool { return entityOf(edits.before[it.PID], et) != pid })
-			snap.joinEntity(et, pid, facts, fields, files(), came, joined)
+			snap.joinEntity(et, pid, facts, fields, files(), came)
 		}
 	}
 	for _, it := range items {
@@ -1106,18 +1128,16 @@ func (l *Ingest) planReleaseIdentity(ctx context.Context, cand *reviewCandidateD
 // this one leaves standing, for the undo that finds them alone on it. What
 // that approval replaced was the first tracks', and an undo would write it
 // into these files. came says they came to it from another album: tracks
-// that were on it can carry the earlier approval's own values. all is for an
-// album the approval put them on (joinHeld), whose every value their files
-// take, whoever gave it.
-func (s *reviewSnapshot) joinEntity(et model.MergeEntity, pid model.PID, facts map[string]entityFact, writes map[string]string, files map[string]fileFact, came, all bool) {
+// that were on it can carry the earlier approval's own values.
+func (s *reviewSnapshot) joinEntity(et model.MergeEntity, pid model.PID, facts map[string]entityFact, writes map[string]string, files map[string]fileFact, came bool) {
 	for field, f := range facts {
 		own := files[field]
 		switch _, wrote := writes[field]; {
-		case wrote, f.Value == "" && (!all || own.Value == ""), !all && (!f.Locked || !f.approvals()):
+		case wrote, f.Value == "", !f.Locked, !f.approvals():
 			continue
 		case field == "type":
 			own.Value = defaultGroupType
-		case own.Value != "" && !own.valid && !all:
+		case own.Value != "" && !own.valid:
 			// The undo would write over what it cannot put back.
 			continue
 		case !own.valid:
@@ -1134,14 +1154,13 @@ func (s *reviewSnapshot) joinEntity(et model.MergeEntity, pid model.PID, facts m
 
 // fileFact is a field of an album or group as the files of an approval's
 // tracks say it, where they do: as the catalog stores it, or not valid where
-// it takes no such value from an edit, as a country of "US & Europe".
-// several says a file has more values than this first one. left is the album
-// or group the tracks came from: where another than they are on holds the same
+// it takes no such value from an edit, as a country of "US & Europe". left is the
+// album or group the tracks came from: where another than they are on holds the same
 // value from an earlier approval, the value is attributed so.
 type fileFact struct {
 	entityFact
-	valid, several bool
-	left           model.PID
+	valid bool
+	left  model.PID
 }
 
 // fileFacts reads what the items' own files say of the album or group they
@@ -1160,21 +1179,23 @@ func (l *Ingest) fileFacts(ctx context.Context, et model.MergeEntity, pid model.
 			// Gone where the tracks were all it had.
 			held, _ = l.entityFacts(ctx, et, left)
 		}
-		for _, field := range []string{"mbid", "barcode", "label", "catalog_number", "media", "country"} {
+		for _, field := range []string{"mbid", "barcode", "label", "catalog_number", "country"} {
 			key, ok := meta.EntityFieldTagKey(et, field)
-			if field == "media" && et == model.MergeAlbum {
-				// Read into the album, and never written from it.
-				key, ok = string(tag.Media), true
-			}
 			vals, has := doc.Get(tag.Key(key))
-			if _, found := out[field]; found || !ok || !has || len(vals) == 0 || strings.TrimSpace(vals[0]) == "" ||
-				field == "mbid" && idOf(strings.TrimSpace(vals[0])) == "" {
+			if _, found := out[field]; found || !ok || !has || len(vals) == 0 {
 				continue
 			}
-			f := fileFact{several: len(vals) > 1, left: left}
+			own := strings.TrimSpace(vals[0])
+			if field == "label" || field == "catalog_number" {
+				own = model.JoinEditionValues(vals)
+			}
+			if own == "" || field == "mbid" && idOf(own) == "" {
+				continue
+			}
+			f := fileFact{left: left}
 			f.Source = model.SourceTag
-			if f.Value, f.valid = model.NormalizeIdentifierField(field, strings.TrimSpace(vals[0])); !f.valid {
-				f.Value = strings.TrimSpace(vals[0])
+			if f.Value, f.valid = model.NormalizeIdentifierField(field, own); !f.valid {
+				f.Value = own
 			}
 			if h := held[field]; h.Value == f.Value && h.Locked && h.approvals() {
 				f.entityFact = h
@@ -1211,7 +1232,7 @@ func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDo
 		}
 		c, key := found[pid], identity.MatchKey(name)
 		if c == nil {
-			was := snap.CreditedAttr[string(pid)].Name
+			was := snap.CreditedAs[string(pid)]
 			c = &credited{name: name, renamed: was != "" && identity.MatchKey(was) != key}
 			found[pid] = c
 			artists = append(artists, pid)
@@ -1263,6 +1284,11 @@ func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDo
 			return e.Type == model.MergeArtist && e.PID == string(pid)
 		})
 		if len(c.ids) == 1 && have.Value == c.ids[0] {
+			if _, held := snap.factDoc(model.MergeArtist, pid, "mbid"); !held && !has(snap.CreditedAs, string(pid)) && have.Locked && have.approvals() {
+				// Another approval's, which these songs came to credit: the last of
+				// them taken back takes it off.
+				snap.entityDocs(model.MergeArtist, pid)["mbid"] = reviewFactDoc{Source: model.SourceTag, Applied: have.Value, Joined: true}
+			}
 			continue
 		}
 		if c.renamed && have.Value != "" && have.approvals() {
@@ -1278,15 +1304,19 @@ func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDo
 }
 
 // writeReleaseIdentity records what is planned of the release and the
-// artist ids, locked, and writes what a file carries into the unit's files
-// (an artist's id is the catalog's alone), but on an album or group other tracks
-// share fills the catalog alone, and their files owe it nothing. A field the
+// artist ids, locked, and writes what a file carries into the unit's files. An
+// artist's id goes into every file crediting them, so the catalog alone has that of
+// one whom others credit too, and it takes all of them first: a file lists an id for
+// everybody it credits or for nobody. An album other tracks share takes what it lacks
+// as found by the id it holds, which no file owes. A field the
 // write misses keeps the snapshot doc it had before. An id another entity
 // already holds costs that id alone. That, a file the write missed, and an
 // entity that took nothing are named in the warnings, but for a song gone from
-// disk, and an id one file keeps out of them all once.
-func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite, order []model.PID, snap *reviewSnapshot, readers decisionReaders) []decisionWarning {
-	var warnings []decisionWarning
+// disk, an id one file keeps out of them all once, and an artist's that a file
+// cannot list for want of another's.
+func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite, edits approvalEdits, snap *reviewSnapshot, readers decisionReaders) (warnings []decisionWarning, failed map[model.PID]bool) {
+	order := edits.order
+	failed = map[model.PID]bool{}
 	said := map[decisionWarning]bool{}
 	warn := func(w decisionWarning) {
 		if !said[w] {
@@ -1296,6 +1326,34 @@ func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite,
 	}
 	writeBack := len(writes) > 0 && l.unitWritable(ctx, order)
 	idOut := false
+	// unwritten reports an edit that stands in the catalog, and says which files missed it.
+	unwritten := func(w entityWrite, err error) bool {
+		wbe, ok := errors.AsType[*waxbin.WriteBackError](err)
+		if !ok {
+			return false
+		}
+		failed[w.pid] = true
+		for _, f := range wbe.Failures {
+			if idKey(f.Key) {
+				if !idOut {
+					warn(l.idsOutWords(ctx, w.name, order, f.Reason, readers))
+				}
+				idOut = true
+				continue
+			}
+			if f.Key == meta.ArtistIDTagKey || f.Key == meta.AlbumArtistIDTagKey {
+				l.log.Info("an approved artist's id is not in a file", "artist", w.pid, "file", f.FilePID, "why", f.Reason)
+				continue
+			}
+			warn(readers.word(func(reader *UserCtx) string {
+				if !l.mayReadFailure(ctx, reader, f) {
+					return ""
+				}
+				return l.writeBackWarning(reader, f)
+			}))
+		}
+		return true
+	}
 	write := func(w entityWrite, e factEdit) {
 		idHeld, err := l.editFacts(ctx, w.et, w.pid, e.fields, e.opts)
 		if idHeld {
@@ -1312,22 +1370,7 @@ func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite,
 		if err = l.pastGone(ctx, w.et, w.pid, err); err == nil {
 			return
 		}
-		if wbe, ok := errors.AsType[*waxbin.WriteBackError](err); ok {
-			for _, f := range wbe.Failures {
-				if idKey(f.Key) {
-					if !idOut {
-						warn(l.idsOutWords(ctx, w.name, order, f.Reason, readers))
-					}
-					idOut = true
-					continue
-				}
-				warn(readers.word(func(reader *UserCtx) string {
-					if !l.mayReadFailure(ctx, reader, f) {
-						return ""
-					}
-					return l.writeBackWarning(reader, f)
-				}))
-			}
+		if unwritten(w, err) {
 			return
 		}
 		snap.unplanEntity(w, slices.Collect(maps.Keys(e.fields))...)
@@ -1339,24 +1382,72 @@ func (l *Ingest) writeReleaseIdentity(ctx context.Context, writes []entityWrite,
 		warn(l.errorWarning(readers, w.name+what, classify(err)))
 	}
 	for _, w := range writes {
-		if w.shared {
-			facts := map[string]entityFact{}
-			for field, v := range w.fields {
-				facts[field] = entityFact{Value: v, Source: model.SourceEnrichment, Provider: reviewMatchProvider, Locked: true}
+		if w.keyed {
+			if err := l.unkey(ctx, w, writeBack); err != nil {
+				l.log.Warn("taking the release its files gave an album off it", "entity", w.et, "pid", w.pid, "err", err)
 			}
-			for _, e := range unowedEdits(facts) {
-				write(w, e)
+		}
+		if w.facts != nil {
+			if _, err := l.lib.ApplyAlbumFacts(ctx, w.pid, *w.facts); err != nil {
+				l.log.Warn("filling in an album that holds an approved release", "pid", w.pid, "err", err)
+				warn(l.errorWarning(readers, w.name+": the release's details were not recorded: ", classify(err)))
 			}
 			continue
 		}
+		into := writeBack && w.et != model.MergeArtist
 		if len(w.fields) > 0 {
-			write(w, factEdit{w.fields, entityEditAs(model.SourceEnrichment, reviewMatchProvider, true, writeBack)})
+			write(w, factEdit{w.fields, entityEditAs(model.SourceEnrichment, reviewMatchProvider, true, into)})
 		}
-		for _, e := range l.backEdits(ctx, w.et, w.pid, w.back, writeBack) {
+		for _, e := range backEdits(w.et, w.back, into) {
 			write(w, e)
 		}
 	}
-	return warnings
+	paid := map[model.PID]bool{}
+	for _, w := range writes {
+		if !writeBack || w.et != model.MergeArtist || paid[w.pid] {
+			continue
+		}
+		paid[w.pid] = true
+		others, err := l.entityHoldsOthers(ctx, w.et, w.pid, edits.moved())
+		if err == nil && !others {
+			err = l.payArtistID(ctx, w.pid)
+		}
+		if err != nil && !unwritten(w, err) {
+			l.log.Warn("writing an approved artist's id into the files", "artist", w.pid, "err", err)
+		}
+	}
+	return warnings, failed
+}
+
+// payArtistID makes the edit of the id an artist has, or has none of, again for the
+// files crediting them.
+func (l *Ingest) payArtistID(ctx context.Context, pid model.PID) error {
+	facts, err := l.entityFacts(ctx, model.MergeArtist, pid)
+	if err != nil {
+		return err
+	}
+	e := factEdits(map[string]entityFact{"mbid": facts["mbid"]}, true)[0]
+	_, err = l.lib.EditEntity(ctx, model.MergeArtist, pid, e.fields, e.opts)
+	return err
+}
+
+// unkey takes an id that its files gave an album or group off it, ahead of another:
+// it is keyed by the first, and that release's own rip would land there later. Its
+// files lose it with that, also where one that is gone keeps the other out of them all.
+// Sent with another field, the clear is refused where it would make one of the album
+// and another of its names, which then stays keyed as it is.
+func (l *Ingest) unkey(ctx context.Context, w entityWrite, writeBack bool) error {
+	facts, err := l.entityFacts(ctx, w.et, w.pid)
+	if err != nil {
+		return err
+	}
+	beside := map[model.MergeEntity]string{model.MergeAlbum: "country", model.MergeReleaseGroup: "type"}[w.et]
+	_, err = l.lib.EditEntity(ctx, w.et, w.pid, map[string]string{"mbid": "", beside: facts[beside].Value},
+		waxbin.EntityEditOptions{Force: true, Source: model.SourceTag, WriteBack: writeBack})
+	if _, partly := errors.AsType[*waxbin.WriteBackError](err); partly || waxerr.Is(err, waxerr.CodeConflict) {
+		return nil
+	}
+	return classify(err)
 }
 
 // unplanEntity puts fields of an entity's snapshot doc back as they were
@@ -1380,27 +1471,6 @@ func (s *reviewSnapshot) unplanEntity(w entityWrite, fields ...string) {
 	if len(docs) == 0 {
 		s.Entities = slices.Delete(s.Entities, i, i+1)
 	}
-}
-
-// artistIDAttrs is the attribution of each id the artists hold, keyed as
-// artists is, for those holding one: a scan's where no row records it.
-func (l *Ingest) artistIDAttrs(ctx context.Context, artists map[string]string) map[string]artistIDAttr {
-	out := map[string]artistIDAttr{}
-	for a, id := range artists {
-		if id == "" {
-			continue
-		}
-		attr := artistIDAttr{Source: string(model.SourceTag)}
-		if facts, err := l.entityFacts(ctx, model.MergeArtist, model.PID(a)); err == nil {
-			f := facts["mbid"]
-			attr = artistIDAttr{Source: string(f.Source), Provider: f.Provider, Locked: f.Locked}
-		}
-		if info, err := l.lib.EntityByPID(ctx, read.EntityArtist, model.PID(a)); err == nil && info != nil {
-			attr.Name = info.Name
-		}
-		out[a] = attr
-	}
-	return out
 }
 
 // entityHoldsOthers reports whether an album or release group has
@@ -1434,10 +1504,10 @@ func (l *Ingest) entityHoldsOthers(ctx context.Context, et model.MergeEntity, pi
 // coverStanding is the front a track has, as the cover of an approved release
 // meets it. rank is what a cover must better: one an approval of another
 // release put there counts as none, and one of this release's by what it is
-// of. approvals says an approval put it there, and small that the archive's
-// large picture of the same rank betters it. kept is a front no approval's
-// goes over: a person's, on the track or its album, and a file's own. bare is
-// a download's picture or none.
+// of. approvals says it is an approval's, by whose lock it is under, and small
+// that the archive's large picture of the same rank betters it. kept is a front
+// no approval's goes over: a person's, on the track or its album, and a file's
+// own. bare is a download's picture or none.
 type coverStanding struct {
 	model.ArtRoleInfo
 	rank                         int
@@ -1461,11 +1531,8 @@ func (l *Ingest) coverStands(ctx context.Context, r releaseAsk, it *model.ItemVi
 	}
 	s := coverStanding{ArtRoleInfo: own, rank: artRankNone}
 	if own.SourceHash != "" && own.Source == model.SourceEnrichment {
-		put, err := l.db.ApprovalArt(ctx, string(it.PID))
-		if err != nil && !errors.Is(err, wdb.ErrNotFound) {
-			return s, err
-		}
-		s.approvals = put == own.SourceHash || doc.gave(own.SourceHash)
+		by := reviewAttribution{Source: own.LockSource, Provider: own.LockProvider}
+		s.approvals = by == approvalHolder || !own.Locked && doc.gave(own.SourceHash)
 	}
 	switch {
 	case s.approvals:
@@ -1480,6 +1547,10 @@ func (l *Ingest) coverStands(ctx context.Context, r releaseAsk, it *model.ItemVi
 		s.rank = artRankHeld
 	case own.SourceHash != "" || !owed:
 		s.rank = l.frontArtRank(ctx, ref, false)
+		if s.rank == artRankRelease && own.SourceHash != "" && !archiveCoverOf(own.Attribution, r.mbid) {
+			// Another release's, unpinned or fetched by hand, is no match by this one.
+			s.rank = artRankGroup
+		}
 	}
 	s.kept = s.rank == artRankFile || !s.approvals && s.rank <= artRankRelease
 	s.bare = !s.approvals && s.rank >= artRankDownload
@@ -1667,7 +1738,8 @@ func (l *Ingest) keepApprovalFront(ctx context.Context, entryID string, w approv
 		}
 		write.kept = kept
 		prior.Had, prior.Format, prior.Source, prior.Provider, prior.SourceURL = true, format, a.Source, a.Provider, a.SourceURL
-		prior.Locked, prior.Approval, prior.Placeholder = w.Locked, w.approvals, placeholder
+		prior.Locked, prior.LockedBy = w.Locked, reviewAttribution{Source: w.LockSource, Provider: w.LockProvider}
+		prior.Placeholder = placeholder
 	}
 	snap.Covers[string(pid)] = prior
 	return write, true
@@ -1737,18 +1809,13 @@ func (l *Ingest) writeApprovalArt(ctx context.Context, writes []approvalCoverWri
 }
 
 // putApprovalFront puts a cover on a track in the catalog alone, its file
-// owing it, and records it as an approval's. It is locked: the reviewer chose
-// it, and the lock keeps the catalog's enrichment pass off it.
+// owing it. It is locked: the reviewer chose it, and the lock keeps the catalog's
+// enrichment pass off it and says that it is an approval's, whatever source it
+// is from.
 func (l *Ingest) putApprovalFront(ctx context.Context, w approvalWant, front *fetchedFront) error {
 	opts := front.opts
-	opts.Lock, opts.Force = model.LockOn, w.Locked
-	if err := l.lib.SetItemArt(ctx, w.it.PID, model.ArtRoleFront, front.raw, opts); err != nil {
-		return err
-	}
-	if err := l.db.RecordApprovalArt(ctx, string(w.it.PID), art.Hash(front.raw)); err != nil {
-		l.log.Warn("recording an approval's cover", "item", w.it.PID, "err", err)
-	}
-	return nil
+	opts.Lock, opts.LockBy, opts.Force = model.LockOn, approvalHolder.holder(), w.Locked
+	return l.lib.SetItemArt(ctx, w.it.PID, model.ArtRoleFront, front.raw, opts)
 }
 
 // keptCoverPath is where an approval keeps the front it replaced on pid.
@@ -1758,7 +1825,7 @@ func (l *Ingest) keptCoverPath(entryID string, pid model.PID) string {
 
 // revertApprovalCovers puts back the fronts an approval replaced, each as it
 // was, or removes the one it gave an item that had none. A front that
-// changed since the approval is left as it is. One that cannot be put back
+// changed since the approval, or that a person pinned, is left as it is. One that cannot be put back
 // is said, the field revert standing already. It fails where the catalog
 // cannot be read or written.
 func (l *Ingest) revertApprovalCovers(ctx context.Context, entryID string, snap reviewSnapshot, pids []model.PID, said *undoWords) error {
@@ -1776,15 +1843,14 @@ func (l *Ingest) revertApprovalCovers(ctx context.Context, entryID string, snap 
 			return classify(err)
 		}
 		name := filepath.Base(string(it.Path))
-		prov, err := l.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid}, model.ArtRoleFront)
-		if err != nil && KindOf(classify(err)) != KindNotFound {
-			return classify(err)
+		own, err := l.Editor.frontSlot(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid})
+		if err != nil {
+			return err
 		}
-		if err != nil || prov.Level != model.ArtTrack || !c.gave(prov.SourceHash) {
+		if lockedByPerson(own.Locked, own.LockSource) || !c.gave(own.SourceHash) {
 			l.log.Info("reverting an approval's cover: the front changed since; left as it is", "item", pid)
 			continue
 		}
-		c.Applied = prov.SourceHash
 		// Set by hand since, on the album the approval left the song on, it is the
 		// song's as well.
 		if slices.ContainsFunc(snap.Stood, func(e reviewEntityDoc) bool { return e.Type == model.MergeAlbum && e.PID == string(it.AlbumPID) }) {
@@ -1805,7 +1871,7 @@ func (l *Ingest) revertApprovalCovers(ctx context.Context, entryID string, snap 
 		var data []byte
 		opts := waxbin.ArtEditOptions{Lock: model.LockOff, Force: true, WriteBack: writeBack && len(it.Path) > 0}
 		if c.Locked {
-			opts.Lock = model.LockOn
+			opts.Lock, opts.LockBy = model.LockOn, c.LockedBy.holder()
 		}
 		if c.Had {
 			if data, err = os.ReadFile(l.keptCoverPath(entryID, pid)); err != nil {
@@ -1831,7 +1897,6 @@ func (l *Ingest) revertApprovalCovers(ctx context.Context, entryID string, snap 
 		if c.Had && c.Placeholder {
 			l.remarkPlaceholder(ctx, pid)
 		}
-		l.reRecordApprovalFront(ctx, pid, c)
 	}
 	return nil
 }
@@ -1858,11 +1923,7 @@ func (l *Ingest) albumCoverByHand(ctx context.Context, it *model.ItemView) (*fet
 func (l *Ingest) giveAlbumCover(ctx context.Context, it *model.ItemView, cover *fetchedFront, writeBack bool) error {
 	opts := cover.opts
 	opts.Lock, opts.Force, opts.WriteBack = model.LockOff, true, writeBack && len(it.Path) > 0
-	err := l.lib.SetItemArt(ctx, it.PID, model.ArtRoleFront, cover.raw, opts)
-	if _, partly := errors.AsType[*waxbin.WriteBackError](err); err != nil && !partly {
-		return err
-	}
-	return errors.Join(err, l.db.ForgetApprovalArt(ctx, string(it.PID)))
+	return l.lib.SetItemArt(ctx, it.PID, model.ArtRoleFront, cover.raw, opts)
 }
 
 // coverWarnings names to each of readers the files of an item that did not
@@ -1942,6 +2003,12 @@ func (l *Ingest) revertEntity(ctx context.Context, snap reviewSnapshot, e review
 			return classify(err)
 		}
 		others = !slices.ContainsFunc(on, hasCopy)
+		if began := slices.ContainsFunc(snap.Left, func(d reviewEntityDoc) bool { return d.Type == e.Type && d.PID == e.PID }); !others && snap.Join != "" && !began {
+			// They only joined it, and come off below. One in the trash is still its own.
+			if others, err = l.othersOn(ctx, e.Type, pid, pids); err != nil {
+				return err
+			}
+		}
 	}
 	if others {
 		l.log.Info("reverting an approved release: other items share it; left as it is", "entity", e.Type, "pid", e.PID)
@@ -1959,21 +2026,6 @@ func (l *Ingest) remarkPlaceholder(ctx context.Context, pid model.PID) {
 	}
 	if err != nil {
 		l.log.Warn("marking a reverted approval's thumbnail a placeholder", "item", pid, "err", err)
-	}
-}
-
-// reRecordApprovalFront records a restored front that an earlier
-// approval wrote as that approval's again, and forgets the reverted one.
-func (l *Ingest) reRecordApprovalFront(ctx context.Context, pid model.PID, c reviewCoverDoc) {
-	err := l.db.DropApprovalArt(ctx, string(pid), c.Applied)
-	if err == nil && c.Had && c.Approval {
-		var prov *model.ArtProvenance
-		if prov, err = l.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: pid}, model.ArtRoleFront); err == nil {
-			err = l.db.RecordApprovalArt(ctx, string(pid), prov.SourceHash)
-		}
-	}
-	if err != nil {
-		l.log.Warn("recording a reverted approval's cover", "item", pid, "err", err)
 	}
 }
 

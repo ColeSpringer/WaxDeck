@@ -271,6 +271,13 @@ String? _invalidRequest(AppLocalizations l, WaxDeckApiException e) =>
         'cue-rip' => l.errorCueRipDelete,
         'incompatible-schema' => l.errorIncompatibleBackup,
         'list-too-long' => l.errorListTooLong,
+        'detach-folded' => l.errorDetachFolded,
+        'detach-no-album' => l.errorDetachNoAlbum,
+        'detach-no-id' => l.errorDetachNoId,
+        'detach-not-track' => l.errorDetachNotTrack,
+        'detach-own-tags' => l.errorDetachOwnTags,
+        'detach-strip-owed' => l.errorDetachStripOwed,
+        'detach-unmoved' => l.errorDetachUnmoved,
         _ => null,
       };
 

@@ -54,11 +54,24 @@ Rules are groups of conditions. A group matches ALL of its children or
 ANY of them, and groups nest, so "music AND (rating at least 80 OR
 starred)" is three rows and one nested group. Fields cover the catalog
 (title, artist, composer, album, genre, year, duration, codec, added
-date, the file's path, MusicBrainz ids), the spoken-word dimensions
-(show, season, published date, author, narrator, series), your own
-listening state (starred, rating, play count, played, finished, last
-played), and every custom tag as `tag.KEY`. Listening state is per
-user, and a smart playlist reads its owner's.
+date, the file's path, MusicBrainz ids), the people a file credits
+(producer, lyricist, writer, arranger, conductor, performer, engineer,
+mixer, DJ mixer, remixer), when the music came out (year and release
+date for your edition, original year and original date for the first),
+the medium of a track's disc, its advisory (explicit, clean or not
+marked), the spoken-word dimensions (show, season, published date,
+author, narrator, series), your own listening state (starred, rating,
+play count, played, finished, last played), and every custom tag as
+`tag.KEY`. Listening state is per user, and a smart playlist reads its
+owner's.
+
+An artist, album artist, composer, genre or credit rule is asked of
+each name of several, so "genre is Rock" finds a track tagged "Rock;
+Dub" and not "Punk Rock". A release date or original date is a year, a
+month or a day, compared as written: "starts with 2019" finds all of
+2019, while "is 2019" finds only a date that says no more than the
+year, and a range ending at 1989 stops before 1989-05. The year fields
+are the ones for decades and for "2019 or later".
 
 Sort keys and a member limit turn rules into charts: "my 25 most
 played this collection" is one condition, one sort, one limit. The
@@ -95,16 +108,19 @@ writes one back out. The conversion is the catalog's own, so the two
 servers agree about what a field means rather than drifting apart as
 either gains one.
 
-Most fields keep their name. The rest map onto the rule's own: `loved`
-is `starred`, `duration` is `durationMs`, `filepath` is `relPath` (the
-path under the library's root, which is what Navidrome keeps),
-`catalognumber` is `albumCatalogNumber`, the three `mbz_*` ids for a
-recording, an album and a release group are `recordingMbid`,
-`albumMbid` and `releaseGroupMbid`, and the dates `dateadded`,
-`lastplayed` and `dateloved` are `addedAt`, `lastPlayedAt` and
-`starredAt`. A document an older WaxDeck exported calls the star
-`starred`, which is not NSP's name for it, so the import reports it as
-a field it cannot read: rename it to `loved`.
+Most fields keep their name. The rest map onto the rule's own:
+Navidrome's `year` and `date` are when the music first came out, so they
+are `originalYear` and `originalDate`; `explicitstatus` is `advisory`
+and `djmixer` is `djMixer`; `loved` is `starred`, `duration` is
+`durationMs`, `filepath` is `relPath` (the path under the library's
+root, which is what Navidrome keeps), `catalognumber` is
+`albumCatalogNumber`, the three `mbz_*` ids for a recording, an album
+and a release group are `recordingMbid`, `albumMbid` and
+`releaseGroupMbid`, and the times `dateadded`, `lastplayed` and
+`dateloved` are `addedAt`, `lastPlayedAt` and `starredAt`. A document an
+older WaxDeck exported calls the star `starred`, which is not NSP's name
+for it, so the import reports it as a field it cannot read: rename it to
+`loved`.
 
 `rating` and `duration` are rescaled rather than copied: Navidrome rates
 0 to 5 where the catalog rates 0 to 100, and counts seconds where a rule
@@ -116,19 +132,22 @@ is refused rather than written as a value Navidrome cannot mean.
 
 That is the rule for both directions by default: **anything that cannot
 be said exactly refuses the whole document, naming every part that
-stopped it.** Half a rule is a different playlist, so nothing is
-quietly dropped. On import that covers fields the catalog has no answer
-for (`bitrate`, `size`, the artist `mbz_*` ids, and the rest),
+stopped it.** Half a rule is a different playlist, so nothing is quietly
+dropped. On import that covers fields the catalog has no answer for
+(`bitrate`, `size`, the artist `mbz_*` ids, and the rest),
 `limitPercent` and any other unrecognised top-level key (including a
 typo for `all`, which would otherwise import as a rule over your whole
-library), `inPlaylist`, and every date comparison but a window of days
-back (`inTheLast`, `notInTheLast`), since NSP's naive local dates have
-no faithful reading against stored instants. On export it covers what
-the catalog can say and NSP cannot, which is more: every negation but
-`notContains`, `gte` and `lte`, `isPresent` and `isMissing` on a field
-Navidrome never leaves empty, a date compared other than by a window of
-days, custom `tag.KEY` fields, the budget limit modes, and the fields
-NSP does not carry at all.
+library), `inPlaylist`, and every comparison of `dateadded`,
+`lastplayed` or `dateloved` but a window of days back (`inTheLast`,
+`notInTheLast`), since NSP's naive local dates have no faithful reading
+against stored instants. On export it covers what the catalog can say
+and NSP cannot, which is more: every negation but `notContains`, `gte`
+and `lte`, `isPresent` and `isMissing` on a field Navidrome never leaves
+empty, a time compared other than by a window of days, custom `tag.KEY`
+fields, the budget limit modes, and the fields NSP does not carry at
+all. Your edition's year and release date are among those last: an
+exported file can say only when the music first came out, so build the
+rule on original year or original date to carry it.
 
 **A rule sorted on more than one term is one of them.** NSP orders on a
 single `sort`, so a playlist ordered by play count and then by title
@@ -156,8 +175,9 @@ keeps) when something is. A damaged document (both an `all` and an
 a partial import of it would drop what somebody wrote without saying so.
 A condition the rule editor would not save as written counts as a part
 WaxDeck cannot read too: an operator its field does not take
-(`contains` on `year`, `gt` on `title`), a value of the wrong type, a
-window past 100000 days, or an `offset`, which a rule does not hold.
+(`contains` on `year`, `gt` on `title` or `date`), a value of the wrong
+type, a window past 100000 days, or an `offset`, which a rule does not
+hold.
 The document's `public` sets the **Shared with everyone** switch, which
 decides; the new playlist opens when it is made. Through the API,
 `POST /playlists/nsp/report` says what a document would lose and what a
@@ -593,11 +613,11 @@ are kept, and an account holds up to 1000 bookmarks; those on items
 hidden from you for now (a library or content setting) are kept without
 counting, up to 1000 more, the oldest let go past that.
 
-Song and album rows carry the OpenSubsonic `explicitStatus` advisory -
-episodes from their feed's declared flag (their show's counts too),
-music from an `ITUNESADVISORY` tag asserting explicit, albums from any
-flagged member - emitted only in the positive direction, so an absent
-value means unasserted, never clean. `getOpenSubsonicExtensions`
+Song and album rows carry the OpenSubsonic `explicitStatus` advisory: a
+song's is `explicit` or `clean` as it is marked, an album's `explicit`
+where a song on it is and else `clean` where one is, and an episode's
+`explicit` where its feed or its show's says so. An absent value means
+nobody said. `getOpenSubsonicExtensions`
 advertises `apiKeyAuthentication`, `formPost`, `sonicSimilarity` and,
 on a server running the streaming engine, `transcodeOffset`, all real,
 and `tokenInfo` names the account an API key belongs to. Podcasts are

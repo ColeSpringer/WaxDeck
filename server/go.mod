@@ -34,7 +34,7 @@ require (
 
 require (
 	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
-	github.com/colespringer/waxbin v0.0.0-20261219160705-378ad58b452c
+	github.com/colespringer/waxbin v0.0.0-20261231211538-98601d135c8f
 	github.com/colespringer/waxflow v0.0.0-20261224151604-a9e259607574
 	github.com/colespringer/waxflow/cli v0.0.0-20261224151604-a9e259607574 // indirect
 	github.com/colespringer/waxlabel v1.15.0

@@ -110,23 +110,30 @@ abstract interface class PlaylistsApi {
   ///
   /// Fields map onto the rule vocabulary (`GET /playlists/rule-fields`)
   /// whatever their case: `title`, `album`, `artist`, `albumartist`,
-  /// `composer`, `genre`, `year`, `bpm`, `tracknumber`, `discnumber`, `rating`
-  /// and `playcount` to the fields of the same name; `loved` to `starred`,
-  /// `duration` to `durationMs`, `filepath` to `relPath`, `catalognumber` to
-  /// `albumCatalogNumber`, and `mbz_recording_id`, `mbz_album_id` and
-  /// `mbz_release_group_id` to `recordingMbid`, `albumMbid` and
-  /// `releaseGroupMbid`; the dates `dateadded`, `lastplayed` and `dateloved` to
-  /// `addedAt`, `lastPlayedAt` and `starredAt`.
+  /// `composer`, `lyricist`, `arranger`, `conductor`, `performer`, `producer`,
+  /// `engineer`, `mixer`, `remixer`, `genre`, `bpm`, `tracknumber`,
+  /// `discnumber`, `rating` and `playcount` to the fields of the same name
+  /// (`djmixer` to `djMixer`); `year` to `originalYear` and `date` to
+  /// `originalDate`, since Navidrome's are when the music first came out;
+  /// `explicitstatus` to `advisory` (`e` is `explicit`, `c` is `clean`, empty
+  /// stays empty); `loved` to `starred`, `duration` to `durationMs`, `filepath`
+  /// to `relPath`, `catalognumber` to `albumCatalogNumber`, and
+  /// `mbz_recording_id`, `mbz_album_id` and `mbz_release_group_id` to
+  /// `recordingMbid`, `albumMbid` and `releaseGroupMbid`; the times
+  /// `dateadded`, `lastplayed` and `dateloved` to `addedAt`, `lastPlayedAt` and
+  /// `starredAt`.
   ///
   /// `rating` is **rescaled** from NSP's 0 to 5 stars onto WaxDeck's 0 to 100,
   /// and `duration` from seconds onto milliseconds. `loved` is a boolean,
-  /// compared with `is` and `isNot` only.
+  /// compared with `is` and `isNot` only, and so is `explicitstatus`. `date`
+  /// holds a year, a month or a day and takes `is`, `isNot`, `startsWith`,
+  /// `before`, `after` and `inTheRange`.
   ///
   /// `notContains` imports as a `not` node wrapping `contains`. `isMissing` and
   /// `isPresent` take a boolean (`isMissing: false` is `isPresent`) and cross
-  /// only on `album`, `artist`, `albumartist`, `composer`, `genre`, `bpm`,
-  /// `catalognumber` and the three `mbz_*` ids. Every other operator has a
-  /// WaxDeck spelling of the same name.
+  /// only on `album`, `artist`, `albumartist`, `composer`, the roles above,
+  /// `genre`, `bpm`, `catalognumber`, `explicitstatus` and the three `mbz_*`
+  /// ids. Every other operator has a WaxDeck spelling of the same name.
   ///
   /// Mapping is **all-or-nothing** by default. A field, an operator, or a
   /// top-level key with no faithful counterpart rejects the whole document,
@@ -134,12 +141,13 @@ abstract interface class PlaylistsApi {
   /// something else. That covers fields the catalog has no answer for
   /// (`bitrate`, `size`, the artist `mbz_*` ids, and the rest), `limitPercent`
   /// and any other unrecognised top-level key, `inPlaylist`/`notInPlaylist`,
-  /// and every operator but `inTheLast` and `notInTheLast` on the dates, whose
-  /// naive local dates have no faithful reading against the catalog's stored
-  /// instants. It also covers what a rule would not save as written: an
-  /// `offset`, an operator the field does not take (`contains` on `year`, `gt`
-  /// on `title`), a value of the wrong type, and a window past 100000 days.
-  /// `sort: random` maps to the random limit mode and needs a positive `limit`.
+  /// and every operator but `inTheLast` and `notInTheLast` on the times
+  /// (`dateadded`, `lastplayed`, `dateloved`), whose naive local dates have no
+  /// faithful reading against the catalog's stored instants. It also covers
+  /// what a rule would not save as written: an `offset`, an operator the field
+  /// does not take (`contains` on `year`, `gt` on `title` or `date`), a value
+  /// of the wrong type, and a window past 100000 days. `sort: random` maps to
+  /// the random limit mode and needs a positive `limit`.
   ///
   /// `partial=true` accepts the loss instead: the unmappable parts are dropped
   /// and what is left becomes the rule. Still refused when nothing survives,
@@ -284,22 +292,25 @@ abstract interface class PlaylistsApi {
   /// than written as a document that means something else.
   ///
   /// NSP cannot say a `not` other than `notContains`, `gte`, `lte`, `isPresent`
-  /// and `isMissing` beyond `album`, `artist`, `albumArtist`, `composer`,
-  /// `genre`, `bpm`, `albumCatalogNumber` and the MusicBrainz ids, a date
-  /// compared other than by `inTheLast` or `notInTheLast`, the `minutes` and
-  /// `megabytes` limit modes, a pinned random seed, a rating in part stars, a
-  /// `durationMs` in part milliseconds, or a second sort term.
+  /// and `isMissing` beyond `album`, `artist`, `albumArtist`, `composer`, the
+  /// roles from `lyricist` to `remixer` but `writer`, `genre`, `bpm`,
+  /// `albumCatalogNumber`, `advisory` and the MusicBrainz ids, a time compared
+  /// other than by `inTheLast` or `notInTheLast`, the `minutes` and `megabytes`
+  /// limit modes, a pinned random seed, a rating in part stars, a `durationMs`
+  /// in part milliseconds, or a second sort term.
   ///
   /// Nor the fields `mediaType`, `state`, `source`, `container`, `codec`,
   /// `path`, `podcast`, `author`, `narrator`, `series`, `season`,
-  /// `publishedAt`, `updatedAt`, `played`, `finished`, `playlist`,
-  /// `albumBarcode`, `albumLabel`, `albumMedia`, `albumCountry` and `tag.KEY`.
+  /// `publishedAt`, `updatedAt`, `played`, `finished`, `playlist`, `year`,
+  /// `releaseDate`, `writer`, `discMedia`, `albumBarcode`, `albumLabel`,
+  /// `albumMedia`, `albumCountry` and `tag.KEY`.
   ///
-  /// `rating` is written in stars and `durationMs` in seconds; `starred`
-  /// travels as `loved`, `addedAt` as `dateadded`, `lastPlayedAt` as
-  /// `lastplayed`, `starredAt` as `dateloved`, `relPath` as `filepath`,
-  /// `albumCatalogNumber` as `catalognumber` and the three MusicBrainz ids as
-  /// `mbz_*`.
+  /// `rating` is written in stars and `durationMs` in seconds; NSP's `year` and
+  /// `date` are written from `originalYear` and `originalDate`,
+  /// `explicitstatus` from `advisory`; `starred` travels as `loved`, `addedAt`
+  /// as `dateadded`, `lastPlayedAt` as `lastplayed`, `starredAt` as
+  /// `dateloved`, `relPath` as `filepath`, `albumCatalogNumber` as
+  /// `catalognumber` and the three MusicBrainz ids as `mbz_*`.
   ///
   /// `partial=true` drops what NSP cannot say and writes the rest; still
   /// refused when nothing survives, since that matches the whole library. Read

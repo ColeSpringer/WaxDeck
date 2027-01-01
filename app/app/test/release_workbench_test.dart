@@ -1008,6 +1008,41 @@ void main() {
     expect(_byId(SemanticsIds.workbenchBulkPane), findsNothing);
   });
 
+  testWidgets('the bulk form says which medium the checked tracks are on', (
+    tester,
+  ) async {
+    final repo = _repo()
+      ..metadataFields = const MetadataFields(
+        kinds: [
+          KindFields(
+            kind: MediaType.music,
+            fields: [EditableField(name: 'media', writeBack: true)],
+          ),
+        ],
+        entityTypes: [],
+        reservedTagKeys: [],
+      );
+    await _pump(tester, repo);
+    await tester.longPress(_trackRow('tr-A'));
+    await tester.pumpAndSettle();
+    await tester.tap(_trackRow('tr-B'));
+    await tester.pumpAndSettle();
+
+    final field = _byId(SemanticsIds.workbenchBulkField('media'));
+    expect(
+      find.descendant(
+        of: _byId(SemanticsIds.workbenchBulkPane),
+        matching: find.text(AppLocalizationsEn().metadataFieldMedia),
+      ),
+      findsOneWidget,
+    );
+    await tester.enterText(field, 'DVD');
+    await tester.pumpAndSettle();
+    await tester.tap(_byId(SemanticsIds.workbenchBulkSave));
+    await tester.pumpAndSettle();
+    expect(repo.bulkEditCalls.single.fields, {'media': 'DVD'});
+  });
+
   testWidgets('a bulk seed the server refuses says so at once and is asked '
       'once', (tester) async {
     final repo = _MetadataRefused({'tr-B'});
@@ -2601,6 +2636,57 @@ void main() {
     // The wiped year rides the batch; the equally mixed but untouched
     // title does not.
     expect(call.fields, {'year': ''});
+  });
+
+  testWidgets('several songs are marked explicit, or their mark taken off, at '
+      'once', (tester) async {
+    final repo = _repo()
+      ..metadataFields = const MetadataFields(
+        kinds: [
+          KindFields(
+            kind: MediaType.music,
+            fields: [
+              EditableField(name: 'title', writeBack: true),
+              EditableField(name: 'compilation', writeBack: true),
+              EditableField(name: 'explicit', writeBack: true),
+            ],
+          ),
+        ],
+        entityTypes: [],
+      );
+    await _pump(tester, repo);
+
+    await tester.longPress(_trackRow('tr-A'));
+    await tester.pumpAndSettle();
+    await tester.tap(_trackRow('tr-B'));
+    await tester.pumpAndSettle();
+
+    // Two menus that both read "Leave as is" are told apart by their names.
+    expect(find.text('Compilation'), findsOneWidget);
+    expect(find.text('Explicit'), findsOneWidget);
+
+    final field = _byId(SemanticsIds.workbenchBulkField('explicit'));
+    Future<void> choose(String to) async {
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: field, matching: find.text('Leave as is')),
+        findsOneWidget,
+      );
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(to).last);
+      await tester.pumpAndSettle();
+      await tester.tap(_byId(SemanticsIds.workbenchBulkSave));
+      await tester.pumpAndSettle();
+    }
+
+    await choose('Explicit');
+    await choose('Not marked');
+    expect(repo.bulkEditCalls.map((c) => c.fields), [
+      {'explicit': 'explicit'},
+      {'explicit': ''},
+    ]);
   });
 
   testWidgets('a member saved in the pane refreshes the list beside it', (

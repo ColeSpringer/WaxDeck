@@ -120,6 +120,11 @@ func validatePermissions(p Permissions) error {
 		if len(r.Value) > 256 {
 			return errInvalid("tag rule values must be at most 256 characters")
 		}
+		// A deny on a key no custom tag has would hide nothing and say so
+		// to nobody.
+		if _, ok := tagRuleField(key); !ok {
+			return errInvalid(key + " is not a custom tag, so no rule can match it")
+		}
 	}
 	if len(p.TagAllow) > 32 || len(p.TagDeny) > 32 {
 		return errInvalid("at most 32 tag rules per list")
@@ -129,19 +134,16 @@ func validatePermissions(p Permissions) error {
 
 // allowedByContent reports whether the caller's explicit toggle and tag
 // rules admit the item. Unrestricted callers (everyone by default, and
-// every administrator) short-circuit without any lookups; restricted
-// callers cost one tag read per item, the same class as the restricted
-// visibility check. Episodes gate on the feed-declared explicit flag;
-// tag rules cover the music and audiobook side, where no canonical
-// explicit flag exists.
+// every administrator) short-circuit without any lookups; callers with
+// tag rules cost one tag read per item, the same class as the restricted
+// visibility check. The toggle hides a track that says it is explicit and
+// an episode its feed or its show's flags; tag rules cover music and
+// audiobooks, never an episode.
 func (l *Grants) allowedByContent(ctx context.Context, uc *UserCtx, it *model.ItemView) bool {
-	if uc.Admin || uc.ContentUnrestricted() {
-		return true
+	if !advisoryAllows(uc, it) {
+		return false
 	}
-	if it.Kind == model.KindEpisode {
-		return advisoryAllows(uc, it)
-	}
-	if len(uc.TagAllow) == 0 && len(uc.TagDeny) == 0 {
+	if it.Kind == model.KindEpisode || !tagRestricted(uc) {
 		return true
 	}
 	tags, err := l.lib.ItemTags(ctx, it.PID)
@@ -153,13 +155,13 @@ func (l *Grants) allowedByContent(ctx context.Context, uc *UserCtx, it *model.It
 	return matchesTagRules(tags, uc.TagAllow, uc.TagDeny)
 }
 
-// advisoryAllows is the episode half of allowedByContent, and the whole
+// advisoryAllows is the explicit half of allowedByContent, and the whole
 // of it for a listing whose query already carries the tag rules. It
-// costs no reads: the view projects both flags - the episode's own and
-// its show's - because a feed may mark itself explicit at the channel
-// level and leave every episode unmarked. A query can carry the same two
-// flags (contentNarrow), and a listing's does, which leaves this its
-// second line.
+// costs no reads: the view projects both flags - the item's own and an
+// episode's show's - because a feed may mark itself explicit at the
+// channel level and leave every episode unmarked. A query can carry the
+// same two flags (contentNarrow), and a listing's does, which leaves this
+// its second line.
 func advisoryAllows(uc *UserCtx, it *model.ItemView) bool {
 	if uc.Admin || uc.Explicit {
 		return true
@@ -203,7 +205,7 @@ func (l *Grants) episodeAllowed(ctx context.Context, uc *UserCtx, ep *model.Epis
 // (search hits): unrestricted callers short-circuit, restricted ones
 // pay one item read.
 func (l *Grants) contentAllowsPID(ctx context.Context, uc *UserCtx, pid model.PID) bool {
-	if uc.Admin || uc.ContentUnrestricted() {
+	if uc.ContentUnrestricted() {
 		return true
 	}
 	it, err := l.lib.Get(ctx, pid)
@@ -213,10 +215,9 @@ func (l *Grants) contentAllowsPID(ctx context.Context, uc *UserCtx, pid model.PI
 	return l.allowedByContent(ctx, uc, it)
 }
 
-// contentRuleNode is matchesTagRules as a query node, so an aggregation
-// can carry the caller's tag rules instead of a per-item pass being the
-// only place they apply. A nil node means "no narrowing": an
-// administrator, an unrestricted caller, or one with no tag rules.
+// contentRuleNode is matchesTagRules as a query node: the tag half of
+// contentNarrow, which is what a query carries. A nil node means "no
+// narrowing": an administrator, or a caller with no tag rules.
 //
 // The translation mirrors the per-item filter. Case-folded value
 // matching becomes membership over the stored spellings that fold to
@@ -229,9 +230,9 @@ func (l *Grants) contentAllowsPID(ctx context.Context, uc *UserCtx, pid model.PI
 // tagRuleMatches answers, since such keys are never stored as custom
 // tags.
 //
-// Episodes sit outside every arm, including the failed ones: their
-// content gate is the feed's advisory flag, per-item by nature, and
-// the per-item filter short-circuits them before it ever reads tags.
+// Episodes sit outside every arm, including the failed ones: the
+// explicit toggle alone decides them, and the per-item filter answers
+// for them before it ever reads tags.
 //
 // A spelling read that fails compiles to match-nothing for the
 // caller's non-episode rows, allow and deny alike, and says so to the
@@ -240,10 +241,7 @@ func (l *Grants) contentAllowsPID(ctx context.Context, uc *UserCtx, pid model.PI
 // place of that filter, so a transient store error must not serve a page
 // the deny rules would have hidden.
 func (l *Grants) contentRuleNode(ctx context.Context, uc *UserCtx) query.Node {
-	if uc.Admin || uc.ContentUnrestricted() {
-		return nil
-	}
-	if len(uc.TagAllow) == 0 && len(uc.TagDeny) == 0 {
+	if !tagRestricted(uc) {
 		return nil
 	}
 	// Every non-nil return keeps the episode arm open, the fail-closed
@@ -351,11 +349,12 @@ func (l *Grants) tagVerdicts(ctx context.Context, uc *UserCtx, items []*model.It
 	return allowed, nil
 }
 
-// contentNarrow is the content half of a reader's narrowing: the tag
-// rules (episodes aside, which the advisory flags decide) and, for a
-// caller who hides explicit content, both advisory flags, which read 0
-// off anything that is not an episode. Nil for a caller nothing hides.
-func (l *Grants) contentNarrow(ctx context.Context, uc *UserCtx) []query.Node {
+// contentNarrow is allowedByContent as a query node: the tag rules
+// (episodes aside) and, for a caller who hides explicit content, the
+// item's own flag and its show's, which both read 0 off an item that has
+// neither. Nil for a caller nothing hides, so that one pays for no
+// condition: WaxBin indexes none of these.
+func (l *Grants) contentNarrow(ctx context.Context, uc *UserCtx) query.Node {
 	var nodes []query.Node
 	if rules := l.contentRuleNode(ctx, uc); rules != nil {
 		nodes = append(nodes, rules)
@@ -365,7 +364,10 @@ func (l *Grants) contentNarrow(ctx context.Context, uc *UserCtx) []query.Node {
 			query.Cond{Field: "explicit", Op: query.OpIs, Value: 0},
 			query.Cond{Field: "podcast_explicit", Op: query.OpIs, Value: 0})
 	}
-	return nodes
+	if len(nodes) == 0 {
+		return nil
+	}
+	return query.And{Nodes: nodes}
 }
 
 // matchesTagRules applies allow-then-deny: every allow rule must match

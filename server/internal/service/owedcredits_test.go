@@ -147,24 +147,22 @@ func (f tracksFixture) setCredit(t *testing.T, i int, role model.ContributorRole
 }
 
 // An approval asks for no credits itself. The worker asks for its release once
-// and gives each track what it lacks, in the file too. A genre and a producer
-// the file came with stay.
+// and gives each track what it lacks, in the file too. A genre, a composer and a
+// producer the file came with show and stay.
 func TestAnApprovalFillsCreditsAndGenresLater(t *testing.T) {
 	t.Parallel()
 	credits := &fakeCredits{releases: map[string]providers.ReleaseCredits{approvedRelease: creditedRelease(1, tripHop, tripHop)}}
 	f := openCreditsFixture(t, credits, approvalTrack{title: "One", album: "Before"},
-		approvalTrack{title: "Two", album: "Before", tags: map[string]string{"GENRE": "Polka", "PRODUCER": "Their Own"}})
+		approvalTrack{title: "Two", album: "Before", tags: map[string]string{"GENRE": "Polka", "COMPOSER": "Their Composer", "PRODUCER": "Their Own"}})
 	f.approve(t, recordedCandidate(1, approvedRelease, approvedGroup, "One", "Two"), 0, 1)
 	f.wantCredited(t, "approved", 0, "")
+	f.wantCredited(t, "approved", 1, "Polka | composer Their Composer | producer Their Own")
 	if len(credits.asked) != 0 || len(f.owedCredits(t)) != 2 {
 		t.Fatalf("approved, %q were asked and %d are owed, want none and both tracks", credits.asked, len(f.owedCredits(t)))
 	}
 	f.drain(t)
 	f.wantCredited(t, "paid", 0, tripHopState)
-	if catalog, file := f.credited(t, 1); catalog != "Polka | composer Adrian Utley | writer Geoff Barrow, Beth Gibbons" ||
-		file != "Polka | composer Adrian Utley | producer Their Own | writer Geoff Barrow, Beth Gibbons" {
-		t.Errorf("the track with a genre and a producer is\n%s, its file\n%s", catalog, file)
-	}
+	f.wantCredited(t, "paid", 1, "Polka | composer Their Composer | producer Their Own | writer Geoff Barrow, Beth Gibbons")
 	if !slices.Equal(credits.asked, []string{approvedRelease}) || len(f.owedCredits(t)) != 0 {
 		t.Errorf("paid, %q were asked and %d are owed, want the release once and nothing", credits.asked, len(f.owedCredits(t)))
 	}
@@ -473,25 +471,33 @@ func TestCreditsComeBeforeAScansIdentifications(t *testing.T) {
 	}
 }
 
-// A track whose file is out of reach is tried again further and further apart,
-// as an unanswered lookup is.
-func TestCreditsForAFileOutOfReachBackOff(t *testing.T) {
+// A track whose file is out of reach is given its credits in the catalog all the
+// same, and the entry names the file.
+func TestCreditsForAFileOutOfReachGoToTheCatalog(t *testing.T) {
 	t.Parallel()
 	credits := &fakeCredits{releases: map[string]providers.ReleaseCredits{approvedRelease: creditedRelease(1, tripHop)}}
 	f := openCreditsFixture(t, credits, approvalTrack{title: "One", album: "Before"})
-	f.approve(t, recordedCandidate(1, approvedRelease, approvedGroup, "One"), 0)
+	id, _ := f.approve(t, recordedCandidate(1, approvedRelease, approvedGroup, "One"), 0)
 	if err := os.Chmod(f.paths[0], 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(f.paths[0], 0o644) })
-	for try, wait := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute} {
-		f.askAgain(t)
-		began := time.Now()
-		f.drain(t)
-		owed := f.owedCredits(t)
-		if len(owed) != 1 || owed[0].Attempts != try+1 || time.Unix(0, owed[0].NextAtNS).Sub(began) < wait-time.Second {
-			t.Fatalf("after try %d: owed %+v, want the next in %v", try+1, owed, wait)
-		}
+	f.drain(t)
+	if owed := f.owedCredits(t); len(owed) != 0 {
+		t.Fatalf("still owed: %+v", owed)
+	}
+	if it := f.item(t, 0); it.Genre != "Trip Hop; Electronic; Downtempo" {
+		t.Errorf("the track's genre = %q", it.Genre)
+	}
+	all, err := f.svc.lib.Credits(f.ctx, f.items[0].PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := creditNames(all, model.RoleProducer); !slices.Equal(got, []string{"Portishead"}) {
+		t.Errorf("producers = %q", got)
+	}
+	if _, p := decidedEntry(t, f.ctx, f.svc, id); len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], filepath.Base(f.paths[0])) {
+		t.Errorf("the entry keeps %q, want the file named once", p.Warnings)
 	}
 }
 

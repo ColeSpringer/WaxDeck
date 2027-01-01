@@ -699,7 +699,10 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
           onSelected: (field) {
             condition.field = field;
             condition.op = ruleFieldOps(vocabulary, field).first;
-            condition.value = '';
+            // Empty is a choice of the advisory's own, not where one starts.
+            condition.value = ruleFieldKind(vocabulary, field) == 'advisory'
+                ? 'explicit'
+                : '';
             condition.valueHigh = '';
             _changed();
           },
@@ -783,6 +786,27 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
             _changed();
           },
         );
+      case 'advisory':
+        const advisories = <String>['explicit', 'clean', ''];
+        if (!advisories.contains(condition.value)) {
+          condition.value = advisories.first;
+        }
+        return WaxSegmented(
+          semanticsId: SemanticsIds.ruleValue(index),
+          label: l10n.playlistRuleValuePicker,
+          segments: <WaxSegment>[
+            for (final value in advisories)
+              WaxSegment(
+                name: ruleAdvisoryName(value),
+                label: l10n.playlistRuleAdvisory(ruleAdvisoryName(value)),
+              ),
+          ],
+          selected: ruleAdvisoryName(condition.value),
+          onSelect: (name) {
+            condition.value = name == ruleAdvisoryName('') ? '' : name;
+            _changed();
+          },
+        );
       case 'playlist':
         // Static lists only, and every one this caller can see - their
         // own plus shared. A smart list stores no membership for the
@@ -846,7 +870,11 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
           },
         );
       default:
+        // A number, a text, or a date to the year, month or day.
         final number = kind == 'number';
+        final hint = kind == 'partialDate'
+            ? l10n.playlistRulePartialDateHint
+            : null;
         if (condition.op == 'inTheRange') {
           return _RangeOrSingle(
             low: _valueField(
@@ -855,6 +883,7 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
               index,
               low: true,
               number: number,
+              hint: hint,
             ),
             high: _valueField(
               condition,
@@ -862,10 +891,18 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
               index,
               low: false,
               number: number,
+              hint: hint,
             ),
           );
         }
-        return _valueField(condition, parent, index, low: true, number: number);
+        return _valueField(
+          condition,
+          parent,
+          index,
+          low: true,
+          number: number,
+          hint: hint,
+        );
     }
   }
 
@@ -875,8 +912,9 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
     int index, {
     required bool low,
     bool number = false,
+    String? hint,
   }) => SizedBox(
-    width: 180,
+    width: hint == null ? 180 : 220,
     child: _RuleValueField(
       // Keyed on the condition, its field and its operator: a control
       // that changes shape has to be a new field, not one holding a stale
@@ -887,6 +925,7 @@ class _RuleEditorScreenState extends ConsumerState<RuleEditorScreen> {
       ),
       initial: low ? condition.value : condition.valueHigh,
       number: number,
+      hint: hint,
       semanticsId: low
           ? SemanticsIds.ruleValue(index)
           : SemanticsIds.ruleValueHigh(index),
@@ -1383,27 +1422,25 @@ class _RangeOrSingle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = WaxColors.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    // A phone has no room for both boxes side by side.
+    return Wrap(
+      spacing: WaxSpace.s8,
+      runSpacing: WaxSpace.s8,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
         low,
         if (high != null) ...<Widget>[
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: WaxSpace.s8),
-            child: Text(
-              context.l10n.playlistRuleAnd,
-              style: WaxType.bodySmall.copyWith(color: colors.textSecondary),
-            ),
+          Text(
+            context.l10n.playlistRuleAnd,
+            style: WaxType.bodySmall.copyWith(color: colors.textSecondary),
           ),
           high!,
         ],
-        if (suffix != null) ...<Widget>[
-          const SizedBox(width: WaxSpace.s8),
+        if (suffix != null)
           Text(
             suffix!,
             style: WaxType.bodySmall.copyWith(color: colors.textSecondary),
           ),
-        ],
       ],
     );
   }

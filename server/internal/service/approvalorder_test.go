@@ -85,11 +85,12 @@ func numbered(n int, name string, tracks ...int) reviewCandidateDoc {
 	c.Credits = []reviewCreditDoc{{Name: c.Artist, MBID: id(3)}}
 	c.Barcode, c.Country = []string{"075992749428", "4006381333931", "5901234123457"}[n], []string{"GB", "US", "DE"}[n]
 	c.Label, c.CatalogNumber = fmt.Sprintf("Label %d", n), fmt.Sprintf("CAT%d", n)
-	c.Format, c.ReleaseGroupType, c.MediaCount = fmt.Sprintf("%dxCD", n+2), []string{"ep", "single", "live"}[n], n+2
+	c.ReleaseGroupType, c.MediaCount = []string{"ep", "single", "live"}[n], n+2
 	for i := range c.Pairings {
 		p := &c.Pairings[i]
 		p.RecordingMBID = fmt.Sprintf("%s%02d", id(5)[:34], tracks[i])
 		p.Position, p.Disc, p.TrackTotal, p.DiscSubtitle = tracks[i]+2+n, 1, 20+n, fmt.Sprintf("Disc %d", n)
+		p.Medium = []string{"CD", "Vinyl", "DVD-Video"}[n]
 	}
 	return c
 }

@@ -42,6 +42,10 @@ String nspGapSentence(
     'bad_sort' => l10n.playlistNspGapBadSort,
     'bad_order' => l10n.playlistNspGapBadOrder,
     'value_not_numeric' => l10n.playlistNspGapValueNotNumeric(field, value),
+    'value_not_advisory' =>
+      export
+          ? l10n.playlistNspGapValueNotAdvisoryExport(field, value)
+          : l10n.playlistNspGapValueNotAdvisoryImport(field, value),
     'value_not_boolean' =>
       export
           ? l10n.playlistNspGapValueNotBooleanExport(field, value)
@@ -59,6 +63,13 @@ String nspGapSentence(
     'unsupported_field' when gap.field?.toLowerCase() == 'starred' =>
       l10n.playlistNspGapStarredImport(field),
     'unsupported_field' => l10n.playlistNspGapUnsupportedFieldImport(field),
+    'edition_year' => l10n.playlistNspGapEditionYear(
+      field,
+      ruleFieldLabel(
+        l10n,
+        gap.field == 'releaseDate' ? 'originalDate' : 'originalYear',
+      ),
+    ),
     'date_operator' =>
       export
           ? l10n.playlistNspGapDateOperatorExport(field)

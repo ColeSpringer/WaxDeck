@@ -255,6 +255,10 @@
   "@libraryFactsAdded": {
     "description": "Facts sheet row label: when the item entered the library."
   },
+  "libraryFactsAdvisory": "Advisory",
+  "@libraryFactsAdvisory": {
+    "description": "Facts sheet row label: what a song says of its words. The value is Explicit or Clean."
+  },
   "libraryFactsBitrate": "Bitrate",
   "@libraryFactsBitrate": {
     "description": "Facts sheet row label: the source file's bitrate."
@@ -584,7 +588,7 @@
   "@libraryMenuDetach": {
     "description": "Overflow row pulling one track off the release a MusicBrainz id pinned it to."
   },
-  "libraryMenuDetachConfirmBody": "The track leaves its release and joins the album its tags imply.",
+  "libraryMenuDetachConfirmBody": "The track leaves its release and joins the album its tags imply. An album's only track takes the album along.",
   "@libraryMenuDetachConfirmBody": {
     "description": "Body of that confirmation: where the track lands."
   },

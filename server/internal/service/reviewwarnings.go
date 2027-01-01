@@ -7,7 +7,6 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/colespringer/waxbin/model"
 
@@ -141,19 +140,6 @@ type undoWords struct {
 	readers  decisionReaders
 	warnings []decisionWarning
 	entities []entityWarning
-	// songs is the undone ones, under a title of whose own an album can be for a
-	// while (undoTitle).
-	songs []model.PID
-}
-
-// called is a name as a sentence says it: a song's title for one made of it.
-func (u *undoWords) called(name string) string {
-	for _, pid := range u.songs {
-		if underUndoTitle(pid, name) {
-			return strings.TrimSuffix(strings.TrimSuffix(name, " 2"), undoTitleEnd(pid))
-		}
-	}
-	return name
 }
 
 // entityWarning is a sentence on an album, a release group or an artist, which
@@ -184,7 +170,7 @@ func (l *Ingest) addOf(ctx context.Context, u *undoWords, et model.MergeEntity, 
 // undone is all an undo that ended has to say.
 func (l *Ingest) undone(ctx context.Context, u *undoWords) []decisionWarning {
 	for _, e := range u.entities {
-		name := cmp.Or(u.called(cmp.Or(l.entityName(ctx, e.et, e.pid), e.name)), "an entry of the library")
+		name := cmp.Or(l.entityName(ctx, e.et, e.pid), e.name, "an entry of the library")
 		if e.w.said != "" {
 			e.w.said = name + ": " + e.w.said
 		}

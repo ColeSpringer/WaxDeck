@@ -42,70 +42,73 @@ abstract interface class ReviewApi {
   /// staging new files (uploads and imports) the files enter the library first.
   /// The approval records the release and its release group on the album, over
   /// what an earlier approval recorded, and writes both ids into the files with
-  /// the rest. Where another album of the same library holds this release
-  /// already (a `candidates` entry whose `inLibrary.match` is `release`), the
-  /// tracks join that album: they take the title, album artist and year its own
-  /// tracks state, where it has tracks besides the entry's, and its ids and
-  /// fields are written into their files, but for a field its own files say
-  /// otherwise or lack, and for the ids unless its other files name them
-  /// already, are of tracks approved to this release too, which then get them
-  /// as well, or enrichment writes tags, which `warnings` says once. No file
-  /// but the entry's, and those of tracks approved to the same release, is
-  /// written: what the album lacks of the release is filled in in the catalog
-  /// alone. They stay apart where it has one of the entry's songs already, a
-  /// file gone from disk not counted, or where it is in another library: the
-  /// release is then not recorded on the tracks' own album, and `warnings` says
-  /// so, naming the songs. A track that its names and folder put on that album
-  /// is on it all the same, and `warnings` says which songs the album then has
-  /// twice. Tracks that the id in their files holds on another release's album,
-  /// with others on it, leave it. Tracks of the entry that lie on several
-  /// albums are put on one. The album takes the release's barcode, label,
-  /// catalog number, media and country with them, the release group its type,
-  /// and each track its disc's track total, the disc total, the disc's title
-  /// (the `DISCSUBTITLE` custom tag) and, where it has none, an ISRC. The
+  /// the rest, locked, those an enrichment pass had matched already included.
+  /// Where another album of the same library holds this release already (a
+  /// `candidates` entry whose `inLibrary.match` is `release`), the tracks join
+  /// that album, whatever folder they lie in, and stay on it when they are
+  /// moved: they take the title, album artist and year its own tracks state,
+  /// where it has tracks besides the entry's, and the ids its own files name
+  /// are written into theirs, with the fields a person or an approval gave the
+  /// album and not those that its files alone state. No file but the entry's,
+  /// and those of tracks approved to the same release, is written: what the
+  /// album lacks of the release is filled in in the catalog alone. An album
+  /// they leave with no tracks keeps its stars and ratings, and the joined one
+  /// takes those of each account that had given it none. They stay apart where
+  /// it has one of the entry's songs already, a file gone from disk not
+  /// counted, or where it is in another library: the release is then not
+  /// recorded on the tracks' own album, and `warnings` says so, naming the
+  /// songs. A track that its names and folder put on that album is on it all
+  /// the same, and `warnings` says which songs the album then has twice. Tracks
+  /// that the id in their files holds on another release's album, with others
+  /// on it, leave it. Tracks of the entry that lie on several albums are put on
+  /// one. The album takes the release's barcode, label, catalog number and
+  /// country with them, the release group its type, and each track its disc's
+  /// track total, the disc total, the disc's title (the `DISCSUBTITLE` custom
+  /// tag), the disc's medium (`media`) and, where it has none, an ISRC. The
   /// album's and the group's fields a person set or locked are kept, as are the
-  /// ISRC and the disc title, and a label or catalog number from the files that
-  /// is one of those the release lists. What an earlier approval wrote gives
+  /// ISRC, the disc title and the medium. What an earlier approval wrote gives
   /// way; where this release has nothing for it, what that approval had
   /// replaced comes back, or nothing where there was nothing. Any other value
   /// stays where the release is silent. An album or group shared with tracks
   /// outside the unit that are not approved to this release takes neither ids
   /// nor fields, unless it holds this release's id already, when its empty
-  /// fields are filled in the catalog and what it holds is written into the
-  /// unit's files as above. `warnings` says of an album that it took nothing. A
-  /// track that is deleted or gone from disk is not one that shares it. It
-  /// records each credited artist's MusicBrainz id (a track's own credit where
-  /// it differs from the release's) on the artist the tracks credit under that
-  /// name (compared ignoring case, accents and punctuation), the album artist
-  /// included, where that artist holds no id and no lock on it: locked, in the
-  /// catalog alone. A track whose credit names several artists the catalog
-  /// would otherwise keep as one (`A & B`, `A x B`) is credited to each of
-  /// them, its files carrying one `ARTIST` value for each, so each takes its
-  /// own id. A credit the catalog splits itself (`A feat. B`) is written as
-  /// MusicBrainz shows it. The album artist stays the release's credit as one
-  /// value, and one naming artists the catalog keeps as one (`A & B`) takes no
-  /// id. An id another artist already holds is not recorded and is named in
-  /// `warnings`. A track marked unofficial (`RELEASESTATUS` of `unofficial` or
-  /// `bootleg`) loses the mark, in the catalog and the files, unless the
-  /// release's `status` is `Bootleg` or absent. It takes the release's front
-  /// cover, else its release group's, else a cover provider's answer for the
-  /// release, and waits for none of them: one the server fetched already to
-  /// show the candidates is in place as the decision answers, and the
-  /// full-sized one follows on its own (`coverOwed`). Until the release's own
-  /// arrives, the next best stands in. A source that does not answer is asked
-  /// again for seven days, restarts included, at most six hours apart. That
-  /// cover replaces a cover that came with a download (`ArtSource.source`
-  /// `acquisition`) and fills a missing one; the release's own front also
-  /// replaces a provider's cover found by name or by release group, a looser
-  /// match. It is locked, and written into the files once, when nothing better
-  /// is awaited. A cover an earlier approval wrote gives way to a later
-  /// approval's; a cover a person set or locked, on the track or on its album,
-  /// and a file's own art (embedded in an uploaded or scanned file, or an image
-  /// beside it), are kept. An item that gets none, because no source has one or
-  /// none answered in the seven days, keeps what it had, which a later
-  /// enrichment may still replace: the entry's `warnings` then name it, and
-  /// `cover-not-found` says so. A cover set or pinned by hand meanwhile,
-  /// another release applied to the track and a revert each end the wait.
+  /// fields are filled in the catalog alone, for as long as it holds that id.
+  /// `warnings` says of an album that it took nothing. A track that is deleted
+  /// or gone from disk is not one that shares it. It records each credited
+  /// artist's MusicBrainz id (a track's own credit where it differs from the
+  /// release's) on the artist the tracks credit under that name (compared
+  /// ignoring case, accents and punctuation), the album artist included, where
+  /// that artist holds no id and no lock on it: locked, and in the files where
+  /// no track outside the unit credits that artist. An id an earlier approval
+  /// gave the artist goes into the unit's files with the credit. A track whose
+  /// credit names several artists the catalog would otherwise keep as one
+  /// (`A & B`, `A x B`) is credited to each of them, its files carrying one
+  /// `ARTIST` value for each, so each takes its own id. A credit the catalog
+  /// splits itself (`A feat. B`) is written as MusicBrainz shows it. The album
+  /// artist stays the release's credit as one value, and one naming artists the
+  /// catalog keeps as one (`A & B`) takes no id. An id another artist already
+  /// holds is not recorded and is named in `warnings`. A track marked
+  /// unofficial (`RELEASESTATUS` of `unofficial` or `bootleg`) loses the mark,
+  /// in the catalog and the files, unless the release's `status` is `Bootleg`
+  /// or absent. It takes the release's front cover, else its release group's,
+  /// else a cover provider's answer for the release, and waits for none of
+  /// them: one the server fetched already to show the candidates is in place as
+  /// the decision answers, and the full-sized one follows on its own
+  /// (`coverOwed`). Until the release's own arrives, the next best stands in. A
+  /// source that does not answer is asked again for seven days, restarts
+  /// included, at most six hours apart. That cover replaces a cover that came
+  /// with a download (`ArtSource.source` `acquisition`) and fills a missing
+  /// one; the release's own front also replaces a provider's cover found by
+  /// name or by release group, a looser match, and another release's. It is
+  /// locked, and written into the files once, when nothing better is awaited. A
+  /// cover an earlier approval wrote gives way to a later approval's; a cover a
+  /// person set or locked, on the track or on its album, and a file's own art
+  /// (embedded in an uploaded or scanned file, or an image beside it), are
+  /// kept. An item that gets none, because no source has one or none answered
+  /// in the seven days, keeps what it had, which a later enrichment may still
+  /// replace: the entry's `warnings` then name it, and `cover-not-found` says
+  /// so. A cover set or pinned by hand meanwhile, another release applied to
+  /// the track and a revert each end the wait.
   ///
   /// The release's credits and genres follow the same way: a track with no
   /// composer, lyricist, writer, arranger, conductor, producer or remixer takes
@@ -251,37 +254,42 @@ abstract interface class ReviewApi {
   /// locked), unlocks the fields the apply locked, locking again those that
   /// were locked before it, puts back the front cover the item had where the
   /// apply replaced it and removes one the apply added to an item that had
-  /// none, puts back the album's and release group's ids and fields where the
-  /// album or group holds no items that another standing approval put to the
-  /// release or that were there before, by the same rule, with what the album
-  /// was filled in with from the release since, takes the artist ids it
-  /// recorded off again where nothing else in the library credits the artist
-  /// now, and puts back an unofficial mark it took off, locked only if it was.
-  /// Tracks that share the release's album with tracks of other entries,
+  /// none, but for one pinned since, puts back the album's and release group's
+  /// ids and fields where the album or group holds no items that another
+  /// standing approval put to the release or that were there before, by the
+  /// same rule, with what the album was filled in with from the release since,
+  /// takes the artist ids it recorded off again where nothing else in the
+  /// library credits the artist now, gives back the sort names that went with
+  /// the names it replaced (an artist's where nothing else in the library
+  /// credits the artist, an album artist's never), takes off the joined album
+  /// the stars and ratings that went along, unless the account changed them
+  /// since, and puts back an unofficial mark it took off, locked only if it
+  /// was. Tracks that share the release's album with tracks of other entries,
   /// whichever of them began it, come off it and go back to the album they were
   /// on, with the release's ids and fields out of their files; what the
-  /// approval filled in on the album they leave stays there, and an album title
-  /// or album artist its other tracks state too goes back whoever set it. A
-  /// track that its own names and folder keep on that album stays, with the
-  /// release out of its file, which `warnings` says. An `unofficial` decision
-  /// (which files an acquisition imported as music that offers a suggestion
-  /// under the suggested name unless `useSuggested` is false), and an `as-is`
-  /// one that filed the tracks under the suggested name (`useSuggested`),
-  /// revert the same way to what the tracks read before it: the artist, title,
-  /// album and album artist it wrote, locked only if they were, and the
-  /// unofficial mark (`RELEASESTATUS`) as it was, locked only if it was. A
-  /// music acquisition's track left with a title and no album is then given the
-  /// `<Title> - Single` album a download kept as it is gets: a reverted
-  /// download is unmatched again. A track that credited several artists before
-  /// the decision credits each of them again, and it and its files read as they
-  /// did: one `ARTIST` value naming them all where the file had one
-  /// (`A feat. B`), one for each where it had several. An artist the decision
-  /// filed the tracks under that nothing in the library credits once they go
-  /// back loses its MusicBrainz id first, whoever gave it (the approval, a
-  /// later enrichment), so the artist a track goes back to never takes it on.
-  /// Where the decision renamed the artist the tracks credited, as it does when
-  /// it re-files every track that artist has, the revert names it back, keeping
-  /// an id it held before the decision.
+  /// approval filled in on the album they leave stays there with its release
+  /// id, and an album title or album artist its other tracks state too goes
+  /// back whoever set it. A track that its own names and folder keep on that
+  /// album stays, with the release out of its file, which `warnings` says. An
+  /// `unofficial` decision (which files an acquisition imported as music that
+  /// offers a suggestion under the suggested name unless `useSuggested` is
+  /// false), and an `as-is` one that filed the tracks under the suggested name
+  /// (`useSuggested`), revert the same way to what the tracks read before it:
+  /// the artist, title, album and album artist it wrote, locked only if they
+  /// were, and the unofficial mark (`RELEASESTATUS`) as it was, locked only if
+  /// it was. A music acquisition's track left with a title and no album is then
+  /// given the `<Title> - Single` album a download kept as it is gets: a
+  /// reverted download is unmatched again. A track that credited several
+  /// artists before the decision credits each of them again, and it and its
+  /// files read as they did: one `ARTIST` value naming them all where the file
+  /// had one (`A feat. B`), one for each where it had several. An artist the
+  /// decision filed the tracks under that nothing in the library credits once
+  /// they go back loses its MusicBrainz id first, whoever gave it (the
+  /// approval, a later enrichment), so the artist a track goes back to never
+  /// takes it on. Where the decision renamed the artist the tracks credited, as
+  /// it does when it re-files every track that artist has, the revert names it
+  /// back: the same artist, with its star and the id it held before the
+  /// decision.
   ///
   /// An entry over files the library held already (`kind` `match`) then goes
   /// back to `pending` with its candidates and waits in the queue again,

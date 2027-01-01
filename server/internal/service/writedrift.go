@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/meta"
 	"github.com/colespringer/waxbin/model"
 )
 
@@ -16,44 +17,77 @@ import (
 type writeDrift struct {
 	unsynced bool
 	owed     []string
+	// refusedID is an artist's id a person gave that the file cannot take.
+	refusedID bool
 }
 
 func (d writeDrift) any() bool { return d.unsynced || len(d.owed) > 0 }
 
+// add takes in what another file of the item lags by.
+func (d *writeDrift) add(o writeDrift) {
+	d.unsynced, d.refusedID = d.unsynced || o.unsynced, d.refusedID || o.refusedID
+	for _, key := range o.owed {
+		if !slices.Contains(d.owed, key) {
+			d.owed = append(d.owed, key)
+		}
+	}
+}
+
+// fileDrift reads a file's write drift from its diagnostics, leaving out what
+// no fix is to write or can: a clean-up pass's values, an artist's id no person
+// gave, and one the file refused, as it lists an id for everybody it credits or
+// for nobody. An id given since the refusal is owed later than it, and may be
+// the one that was missing.
+func fileDrift(rows []model.FileDiagnostic) writeDrift {
+	refusedID := func(r model.FileDiagnostic) bool {
+		return r.Code == model.DiagTagWriteUnsynced && (r.TagKey == meta.ArtistIDTagKey || r.TagKey == meta.AlbumArtistIDTagKey)
+	}
+	var refused int64
+	for _, r := range rows {
+		if refusedID(r) {
+			refused = max(refused, r.SeenAt)
+		}
+	}
+	var d writeDrift
+	for _, r := range rows {
+		switch r.Code {
+		case model.DiagTagWriteUnsynced, model.DiagTagWriteLost:
+			d.unsynced = d.unsynced || !refusedID(r)
+		case model.DiagTagWriteOwed:
+			switch {
+			case cleanedUp(r), r.TagKey == model.OwedArtistMBID && r.Source != model.SourceUser:
+			case r.TagKey == model.OwedArtistMBID && r.SeenAt <= refused:
+				d.refusedID = true
+			default:
+				d.owed = append(d.owed, r.TagKey)
+			}
+		}
+	}
+	return d
+}
+
 // itemWriteDrift reads an item's write drift from the diagnostics of the
-// files the sweep grades it by, leaving out what no file is owed: a
-// clean-up pass's values and owedToFiles.
+// files the sweep grades it by, less what no file is owed (owedToFiles).
 func (l *Ingest) itemWriteDrift(ctx context.Context, it *model.ItemView) (writeDrift, error) {
 	rows, err := l.lib.FileDiagnostics(ctx, model.DiagnosticFilter{ItemPID: it.PID})
 	if err != nil {
 		return writeDrift{}, classify(err)
 	}
-	graded := map[model.PID]bool{}
-	for _, f := range l.Health.gradedFiles(ctx, it) {
-		graded[f.FilePID] = true
+	byFile := map[model.PID][]model.FileDiagnostic{}
+	for _, r := range rows {
+		byFile[r.FilePID] = append(byFile[r.FilePID], r)
 	}
 	var d writeDrift
-	var owed []string
-	for _, r := range rows {
-		if !graded[r.FilePID] {
-			continue
-		}
-		switch r.Code {
-		case model.DiagTagWriteUnsynced, model.DiagTagWriteLost:
-			d.unsynced = true
-		case model.DiagTagWriteOwed:
-			if !cleanedUp(r) && !slices.Contains(owed, r.TagKey) {
-				owed = append(owed, r.TagKey)
-			}
-		}
+	for _, f := range l.Health.gradedFiles(ctx, it) {
+		d.add(fileDrift(byFile[f.FilePID]))
 	}
 	var held recordingHolders
-	if it.Kind == model.KindTrack && slices.Contains(owed, recordingIDField) {
+	if it.Kind == model.KindTrack && slices.Contains(d.owed, recordingIDField) {
 		if held, err = readRecordingHolders(ctx, l.lib, []string{it.MBID}); err != nil {
 			return writeDrift{}, classify(err)
 		}
 	}
-	d.owed = owedToFiles(it, owed, held)
+	d.owed = owedToFiles(it, d.owed, held)
 	return d, nil
 }
 
@@ -64,7 +98,7 @@ func (l *Ingest) itemWriteDrift(ctx context.Context, it *model.ItemView) (writeD
 // file the item is not graded by, a copy in a read-only library, does
 // not hold back a fill. An item already in sync whose album or release
 // group this run wrote again was settled by that write, and counts as
-// filled.
+// filled. One that still owes an artist's id waits for fixArtistIDs.
 func (l *Ingest) fixWriteDrift(ctx context.Context, it *model.ItemView, sum *healthFixSummary) {
 	drift, err := l.itemWriteDrift(ctx, it)
 	if err != nil {
@@ -72,9 +106,12 @@ func (l *Ingest) fixWriteDrift(ctx context.Context, it *model.ItemView, sum *hea
 		return
 	}
 	if !drift.any() {
-		if sum.paidEntities[it.AlbumPID] || sum.paidEntities[it.ReleaseGroupPID] {
+		switch {
+		case drift.refusedID:
+			sum.Skipped["write refused"]++
+		case sum.paidEntities[it.AlbumPID] || sum.paidEntities[it.ReleaseGroupPID]:
 			sum.Filled++
-		} else {
+		default:
 			sum.Skipped["already in sync"]++
 		}
 		return
@@ -82,10 +119,7 @@ func (l *Ingest) fixWriteDrift(ctx context.Context, it *model.ItemView, sum *hea
 	for _, key := range drift.owed {
 		et, _ := owedFact(key)
 		if pid := entityOf(it, et); pid != "" {
-			if sum.paidEntities == nil {
-				sum.paidEntities = map[model.PID]bool{}
-			}
-			sum.paidEntities[pid] = true
+			sum.paid(pid)
 		}
 	}
 	paid := l.payWriteDrift(ctx, it, drift)
@@ -93,16 +127,75 @@ func (l *Ingest) fixWriteDrift(ctx context.Context, it *model.ItemView, sum *hea
 		sum.Failed++
 		return
 	}
-	switch now, err := l.itemWriteDrift(ctx, it); {
-	case err != nil:
-		sum.Failed++
-	case !now.any():
-		sum.Filled++
-	case paid != nil:
-		sum.Skipped["write refused"]++
-	default:
-		sum.Skipped["still out of sync"]++
+	now, err := l.itemWriteDrift(ctx, it)
+	if err == nil && slices.Contains(now.owed, model.OwedArtistMBID) {
+		sum.oweArtistIDs = append(sum.oweArtistIDs, it)
+		return
 	}
+	sum.countWritten(now, err, paid != nil)
+}
+
+// countWritten counts an item by what its files lag by once written.
+func (s *healthFixSummary) countWritten(now writeDrift, err error, refused bool) {
+	switch {
+	case err != nil:
+		s.Failed++
+	case now.refusedID, now.any() && refused:
+		s.Skipped["write refused"]++
+	case now.any():
+		s.Skipped["still out of sync"]++
+	default:
+		s.Filled++
+	}
+}
+
+// fixArtistIDs pays the artists' ids that items of a write fix still owe, each
+// through its artist's own edit, which writes every file crediting them, so
+// once an artist. It comes after the items' other writes: a file takes the id
+// beside the credit it has by then, and says anew whether it can.
+func (l *Ingest) fixArtistIDs(ctx context.Context, sum *healthFixSummary) error {
+	for _, it := range sum.oweArtistIDs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := l.payArtistIDs(ctx, it, sum); err != nil && !writeBackRefusedOnly(err) {
+			sum.Failed++
+			continue
+		}
+		now, err := l.itemWriteDrift(ctx, it)
+		sum.countWritten(now, err, now.unsynced)
+	}
+	return nil
+}
+
+// payArtistIDs makes again, with write-back, the edit of the id of each artist
+// an item credits whom a person gave one, or took it from, and whom the run has
+// not paid yet.
+func (l *Ingest) payArtistIDs(ctx context.Context, it *model.ItemView, sum *healthFixSummary) error {
+	credits, err := l.lib.Credits(ctx, it.PID)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, c := range credits {
+		if c.Role != model.RoleArtist && c.Role != model.RoleAlbumArtist && c.Role != model.RoleAuthor || c.ArtistPID == "" || sum.paidEntities[c.ArtistPID] {
+			continue
+		}
+		facts, err := l.entityFacts(ctx, model.MergeArtist, c.ArtistPID)
+		if err != nil {
+			return err
+		}
+		id := facts["mbid"]
+		if id.Source != model.SourceUser {
+			continue
+		}
+		sum.paid(c.ArtistPID)
+		_, err = l.lib.EditEntity(ctx, model.MergeArtist, c.ArtistPID, map[string]string{"mbid": id.Value}, waxbin.EntityEditOptions{
+			WriteBack: true, Force: true, Lock: model.LockUnchanged, Source: id.Source,
+		})
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // writeBackRefusedOnly reports whether err is made of write-back refusals
@@ -152,7 +245,8 @@ func creditTwin(k model.Kind, role string) string {
 // credits, custom tags, the item's own front cover, and what its album and
 // release group hold of their release (owedFact). A file that
 // refused or lost a write, and that nothing else here writes, is
-// rewritten by re-asserting its title.
+// rewritten by re-asserting its title. An artist's id is fixArtistIDs' to
+// pay, whose write reaches other items' files.
 func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift writeDrift) error {
 	prov, err := l.lib.Provenance(ctx, it.PID)
 	if err != nil {
@@ -175,6 +269,7 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 		vocabulary[f.Name] = true
 	}
 	values := editorScalarFields(it, prov)
+	values["date"] = it.Date // which the editor shows as a year
 	fields := map[model.Attribution]map[string]string{}
 	payField := func(key, value string) {
 		a := attributionOf(key)
@@ -210,7 +305,9 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 			art = true
 		case fact != "":
 			facts[et] = append(facts[et], fact)
-		case vocabulary[key]:
+		case key == "year" && slices.Contains(drift.owed, "date"):
+			// The date is written with its year.
+		case vocabulary[key], key == "date":
 			// Its credit has a row while that holds the column: the plain
 			// value would make one name of the several.
 			if _, listed := attribution[model.CreditField(model.ContributorRole(key))]; listed && creditTwin(it.Kind, key) != "" {
@@ -238,7 +335,7 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 			var names []string
 			for _, c := range credits {
 				if string(c.Role) == role {
-					names = append(names, c.Name)
+					names = append(names, c.Credited())
 				}
 			}
 			a := attributionOf(model.CreditField(model.ContributorRole(role)))
@@ -279,12 +376,48 @@ func (l *Ingest) payWriteDrift(ctx context.Context, it *model.ItemView, drift wr
 	if art {
 		errs = append(errs, l.payOwedArt(ctx, it, attributionOf(model.OwedArt)))
 	}
+	if facts[model.MergeAlbum], err = l.strippedByID(ctx, it, facts[model.MergeAlbum]); err != nil {
+		return err
+	}
 	for _, et := range []model.MergeEntity{model.MergeAlbum, model.MergeReleaseGroup} {
 		if len(facts[et]) > 0 {
 			errs = append(errs, l.payOwedFacts(ctx, it, et, facts[et]))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// strippedByID puts the id in the place of each owed field of an item's album
+// that nobody gave the album. The files are to give such a value up, written
+// there by a release the album no longer has: the id's edit takes it off and
+// leaves what a file states of its own, over which the field's would write.
+func (l *Ingest) strippedByID(ctx context.Context, it *model.ItemView, fields []string) ([]string, error) {
+	if !slices.ContainsFunc(fields, func(field string) bool { return field != "mbid" }) {
+		return fields, nil
+	}
+	facts, err := l.entityFacts(ctx, model.MergeAlbum, it.AlbumPID)
+	if err != nil {
+		if KindOf(err) == KindNotFound {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []string
+	for _, field := range fields {
+		if !facts[field].given() {
+			field = "mbid"
+		}
+		if !slices.Contains(out, field) {
+			out = append(out, field)
+		}
+	}
+	return out, nil
+}
+
+// given reports a value the files are to take, an edit's or an approval's, a
+// locked clear included.
+func (f entityFact) given() bool {
+	return f.Source == model.SourceUser || f.Locked && f.Source != model.SourceTag
 }
 
 // owedFact is the album's or release group's field an owed key names, ""
@@ -316,7 +449,7 @@ func entityOf(it *model.ItemView, et model.MergeEntity) model.PID {
 // has it set again, which writes it whole. One holding none has it cleared
 // again, on its own, which moves nothing in the catalog and strips what an
 // earlier clear or detach left in the files. An item on no such entity has
-// nothing to pay through, and stays owed.
+// nothing to pay through, and stays owed, as does a field no fact is read for.
 func (l *Ingest) payOwedFacts(ctx context.Context, it *model.ItemView, et model.MergeEntity, fields []string) error {
 	pid := entityOf(it, et)
 	if pid == "" {
@@ -335,7 +468,10 @@ func (l *Ingest) payOwedFacts(ctx context.Context, it *model.ItemView, et model.
 	}
 	edits := map[origin]map[string]string{}
 	for _, field := range fields {
-		f := facts[field]
+		f, known := facts[field]
+		if !known {
+			continue
+		}
 		o := origin{reviewAttribution{Source: f.Source, Provider: f.Provider}, field == "mbid" && f.Value == ""}
 		if edits[o] == nil {
 			edits[o] = map[string]string{}

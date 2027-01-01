@@ -1661,9 +1661,13 @@ func TestTimelineJobIsReadByItsMinterAlone(t *testing.T) {
 // than arriving as an upsert.
 func TestCatalogSyncHonoursContentRules(t *testing.T) {
 	t.Parallel()
+	eachContentRule(t, catalogSyncHonoursContentRules)
+}
+
+func catalogSyncHonoursContentRules(t *testing.T, kidAccount func(*testing.T, *harness, string) string, hide func(*testing.T, *harness, ...string)) {
 	h := newHarness(t)
 	items := h.items(t, "?mediaType=music").Items
-	flagExplicit(t, h, items[0].Pid)
+	hide(t, h, items[0].Pid)
 	kid := kidAccount(t, h, "mirror-kid")
 	page := func(q string) CatalogSyncPage {
 		t.Helper()
@@ -1693,7 +1697,7 @@ func TestCatalogSyncHonoursContentRules(t *testing.T) {
 			upserts[items[0].Pid], upserts[items[1].Pid])
 	}
 
-	flagExplicit(t, h, items[1].Pid)
+	hide(t, h, items[1].Pid)
 	var got *CatalogSyncEntry
 	for {
 		p := page("?since=" + since)

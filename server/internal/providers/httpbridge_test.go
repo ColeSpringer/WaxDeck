@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -178,7 +179,7 @@ func TestHTTPBridgeCarriesTheReleaseRung(t *testing.T) {
 	}
 	cand, err := bridge.Enrich(context.Background(), enrich.Request{
 		Type: enrich.TargetRelease, Want: enrich.CapCover,
-		Title: "Discovery", Barcode: "0724384960650", CatalogNumber: "7243 8 49606 5 0",
+		Title: "Discovery", Barcode: "0724384960650", CatalogNumbers: []string{"7243 8 49606 5 0", "VCRD 63"},
 		ReleaseGroupMBID: "48117b0e-1a4b-4ac5-8c2b-5a0b5a6c8f9e", GroupFrontHash: "c0ffee",
 	})
 	if err != nil {
@@ -189,12 +190,15 @@ func TestHTTPBridgeCarriesTheReleaseRung(t *testing.T) {
 	}
 	body := got.Load().(map[string]any)
 	for key, want := range map[string]string{
-		"type": "release", "barcode": "0724384960650", "catalogNumber": "7243 8 49606 5 0",
+		"type": "release", "barcode": "0724384960650",
 		"releaseGroupMbid": "48117b0e-1a4b-4ac5-8c2b-5a0b5a6c8f9e", "groupFrontHash": "c0ffee",
 	} {
 		if body[key] != want {
 			t.Errorf("%s = %v, want %q", key, body[key], want)
 		}
+	}
+	if numbers, _ := body["catalogNumbers"].([]any); !slices.Equal(numbers, []any{"7243 8 49606 5 0", "VCRD 63"}) {
+		t.Errorf("catalogNumbers = %v, want both of the release's", body["catalogNumbers"])
 	}
 	if wants, _ := body["wants"].([]any); len(wants) != 1 || wants[0] != "cover" {
 		t.Errorf("wants = %v, want [cover]", body["wants"])

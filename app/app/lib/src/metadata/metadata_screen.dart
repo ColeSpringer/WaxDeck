@@ -288,7 +288,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       // Re-seed to what was sent only when everything landed: after a
       // refusal the parts that did not land must stay the user's edits.
       if (outcome.refusal == null) {
-        _draft.markSaved(changes);
+        _draft.markSaved(state, changes);
       } else {
         _sent = null;
       }

@@ -559,8 +559,8 @@ const searchMaxCandidates = 5000
 // must perform or head the album of a track the caller is offered (an
 // artist page opens on those, so a producer-only credit is no hit) and
 // an album must hold one; an item must pass the caller's content
-// settings (tag rules, and the explicit toggle for episodes); and under
-// tag rules an author, narrator or series must hold a book that passes.
+// settings (tag rules and the explicit toggle); and under tag
+// rules an author, narrator or series must hold a book that passes.
 func (l *Reads) Search(ctx context.Context, uc *UserCtx, q string, limit int) (SearchResults, error) {
 	// A restricted caller with no granted libraries can see nothing, and
 	// an empty library list is no scope at all to the catalog, so skip the
@@ -796,24 +796,15 @@ const (
 	scopeAlbumArtist  = "albumArtist"
 )
 
-// fullReach reports whether the caller sees every track and book: every
-// library and no tag rule. Entity gates skip their member read for such
-// a caller. The explicit toggle is not part of it: it hides episodes
-// alone, and nothing gated on this holds one (albums, artists, release
-// groups, series, the music in a recap).
-func fullReach(uc *UserCtx) bool {
-	return uc.AllLibraries && !tagRestricted(uc)
-}
-
 // visibleEntities answers which of the entities hold at least one member
 // this caller's listings offer: the facet scope (state, library grants,
 // content rules) narrowed to the entities, in one facet. An artist whose
-// every track is in the trash, or an album a tag rule denies throughout,
-// is not visible, so no entity surface hands out a pid that opens onto
-// an empty drill.
+// every track is in the trash, or an album whose every song a content
+// rule hides, is not visible, so no entity surface hands out a pid that
+// opens onto an empty drill.
 //
 // Never nil without an error: callers read a nil set as "nothing was
-// filtered" (a caller of full reach), so a kind missing from
+// filtered" (a caller who sees everything), so a kind missing from
 // entityScopes is an error rather than a set any of them could misread.
 func (l *Reads) visibleEntities(ctx context.Context, uc *UserCtx, prefix string, pids []model.PID) (map[model.PID]bool, error) {
 	counts, err := l.entityMemberCounts(ctx, uc, prefix, "", pids)
@@ -860,9 +851,9 @@ func (l *Reads) entityMemberCounts(ctx context.Context, uc *UserCtx, prefix stri
 }
 
 // entityVisible is visibleEntities for one entity, skipped for a caller
-// of full reach.
+// who sees everything.
 func (l *Reads) entityVisible(ctx context.Context, uc *UserCtx, prefix string, pid model.PID) (bool, error) {
-	if fullReach(uc) {
+	if seesEverything(uc) {
 		return true, nil
 	}
 	vis, err := l.visibleEntities(ctx, uc, prefix, []model.PID{pid})
@@ -933,9 +924,9 @@ func (l *Reads) offeredWhere(ctx context.Context, uc *UserCtx, node query.Node) 
 
 // entityReached is the gate an entity's curation read shares with its
 // detail read: an entity none of whose items the caller is offered
-// answers as one that does not exist. Free for a caller of full reach.
+// answers as one that does not exist. Free for a caller who sees everything.
 func (l *Reads) entityReached(ctx context.Context, uc *UserCtx, et model.MergeEntity, pid model.PID) (bool, error) {
-	if fullReach(uc) {
+	if seesEverything(uc) {
 		return true, nil
 	}
 	switch et {
@@ -991,6 +982,7 @@ func (l *Reads) Item(ctx context.Context, uc *UserCtx, apiItemPID string) (ItemD
 		SampleRate:  it.SampleRate,
 		MBID:        it.MBID,
 		ISRC:        it.ISRC,
+		Advisory:    string(it.Advisory),
 	}
 	d.Genres = genre.Split(it.Genre)
 	d.Bitrate = it.Bitrate
@@ -1121,7 +1113,7 @@ func (l *Reads) Album(ctx context.Context, uc *UserCtx, apiAlbumPID string) (Alb
 	// caller's reach. Handing them to a restricted caller would advertise
 	// nine tracks on a screen that can open three, so they are answered
 	// only where they are true. TrackCount below is the caller's own.
-	if fullReach(uc) {
+	if seesEverything(uc) {
 		out.ItemCount, out.TotalDurationMS = info.ItemCount, info.TotalDurationMS
 	}
 	tracks, err := l.albumTracks(ctx, uc, info.PID)

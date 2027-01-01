@@ -416,9 +416,9 @@ func (l *Reads) ListBookSeries(ctx context.Context, uc *UserCtx, cursor string, 
 		return BookSeriesPageDTO{}, classify(err)
 	}
 	out := BookSeriesPageDTO{Series: make([]BookSeriesDTO, 0, len(page.Entities))}
-	// Nil for a caller of full reach, whom the listing does not filter.
+	// Nil for a caller who sees every book, whom the listing does not filter.
 	var offered map[model.PID]bool
-	if !fullReach(uc) {
+	if !seesEveryBook(uc) {
 		pids := make([]model.PID, 0, len(page.Entities))
 		for _, ent := range page.Entities {
 			if ent != nil {
@@ -442,7 +442,7 @@ func (l *Reads) ListBookSeries(ctx context.Context, uc *UserCtx, cursor string, 
 		// hidden ones would advertise ten to an account that can open
 		// one. Answered only where they are true, exactly as the album
 		// read does.
-		if fullReach(uc) {
+		if seesEveryBook(uc) {
 			row.BookCount, row.TotalDurationMS = ent.ItemCount, ent.TotalDurationMS
 		}
 		out.Series = append(out.Series, row)
@@ -511,7 +511,7 @@ func (l *Reads) BookSeriesDetailFor(ctx context.Context, uc *UserCtx, apiPID str
 		})
 	}
 	// Absent exactly where the listing leaves it out.
-	if len(out.Books) == 0 && !fullReach(uc) {
+	if len(out.Books) == 0 && !seesEveryBook(uc) {
 		return BookSeriesDetailDTO{}, errNotFound("no series with pid " + apiPID)
 	}
 	// Answered only when this caller was shown the whole series, so a
@@ -527,6 +527,12 @@ func (l *Reads) BookSeriesDetailFor(ctx context.Context, uc *UserCtx, apiPID str
 // the one content rule a book answers to.
 func tagRestricted(uc *UserCtx) bool {
 	return !uc.Admin && (len(uc.TagAllow) > 0 || len(uc.TagDeny) > 0)
+}
+
+// seesEveryBook is seesEverything without the explicit toggle, which
+// hides no book.
+func seesEveryBook(uc *UserCtx) bool {
+	return uc.AllLibraries && !tagRestricted(uc)
 }
 
 func bookSettingsDTO(row wdb.BookSettings) BookSettings {

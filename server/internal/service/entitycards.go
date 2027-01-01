@@ -184,7 +184,7 @@ func (l *Reads) entityKindCards(ctx context.Context, uc *UserCtx, prefix string,
 		if media, err = l.artistMedia(ctx, uc, pids); err != nil {
 			return nil, nil, err
 		}
-		if !fullReach(uc) {
+		if !seesEverything(uc) {
 			visible = map[model.PID]bool{}
 			for pid := range media.tracks {
 				visible[pid] = true
@@ -218,7 +218,7 @@ func (l *Reads) entityKindCards(ctx context.Context, uc *UserCtx, prefix string,
 				}
 			}
 		}
-	} else if !fullReach(uc) {
+	} else if !seesEverything(uc) {
 		if visible, err = l.visibleEntities(ctx, uc, prefix, pids); err != nil {
 			return nil, nil, err
 		}
@@ -254,7 +254,7 @@ func (l *Reads) entityKindCards(ctx context.Context, uc *UserCtx, prefix string,
 			count := media.count(pid)
 			card.ItemCount = &count
 			card.MediaTypes = media.types(pid)
-		case fullReach(uc):
+		case seesEverything(uc):
 			// Catalog-wide, because EntityByPIDs takes no library or
 			// content scope, so the count is answered only to a caller it
 			// is true for. A card advertising nine tracks that opens onto

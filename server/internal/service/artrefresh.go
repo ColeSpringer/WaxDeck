@@ -135,7 +135,7 @@ func (l *Editor) refreshFront(ctx context.Context, ref model.EntityRef, replace,
 	if pic == nil {
 		if answer.Outcome == artRefreshNone && replace && now.Locked && now.SourceHash == "" {
 			// No longer kept empty, it is the next run's to fill.
-			if _, err := l.lib.SetArtLock(ctx, ref.Type, ref.PID, model.ArtRoleFront, false); err != nil {
+			if _, err := l.lib.SetArtLock(ctx, ref.Type, ref.PID, model.ArtRoleFront, false, waxbin.LockOptions{}); err != nil {
 				return ArtRefreshDTO{}, classify(err)
 			}
 		}

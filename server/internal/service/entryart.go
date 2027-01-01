@@ -233,8 +233,8 @@ func (l *Ingest) artRefsInReach(ctx context.Context, uc *UserCtx, refs []string)
 			items = append(items, pid)
 		}
 	}
-	var albumSeen map[model.PID]bool // nil: every album, at full reach
-	if len(albums) > 0 && !fullReach(uc) {
+	var albumSeen map[model.PID]bool // nil: every album
+	if len(albums) > 0 && !seesEverything(uc) {
 		vis, err := l.Reads.visibleEntities(ctx, uc, PrefixAlbum, albums)
 		if err != nil {
 			return nil, err

@@ -45,8 +45,8 @@ func (f genreFixture) tag(t *testing.T, title, key string, values ...string) {
 //
 // The same contract TestFacetDimensionsDrillToTheirCount holds for an
 // unrestricted caller, now for a restricted one. The fixture carries no
-// episodes on purpose: their advisory flag and subscription scoping are
-// the two residuals that stay per-item, so a bucket holding one could
+// episodes on purpose: their subscription scoping is the residual that
+// stays per-item, so a bucket holding one could
 // legitimately read high and the equality would fail for a documented
 // reason rather than a real one.
 func TestRestrictedFacetsDrillToTheirCount(t *testing.T) {
@@ -266,9 +266,9 @@ func facetBucketsFor(t *testing.T, f genreFixture, uc *UserCtx, dimension string
 	return page.Buckets
 }
 
-// TestUnaddressableAllowKeyKeepsEpisodesAside is the reserved-key trap:
-// validatePermissions accepts any key, so an admin can save an allow
-// rule on GENRE, which the engine cannot address as a custom tag. The
+// TestUnaddressableAllowKeyKeepsEpisodesAside is the reserved-key trap: an
+// allow rule stored before the catalog reserved its key, which the engine
+// cannot address as a custom tag any more (none can be saved). The
 // per-item filter answers that rule with "nothing allowed" for music
 // and books but never consults tags for an episode - so the compiled
 // node has to hide every non-episode and still keep the episode arm
@@ -464,7 +464,7 @@ func TestServerYearInReviewRanksOnlyWhatTheCallerCanSee(t *testing.T) {
 	}
 	titles := func(uc *UserCtx) []string {
 		t.Helper()
-		recap, err := f.svc.Reads.ServerWideYearInReview(f.ctx, uc, started.Year())
+		recap, err := f.svc.Reads.ServerWideYearInReview(f.ctx, uc, started.UTC().Year())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -504,7 +504,7 @@ func TestServerYearInReviewDrawsAnArtistFromWhatTheReaderCanSee(t *testing.T) {
 	}
 	artists := func(uc *UserCtx) []TopEntry {
 		t.Helper()
-		recap, err := f.svc.Reads.ServerWideYearInReview(f.ctx, uc, started.Year())
+		recap, err := f.svc.Reads.ServerWideYearInReview(f.ctx, uc, started.UTC().Year())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -547,7 +547,7 @@ func TestServerYearInReviewHidesOnlyWhatTheReaderCannotSee(t *testing.T) {
 	}
 	ranked := func(uc *UserCtx) []TopEntry {
 		t.Helper()
-		recap, err := f.svc.Reads.ServerWideYearInReview(f.ctx, uc, started.Year())
+		recap, err := f.svc.Reads.ServerWideYearInReview(f.ctx, uc, started.UTC().Year())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -559,10 +559,9 @@ func TestServerYearInReviewHidesOnlyWhatTheReaderCannotSee(t *testing.T) {
 	}
 }
 
-// The explicit toggle hides podcast episodes and nothing else, so an
-// account of every library with it off reads an album's counts like
-// one with it on.
-func TestExplicitToggleLeavesAlbumCountsAlone(t *testing.T) {
+// An album's catalog-wide counts say how much is hidden, so an account
+// without explicit content reads its own track count and not those.
+func TestAnAlbumsWholeCountsAreForWhoSeesEverything(t *testing.T) {
 	t.Parallel()
 	ctx, svc, admin := newCatalogFixture(t)
 	page, err := svc.Reads.Items(ctx, admin, ItemFilter{}, "", 10)
@@ -580,9 +579,9 @@ func TestExplicitToggleLeavesAlbumCountsAlone(t *testing.T) {
 		return out
 	}
 	on, off := read(true), read(false)
-	if on.ItemCount == 0 || off.ItemCount != on.ItemCount || off.TotalDurationMS != on.TotalDurationMS {
-		t.Errorf("album counts with explicit off = %d/%d ms, with it on %d/%d ms",
-			off.ItemCount, off.TotalDurationMS, on.ItemCount, on.TotalDurationMS)
+	if on.ItemCount == 0 || on.TotalDurationMS == 0 || off.ItemCount != 0 || off.TotalDurationMS != 0 || off.TrackCount != on.TrackCount {
+		t.Errorf("album counts with explicit off = %d/%d ms over %d tracks, with it on %d/%d ms over %d",
+			off.ItemCount, off.TotalDurationMS, off.TrackCount, on.ItemCount, on.TotalDurationMS, on.TrackCount)
 	}
 }
 

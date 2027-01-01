@@ -599,7 +599,7 @@ func (l *Reads) openItems(ctx context.Context, uc *UserCtx, items []*model.ItemV
 
 // closedEntities answers which of the groups' entities the caller cannot
 // open: an artist, album or author with no member its listings offer (as
-// the entity cards gate, skipped for a caller of full reach), and a show
+// the entity cards gate, skipped for a caller who sees everything), and a show
 // its detail would refuse (showReached, judged off the members' views,
 // which carry the show's advisory flag).
 func (l *Reads) closedEntities(ctx context.Context, uc *UserCtx, kind string, groups []*topGroup, byPID map[string]*model.ItemView) (map[model.PID]bool, error) {
@@ -617,7 +617,7 @@ func (l *Reads) closedEntities(ctx context.Context, uc *UserCtx, kind string, gr
 		}
 		return closed, nil
 	}
-	if fullReach(uc) {
+	if seesEverything(uc) {
 		return closed, nil
 	}
 	var pids []model.PID
@@ -1161,10 +1161,10 @@ func (l *Reads) UserYearInReview(ctx context.Context, uc *UserCtx, year int) (Ye
 	}
 	// New-in-library is catalog-structural (what joined the library that
 	// year), answered by the catalog's own recap, which counts every
-	// library: a caller not of full reach counts its own reach instead.
+	// library: a caller who does not see everything counts its own reach instead.
 	// The year boundary is UTC either way; a few hours' skew on additions
 	// is acceptable for a count of arrivals, unlike listening time.
-	if fullReach(uc) {
+	if seesEverything(uc) {
 		if rev, err := l.lib.YearInReview(ctx, model.PID(uc.CatalogPID), year, 1); err == nil {
 			out.NewInLibrary = rev.NewInLibrary
 		}
@@ -1300,11 +1300,11 @@ func (l *Reads) ServerWideYearInReview(ctx context.Context, uc *UserCtx, year in
 }
 
 // dropUnseen removes the totals of tracks the caller's library grants
-// or tag rules hide. A track in the trash or gone from the catalog
-// stays, as it does for a reader of full reach: the trash hides nothing
+// or content rules hide. A track in the trash or gone from the catalog
+// stays, as it does for a reader who sees everything: the trash hides nothing
 // a grant allows, and a gone track names nothing.
 func (l *Reads) dropUnseen(ctx context.Context, uc *UserCtx, totals map[string]*itemTotals) error {
-	if fullReach(uc) || len(totals) == 0 {
+	if seesEverything(uc) || len(totals) == 0 {
 		return nil
 	}
 	// The history is the whole server's, so the tracks are read and

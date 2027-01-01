@@ -10,8 +10,8 @@ var editorTrackFields = []EditableFieldDTO{
 	{"title", true}, {"title_sort", true}, {"artist", true}, {"album_artist", true},
 	{"album", true}, {"album_sort", true}, {"composer", true}, {"composer_sort", true},
 	{"comment", true}, {"genre", true}, {"year", true}, {"track_no", true},
-	{"track_total", true}, {"disc_no", true}, {"disc_total", true}, {"bpm", true},
-	{"isrc", true}, {"mbid", true}, {"compilation", true},
+	{"track_total", true}, {"disc_no", true}, {"disc_total", true}, {"media", true},
+	{"bpm", true}, {"isrc", true}, {"mbid", true}, {"compilation", true}, {"explicit", true},
 }
 
 // editorBookFields is the book scalar vocabulary; every field writes

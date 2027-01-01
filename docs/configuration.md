@@ -430,7 +430,12 @@ deployment whose only way out is a proxy loses those.
   URL) the whole-library enrichment pass identifies itself with.
   MusicBrainz requires an identifying agent, so empty leaves the
   identity phases disabled - matching artists, release groups and books
-  against MusicBrainz, and the release match below. It also gates the
+  against MusicBrainz, the release match below, and the release details,
+  which give an album that holds a release id the label, catalog
+  numbers, barcode, country and medium it lacks. An approved match fills
+  those in itself, and the album form's **Fill in from the release** asks
+  for them, both without a contact: what it buys is that every other album
+  with a release id has them too. It also gates the
   catalog's built-ins (the Cover Art Archive's album art, MusicBrainz's
   and ListenBrainz's genres, LRCLIB's lyrics): none needs a key, but the
   catalog registers them only when it has an identifying agent to dial
@@ -442,7 +447,8 @@ deployment whose only way out is a proxy loses those.
 - `WAXDECK_ENRICHMENT_MATCH_RELEASES` (default `true`): during
   enrichment, resolve which pressing of a record the library holds
   from its barcode or catalog number, deciding ties on medium and
-  country. Needs the contact above to have any effect.
+  country. Needs the contact above to have any effect. Off, an album
+  that already holds a release id still gets its release's details.
 - `WAXDECK_ENRICHMENT_RETRY_MISSES_DAYS` (default `30`): days a target
   nothing answered for waits before a pass asks about it again, so a
   source that has since learned it is reached without a forced run. `0`

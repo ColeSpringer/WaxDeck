@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -480,8 +481,8 @@ func (l *Tools) DeleteItemFiles(ctx context.Context, uc *UserCtx, apiItemPID str
 
 // stayedFile is why a planned file of an applied delete did not go: a
 // failure, saying where it left the file, or the catalog's skip as the
-// run went (its library flagged read-only, or its cue rip's tracks
-// changed, since the plan), by code.
+// run went (its library flagged read-only, its cue rip's tracks changed or
+// the file saved again, since the plan), by code.
 type stayedFile struct {
 	why     string
 	failure trash.Failure
@@ -545,9 +546,9 @@ var errNothingDeleted = errors.New("nothing was deleted")
 
 // deletionRefused is the refusal of an applied delete that moved no file
 // while one was due to go: a folder that would not take the move is the
-// library's to fix, a library flagged read-only or a cue rip changed since
-// the plan is said as such, anything else is the server's. Nil once a
-// file went, or left its place though the catalog's write failed.
+// library's to fix, a library flagged read-only, or a cue rip or a file
+// changed since the plan, is said as such, anything else is the server's.
+// Nil once a file went, or left its place though the catalog's write failed.
 func (l *Tools) deletionRefused(plan *trash.Plan, rep *trash.Report, stayed map[model.PID]stayedFile) *Error {
 	if rep.Trashed+rep.Deleted > 0 || leftItsPlace(stayed) {
 		return nil
@@ -563,7 +564,7 @@ func (l *Tools) deletionRefused(plan *trash.Plan, rep *trash.Report, stayed map[
 		return &Error{Kind: KindInternal, Err: errNothingDeleted,
 			Msg: "the delete failed: " + l.failureCause(rep.Failures[0].Err)}
 	}
-	readOnly, changed := false, false
+	readOnly, changed := false, ""
 	for _, a := range plan.Actions {
 		if a.Skip {
 			continue
@@ -572,15 +573,17 @@ func (l *Tools) deletionRefused(plan *trash.Plan, rep *trash.Report, stayed map[
 		case trash.SkipReadOnly:
 			readOnly = true
 		case trash.SkipRipChanged:
-			changed = true
+			changed = "the cue rip's tracks changed"
+		case trash.SkipChanged:
+			changed = cmp.Or(changed, "a file changed on disk")
 		}
 	}
 	switch {
 	case readOnly:
 		return &Error{Kind: KindReadOnly, Msg: errReadOnly("this library").Error(), Err: errNothingDeleted}
-	case changed:
+	case changed != "":
 		return &Error{Kind: KindConflict, Err: errNothingDeleted,
-			Msg: "the cue rip's tracks changed since the delete was planned, so nothing was deleted; try again"}
+			Msg: changed + " since the delete was planned, so nothing was deleted; try again"}
 	}
 	return nil
 }

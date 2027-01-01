@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart' show kLongPressTimeout;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -2477,6 +2478,103 @@ void main() {
     expect(conditions[1].value, 'podcast');
   });
 
+  testWidgets('a partial date is typed as a year, a month or a day', (
+    tester,
+  ) async {
+    final repo = FakeRepository(items: const [_track])
+      ..ruleFields = _dateAndAdvisoryFields;
+    await _pump(tester, repo, const RuleEditorScreen(createName: 'Since'));
+    await _dropMusicStart(tester);
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.ruleAddCondition));
+    await tester.pumpAndSettle();
+    await _pick(tester, SemanticsIds.ruleField(0), 'Release date');
+    await _pick(tester, SemanticsIds.ruleOp(0), 'is after');
+    expect(find.text('2019 or 2019-03-08'), findsOneWidget);
+    await _typeInto(tester, SemanticsIds.ruleValue(0), '2019-03');
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.ruleAddCondition));
+    await tester.pumpAndSettle();
+    await _pick(tester, SemanticsIds.ruleField(1), 'Original date');
+    await _pick(tester, SemanticsIds.ruleOp(1), 'is between');
+    await _typeInto(tester, SemanticsIds.ruleValue(1), '1980');
+    await _typeInto(tester, SemanticsIds.ruleValueHigh(1), '1989-12-31');
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.ruleSave));
+    await tester.pumpAndSettle();
+
+    final saved = repo.playlistsByPid.values.singleWhere(
+      (p) => p.name == 'Since',
+    );
+    final conditions = saved.rule!.root.nodes;
+    expect(conditions[0].field, 'releaseDate');
+    expect(conditions[0].op, 'after');
+    expect(conditions[0].value, '2019-03');
+    expect(conditions[1].field, 'originalDate');
+    expect(conditions[1].values, <String>['1980', '1989-12-31']);
+  });
+
+  testWidgets('an advisory is chosen from three, not typed', (tester) async {
+    final repo = FakeRepository(items: const [_track])
+      ..ruleFields = _dateAndAdvisoryFields;
+    await _pump(tester, repo, const RuleEditorScreen(createName: 'Words'));
+    await _dropMusicStart(tester);
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.ruleAddCondition));
+    await tester.pumpAndSettle();
+    await _pick(tester, SemanticsIds.ruleField(0), 'Advisory');
+    // Starts on explicit, not on the empty choice.
+    expect(
+      tester.widget<WaxSegmented>(find.byType(WaxSegmented)).selected,
+      'explicit',
+    );
+    await _pick(tester, SemanticsIds.ruleOp(0), 'is not');
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.ruleSave));
+    await tester.pumpAndSettle();
+
+    final saved = repo.playlistsByPid.values.singleWhere(
+      (p) => p.name == 'Words',
+    );
+    expect(saved.rule!.root.nodes.single.value, 'explicit');
+  });
+
+  testWidgets('a rule on neither marking opens and saves as it is', (
+    tester,
+  ) async {
+    final repo = FakeRepository(items: const [_track])
+      ..ruleFields = _dateAndAdvisoryFields;
+    final created = await repo.createPlaylist(
+      name: 'Unmarked',
+      kind: 'smart',
+      rule: const SmartRule(
+        root: RuleNode.all([RuleNode.condition(field: 'advisory', op: 'is')]),
+      ),
+    );
+    await _pump(tester, repo, RuleEditorScreen(editing: created));
+    expect(
+      tester.widget<WaxSegmented>(find.byType(WaxSegmented)).selected,
+      'none',
+    );
+    expect(find.text('not marked'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.ruleSave));
+    await tester.pumpAndSettle();
+
+    final saved = repo.playlistsByPid[created.pid]!;
+    expect(saved.rule!.root.nodes.single.value, '');
+  });
+
+  test('a rule chip words the advisory', () {
+    final l10n = AppLocalizationsEn();
+    String chip(String? value) => describeCondition(
+      l10n,
+      RuleNode.condition(field: 'advisory', op: 'is', value: value),
+    );
+    expect(chip('explicit'), 'Advisory is explicit');
+    expect(chip(null), 'Advisory is not marked');
+  });
+
   testWidgets('exports a playlist as M3U with a copy affordance', (
     tester,
   ) async {
@@ -3819,6 +3917,43 @@ void main() {
     );
     expectScrollLanesClear(tester, 'the gaps');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a range keeps both its boxes on a narrow screen, and a date box '
+      'its hint', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(loadBundledType);
+    final repo = FakeRepository(items: const [_track])
+      ..ruleFields = _dateAndAdvisoryFields;
+    await _pump(tester, repo, const RuleEditorScreen(createName: 'Since'));
+    await _dropMusicStart(tester);
+
+    await tester.tap(find.bySemanticsIdentifier(SemanticsIds.ruleAddCondition));
+    await tester.pumpAndSettle();
+    await _pick(tester, SemanticsIds.ruleField(0), 'Release date');
+    final hint = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.text('2019 or 2019-03-08'),
+        matching: find.byType(RichText),
+      ),
+    );
+    expect(hint.didExceedMaxLines, isFalse);
+    expect(
+      hint.size.width,
+      greaterThanOrEqualTo(hint.getMaxIntrinsicWidth(20)),
+    );
+
+    await _pick(tester, SemanticsIds.ruleOp(0), 'is between');
+    for (final id in [
+      SemanticsIds.ruleValue(0),
+      SemanticsIds.ruleValueHigh(0),
+    ]) {
+      final box = tester.getRect(find.bySemanticsIdentifier(id));
+      expect(box.left, greaterThanOrEqualTo(0));
+      expect(box.right, lessThanOrEqualTo(390));
+    }
+  });
 }
 
 /// Drags the row at [index] onto the row above it by its handle.
@@ -3919,3 +4054,30 @@ extension on NspReport {
     rule: rule,
   );
 }
+
+const _dateAndAdvisoryFields = RuleFields(
+  fields: [
+    RuleField(
+      name: 'releaseDate',
+      kind: 'partialDate',
+      ops: ['is', 'startsWith', 'before', 'after', 'inTheRange'],
+      userState: false,
+      sortable: true,
+    ),
+    RuleField(
+      name: 'originalDate',
+      kind: 'partialDate',
+      ops: ['is', 'startsWith', 'before', 'after', 'inTheRange'],
+      userState: false,
+      sortable: true,
+    ),
+    RuleField(
+      name: 'advisory',
+      kind: 'advisory',
+      ops: ['is', 'isNot'],
+      userState: false,
+      sortable: true,
+    ),
+  ],
+  tagKeys: [],
+);

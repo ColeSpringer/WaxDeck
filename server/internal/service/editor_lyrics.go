@@ -56,7 +56,7 @@ func (l *Editor) SetItemLyrics(ctx context.Context, uc *UserCtx, apiPID, lrc, pl
 			return EditOutcomeDTO{}, err
 		}
 	}
-	if err := l.lib.SetLyrics(ctx, it.PID, ly, model.LockOf(p.Lock), p.Force); err != nil {
+	if err := l.lib.SetLyrics(ctx, it.PID, ly, model.LockOf(p.Lock).By(nil), p.Force); err != nil {
 		return EditOutcomeDTO{}, classify(err)
 	}
 	out := EditOutcomeDTO{Warnings: warnings}
@@ -206,7 +206,7 @@ func (l *Editor) ClearItemLyrics(ctx context.Context, uc *UserCtx, apiPID string
 			return EditOutcomeDTO{}, err
 		}
 	}
-	if err := l.lib.SetLyrics(ctx, it.PID, nil, model.LockOff, true); err != nil {
+	if err := l.lib.SetLyrics(ctx, it.PID, nil, model.LockOff.By(nil), true); err != nil {
 		return EditOutcomeDTO{}, classify(err)
 	}
 	if !p.WriteBack {

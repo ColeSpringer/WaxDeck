@@ -521,69 +521,65 @@ type fileFinding struct {
 	owed []string
 }
 
-// fileDiagnosticRules runs the audit's per-file checks once per sweep, keyed
-// by file pid (or path for a finding naming none). A finding's message is
-// "code: path[: detail]" upstream, so its leading word selects the rule.
+// fileDiagnosticRules reads what the files fail once per sweep, keyed by file
+// pid (or path for a finding naming none): by their audio from the audit, and
+// by their tags from the diagnostics, whose keys the audit leaves out.
 func (l *Health) fileDiagnosticRules(ctx context.Context) (map[string]*fileFinding, error) {
 	rep, err := l.lib.Audit(ctx, waxbin.AuditOptions{
-		Only:   []model.AuditCheck{model.CheckFileDiagnostic, model.CheckCorruptAudio, model.CheckDurationMismatch},
+		Only:   []model.AuditCheck{model.CheckCorruptAudio, model.CheckDurationMismatch},
 		Sample: 1 << 20,
 	})
 	if err != nil {
 		return nil, classify(err)
 	}
 	out := map[string]*fileFinding{}
+	of := func(key string) *fileFinding {
+		if out[key] == nil {
+			out[key] = &fileFinding{}
+		}
+		return out[key]
+	}
 	for _, f := range rep.Findings {
 		key := cmp.Or(string(f.FilePID), f.Path)
 		if key == "" {
 			continue // capped-summary rows name no file
 		}
-		ff := out[key]
-		if ff == nil {
-			ff = &fileFinding{}
-			out[key] = ff
-		}
-		add := func(rule string) {
-			if !slices.Contains(ff.rules, rule) {
-				ff.rules = append(ff.rules, rule)
-			}
-		}
 		switch f.Check {
 		case model.CheckCorruptAudio:
-			add(ruleCorruptAudio)
+			of(key).add(ruleCorruptAudio)
 		case model.CheckDurationMismatch:
-			add(ruleDurationMismatch)
+			ff := of(key)
+			ff.add(ruleDurationMismatch)
 			ff.headerMS, ff.decodedMS = f.HeaderMS, f.DecodedMS
-		case model.CheckFileDiagnostic:
-			switch model.DiagnosticCode(f.Reason) {
-			case model.DiagTagWriteUnsynced, model.DiagTagWriteLost:
-				add(ruleWriteUnsynced)
-			case model.DiagLegacyOnlyTags:
-				add(ruleLegacyTags)
-			}
 		}
 	}
-	// What edits left owed is read with its keys, which the audit's
-	// sentence only quotes. A clean-up pass's catalog-only rewrite is the
-	// file's to keep, so its rows are left out.
-	owed, err := l.lib.FileDiagnostics(ctx, model.DiagnosticFilter{
-		Code: model.DiagTagWriteOwed, ExcludeSource: model.SourceNormalize, OmitItemPID: true,
-	})
+	rows, err := l.lib.FileDiagnostics(ctx, model.DiagnosticFilter{ExcludeSource: model.SourceNormalize, OmitItemPID: true})
 	if err != nil {
 		return nil, classify(err)
 	}
-	for _, d := range owed {
-		if cleanedUp(d) {
-			continue
+	byFile := map[string][]model.FileDiagnostic{}
+	for _, r := range rows {
+		byFile[string(r.FilePID)] = append(byFile[string(r.FilePID)], r)
+	}
+	for file, rows := range byFile {
+		if slices.ContainsFunc(rows, func(r model.FileDiagnostic) bool { return r.Code == model.DiagLegacyOnlyTags }) {
+			of(file).add(ruleLegacyTags)
 		}
-		ff := out[string(d.FilePID)]
-		if ff == nil {
-			ff = &fileFinding{}
-			out[string(d.FilePID)] = ff
+		drift := fileDrift(rows)
+		if drift.unsynced {
+			of(file).add(ruleWriteUnsynced)
 		}
-		ff.owed = append(ff.owed, d.TagKey)
+		if len(drift.owed) > 0 {
+			of(file).owed = drift.owed
+		}
 	}
 	return out, nil
+}
+
+func (ff *fileFinding) add(rule string) {
+	if !slices.Contains(ff.rules, rule) {
+		ff.rules = append(ff.rules, rule)
+	}
 }
 
 // findingFor is a file's finding, by pid or else by path.
@@ -968,13 +964,7 @@ func (l *Health) offeredHealthCounts(ctx context.Context, uc *UserCtx) (map[stri
 // that the caller is offered as offeredHealthRows reads it: its grants,
 // tag rules and explicit toggle.
 func (l *Health) evaluatedFor(ctx context.Context, uc *UserCtx) (int, error) {
-	b := visibleItems().Where("state", query.OpIs, string(model.StatePresent))
-	for _, n := range l.Grants.contentNarrow(ctx, uc) {
-		b = b.WhereNode(n)
-	}
-	if grants := l.Grants.node(ctx, uc); grants != nil {
-		b = b.WhereNode(grants)
-	}
+	b := l.Grants.scopedTo(ctx, uc, visibleItems().Where("state", query.OpIs, string(model.StatePresent)))
 	n, err := l.lib.Count(ctx, b.Build(), "")
 	if err != nil {
 		return 0, classify(err)

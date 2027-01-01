@@ -91,8 +91,8 @@ func (l *Playlists) memberVisible(ctx context.Context, f memberFilter, it *model
 // asks the catalog for each member's tags, a read per member of every
 // list such a caller counts, opens or exports. contentRuleNode is the
 // structural mirror of the per-item rule, so the verdicts agree with it.
-// Episodes and trashed members stay per item (the advisory flags are a
-// field on the view; a trashed member is rare and outside the query).
+// The explicit flags are fields on the view, so they stay per item, and
+// so does a trashed member, which is rare and outside the query.
 func (l *Playlists) withTagVerdicts(ctx context.Context, f memberFilter, members []*model.ItemView) (memberFilter, error) {
 	allowed, err := l.Grants.tagVerdicts(ctx, f.uc, members)
 	if err != nil {
@@ -110,9 +110,7 @@ func (l *Playlists) withTagVerdicts(ctx context.Context, f memberFilter, members
 // keeps a count and its listing from disagreeing. A static list carries
 // no rule, so keepArchived is never set and the state predicate always
 // applies; the grants and the episode rule are callerScopeNode; and the
-// content rules are contentRuleNode plus the advisory flags, which
-// contentRuleNode leaves to the per-item pass (both read 0 off a
-// non-episode).
+// content rules are contentNarrow.
 func (l *Playlists) staticMemberNarrow(ctx context.Context, uc *UserCtx) query.Node {
 	return query.And{Nodes: []query.Node{
 		query.Cond{Field: "state", Op: query.OpIsNot, Value: string(model.StateArchived)},
@@ -132,7 +130,11 @@ func (l *Playlists) readerNarrow(ctx context.Context, uc *UserCtx) query.Node {
 // reads the set once. Without episodes the follow arm, and its read, are
 // dropped, for a query that already leaves episodes out.
 func (l *Playlists) listingNarrow(ctx context.Context, uc *UserCtx, subs *subscriptionFilter, episodes bool) query.Node {
-	return query.And{Nodes: append([]query.Node{l.callerScopeNode(ctx, uc, subs, episodes)}, l.Grants.contentNarrow(ctx, uc)...)}
+	nodes := []query.Node{l.callerScopeNode(ctx, uc, subs, episodes)}
+	if content := l.Grants.contentNarrow(ctx, uc); content != nil {
+		nodes = append(nodes, content)
+	}
+	return query.And{Nodes: nodes}
 }
 
 // callerScopeNode is what a listing may offer this caller, as a query

@@ -176,7 +176,10 @@ void main() {
       ('track_total', 'Track total'),
       ('disc_total', 'Disc total'),
     ]) {
-      expect(metadataFieldType(field), MetadataFieldType.count);
+      expect(
+        metadataFieldType(field, MediaType.music),
+        MetadataFieldType.count,
+      );
       expect(metadataFieldLabel(l10n, field), label);
     }
   });
@@ -2466,6 +2469,35 @@ void main() {
     );
   });
 
+  testWidgets('a track takes the medium it is on, which its file can owe', (
+    tester,
+  ) async {
+    final repo = _repo()
+      ..metadataFields = _vocabulary(['title', 'media'])
+      ..itemWriteBackFailures = const [
+        WriteBackFailure(filePid: 'f-1', reason: 'read-only file'),
+      ];
+    final container = _container(repo);
+    final raised = _raised(container);
+    await _pump(tester, container);
+
+    final l10n = AppLocalizationsEn();
+    expect(find.text(l10n.metadataFieldMedia), findsOneWidget);
+    await tester.enterText(_field('media'), 'DVD');
+    await tester.pumpAndSettle();
+    final writeBack = find.bySemanticsIdentifier(
+      SemanticsIds.metadataWriteback,
+    );
+    await tester.ensureVisible(writeBack);
+    await tester.pumpAndSettle();
+    await tester.tap(writeBack);
+    await tester.pumpAndSettle();
+    await _saveNow(tester);
+
+    expect(repo.editItemMetadataCalls.single.fields, {'media': 'DVD'});
+    expect(raised.map(shellMessageText), [l10n.metadataWriteBackWarning]);
+  });
+
   testWidgets('compilation is a switch and saves the wire word', (
     tester,
   ) async {
@@ -2482,6 +2514,61 @@ void main() {
     await _saveNow(tester);
 
     expect(repo.editItemMetadataCalls.single.fields, {'compilation': 'true'});
+  });
+
+  testWidgets('a song is explicit, clean or not marked', (tester) async {
+    final repo = _repo()..metadataFields = _vocabulary(['title', 'explicit']);
+    await _pump(tester, _container(repo));
+
+    final field = _field('explicit');
+    // Named on screen, where the closed menu reads its value alone.
+    expect(find.text('Explicit'), findsOneWidget);
+    Future<void> choose(String from, String to) async {
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: field, matching: find.text(from)),
+        findsOneWidget,
+      );
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(to).last);
+      await tester.pumpAndSettle();
+      await _saveNow(tester);
+    }
+
+    await choose('Not marked', 'Clean');
+    await choose('Clean', 'Explicit');
+    await choose('Explicit', 'Not marked');
+    expect(repo.editItemMetadataCalls.map((c) => c.fields), [
+      {'explicit': 'clean'},
+      {'explicit': 'explicit'},
+      {'explicit': ''},
+    ]);
+  });
+
+  testWidgets("an episode's explicit flag is a switch", (tester) async {
+    final repo =
+        FakeRepository(items: [testItem('ep-1', mediaType: MediaType.podcast)])
+          ..metadataFields = const MetadataFields(
+            kinds: [
+              KindFields(
+                kind: MediaType.podcast,
+                fields: [EditableField(name: 'explicit', writeBack: false)],
+              ),
+            ],
+            entityTypes: [],
+          );
+    repo.itemFieldsByPid['ep-1'] = {};
+    await _pump(tester, _container(repo), pid: 'ep-1');
+
+    final field = _field('explicit');
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    await _saveNow(tester);
+    expect(repo.editItemMetadataCalls.single.fields, {'explicit': 'true'});
   });
 
   testWidgets('genres are chips; removing one stages the shorter set', (
@@ -3903,7 +3990,7 @@ void main() {
     final before = stateWith('Old');
     expect(draft.changes(before).fields, {'title': 'Neon '});
 
-    draft.markSaved(draft.changes(before));
+    draft.markSaved(before, draft.changes(before));
     final after = stateWith('Neon');
     draft.adopt(after);
 

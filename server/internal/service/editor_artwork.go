@@ -194,7 +194,7 @@ func (l *Editor) SetEntityArtworkLock(ctx context.Context, uc *UserCtx, entityTy
 	// record a slot as open while enrichment is still held off it - the
 	// read endpoint would then contradict the write. RoleLocked is the
 	// requested value, since the write set exactly that pin.
-	change, err := l.lib.SetArtLock(ctx, ent, pid, artRole, lock)
+	change, err := l.lib.SetArtLock(ctx, ent, pid, artRole, lock, waxbin.LockOptions{})
 	if err != nil {
 		return ArtworkLockDTO{}, entityMiss(classify(err), entityType, apiEntityPID)
 	}

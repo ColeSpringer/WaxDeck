@@ -274,7 +274,7 @@ func (l *Ingest) songsOn(ctx context.Context, uc *UserCtx, albums map[model.PID]
 	// By album alone: a kind beside it, or the caller's libraries, would send
 	// the read over every song there is.
 	items, err := l.lib.Query(ctx, visibleItems().WhereNode(inSet("album_pid", pids)).
-		WhereNode(l.Grants.contentRuleNode(ctx, uc)).Build(), "")
+		WhereNode(l.Grants.contentNarrow(ctx, uc)).Build(), "")
 	if err != nil {
 		return nil, classify(err)
 	}

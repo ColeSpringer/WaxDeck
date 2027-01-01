@@ -75,10 +75,9 @@ abstract interface class LibraryApi {
   /// have no artist, album, genre, or year for; the `kind` dimension counts
   /// them. `author` and `narrator` count books alone, and drilling any of their
   /// buckets lists books alone. Counts are scoped to the libraries the caller
-  /// may see and to the caller's tag rules. They also count the explicit items
-  /// a caller without the explicit setting does not see and, under `kind`, the
-  /// episodes of shows the caller does not follow, so a bucket can read higher
-  /// than the list it opens.
+  /// may see and to the caller's content settings. Under `kind` they also count
+  /// the episodes of shows the caller does not follow, so that bucket can read
+  /// higher than the list it opens.
   Future<FacetPage> listFacets(
     String dimension, {
     FacetSort? sort,

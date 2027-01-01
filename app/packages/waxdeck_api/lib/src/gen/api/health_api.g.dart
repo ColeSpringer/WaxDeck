@@ -28,12 +28,16 @@ abstract interface class HealthApi {
   /// without writing it (a value a clean-up pass normalized in the catalog
   /// alone does not count, nor does a track's recording id that another track
   /// holds, which stays out of the file because the next scan would merge the
-  /// two). Its fix writes those values and counts an item filled only when none
-  /// remains. `genre-whitelist` flags an item carrying a genre the server's
-  /// genre tree does not know; it is deliberately not bulk-fixable, because the
-  /// background normalizer already rewrites everything the tree does know, so
-  /// what remains is answered by editing the tree (`/admin/genre-tree`), not
-  /// the item.
+  /// two). An artist's MusicBrainz id counts only where a person set or cleared
+  /// it, and no longer once a file refused it for crediting somebody whose id
+  /// is not known. Its fix writes those values and counts an item filled only
+  /// when none remains; an artist's id it writes into every file crediting the
+  /// artist, and what a release the album no longer has left in the files it
+  /// takes off, leaving a value a file states itself. `genre-whitelist` flags
+  /// an item carrying a genre the server's genre tree does not know; it is
+  /// deliberately not bulk-fixable, because the background normalizer already
+  /// rewrites everything the tree does know, so what remains is answered by
+  /// editing the tree (`/admin/genre-tree`), not the item.
   Future<HealthSummary> getLibraryHealth();
 
   /// `GET /library/health/issues`: List items failing health rules.

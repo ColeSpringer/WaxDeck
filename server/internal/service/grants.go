@@ -78,15 +78,16 @@ func (uc *UserCtx) DownloadsAs() pace.Account {
 }
 
 // ContentUnrestricted reports whether content filtering can be skipped
-// entirely for this caller: explicit content allowed and no tag rules.
+// entirely for this caller: an administrator, or explicit content allowed
+// and no tag rules.
 func (uc *UserCtx) ContentUnrestricted() bool {
-	return uc.Explicit && len(uc.TagAllow) == 0 && len(uc.TagDeny) == 0
+	return uc.Admin || uc.Explicit && !tagRestricted(uc)
 }
 
 // seesEverything reports whether every item read answers this caller:
 // every library, explicit content, and no tag rules, which every
-// administrator holds. Not fullReach, which leaves the explicit toggle
-// out: a surface that can hold episodes asks this.
+// administrator holds. An entity gate skips its member read for such a
+// caller. A surface of books alone asks seesEveryBook.
 func seesEverything(uc *UserCtx) bool {
 	return uc.AllLibraries && uc.ContentUnrestricted()
 }
@@ -364,14 +365,13 @@ func (l *Grants) node(ctx context.Context, uc *UserCtx) query.Node {
 	}}
 }
 
-// scopedTo narrows a builder to what the caller may enumerate: their tag
-// rules and their library grants.
+// scopedTo narrows a builder to what the caller may enumerate: their
+// content rules and their library grants.
 func (l *Grants) scopedTo(ctx context.Context, uc *UserCtx, b *query.Builder) *query.Builder {
-	// The caller's tag rules, as a node rather than the per-item pass
-	// that used to be their only home: a bucket count that ignored them
-	// read higher than the list it opened, and an "Appears on" card could
-	// open onto nothing.
-	b = b.WhereNode(l.contentRuleNode(ctx, uc))
+	// The content rules as a node rather than a per-item pass: a bucket
+	// count that ignored them read higher than the list it opened, and an
+	// "Appears on" card could open onto nothing.
+	b = b.WhereNode(l.contentNarrow(ctx, uc))
 	if grants := l.node(ctx, uc); grants != nil {
 		b = b.WhereNode(grants)
 	}
@@ -441,8 +441,8 @@ func (l *Grants) getVisibleItem(ctx context.Context, uc *UserCtx, apiItemPID str
 // that takes no query node, where nothing upstream applied any of the
 // three. The view carries its library, so nothing reads the located-path
 // cache, which invalidates on a scan poll and would drop an item out for
-// the length of one. allowedByContent, not advisoryAllows:
-// the tag rules are what nothing upstream applied.
+// the length of one. allowedByContent, not advisoryAllows alone:
+// nothing upstream applied the tag rules either.
 func (l *Grants) offers(ctx context.Context, uc *UserCtx, it *model.ItemView) bool {
 	return l.offersWith(ctx, uc, nil, it)
 }
@@ -454,12 +454,12 @@ func (l *Grants) offersWith(ctx context.Context, uc *UserCtx, verdicts map[model
 }
 
 // contentAllows is allowedByContent answered from a batch of tag
-// verdicts where one was read. An episode stays per item, its advisory
-// flags being fields on the view, and so does a trashed item, which the
-// batch query leaves out.
+// verdicts where one was read. The explicit flags are fields on the view,
+// so they stay per item, and so does a trashed item, which the batch
+// query leaves out.
 func (l *Grants) contentAllows(ctx context.Context, uc *UserCtx, verdicts map[model.PID]bool, it *model.ItemView) bool {
 	if verdicts != nil && it.Kind != model.KindEpisode && !archived(it) {
-		return verdicts[it.PID]
+		return advisoryAllows(uc, it) && verdicts[it.PID]
 	}
 	return l.allowedByContent(ctx, uc, it)
 }

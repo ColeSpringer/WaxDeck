@@ -489,7 +489,7 @@ void main() {
       final [child, admin] = repo.approveJoinCalls;
       expect(child.roles, isNull);
       expect(child.permissions!.download, isFalse);
-      expect(child.permissions!.tagDeny.single.key, 'ITUNESADVISORY');
+      expect(child.permissions!.explicitContent, isFalse);
       expect(admin.roles, ['admin']);
       expect(admin.permissions, isNull);
     });
@@ -670,7 +670,6 @@ void main() {
             explicitContent: false,
             sharedOutputs: false,
             managePodcasts: false,
-            tagDeny: [TagRule(key: 'ITUNESADVISORY', value: '1')],
           ),
           maxUses: 0,
           usedCount: 3,
@@ -1487,13 +1486,7 @@ void main() {
     expect(stored.permissions.download, isFalse);
     expect(stored.permissions.delete, isFalse);
     expect(stored.permissions.explicitContent, isFalse);
-    // A deny rule for what files actually carry: there is no canonical
-    // explicit flag in music metadata, so the advisory tag is what the
-    // rules act on.
-    expect(
-      stored.permissions.tagDeny.map((r) => '${r.key}=${r.value}'),
-      contains('ITUNESADVISORY=1'),
-    );
+    expect(stored.permissions.tagDeny, isEmpty);
   });
 
   testWidgets('a password set from the editor reaches the server', (

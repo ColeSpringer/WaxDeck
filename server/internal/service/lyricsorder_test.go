@@ -44,7 +44,7 @@ func storeOutOfOrderLyrics(t *testing.T) (context.Context, *Library, *UserCtx, m
 	ctx, svc, uc, track := openLyricsFixture(t)
 	err := svc.lib.SetLyrics(ctx, track, &model.Lyrics{
 		Source: model.SourceEnrichment, Provider: "remote", Synced: storedLines(),
-	}, model.LockUnchanged, false)
+	}, model.LockUnchanged.By(nil), false)
 	if err != nil {
 		t.Fatal(err)
 	}

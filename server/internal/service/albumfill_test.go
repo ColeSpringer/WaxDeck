@@ -50,6 +50,14 @@ func pressing(mbid, barcode, label string, discs ...int) *match.Release {
 	return r
 }
 
+// on puts each disc of r on the medium named for it.
+func on(r *match.Release, media ...string) *match.Release {
+	for i := range r.Tracks {
+		r.Tracks[i].Medium = media[r.Tracks[i].Disc-1]
+	}
+	return r
+}
+
 func openFillFixture(t *testing.T, source match.CandidateSource, tracks ...approvalTrack) (tracksFixture, string) {
 	t.Helper()
 	f := openApprovalTracksWith(t, nil, func(c *Config) { c.MatchSource = source }, tracks...)
@@ -76,26 +84,31 @@ func (f tracksFixture) fill(t *testing.T, album string, writeBack bool, want ...
 }
 
 // A fill gives a two-disc album what its release has and it lacks, each
-// track the count of its own disc, in the files as well, as MusicBrainz's
+// track the count and the medium of its own disc, in the files as well, as MusicBrainz's
 // and locked so that a person's edit still passes. A second finds nothing
 // to do. The group is not an uploader's, so its type stays.
 func TestAFillGivesAnAlbumWhatItLacks(t *testing.T) {
 	t.Parallel()
-	rel := pressing(approvedRelease, "0-75992-74942-8", "Their Label", 2, 5)
-	rel.CatalogNumber, rel.Format, rel.Country = "TW019D", "2xCD", "XW"
+	rel := on(pressing(approvedRelease, "0-75992-74942-8", "Their Label", 2, 5), "CD", "DVD-Video")
+	rel.CatalogNumber, rel.Country = "TW019D", "XW"
 	f, album := openFillFixture(t, knownReleases(rel),
 		approvalTrack{title: "One", album: "Filled", tags: map[string]string{"LABEL": "File Label", "DISCNUMBER": "1", "TRACKNUMBER": "2"}},
 		approvalTrack{title: "Two", album: "Filled", tags: map[string]string{"LABEL": "File Label", "DISCNUMBER": "2", "TRACKNUMBER": "3"}},
 		approvalTrack{title: "Three", album: "Filled", tags: map[string]string{"LABEL": "File Label", "TRACKNUMBER": "4"}},
 		approvalTrack{title: "Four", album: "Filled", tags: map[string]string{"LABEL": "File Label", "DISCNUMBER": "1", "TRACKNUMBER": "9"}})
 	f.nameRelease(t, approvedRelease)
-	f.fill(t, album, true, "barcode", "catalog_number", "media", "country", "track_total", "disc_total")
-	if got, want := edition(albumFacts(t, f.ctx, f.svc, f.items[0].AlbumPID)), approvedBarcode+" | File Label | TW019D | 2xCD | XW"; got != want {
+	f.fill(t, album, true, "barcode", "catalog_number", "country", "track_total", "disc_total", "media")
+	if got, want := edition(albumFacts(t, f.ctx, f.svc, f.items[0].AlbumPID)), approvedBarcode+" | File Label | TW019D | CD; DVD-Video | XW"; got != want {
 		t.Errorf("album = %s, want %s", got, want)
 	}
 	for i, want := range [][2]int{{2, 2}, {5, 2}, {0, 0}, {0, 2}} {
 		if it := f.item(t, i); it.TrackTotal != want[0] || it.DiscTotal != want[1] {
 			t.Errorf("track %d = of %d, of %d discs, want of %d and %d", i, it.TrackTotal, it.DiscTotal, want[0], want[1])
+		}
+	}
+	for i, want := range []string{"CD", "DVD-Video", "", "CD"} {
+		if it, file := f.item(t, i), fileTag(t, f.paths[i], tag.Media); it.Media != want || file != want {
+			t.Errorf("track %d is on %q, and %q in its file, want %q", i, it.Media, file, want)
 		}
 	}
 	if got := groupTypeOf(t, f.ctx, f.svc, f.items[0].ReleaseGroupPID); got != "album" {
@@ -138,7 +151,7 @@ func TestAFillKnowsTheOnlyDisc(t *testing.T) {
 // locked and freed is, and its lock is the fill's.
 func TestAFillLeavesWhatAPersonHolds(t *testing.T) {
 	t.Parallel()
-	rel := pressing(approvedRelease, approvedBarcode, "Their Label", 3)
+	rel := on(pressing(approvedRelease, approvedBarcode, "Their Label", 3), "CD")
 	f, album := openFillFixture(t, knownReleases(rel), approvalTrack{title: "One", album: "Filled"}, approvalTrack{title: "Two", album: "Filled"})
 	f.nameRelease(t, approvedRelease)
 	if _, err := f.svc.Editor.EditEntity(f.ctx, "album", album, map[string]string{"barcode": "", "label": "My Label"}, MetadataEditParams{Lock: true}); err != nil {
@@ -153,8 +166,14 @@ func TestAFillLeavesWhatAPersonHolds(t *testing.T) {
 	if _, err := f.svc.Editor.EditItemMetadata(f.ctx, f.uc, two, map[string]string{"track_total": ""}, MetadataEditParams{Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	f.fill(t, album, false, "track_total", "disc_total")
-	if got := edition(albumFacts(t, f.ctx, f.svc, f.items[0].AlbumPID)); got != " | My Label |  |  | " {
+	if _, err := f.svc.Editor.EditItemMetadata(f.ctx, f.uc, one, map[string]string{"media": "Vinyl"}, MetadataEditParams{}); err != nil {
+		t.Fatal(err)
+	}
+	f.fill(t, album, false, "track_total", "disc_total", "media")
+	if a, b := f.item(t, 0).Media, f.item(t, 1).Media; a != "Vinyl" || b != "CD" {
+		t.Errorf("on %q and %q, want the one typed left and the other filled", a, b)
+	}
+	if got := edition(albumFacts(t, f.ctx, f.svc, f.items[0].AlbumPID)); got != " | My Label |  | Vinyl; CD | " {
 		t.Errorf("album = %s, want the person's empty barcode and their label", got)
 	}
 	if a, b := f.item(t, 0).TrackTotal, f.item(t, 1).TrackTotal; a != 0 || b != 3 {
@@ -171,18 +190,18 @@ func TestAFillLeavesWhatAPersonHolds(t *testing.T) {
 // nothing.
 func TestAFillAfterACorrectedIDReplacesTheWrongReleases(t *testing.T) {
 	t.Parallel()
-	wrong := pressing(rematchRelease, fileBarcode, "Wrong Label", 9)
-	wrong.Country, wrong.Format = "JP", "SHM-CD"
-	right := pressing(approvedRelease, approvedBarcode, "Right Label", 3)
+	wrong := on(pressing(rematchRelease, fileBarcode, "Wrong Label", 9), "SHM-CD")
+	wrong.Country = "JP"
+	right := on(pressing(approvedRelease, approvedBarcode, "Right Label", 3), "Vinyl")
 	right.CatalogNumber = "RIGHT 1"
 	f, album := openFillFixture(t, knownReleases(wrong, right),
 		approvalTrack{title: "One", album: "Filled", tags: map[string]string{"MEDIA": "CD", "TRACKTOTAL": "4"}},
-		approvalTrack{title: "Two", album: "Filled", tags: map[string]string{"MEDIA": "CD"}})
+		approvalTrack{title: "Two", album: "Filled"})
 	f.nameRelease(t, rematchRelease)
-	f.fill(t, album, true, "barcode", "label", "country", "track_total", "disc_total")
+	f.fill(t, album, true, "barcode", "label", "country", "track_total", "disc_total", "media")
 	f.nameRelease(t, approvedRelease)
-	f.fill(t, album, true, "barcode", "label", "catalog_number", "track_total")
-	if got, want := edition(albumFacts(t, f.ctx, f.svc, f.items[0].AlbumPID)), approvedBarcode+" | Right Label | RIGHT 1 | CD | JP"; got != want {
+	f.fill(t, album, true, "barcode", "label", "catalog_number", "track_total", "media")
+	if got, want := edition(albumFacts(t, f.ctx, f.svc, f.items[0].AlbumPID)), approvedBarcode+" | Right Label | RIGHT 1 | CD; Vinyl | JP"; got != want {
 		t.Errorf("album = %s, want %s", got, want)
 	}
 	if a, b := f.item(t, 0).TrackTotal, f.item(t, 1).TrackTotal; a != 4 || b != 3 {

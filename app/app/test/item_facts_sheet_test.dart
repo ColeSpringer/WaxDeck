@@ -75,6 +75,21 @@ void main() {
     expect(_value(tester, 'isrc'), 'USRC17607839');
   });
 
+  testWidgets('a song says whether it is explicit or clean', (tester) async {
+    for (final (says, row) in [('explicit', 'Explicit'), ('clean', 'Clean')]) {
+      final repository = FakeRepository(items: [_item('tr-1', MediaType.music)])
+        ..itemDetailAdvisory['tr-1'] = says;
+      await _pump(tester, repository);
+      expect(_value(tester, 'advisory'), row);
+      await tester.pumpWidget(const SizedBox());
+    }
+    await _pump(
+      tester,
+      FakeRepository(items: [_item('tr-1', MediaType.music)]),
+    );
+    expect(_row('advisory'), findsNothing);
+  });
+
   testWidgets(
     'no value lies under the scrollbar in a short window',
     (tester) async {

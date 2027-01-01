@@ -1058,10 +1058,11 @@ type album struct {
 	year     int
 	// genre is the one most of the tracks carry; genres is every one any
 	// of them does, in album order.
-	genre    string
-	genres   []string
-	durMS    int64
-	explicit bool
+	genre  string
+	genres []string
+	durMS  int64
+	// advisory is explicit where a track is, else clean where one is.
+	advisory string
 	tracks   []track
 	// created is when the album's first track entered the library, latest
 	// when its last did.
@@ -1185,10 +1186,11 @@ const idxScopedCap = 4
 //
 // The key must name every per-caller input of the sweep it fronts:
 // sweepTrackFacts filters on viewVisible (the row's library against
-// uc.Libraries) and conjoins the caller's tag rules (contentRuleNode). A
+// uc.Libraries) and conjoins the caller's content rules (contentNarrow). A
 // third input added there has to be added here in the same change, or
 // one account reads another's index. The service-level trackFacts cache
-// shares the assumption, gated on the same rule-free predicate.
+// shares the assumption, holding only what a caller who sees everything
+// reads.
 func indexScope(uc *service.UserCtx) string {
 	scope := ""
 	if !uc.AllLibraries {
@@ -1204,15 +1206,17 @@ func indexScope(uc *service.UserCtx) string {
 	return scope + contentRuleScope(uc)
 }
 
-// contentRuleScope is the tag-rule component of indexScope, empty
-// exactly when contentRuleNode narrows nothing (an administrator, or
-// no rules), so rule-free callers keep sharing the entries they always
-// shared.
+// contentRuleScope is the content-rule component of indexScope, empty
+// exactly when contentNarrow narrows nothing, so callers no rule narrows
+// keep sharing the entries they always shared.
 func contentRuleScope(uc *service.UserCtx) string {
-	if uc.Admin || (len(uc.TagAllow) == 0 && len(uc.TagDeny) == 0) {
+	if uc.ContentUnrestricted() {
 		return ""
 	}
 	var b strings.Builder
+	if !uc.Explicit {
+		b.WriteString("|no-explicit")
+	}
 	writeRules := func(label string, rules []service.TagRule) {
 		b.WriteString(label)
 		for _, r := range rules {
@@ -1253,8 +1257,7 @@ func (h *Handler) index(ctx context.Context, uc *service.UserCtx) (*index, error
 	// be served - readers match on the current tail - and caching it
 	// would stamp the whole cache with a stale generation and throw away
 	// every entry built since. A build a read fell back under (a content
-	// rule compiled to match-nothing, the advisory flags lost) is this
-	// request's alone.
+	// rule compiled to match-nothing) is this request's alone.
 	if !fell() && h.svc.Reads.CatalogContentSeq(ctx) == tail {
 		h.cacheIndex(tail, scope, idx)
 	}
@@ -1410,8 +1413,8 @@ func buildIndex(rows []track, facts map[string]service.EntityFacts) *index {
 		if tr.AddedAt.After(al.latest) {
 			al.latest = tr.AddedAt
 		}
-		if tr.Explicit {
-			al.explicit = true
+		if tr.Advisory == service.AdvisoryExplicit || al.advisory == "" {
+			al.advisory = tr.Advisory
 		}
 	}
 	// Artists order by index section first ("#" then A to Z), folded

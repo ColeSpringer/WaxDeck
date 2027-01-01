@@ -1254,6 +1254,14 @@
   "@adminEnrichmentPhaseAlbumArtHelp": {
     "description": "Info tip beside the album-covers phase."
   },
+  "adminEnrichmentPhaseAlbumFacts": "Release details",
+  "@adminEnrichmentPhaseAlbumFacts": {
+    "description": "The phase filling an album's edition from the release it is identified as, and its last-run row."
+  },
+  "adminEnrichmentPhaseAlbumFactsHelp": "Label, barcode, country and more for matched albums",
+  "@adminEnrichmentPhaseAlbumFactsHelp": {
+    "description": "Info tip beside the release details phase."
+  },
   "adminEnrichmentPhaseAlbumFields": "Album details",
   "@adminEnrichmentPhaseAlbumFields": {
     "description": "The phase filling album fields, and its last-run row."
@@ -1475,6 +1483,10 @@
   "adminEnrichmentTitle": "Enrichment",
   "@adminEnrichmentTitle": {
     "description": "Name of the admin console section about where artwork, lyrics and details come from, and its screen title."
+  },
+  "adminEnrichmentUnanswered": "MusicBrainz did not answer",
+  "@adminEnrichmentUnanswered": {
+    "description": "Tile: lookups MusicBrainz gave no answer to, busy or out of reach. A later pass asks them."
   },
   "adminEnrichmentWalkAlbums": "Albums",
   "@adminEnrichmentWalkAlbums": {
@@ -4140,9 +4152,9 @@
   "@adminUserPermDownloadTitle": {
     "description": "Permission switch in the account editor for downloading the stored files."
   },
-  "adminUserPermExplicitHelp": "Podcasts only. Music needs a content deny rule.",
+  "adminUserPermExplicitHelp": "Off hides songs, shows and episodes marked explicit.",
   "@adminUserPermExplicitHelp": {
-    "description": "Info tip on the account editor's Explicit content switch: off hides only the podcast shows and episodes their feed flags; music is hidden by a content deny rule further down the form."
+    "description": "Info tip on the account editor's Explicit content switch: what turning it off hides. Songs are marked by their file or in the metadata editor, shows and episodes by their feed."
   },
   "adminUserPermExplicitTitle": "Explicit content",
   "@adminUserPermExplicitTitle": {
@@ -4212,7 +4224,7 @@
   },
   "adminUserTagKeyLabel": "Tag key",
   "@adminUserTagKeyLabel": {
-    "description": "Field for the metadata tag name a rule matches on, such as ITUNESADVISORY. The key itself is not translated."
+    "description": "Field for the metadata tag name a rule matches on, such as KIDS. The key itself is not translated."
   },
   "adminUserTagValueLabel": "Value (optional)",
   "@adminUserTagValueLabel": {
@@ -7097,6 +7109,34 @@
   "@errorCueSplitNoSheet": {
     "description": "Error sentence for a CUE split refused with `conflict` and the params' reason no-sheet: the album file has no .cue of the same name next to it. CUE is the sheet format's name, so it keeps its capitals."
   },
+  "errorDetachFolded": "A merged name keeps this track on the album. Give it another album title, or unfold that name in Library health.",
+  "@errorDetachFolded": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-folded: a merge's folded name leads the track back. The names are listed under Folded names in Library health, each with an Unfold button."
+  },
+  "errorDetachNoAlbum": "This track is on no album.",
+  "@errorDetachNoAlbum": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-no-album: the track has no album."
+  },
+  "errorDetachNoId": "No MusicBrainz ID keeps this track on its album, so there is nothing to detach it from.",
+  "@errorDetachNoId": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-no-id: the album is no identified release."
+  },
+  "errorDetachNotTrack": "Only a music track can be detached from a release.",
+  "@errorDetachNotTrack": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-not-track: the item is a book or an episode."
+  },
+  "errorDetachOwnTags": "The track's own album title and folder put it on this album, so it would stay. Give it another album title to take it off.",
+  "@errorDetachOwnTags": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-own-tags: the track would land on the same album again."
+  },
+  "errorDetachStripOwed": "The track is off its release already, but its file still names it. Detach it again with \"Write tags to files\" on.",
+  "@errorDetachStripOwed": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-strip-owed: only the file is left to write. The quoted name is metadataWriteBackTitle, the switch on the detach dialog."
+  },
+  "errorDetachUnmoved": "The track could not be taken off this album, so nothing changed.",
+  "@errorDetachUnmoved": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-unmoved: the track stayed for no reason the server can name."
+  },
   "errorDirectoryUnavailable": "The directory service did not answer. Try again later.",
   "@errorDirectoryUnavailable": {
     "description": "Error sentence for the spec code `directory-unavailable`, from the radio station directory or the podcast directory. Shared by both, so it names no way out; the surfaces asking add their own (see errorStationDirectoryUnavailable)."
@@ -7582,6 +7622,14 @@
   "@errorWindowedTrack": {
     "description": "Error sentence for `feature-unavailable` when the params name the feature as windowed-track."
   },
+  "healthCatalogAlbumArtists": "Album artists out of date",
+  "@healthCatalogAlbumArtists": {
+    "description": "Row of the catalog check counting albums whose album artist is not the one most of their tracks state."
+  },
+  "healthCatalogAlbumDetails": "Album details out of date",
+  "@healthCatalogAlbumDetails": {
+    "description": "Row of the catalog check counting albums whose label, barcode, catalog number, country or medium is not what their tracks and edits give."
+  },
   "healthCatalogAlbumYears": "Album years out of date",
   "@healthCatalogAlbumYears": {
     "description": "Row of the catalog check counting albums whose year is not the one their tracks give."
@@ -7612,6 +7660,10 @@
   "@healthCatalogClean": {
     "description": "Result of a catalog check that found nothing out of step and nothing to tidy."
   },
+  "healthCatalogComposers": "Composers out of date",
+  "@healthCatalogComposers": {
+    "description": "Row of the catalog check counting tracks whose composers, stored one by one, are not the ones their composer text names."
+  },
   "healthCatalogCovers": "Covers out of date",
   "@healthCatalogCovers": {
     "description": "Row of the catalog check counting items whose cover from their files is not the picture those files now hold."
@@ -7631,6 +7683,10 @@
   "healthCatalogMissingFromSearch": "Items search cannot find",
   "@healthCatalogMissingFromSearch": {
     "description": "Row of the catalog check counting items with no search index entry."
+  },
+  "healthCatalogOriginalDates": "Original dates out of date",
+  "@healthCatalogOriginalDates": {
+    "description": "Row of the catalog check counting release groups whose original release date is not what their tracks and edits give."
   },
   "healthCatalogOrphanSearchRows": "Search entries with no item",
   "@healthCatalogOrphanSearchRows": {
@@ -8804,6 +8860,10 @@
   "@libraryFactsAdded": {
     "description": "Facts sheet row label: when the item entered the library."
   },
+  "libraryFactsAdvisory": "Advisory",
+  "@libraryFactsAdvisory": {
+    "description": "Facts sheet row label: what a song says of its words. The value is Explicit or Clean."
+  },
   "libraryFactsBitrate": "Bitrate",
   "@libraryFactsBitrate": {
     "description": "Facts sheet row label: the source file's bitrate."
@@ -9133,7 +9193,7 @@
   "@libraryMenuDetach": {
     "description": "Overflow row pulling one track off the release a MusicBrainz id pinned it to."
   },
-  "libraryMenuDetachConfirmBody": "The track leaves its release and joins the album its tags imply.",
+  "libraryMenuDetachConfirmBody": "The track leaves its release and joins the album its tags imply. An album's only track takes the album along.",
   "@libraryMenuDetachConfirmBody": {
     "description": "Body of that confirmation: where the track lands."
   },
@@ -9228,6 +9288,14 @@
   "metadataAddTag": "Add tag",
   "@metadataAddTag": {
     "description": "Button that stores the typed custom tag."
+  },
+  "metadataAdvisoryClean": "Clean",
+  "@metadataAdvisoryClean": {
+    "description": "What a song says of its words: it is the clean version of one that has an explicit one. A choice in the metadata editor beside Explicit and Not marked, and a value in the facts sheet."
+  },
+  "metadataAdvisoryUnmarked": "Not marked",
+  "@metadataAdvisoryUnmarked": {
+    "description": "The metadata editor's third choice for a song beside Explicit and Clean: the song says neither."
   },
   "metadataArtistForbiddenTitle": "Only administrators can edit an artist",
   "@metadataArtistForbiddenTitle": {
@@ -9497,6 +9565,10 @@
   "metadataFieldMbid": "MusicBrainz ID",
   "@metadataFieldMbid": {
     "description": "Name of the editable metadata field the server calls `mbid`."
+  },
+  "metadataFieldMedia": "Media",
+  "@metadataFieldMedia": {
+    "description": "Name of the editable metadata field the server calls `media`: the medium the track is on, as CD or DVD."
   },
   "metadataFieldNarrator": "Narrator",
   "@metadataFieldNarrator": {
@@ -9928,7 +10000,7 @@
     "placeholders": {
       "key": {
         "type": "String",
-        "example": "ITUNESADVISORY"
+        "example": "MOOD"
       }
     }
   },
@@ -9938,7 +10010,7 @@
     "placeholders": {
       "key": {
         "type": "String",
-        "example": "ITUNESADVISORY"
+        "example": "MOOD"
       }
     }
   },
@@ -10265,7 +10337,7 @@
   "@musicAlbumEditorTracksTitle": {
     "description": "Section over the track list an album edit reaches."
   },
-  "musicAlbumEditorWriteBackHelp": "Also rewrites the matching tags in every track on this release. Media stays here.",
+  "musicAlbumEditorWriteBackHelp": "Also rewrites the matching tags in every track. Each track has its own Media.",
   "@musicAlbumEditorWriteBackHelp": {
     "description": "Info tip beside the release editor's write-back switch."
   },
@@ -10629,7 +10701,7 @@
   "@musicFieldMedia": {
     "description": "What a release was pressed on, on the release editor and on the album screen."
   },
-  "musicFieldMediaHint": "CD, 2xVinyl, Digital Media",
+  "musicFieldMediaHint": "CD, Vinyl, Digital Media",
   "@musicFieldMediaHint": {
     "description": "Placeholder in the media field of the release editor, naming formats as they are tagged."
   },
@@ -12928,6 +13000,19 @@
       }
     }
   },
+  "playlistNspGapEditionYear": "{field} here is your edition's, which an exported file cannot carry: use {original}.",
+  "@playlistNspGapEditionYear": {
+    "description": "NSP gap sentence, export: a rule or sort on the year or date of the edition in the library, where an exported file carries the original release's alone. {field} and {original} are the rule editor's labels, the second the field to use instead.",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "original": {
+        "type": "String",
+        "example": "Original year"
+      }
+    }
+  },
   "playlistNspGapEntityFiles": "A rule over files rather than items has no NSP form.",
   "@playlistNspGapEntityFiles": {
     "description": "NSP gap sentence, export: a rule over file rows."
@@ -13181,6 +13266,30 @@
       }
     }
   },
+  "playlistNspGapValueNotAdvisoryExport": "{field} is explicit, clean or empty, not {value}.",
+  "@playlistNspGapValueNotAdvisoryExport": {
+    "description": "NSP gap sentence, export: a rule compares a track's explicit or clean marking with something it cannot hold. {field} is the rule editor's label.",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "playlistNspGapValueNotAdvisoryImport": "{field} takes \"e\", \"c\" or an empty text, not {value}.",
+  "@playlistNspGapValueNotAdvisoryImport": {
+    "description": "NSP gap sentence, import: the document compares Navidrome's explicit status with something other than its own codes, e for explicit and c for clean. {field} and {value} are quoted.",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
   "playlistNspGapValueNotBooleanExport": "{field} holds {value}, which NSP cannot say as yes or no.",
   "@playlistNspGapValueNotBooleanExport": {
     "description": "NSP gap sentence, export: a stored yes-or-no value is neither. {field} is the rule editor's label.",
@@ -13276,6 +13385,16 @@
   "playlistRuleAddSort": "Sort key",
   "@playlistRuleAddSort": {
     "description": "Button adding a sort key. Reads after a plus glyph."
+  },
+  "playlistRuleAdvisory": "{value, select, explicit{explicit} clean{clean} none{not marked} other{{value}}}",
+  "@playlistRuleAdvisory": {
+    "description": "The explicit or clean markings a condition can test for, none being a track with neither. A value this client does not know draws as the server's own word.",
+    "placeholders": {
+      "value": {
+        "type": "String",
+        "example": "explicit"
+      }
+    }
   },
   "playlistRuleAllOf": "All of",
   "@playlistRuleAllOf": {
@@ -13400,6 +13519,10 @@
   "@playlistRuleFieldAddedAt": {
     "description": "Smart-rule field: when an item entered the library."
   },
+  "playlistRuleFieldAdvisory": "Advisory",
+  "@playlistRuleFieldAdvisory": {
+    "description": "Rule field: whether a track is marked explicit or clean."
+  },
   "playlistRuleFieldAlbum": "Album",
   "@playlistRuleFieldAlbum": {
     "description": "Smart-rule field: an item's album, series, or show."
@@ -13456,6 +13579,10 @@
   "@playlistRuleFieldContainer": {
     "description": "Smart-rule field: the file format holding the audio."
   },
+  "playlistRuleFieldDiscMedia": "Disc medium",
+  "@playlistRuleFieldDiscMedia": {
+    "description": "Rule field: the medium of the disc a track is on, as CD or vinyl."
+  },
   "playlistRuleFieldDiscNumber": "Disc number",
   "@playlistRuleFieldDiscNumber": {
     "description": "Smart-rule field: which disc of a release a track sits on."
@@ -13483,6 +13610,14 @@
   "playlistRuleFieldNarrator": "Narrator",
   "@playlistRuleFieldNarrator": {
     "description": "Smart-rule field: the narrator of an audiobook."
+  },
+  "playlistRuleFieldOriginalDate": "Original date",
+  "@playlistRuleFieldOriginalDate": {
+    "description": "Rule field: the date the music first came out."
+  },
+  "playlistRuleFieldOriginalYear": "Original year",
+  "@playlistRuleFieldOriginalYear": {
+    "description": "Rule field: the year the music first came out."
   },
   "playlistRuleFieldPath": "Path",
   "@playlistRuleFieldPath": {
@@ -13523,6 +13658,10 @@
   "playlistRuleFieldRelPath": "Path in library",
   "@playlistRuleFieldRelPath": {
     "description": "Smart-rule field: a file's path under its library folder, as opposed to the full path."
+  },
+  "playlistRuleFieldReleaseDate": "Release date",
+  "@playlistRuleFieldReleaseDate": {
+    "description": "Rule field: the release date of the edition in the library."
   },
   "playlistRuleFieldReleaseGroupMbid": "Release group MBID",
   "@playlistRuleFieldReleaseGroupMbid": {
@@ -13801,6 +13940,10 @@
   "playlistRuleOrderBy": "Order by",
   "@playlistRuleOrderBy": {
     "description": "Heading over the rule editor's sort keys."
+  },
+  "playlistRulePartialDateHint": "2019 or 2019-03-08",
+  "@playlistRulePartialDateHint": {
+    "description": "Hint in a date box that takes a year, a month or a day."
   },
   "playlistRulePickDate": "Pick a date",
   "@playlistRulePickDate": {
@@ -14469,7 +14612,7 @@
   },
   "podcastExplicit": "Explicit",
   "@podcastExplicit": {
-    "description": "Marks a show or an episode the feed flagged as explicit."
+    "description": "Marks a show or an episode the feed flagged as explicit, and a song marked so."
   },
   "podcastFetchEpisode": "Fetch {title} to the server",
   "@podcastFetchEpisode": {

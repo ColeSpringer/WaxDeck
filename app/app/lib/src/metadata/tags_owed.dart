@@ -20,11 +20,14 @@ String writeBackLine(AppLocalizations l10n, WriteBackFailure failure) {
 /// a subject on [ShellChannel.tagsOwed]: a field, a credit's role, the cover.
 String tagsOwedOf(String pid, String part) => '$part:$pid';
 
-/// [tagsOwedOf] each of [parts], but an album's media, which goes to no file.
+/// [tagsOwedOf] each of [parts].
 List<String> tagsOwedOfAll(String pid, Iterable<String> parts) => [
-  for (final part in parts)
-    if (part != AlbumIdentityField.media.wire) tagsOwedOf(pid, part),
+  for (final part in parts) tagsOwedOf(pid, part),
 ];
+
+/// The parts of an album's [edits] its files take: its media goes to none.
+Iterable<String> albumPartsInFiles(Iterable<String> edits) =>
+    edits.where((part) => part != AlbumIdentityField.media.wire);
 
 /// Takes off what the files of [pid] owe, a merge having taken it: what they
 /// lack from then on is the survivor's.

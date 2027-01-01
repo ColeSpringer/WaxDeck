@@ -8,11 +8,10 @@ import (
 	"github.com/colespringer/waxbin/model"
 )
 
-// A note goes with the lock it was made for, whichever road took that off,
-// so the approval locking the field next is no person. One whose lock stands
-// is kept, under either name of a shared lock, until an approval writes over
-// the field.
-func TestALooseNoteIsNoPersonsLock(t *testing.T) {
+// A person's lock is theirs until it comes off, whichever road takes it, under
+// either name of a shared lock, and until an approval writes over the field, whose
+// lock is the approval's.
+func TestAPersonsLockEndsWithItsLock(t *testing.T) {
 	t.Parallel()
 	f := openApprovalFixture(t, approvalSetup{})
 	held := func(want ...string) {
@@ -31,11 +30,6 @@ func TestALooseNoteIsNoPersonsLock(t *testing.T) {
 	}
 	held("title", "artist", "credit.artist", "tag.MOOD")
 	if _, err := f.svc.Editor.EditItemMetadata(f.ctx, f.uc, api, map[string]string{"title": "Else"}, MetadataEditParams{Force: true}); err != nil {
-		t.Fatal(err)
-	}
-	held("artist", "credit.artist", "tag.MOOD")
-
-	if err := f.svc.Editor.dropLooseHandLocks(f.ctx, []model.PID{f.it.PID}); err != nil {
 		t.Fatal(err)
 	}
 	held("artist", "credit.artist", "tag.MOOD")

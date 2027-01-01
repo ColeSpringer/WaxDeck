@@ -119,6 +119,8 @@ models:
       releaseGroupsMatched: {default: 0}
       albumsSearched: {default: 0}
       albumsMatched: {default: 0}
+      albumFactsEnriched: {default: 0}
+      albumFactsMatched: {default: 0}
       booksEnriched: {default: 0}
       booksMatched: {default: 0}
       lyricsEnriched: {default: 0}
@@ -137,6 +139,7 @@ models:
       albumFieldsMatched: {default: 0}
       retried: {default: 0}
       deferred: {default: 0}
+      unanswered: {default: 0}
       artFetched: {default: 0}
       auxArtFetched: {default: 0}
       artReused: {default: 0}

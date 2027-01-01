@@ -49,6 +49,10 @@ class _CatalogAdapter implements HttpClientAdapter {
                 'coverDrift': 17,
                 'rollupsPending': 18,
                 'strandedAssignments': 19,
+                'albumCreditDrift': 20,
+                'albumValueDrift': 21,
+                'originalDateDrift': 22,
+                'composerDrift': 23,
                 'consistent': false,
                 'reclaimable': true,
               },
@@ -91,8 +95,12 @@ void main() {
         c.coverDrift,
         c.rollupsPending,
         c.strandedAssignments,
+        c.albumCreditDrift,
+        c.albumValueDrift,
+        c.originalDateDrift,
+        c.composerDrift,
       ],
-      [for (var i = 1; i <= 19; i++) i],
+      [for (var i = 1; i <= 23; i++) i],
     );
     expect(c.consistent, isFalse);
     expect(c.reclaimable, isTrue);

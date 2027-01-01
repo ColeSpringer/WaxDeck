@@ -880,12 +880,6 @@ const baselineSchema = `
 	CREATE INDEX review_entries_status ON review_entries (status, created_at_ns DESC, id);
 	CREATE INDEX review_entries_uploader ON review_entries (uploaded_by, created_at_ns DESC, id);
 	CREATE INDEX review_entries_decided ON review_entries (decided_at_ns);
-	-- The front an approval wrote on an item, by its content hash: the
-	-- one locked front a later approval may replace.
-	CREATE TABLE approval_art (
-		item_pid TEXT PRIMARY KEY,
-		art_hash TEXT NOT NULL
-	);
 	-- What an approval still owes an item: the release's cover, or its
 	-- credits and genres (what), asked for again at next_at_ns. entry_id is
 	-- the approval, release_mbid what it applied and album_mbid the id the
@@ -907,15 +901,6 @@ const baselineSchema = `
 	) WITHOUT ROWID;
 	CREATE INDEX owed_lookups_due ON owed_lookups (what, next_at_ns);
 	CREATE INDEX owed_lookups_entry ON owed_lookups (entry_id);
-	-- The fields a person locked with the lock button, by item. WaxBin
-	-- keeps a provider as the source of its value's lock, so without
-	-- this a person's lock there reads as an approval's. It counts only
-	-- while the field is locked.
-	CREATE TABLE hand_locks (
-		item_pid TEXT NOT NULL,
-		field    TEXT NOT NULL,
-		PRIMARY KEY (item_pid, field)
-	) WITHOUT ROWID;
 	CREATE TABLE match_queue (
 		id             INTEGER PRIMARY KEY,
 		entry_id       TEXT    NOT NULL UNIQUE,

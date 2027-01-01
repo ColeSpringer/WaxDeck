@@ -1264,9 +1264,6 @@ func (l *Ingest) recordDecisionWrites(ctx context.Context, e *wdb.ReviewEntry, p
 					st.Display = it.Artist
 					snap.recordArtists(doc.PID, st, identity.SplitPerformerCredit(reads.Artist))
 				}
-				if artists, err := l.creditedArtists(ctx, it); err == nil {
-					snap.recordCredited(doc.PID, artists, l.artistIDAttrs(ctx, artists))
-				}
 			}
 			if writeTitle {
 				record("title", reads.Title)

@@ -17,7 +17,7 @@ import (
 // fieldTags is the tag each field of a track is in.
 var fieldTags = map[string]tag.Key{
 	"title": tag.Title, "artist": tag.Artist, "album": tag.Album, "album_artist": tag.AlbumArtist,
-	"track_no": tag.TrackNumber, "track_total": tag.TrackTotal, "disc_no": tag.DiscNumber, "disc_total": tag.DiscTotal,
+	"track_no": tag.TrackNumber, "track_total": tag.TrackTotal, "disc_no": tag.DiscNumber, "disc_total": tag.DiscTotal, "media": tag.Media,
 	recordingIDField: tag.MBRecordingID,
 }
 
@@ -204,8 +204,7 @@ func TestAnUndoKeepsAnAlbumsNewNameWithoutTheRelease(t *testing.T) {
 }
 
 // A title locked with the lock button before an approval wrote over it comes
-// back at the undo, locked as it was: the button's note on it is no sign of a
-// lock set since.
+// back at the undo, locked as it was: that lock is no sign of one set since.
 func TestAnUndoGivesATitleLockedByTheButtonBack(t *testing.T) {
 	t.Parallel()
 	for _, list := range []bool{false, true} {
@@ -477,8 +476,8 @@ func TestAnApprovalAfterAStoppedSuggestedNameIsUndone(t *testing.T) {
 func TestAnUndoTakesWhatTheAlbumWasFilledInWith(t *testing.T) {
 	t.Parallel()
 	const earlier = "3b1f4c2e-9a55-4c0b-8a53-6f2f3f1f7b10"
-	full := pressing(approvedRelease, approvedBarcode, "Their Label", 2)
-	full.CatalogNumber, full.Format, full.Country = "TW019D", "CD", "GB"
+	full := on(pressing(approvedRelease, approvedBarcode, "Their Label", 2), "CD")
+	full.CatalogNumber, full.Country = "TW019D", "GB"
 	old := pressing(earlier, "4006381333931", "Old Label", 9)
 	bare := func() reviewCandidateDoc {
 		c := candidateOver(approvedRelease, approvedGroup, "Approved One", "Approved Two")
@@ -487,7 +486,7 @@ func TestAnUndoTakesWhatTheAlbumWasFilledInWith(t *testing.T) {
 		}
 		return c
 	}
-	filled := []string{"barcode", "label", "catalog_number", "media", "country", "track_total", "disc_total"}
+	filled := []string{"barcode", "label", "catalog_number", "country", "track_total", "disc_total", "media"}
 	for _, tc := range []struct {
 		name   string
 		tracks []approvalTrack
@@ -566,7 +565,7 @@ func TestAnUndoTakesWhatTheAlbumWasFilledInWith(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.typeAndLock(t, 0, map[string]string{"track_total": "12"})
-		f.fill(t, apiPID(PrefixAlbum, album), true, "barcode", "catalog_number", "media", "track_total", "disc_total")
+		f.fill(t, apiPID(PrefixAlbum, album), true, "barcode", "catalog_number", "track_total", "disc_total", "media")
 		f.revert(t, id)
 		one, two := f.item(t, 0), f.item(t, 1)
 		if got := edition(albumFacts(t, f.ctx, f.svc, one.AlbumPID)); got != " | Deezer Label |  |  | JP" || one.TrackTotal != 12 || two.TrackTotal != 0 || one.DiscTotal != 0 {

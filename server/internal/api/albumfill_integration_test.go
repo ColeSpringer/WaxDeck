@@ -15,10 +15,10 @@ import (
 func demoPressing() *match.Release {
 	return &match.Release{
 		MBID: demoRelease, Title: "Bob's Demos", Artist: "Bob Demo", Media: 1,
-		Barcode: "0724384260958", Label: "Basement", Format: "CD", Country: "GB",
+		Barcode: "0724384260958", Label: "Basement", Country: "GB",
 		Tracks: []match.ReleaseTrack{
-			{Title: "Demo One", Disc: 1, Position: 1, TrackTotal: 2, DurationSec: 2},
-			{Title: "Demo Two", Disc: 1, Position: 2, TrackTotal: 2, DurationSec: 3},
+			{Title: "Demo One", Disc: 1, Position: 1, TrackTotal: 2, Medium: "CD", DurationSec: 2},
+			{Title: "Demo Two", Disc: 1, Position: 2, TrackTotal: 2, Medium: "CD", DurationSec: 3},
 		},
 	}
 }
@@ -52,7 +52,7 @@ func TestAnUploaderFillsTheirAlbumIn(t *testing.T) {
 	refusedAs(t, h.postJSON(t, "/api/v1/albums/al-nope/fill", nil), 404, "not-found", "an administrator's fill of no album")
 
 	got := fillAs(t, h, bob, album, map[string]any{"writeBack": true}, "the uploader's fill")
-	if want := []string{"barcode", "label", "media", "country", "track_total", "disc_total"}; !slices.Equal(got.Filled, want) ||
+	if want := []string{"barcode", "label", "country", "track_total", "disc_total", "media"}; !slices.Equal(got.Filled, want) ||
 		got.Unanswered || got.UnknownRelease != nil || got.WriteBackFailures != nil {
 		t.Fatalf("fill = %+v, want %q", got, want)
 	}

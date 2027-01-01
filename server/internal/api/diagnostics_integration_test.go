@@ -1,6 +1,8 @@
 package api
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -123,5 +125,35 @@ func TestTheAnalyzePassRecordsUnderItsOwnOrigin(t *testing.T) {
 		if d.Origin != "analyze" || d.Code != "corrupt_audio" || !strings.HasSuffix(d.Path, "cut-short.flac") {
 			t.Errorf("origin=analyze listed %+v", d)
 		}
+	}
+}
+
+// Chapters joined into one MP3, the second in mono, hold audio the engine
+// stops short of. The scan says so, and the code filter finds it.
+func TestAJoinedMP3ListsItsUnplayedAudio(t *testing.T) {
+	t.Parallel()
+	src, dir := t.TempDir(), t.TempDir()
+	parts, err := fixtures.Generate(src,
+		fixtures.Spec{Name: "one", Codec: fixtures.CodecMP3, Duration: 2 * time.Second, Tags: map[string]string{"TITLE": "Joined"}},
+		fixtures.Spec{Name: "two", Codec: fixtures.CodecMP3, Duration: 2 * time.Second, Channels: 1, Tags: map[string]string{"TITLE": "Chapter Two"}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var joined []byte
+	for _, part := range parts {
+		b, err := os.ReadFile(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		joined = append(joined, b...)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "joined.mp3"), joined, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, service.Root{Name: "joined", Path: dir})
+	page := decode[FileDiagnosticPage](t, get(t, h.ts, "/api/v1/library/diagnostics?code="+string(DiagnosticCodeFilterUnplayedAudio), h.token))
+	if len(page.Diagnostics) != 1 || page.Diagnostics[0].Code != "unplayed_audio" || page.Diagnostics[0].Origin != "scan" {
+		t.Fatalf("diagnostics = %+v, want the joined file's unplayed audio", page.Diagnostics)
 	}
 }

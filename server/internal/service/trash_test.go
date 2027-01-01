@@ -235,6 +235,32 @@ func TestADeleteThatFailedOtherwiseIsInternal(t *testing.T) {
 	}
 }
 
+// A file a tagger saved between the plan and the move is not the one that
+// was to go: it stays, and the delete that moved nothing is a conflict to
+// try again, recorded as refused.
+func TestADeleteOfAFileSavedMeanwhileIsAConflict(t *testing.T) {
+	t.Parallel()
+	ctx, svc, admin, _, tracks := newTrashFixture(t, "Retagged")
+	tr := tracks["Retagged"]
+	svc.Tools.deleteApplyHook = func(context.Context) {
+		later := time.Now().Add(time.Hour)
+		if err := os.Chtimes(tr.path, later, later); err != nil {
+			t.Error(err)
+		}
+	}
+	_, err := svc.Tools.DeleteItems(ctx, admin, []string{tr.pid}, "trash", false)
+	if KindOf(err) != KindConflict || !strings.Contains(err.Error(), "changed on disk") {
+		t.Fatalf("delete of a file saved meanwhile = %v (kind %q), want a conflict that says so", err, KindOf(err))
+	}
+	trashFileStillThere(t, tr.path, "the saved file")
+	if refused := auditDetails(t, ctx, svc, "items.delete.refused"); len(refused) != 1 {
+		t.Errorf("items.delete.refused = %v, want the refused delete recorded", refused)
+	}
+	if done := auditDetails(t, ctx, svc, "items.delete"); len(done) != 0 {
+		t.Errorf("items.delete = %v, want none for a delete that deleted nothing", done)
+	}
+}
+
 // The trash names each file by its place in its library, as the contract
 // says, never by the server's folders.
 func TestTrashEntriesNameFilesWithinTheirLibrary(t *testing.T) {

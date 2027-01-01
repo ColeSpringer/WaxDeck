@@ -125,6 +125,7 @@ func TestCatalogConsistencyWire(t *testing.T) {
 		AlbumYearDrift: 9, ReleaseYearDrift: 10, PlaylistPositionDrift: 11, OrphanArtSources: 12,
 		OrphanThumbnails: 13, OrphanTagProvenance: 14, StrandedTagRows: 15, SortSpellingDrift: 16,
 		CoverDrift: 17, RollupsPending: 18, StrandedAssignments: 19, Reclaimable: true,
+		AlbumCreditDrift: 20, AlbumValueDrift: 21, OriginalDateDrift: 22, ComposerDrift: 23,
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +141,7 @@ func TestCatalogConsistencyWire(t *testing.T) {
 		"releaseYearDrift": 10.0, "playlistPositionDrift": 11.0, "orphanArtSources": 12.0,
 		"orphanThumbnails": 13.0, "orphanTagProvenance": 14.0, "strandedTagRows": 15.0,
 		"sortSpellingDrift": 16.0, "coverDrift": 17.0, "rollupsPending": 18.0, "strandedAssignments": 19.0,
+		"albumCreditDrift": 20.0, "albumValueDrift": 21.0, "originalDateDrift": 22.0, "composerDrift": 23.0,
 		"consistent": false, "reclaimable": true,
 	}
 	if len(got) != len(want) {
@@ -158,6 +160,7 @@ func TestCatalogConsistencyWire(t *testing.T) {
 		AlbumYearDrift: 9, ReleaseYearDrift: 10, PlaylistPositionDrift: 11, OrphanArtSources: 12,
 		OrphanThumbnails: 13, OrphanTagProvenance: 14, StrandedTagRows: 15, SortSpellingDrift: 16,
 		CoverDrift: 17, RollupsPending: 18, StrandedAssignments: 19, Reclaimable: true,
+		AlbumCreditDrift: 20, AlbumValueDrift: 21, OriginalDateDrift: 22, ComposerDrift: 23,
 	})
 	if err != nil {
 		t.Fatal(err)

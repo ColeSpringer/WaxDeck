@@ -87,7 +87,7 @@ class StripsOwed {
     }
     final others = tagsOwedOfAll(
       _now,
-      edits.keys.where((field) => field != 'mbid'),
+      albumPartsInFiles(edits.keys).where((field) => field != 'mbid'),
     );
     if (writeBack && failures.isEmpty) {
       _asked.settledAll(ShellChannel.tagsOwed, others);

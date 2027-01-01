@@ -43,6 +43,10 @@ CatalogConsistency _check({
   bookDurationDrift: 0,
   bookIsbnKeyDrift: 0,
   albumYearDrift: 0,
+  albumCreditDrift: 0,
+  albumValueDrift: 0,
+  originalDateDrift: 0,
+  composerDrift: 0,
   releaseYearDrift: 0,
   coverDrift: 0,
   playlistPositionDrift: playlistPositionDrift,
@@ -228,6 +232,10 @@ void main() {
         strandedTagRows: 17,
         strandedAssignments: 18,
         rollupsPending: 19,
+        albumCreditDrift: 20,
+        albumValueDrift: 21,
+        originalDateDrift: 22,
+        composerDrift: 23,
         consistent: false,
         reclaimable: true,
       );
@@ -253,6 +261,10 @@ void main() {
       _l10n.healthCatalogRefusedTagRows,
       _l10n.healthCatalogPartsOnNonBooks,
       _l10n.healthCatalogRecountsPending,
+      _l10n.healthCatalogAlbumArtists,
+      _l10n.healthCatalogAlbumDetails,
+      _l10n.healthCatalogOriginalDates,
+      _l10n.healthCatalogComposers,
     ];
     for (final (i, label) in labels.indexed) {
       expect(_besideLabel(label, i + 1), findsOneWidget, reason: label);

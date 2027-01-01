@@ -102,8 +102,9 @@ type Config struct {
 	// again; zero is rootProbeEvery. Tests set it short.
 	RootProbeEvery time.Duration
 	// ResetStaleCatalog moves a catalog built on a different schema
-	// baseline aside at startup instead of refusing to start. See
-	// staleBaseline for what it does and does not distinguish.
+	// baseline aside at startup instead of refusing to start. A baseline
+	// that moved back reads as one that moved forward, so a rollback
+	// across a baseline edit discards too.
 	ResetStaleCatalog bool
 	// Sealer encrypts recoverable secrets at rest: app passwords,
 	// notification targets, scrobbling credentials and migration secrets.
@@ -220,6 +221,8 @@ type Config struct {
 	// ahead of the catalog's built-ins and reused for per-item
 	// enrichment.
 	EnrichmentProviders []enrich.Provider
+	// enrichmentPace holds back the catalog's own lookups; set by tests.
+	enrichmentPace enrich.Pace
 	// SourceRests says which outside sources are left alone for failing;
 	// nil when none is ever.
 	SourceRests SourceRests
@@ -379,6 +382,7 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 		SourceProviders:        cfg.SourceProviders,
 		EnrichmentProviders:    sources.injected(),
 		EnrichmentProviderList: sources.providerList,
+		EnrichmentPace:         cfg.enrichmentPace,
 		FpcalcPath:             cfg.FpcalcPath,
 	}
 	if cfg.SecretCipher != nil {
@@ -420,23 +424,15 @@ func Open(ctx context.Context, cfg Config, store *wdb.DB, group *supervise.Group
 	var reset *CatalogResetReport
 	lib, err := waxbin.Open(ctx, opts)
 	if err != nil {
-		// A stale-baseline refusal is the one open failure with a recovery
-		// WaxDeck can perform, so it is the one that gets translated: the
-		// catalog's own message names `waxbin db reset`, a CLI a WaxDeck
-		// operator does not have.
-		//
-		// Both halves are required. The fingerprint says the catalog is
-		// one this build will not open; the refusal's own code says that
-		// is why the open failed. Without the second, a catalog held by
-		// another process on the same data dir -- an overlapping compose
-		// restart -- would fail on the write lock and then be renamed out
-		// from under the live owner's handles.
-		if !waxerr.Is(err, waxerr.CodeUnsupported) || !staleBaseline(ctx, opts.DBPath) {
+		// A stale baseline is the one open failure with a recovery WaxDeck
+		// can perform. Any other, a catalog another process holds among
+		// them, leaves the catalog where it is.
+		if waxerr.ReasonOf(err) != model.ReasonStaleBaseline {
 			return nil, fmt.Errorf("service: opening catalog: %w", err)
 		}
 		if !cfg.ResetStaleCatalog {
-			// The catalog's own wording ends in its CLI's cure, so it goes to
-			// the log for diagnosis rather than into the instruction.
+			// The catalog's own wording names no flag of this server's, so it
+			// goes to the log for diagnosis.
 			log.Error("the catalog refused to open", "err", err)
 			return nil, fmt.Errorf("service: opening catalog: the catalog was built from a "+
 				"different schema baseline and this build will not open it. Pre-1.0 the catalog "+

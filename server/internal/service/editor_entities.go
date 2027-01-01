@@ -11,6 +11,7 @@ import (
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 	"github.com/colespringer/waxbin/read"
+	"github.com/colespringer/waxbin/waxerr"
 )
 
 // EditEntity applies curation edits to a shared artist, release group,
@@ -101,17 +102,17 @@ type EntityRenameOutcomeDTO struct {
 
 // RenameEntity moves a whole album, release group, or artist onto new
 // keying values, keeping the row. Upstream owns the field vocabulary
-// and every refusal that guards coverage (an empty name, a member a
-// person locked or an archived one, members that would land apart), so this validates
-// only what it knows first: that the entity type has keying fields at
-// all, and that the pid parses.
+// and every refusal that guards coverage (an empty name, one a credit
+// reads as several artists, a member a person locked, members that would
+// land apart), so this validates only what it knows first: that the entity
+// type has keying fields at all, and that the pid parses.
 //
 // The rename is the entity-rung answer to a bulk item edit, which moves
 // only the members it covers and leaves the rest behind on the old key.
 //
-// With no fields it writes an album's names into the files (writeNames),
-// which a rename to the names it has would put in every file: one that came
-// with two album artists would lose the one the catalog leaves out.
+// With no fields it writes an album's names into the files (writeNames).
+// A rename to the names it has would give every track of it one title, and
+// the tracks of a release can each have their own.
 func (l *Editor) RenameEntity(ctx context.Context, entityType, apiEntityPID string, fields map[string]string, p MetadataEditParams) (EntityRenameOutcomeDTO, error) {
 	et, ok := mergeEntityForType(entityType)
 	if !ok {
@@ -179,8 +180,8 @@ func (l *Editor) RenameEntity(ctx context.Context, entityType, apiEntityPID stri
 }
 
 // splitRefusal words the catalog's refusal of a rename that would split an album
-// lying in several folders, as one is that a song joined: the catalog names its
-// items by their ids.
+// lying in several folders that only its names hold together, as one whose
+// release id was cleared: the catalog names its items by their ids.
 func splitRefusal(et model.MergeEntity) error {
 	whose := "this album"
 	switch et {
@@ -349,8 +350,9 @@ type DetachOutcomeDTO struct {
 	OldAlbumPID        string
 	NewAlbumPID        string
 	NewReleaseGroupPID string
-	// StripsOwed counts the member files still owing the strip of a
-	// release id once the call is done.
+	// StripsOwed counts the files still owing the strip of a release id
+	// once the call is done: the track's, and those of songs put on its
+	// album that went along.
 	StripsOwed int
 	// ReadOnly is set beside StripsOwed when the track's library or the
 	// server is read-only, so the owed strip cannot be written from here.
@@ -358,15 +360,27 @@ type DetachOutcomeDTO struct {
 	Failures []WriteBackFailureDTO
 }
 
-// DetachItem pulls one track off an mbid-pinned album chain and onto
-// the heuristic one its own tags imply. Every refusal is upstream's -
-// a non-track, a track on no album, a chain with no MusicBrainz id, a
-// track its own tags and folder keep on an album that holds its id in
-// its column alone or lead back to one through a merge's fold, an
-// album's last member - and each arrives as a sentence worth passing
-// through, so nothing is re-checked here. With write-back, a track whose
-// file still names an id the catalog gave up only has it stripped, and
-// the outcome names no album left.
+// detachRefusals is what the API says for each reason the catalog refuses a
+// detach for; it carries the reason too, for a client to word.
+var detachRefusals = map[waxerr.Reason]string{
+	model.ReasonDetachNotTrack:  "only a music track can be detached from a release",
+	model.ReasonDetachNoAlbum:   "the track is on no album",
+	model.ReasonDetachNoID:      "no MusicBrainz id keeps the track on its album, so there is nothing to detach it from",
+	model.ReasonDetachOwnTags:   "the track's own album title and folder put it on this album, so it would stay; give it another album title to take it off",
+	model.ReasonDetachFolded:    "a merged name keeps the track on the album; give it another album title, or unfold that name",
+	model.ReasonDetachStripOwed: "the track is off its release already, but its file still names it; detach it again with writeBack",
+	model.ReasonDetachUnmoved:   "the track could not be taken off this album, so nothing changed",
+}
+
+func detachRefused(reason waxerr.Reason, err error) error {
+	return &Error{Kind: KindInvalid, Msg: detachRefusals[reason], Err: err,
+		Params: map[string]string{"reason": strings.ReplaceAll(string(reason), "_", "-")}}
+}
+
+// DetachItem pulls one track off the release a MusicBrainz id ties it to and
+// onto the album its own tags and folder imply; an album's only track takes
+// the album along. With write-back, a track whose file still names an id the
+// catalog gave up only has it stripped, and the outcome names no album left.
 func (l *Editor) DetachItem(ctx context.Context, uc *UserCtx, apiPID string, writeBack bool) (DetachOutcomeDTO, error) {
 	it, err := l.Grants.getVisibleItem(ctx, uc, apiPID)
 	if err != nil {
@@ -382,10 +396,36 @@ func (l *Editor) DetachItem(ctx context.Context, uc *UserCtx, apiPID string, wri
 	// still the answer and the failed file rides along in it.
 	out, err := editOutcomeFromWriteBack(err)
 	if err != nil {
+		reason := waxerr.ReasonOf(err)
+		// The write that refusal asks for is refused where nothing can be
+		// written, so it is answered as the detach that left the strip was.
+		if reason == model.ReasonDetachStripOwed && l.readOnlyAt(ctx, it) {
+			return DetachOutcomeDTO{
+				ItemPID:            apiPID,
+				NewAlbumPID:        entityAPIPID(PrefixAlbum, it.AlbumPID),
+				NewReleaseGroupPID: entityAPIPID(PrefixReleaseGroup, it.ReleaseGroupPID),
+				StripsOwed:         1, // a track has one file
+				ReadOnly:           true,
+			}, nil
+		}
+		if _, ok := detachRefusals[reason]; ok {
+			return DetachOutcomeDTO{}, detachRefused(reason, err)
+		}
 		return DetachOutcomeDTO{}, err
 	}
 	if rep == nil {
 		return DetachOutcomeDTO{}, &Error{Kind: KindInternal, Msg: "the detach committed without reporting what it did"}
+	}
+	// One pid for both is an only track's album, off its release with it, or a
+	// song somebody put there that its own names keep there.
+	if rep.OldAlbumPID != "" && rep.OldAlbumPID == rep.NewAlbumPID {
+		now, err := l.lib.Get(ctx, it.PID)
+		if err != nil {
+			return DetachOutcomeDTO{}, classify(err)
+		}
+		if now.AlbumMBID != "" && now.AlbumMBID == it.AlbumMBID {
+			return DetachOutcomeDTO{}, detachRefused(model.ReasonDetachOwnTags, nil)
+		}
 	}
 	dto := DetachOutcomeDTO{
 		ItemPID:            apiPID,
@@ -396,7 +436,7 @@ func (l *Editor) DetachItem(ctx context.Context, uc *UserCtx, apiPID string, wri
 		Failures:           out.Failures,
 	}
 	if dto.StripsOwed > 0 && !writeBack {
-		dto.ReadOnly = KindOf(l.Settings.checkPathWritable(ctx, string(it.Path))) == KindReadOnly
+		dto.ReadOnly = l.readOnlyAt(ctx, it)
 	}
 	// Files left owing a strip are listed by the write rule, which reads
 	// the health index only a sweep writes. A detach written to the files
@@ -407,4 +447,9 @@ func (l *Editor) DetachItem(ctx context.Context, uc *UserCtx, apiPID string, wri
 		}
 	}
 	return dto, nil
+}
+
+// readOnlyAt reports whether an item's library or the server is read-only.
+func (l *Editor) readOnlyAt(ctx context.Context, it *model.ItemView) bool {
+	return KindOf(l.Settings.checkPathWritable(ctx, string(it.Path))) == KindReadOnly
 }

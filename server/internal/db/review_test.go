@@ -700,34 +700,6 @@ func TestApprovedTo(t *testing.T) {
 	}
 }
 
-// The entries over an item are those that would restore something of it, decided
-// and waiting ones alike, newest first.
-func TestEntriesOver(t *testing.T) {
-	t.Parallel()
-	d := openTest(t)
-	ctx := t.Context()
-	for i, e := range []struct{ id, status, snapshot string }{
-		{"applied", "applied", `{"items":{"A":{},"B":{}}}`},
-		{"stopped", "pending", `{"tags":{"A":{}}}`},
-		{"waits", "pending", ""},
-		{"other", "applied", `{"items":{"C":{}},"left":[{"items":["A"]}]}`},
-		{"last", "as-is", `{"artists":{"D":{}}}`},
-	} {
-		if err := d.InsertReviewEntry(ctx, ReviewEntry{
-			ID: e.id, Kind: "rematch", Status: e.status, MediaType: "music", Origin: "rematch", Snapshot: e.snapshot, CreatedAtNS: int64(i + 1),
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, c := range []struct{ items, want []string }{
-		{[]string{"A"}, []string{"stopped", "applied"}}, {[]string{"B", "D"}, []string{"last", "applied"}}, {[]string{"E"}, nil}, {nil, nil},
-	} {
-		if got, err := d.EntriesOver(ctx, c.items); err != nil || !slices.Equal(got, c.want) {
-			t.Errorf("entries over %v are %v (%v), want %v", c.items, got, err, c.want)
-		}
-	}
-}
-
 // Of the pending entries, only those a decision stopped on answer, each with
 // what it had recorded.
 func TestStoppedDecisions(t *testing.T) {

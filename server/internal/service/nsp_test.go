@@ -149,20 +149,20 @@ func TestNSPGapsDedupeByWhatTheyName(t *testing.T) {
 	q := query.Query{
 		Entity: query.EntityItems,
 		Where: query.And{Nodes: []query.Node{
-			query.Cond{Field: "year", Op: query.OpGte, Value: 2000},
+			query.Cond{Field: "original_year", Op: query.OpGte, Value: 2000},
 			query.Cond{Field: "rating", Op: query.OpGte, Value: 80},
-			query.Cond{Field: "year", Op: query.OpGte, Value: 1990},
+			query.Cond{Field: "original_year", Op: query.OpGte, Value: 1990},
 			query.Cond{Field: "genre", Op: query.OpIs, Value: "Rock"},
 		}},
 	}
 	rows := nspGapRows(nspReport(playlist.CheckNSPExport(q)).Gaps)
-	want := []nspGapRow{{"unsupported_operator", "year", "gte"}, {"unsupported_operator", "rating", "gte"}}
+	want := []nspGapRow{{"unsupported_operator", "originalYear", "gte"}, {"unsupported_operator", "rating", "gte"}}
 	if !slices.Equal(rows, want) {
 		t.Errorf("gaps = %v, want %v", rows, want)
 	}
 	// The refusal names each in the rule's words, as its sentence does not.
 	msg := nspExportRefusal(q, errors.New("strict"))
-	for _, want := range []string{"gte (year)", "gte (rating)"} {
+	for _, want := range []string{"gte (originalYear)", "gte (rating)"} {
 		if strings.Count(msg, want) != 1 {
 			t.Errorf("refusal = %q, want %q once", msg, want)
 		}
@@ -181,6 +181,25 @@ func TestNSPGapsDedupeByWhatTheyName(t *testing.T) {
 	}}}
 	if gaps := nspReport(playlist.CheckNSPExport(typed)).Gaps; len(gaps) != 2 {
 		t.Errorf("gaps = %+v, want the string and the number apart", gaps)
+	}
+}
+
+// The edition's year and date have no field in the file, named as the
+// rule does.
+func TestNSPEditionDateGapsNameTheRuleFields(t *testing.T) {
+	t.Parallel()
+	q := query.Query{
+		Entity: query.EntityItems,
+		Where: query.And{Nodes: []query.Node{
+			query.Cond{Field: "year", Op: query.OpGte, Value: 2000},
+			query.Cond{Field: "date", Op: query.OpAfter, Value: "2000"},
+			query.Cond{Field: "genre", Op: query.OpIs, Value: "Rock"},
+		}},
+	}
+	rows := nspGapRows(nspReport(playlist.CheckNSPExport(q)).Gaps)
+	want := []nspGapRow{{"edition_year", "year", ""}, {"edition_year", "releaseDate", ""}}
+	if !slices.Equal(rows, want) {
+		t.Errorf("gaps = %v, want %v", rows, want)
 	}
 }
 

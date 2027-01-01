@@ -3648,7 +3648,8 @@ components:
         [itemsMissingFromSearch, orphanSearchRows, artistRollupDrift,
         genreRollupDrift, releaseGroupRollupDrift, sortKeyDrift,
         sortSpellingDrift, bookDurationDrift, bookIsbnKeyDrift,
-        albumYearDrift, releaseYearDrift, coverDrift,
+        albumYearDrift, albumCreditDrift, albumValueDrift,
+        originalDateDrift, composerDrift, releaseYearDrift, coverDrift,
         playlistPositionDrift, rollupsPending, orphanArtSources,
         orphanThumbnails, orphanTagProvenance, strandedTagRows,
         strandedAssignments, consistent, reclaimable]
@@ -3699,6 +3700,26 @@ components:
         albumYearDrift:
           type: integer
           description: Albums whose year is not the one their tracks give.
+        albumCreditDrift:
+          type: integer
+          description: >
+            Albums whose album artist is not the one most of their tracks
+            state.
+        albumValueDrift:
+          type: integer
+          description: >
+            Albums whose label, barcode, catalog number, country or
+            medium is not what their tracks and edits give.
+        originalDateDrift:
+          type: integer
+          description: >
+            Release groups whose original date is not what their tracks
+            and edits give.
+        composerDrift:
+          type: integer
+          description: >
+            Tracks whose composers, listed one by one, are not the ones
+            their composer names.
         releaseYearDrift:
           type: integer
           description: >

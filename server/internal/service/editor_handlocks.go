@@ -11,41 +11,36 @@ import (
 	"github.com/colespringer/waxbin/waxerr"
 )
 
-// Who holds a lock. An approval locks what it writes against scans and
-// the nightly pass, and a person's edit passes that lock. Every other lock
-// is a person's: one that came with their own edit, and one set with the
-// lock button, which hand_locks notes since WaxBin keeps a provider's
-// value under its provider.
+// lockedByPerson reports whether a lock is a person's, by whom WaxBin has as its
+// holder. An approval locks what it writes against scans and the nightly pass, and
+// a person's edit passes that lock. Every other one holds against it.
+func lockedByPerson(locked bool, holder model.ProvenanceSource) bool {
+	return locked && holder != model.SourceEnrichment
+}
 
 // handLocks reads the fields a person holds locked on each of items, each
 // under every name its lock goes by.
 func (c *core) handLocks(ctx context.Context, items []model.PID) (map[model.PID]map[string]bool, error) {
-	noted, err := c.handNotes(ctx, items)
-	if err != nil {
-		return nil, err
-	}
 	out := make(map[model.PID]map[string]bool, len(items))
 	for _, pid := range items {
 		prov, err := c.lib.Provenance(ctx, pid)
 		if err != nil {
 			return nil, classify(err)
 		}
-		out[pid] = locksByHand(prov, noted[string(pid)])
+		out[pid] = locksByHand(prov)
 	}
 	return out, nil
 }
 
 // locksByHand picks from an item's provenance the fields a person holds
 // locked.
-func locksByHand(prov []model.FieldProvenance, notes []string) map[string]bool {
+func locksByHand(prov []model.FieldProvenance) map[string]bool {
 	held := map[string]bool{}
 	for _, p := range prov {
-		names := lockNames(p.Field)
-		pressed := slices.ContainsFunc(names, func(n string) bool { return slices.Contains(notes, n) })
-		if !p.Locked || !pressed && p.Source == model.SourceEnrichment {
+		if !lockedByPerson(p.Locked, p.LockSource) {
 			continue
 		}
-		for _, n := range names {
+		for _, n := range lockNames(p.Field) {
 			held[n] = true
 		}
 	}
@@ -64,7 +59,7 @@ func (c *core) heldByHand(ctx context.Context, item model.PID, fields ...string)
 }
 
 // entityHeldByHand answers which of an entity's fields a person holds
-// locked. No lock button reaches those, so a row's source decides.
+// locked.
 func (c *core) entityHeldByHand(ctx context.Context, et model.MergeEntity, pid model.PID, fields ...string) ([]string, error) {
 	rows, err := c.lib.EntityCuration(ctx, et, pid)
 	if err != nil {
@@ -72,89 +67,18 @@ func (c *core) entityHeldByHand(ctx context.Context, et model.MergeEntity, pid m
 	}
 	return slices.DeleteFunc(slices.Clone(fields), func(f string) bool {
 		return !slices.ContainsFunc(rows, func(r model.EntityCuration) bool {
-			return r.Field == f && r.Locked && r.Source != model.SourceEnrichment
+			return r.Field == f && lockedByPerson(r.Locked, r.LockSource)
 		})
 	}), nil
 }
 
-// dropLooseHandLocks forgets the notes on items' fields that are not
-// locked now, the lock they were made for being gone. Whoever is about to
-// lock fields for a provider's values calls it first, or an old note would
-// make that lock a person's.
-func (c *core) dropLooseHandLocks(ctx context.Context, items []model.PID) error {
-	noted, err := c.handNotes(ctx, items)
-	if err != nil {
-		return err
-	}
-	for pid, fields := range noted {
-		prov, err := c.lib.Provenance(ctx, model.PID(pid))
-		if err != nil {
-			return classify(err)
-		}
-		loose := slices.DeleteFunc(fields, func(f string) bool {
-			return slices.ContainsFunc(prov, func(p model.FieldProvenance) bool {
-				return p.Locked && slices.Contains(lockNames(f), p.Field)
-			})
-		})
-		if len(loose) == 0 {
-			continue
-		}
-		if err := c.db.DropHandLocks(ctx, pid, loose); err != nil {
-			return &Error{Kind: KindInternal, Err: err}
-		}
-	}
-	return nil
-}
-
-// dropWrittenHandLocks forgets the notes on the fields an approval is to write
-// over: their lock is its own then, and one pressed again is a person's. It
-// answers the notes it took off, by item.
-func (c *core) dropWrittenHandLocks(ctx context.Context, edits approvalEdits) (map[string][]string, error) {
-	noted, err := c.handNotes(ctx, edits.order)
-	if err != nil {
-		return nil, err
-	}
-	for pid := range noted {
-		var names []string
-		for field := range edits.fields[model.PID(pid)] {
-			names = append(names, lockNames(field)...)
-		}
-		if edits.lists[model.PID(pid)] != nil {
-			names = append(names, lockNames("artist")...)
-		}
-		noted[pid] = slices.DeleteFunc(noted[pid], func(n string) bool { return !slices.Contains(names, n) })
-		if err := c.db.DropHandLocks(ctx, pid, names); err != nil {
-			c.noteHandLocksAgain(ctx, noted)
-			return nil, &Error{Kind: KindInternal, Err: err}
-		}
-	}
-	return noted, nil
-}
-
-// noteHandLocksAgain puts back the notes of an approval that wrote nothing.
-func (c *core) noteHandLocksAgain(ctx context.Context, notes map[string][]string) {
-	for pid, names := range notes {
-		if err := c.db.NoteHandLocks(context.WithoutCancel(ctx), pid, names); err != nil {
-			c.log.Warn("noting a person's locks again", "item", pid, "err", err)
-		}
-	}
-}
-
-func (c *core) handNotes(ctx context.Context, items []model.PID) (map[string][]string, error) {
-	pids := make([]string, len(items))
-	for i, pid := range items {
-		pids[i] = string(pid)
-	}
-	noted, err := c.db.HandLocks(ctx, pids)
-	if err != nil {
-		return nil, &Error{Kind: KindInternal, Err: err}
-	}
-	return noted, nil
-}
-
 // lockNames is every name the lock on a field goes by: a credit whose
-// people fill a field of its own name shares that field's lock.
+// people fill a field of its own name shares that field's lock, and a date
+// its year's.
 func lockNames(field string) []string {
+	if field == "year" || field == "date" {
+		return []string{"year", "date"}
+	}
 	name, credit := model.CutCreditPrefix(field)
 	if !credit {
 		name = field
@@ -221,16 +145,11 @@ func (l *Editor) refuseHeldRename(ctx context.Context, et model.MergeEntity, pid
 		if !strings.HasPrefix(waxDetail(refusal), "field is locked") {
 			return refusal
 		}
-		named, err := members(query.Or{Nodes: []query.Node{is("artist_pid"), is("credit_artist_pid"), is("author_pid")}})
+		named, err := members(query.Or{Nodes: []query.Node{is("artist_pid"), is("credit_artist_pid")}})
 		if err != nil {
 			return err
 		}
-		add(named, func(it *model.ItemView) []string {
-			if it.Kind == model.KindBook {
-				return []string{"author"}
-			}
-			return []string{"artist"}
-		})
+		add(named, func(*model.ItemView) []string { return []string{"artist"} })
 		// A blank album artist follows the artist and is not written.
 		filed, err := members(is("album_artist_pid"))
 		if err != nil {

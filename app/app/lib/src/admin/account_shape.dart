@@ -35,10 +35,6 @@ enum AccountPreset {
   };
 }
 
-/// What files that carry an advisory say it with. Music has no canonical
-/// explicit flag, so a child's account hides by tag.
-const _advisory = TagRule(key: 'ITUNESADVISORY', value: '1');
-
 /// What an account may do, as a form fills it in: for somebody approved,
 /// an invite, a new account or one that is there.
 class AccountShape {
@@ -113,10 +109,6 @@ class AccountShape {
     tagDeny = List.of(permissions.tagDeny);
   }
 
-  bool get _hidesAdvisory => tagDeny.any(
-    (rule) => rule.key == _advisory.key && rule.value == _advisory.value,
-  );
-
   /// Whether every right is the server's default.
   bool get _plain =>
       download &&
@@ -142,13 +134,12 @@ class AccountShape {
         !delete &&
         !explicitContent &&
         !sharedOutputs &&
-        !managePodcasts &&
-        _hidesAdvisory;
+        !managePodcasts;
     return restricted ? AccountPreset.child : null;
   }
 
   /// Sets what [preset] is and leaves the rest: the libraries always, a
-  /// member's adding music, and a child's limits and other rules.
+  /// member's adding music, and a child's limits and rules.
   void apply(AccountPreset preset) {
     admin = preset == AccountPreset.administrator;
     switch (preset) {
@@ -163,7 +154,6 @@ class AccountShape {
         explicitContent = false;
         sharedOutputs = false;
         managePodcasts = false;
-        if (!_hidesAdvisory) tagDeny.add(_advisory);
     }
   }
 
@@ -465,8 +455,6 @@ class AccountShapeFieldsState extends ConsumerState<AccountShapeFields> {
       _shape.explicitContent,
       SemanticsIds.permExplicit,
       (value) => _shape.explicitContent = value,
-      // A scope the title hides: the flag is the feeds'; music carries
-      // none, so the deny rules below are its control.
       info: l10n.adminUserPermExplicitHelp,
     ),
     _switch(
@@ -523,11 +511,8 @@ class AccountShapeFieldsState extends ConsumerState<AccountShapeFields> {
 
 /// One tag rule list, as chips with an add row.
 ///
-/// The kids-mode mechanism: a rule names a tag key, optionally with a
-/// value, and content carrying it is admitted or hidden. There is no
-/// first-class explicit flag anywhere in music metadata, so what files
-/// actually carry (ITUNESADVISORY and friends) rides the custom-tag
-/// surface and these rules are what act on it.
+/// A rule names a tag key, optionally with a value, and content carrying
+/// it is admitted or hidden.
 class _TagRuleEditor extends StatefulWidget {
   const _TagRuleEditor({
     required this.label,

@@ -20,7 +20,6 @@ import (
 	"github.com/colespringer/waxbin/jobs"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
-	"github.com/colespringer/waxbin/scan"
 	"github.com/colespringer/waxbin/watch"
 	"github.com/colespringer/waxdeck/fixtures"
 
@@ -328,7 +327,7 @@ func testEngine(r *Roots) watchEngine { return watchEngine{l: r, deferred: &watc
 // rescanWith asks eng for a rescan of the library pid at dir ("" for
 // whole) for trigger, as WaxBin's loop does.
 func rescanWith(ctx context.Context, eng watchEngine, pid, dir string, trigger watch.Trigger) (watch.Outcome, error) {
-	return eng.Rescan(ctx, watch.Request{LibraryPID: model.PID(pid), SubPath: dir, Trigger: trigger})
+	return eng.Rescan(ctx, watch.Request{LibraryPID: model.PID(pid), SubPath: dir, Trigger: trigger, Triggers: []watch.Trigger{trigger}})
 }
 
 // awaitCatalogIdle waits until no catalog job runs.
@@ -1352,7 +1351,7 @@ func TestACatchUpScansWhenItsLibraryHasADeferredAsk(t *testing.T) {
 		t.Fatalf("a folder's scan beside the scan job = %v, want a held lease", err)
 	}
 	awaitCatalogIdle(t, ctx, svc)
-	if svc.lib.Scanned(model.PID(pid)).IsZero() {
+	if _, ended := svc.lib.Scanned(model.PID(pid)); ended.IsZero() {
 		t.Fatal("the scan job did not cover the library")
 	}
 	if _, err := rescanWith(ctx, eng, pid, "", watch.TriggerInitial); err != nil {
@@ -1583,20 +1582,20 @@ func TestTheEngineSeesEveryWholeScanAsScanned(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitCatalogIdle(t, ctx, svc)
-	at := eng.Scanned(pid)
-	if !at.After(began) {
-		t.Fatalf("the scan job's whole scan is seen at %v, want after it began at %v", at, began)
+	scanBegan, at := eng.Scanned(pid)
+	if !scanBegan.After(began) || !at.After(scanBegan) {
+		t.Fatalf("the scan job's whole scan is seen from %v to %v, want both after %v", scanBegan, at, began)
 	}
 	if _, err := rescanWith(ctx, eng, string(pid), album, watch.TriggerLive); err != nil {
 		t.Fatal(err)
 	}
-	if got := eng.Scanned(pid); !got.Equal(at) {
+	if _, got := eng.Scanned(pid); !got.Equal(at) {
 		t.Fatalf("a folder's scan moved the last whole scan to %v from %v", got, at)
 	}
 	if _, err := rescanWith(ctx, eng, string(pid), "", watch.TriggerScheduled); err != nil {
 		t.Fatal(err)
 	}
-	if got := eng.Scanned(pid); !got.After(at) {
+	if _, got := eng.Scanned(pid); !got.After(at) {
 		t.Fatalf("the watcher's whole scan is seen at %v, want after %v", got, at)
 	}
 }
@@ -1749,7 +1748,7 @@ func seedEmptyLibrary(t *testing.T, dataDir, lib string) {
 	if _, err := svc.Rescan(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	waitForWatch(t, func() bool { return reachOf(svc, pid).reason == scan.RootEmpty }, "the rescan finding the folder empty")
+	waitForWatch(t, func() bool { return reachOf(svc, pid).reason == model.RootEmpty }, "the rescan finding the folder empty")
 	stop()
 }
 
@@ -1777,7 +1776,7 @@ func TestAReachWordListsALibraryWithoutAScan(t *testing.T) {
 	if n := rec.asks(pid); n != asked {
 		t.Fatalf("the watcher asked %d whole scans of the library whose folder went", n-asked)
 	}
-	if got := reachOf(svc, pid).reason; got != scan.RootGone {
+	if got := reachOf(svc, pid).reason; got != model.RootGone {
 		t.Errorf("the library whose folder went is out of reach as %q, want gone", got)
 	}
 	waitForWatch(t, func() bool { return markers(t, ctx, svc, uc.ID, eventLibraries, "") > before }, "every account hearing the library went")
@@ -1816,7 +1815,8 @@ func TestALibraryUnpluggedDuringARescanOfEveryLibraryStaysUnreachable(t *testing
 	rec.awaitAsked(t, pidA, 1)
 	rec.awaitAsked(t, pidB, 1)
 	waitForWatch(t, func() bool { return reachOf(svc, pidA).atNS != 0 }, "the watcher's first word of a")
-	beforeA, beforeB := svc.lib.Scanned(model.PID(pidA)), svc.lib.Scanned(model.PID(pidB))
+	_, beforeA := svc.lib.Scanned(model.PID(pidA))
+	_, beforeB := svc.lib.Scanned(model.PID(pidB))
 	// The feed notes a scan's reach before it hands the job to this hook.
 	var settledMu sync.Mutex
 	settled := map[model.PID]bool{}
@@ -1845,8 +1845,11 @@ func TestALibraryUnpluggedDuringARescanOfEveryLibraryStaysUnreachable(t *testing
 		}
 		return false
 	}, "the rescan of every library to start")
-	waitForWatch(t, func() bool { return svc.lib.Scanned(model.PID(pidA)).After(beforeA) }, "the rescan walking a")
-	if svc.lib.Scanned(model.PID(pidB)).After(beforeB) {
+	waitForWatch(t, func() bool {
+		_, ended := svc.lib.Scanned(model.PID(pidA))
+		return ended.After(beforeA)
+	}, "the rescan walking a")
+	if _, ended := svc.lib.Scanned(model.PID(pidB)); ended.After(beforeB) {
 		t.Fatal("setup: the rescan walked b before a")
 	}
 
@@ -1902,10 +1905,10 @@ func TestAnEmptyLibraryStaysEmptyAcrossARestartWithTheStartScanOff(t *testing.T)
 	mu.Lock()
 	seen := slices.Clone(atCatchUp)
 	mu.Unlock()
-	if len(seen) == 0 || !seen[0].unreachable || seen[0].reason != scan.RootEmpty {
+	if len(seen) == 0 || !seen[0].unreachable || seen[0].reason != model.RootEmpty {
 		t.Fatalf("the library at its catch-up = %+v, want it still listed empty past the first look", seen)
 	}
-	if got := reachOf(svc, pid); !got.unreachable || got.reason != scan.RootEmpty {
+	if got := reachOf(svc, pid); !got.unreachable || got.reason != model.RootEmpty {
 		t.Fatalf("the library after its catch-up = %+v, want it listed empty", got)
 	}
 	if !libraryAt(t, ctx, svc, lib).Unreachable {
@@ -1942,7 +1945,7 @@ func TestAStartWithTheScanOffScansALibrarySeededEmpty(t *testing.T) {
 		asked := rec.asks(pid)
 		for range 6 {
 			time.Sleep(interval)
-			if got := reachOf(svc, pid); !got.unreachable || got.reason != scan.RootEmpty {
+			if got := reachOf(svc, pid); !got.unreachable || got.reason != model.RootEmpty {
 				t.Fatalf("the empty library = %+v, want it listed empty", got)
 			}
 		}
@@ -1997,7 +2000,7 @@ func TestAnEmptyMountPointIsAskedNothingUntilItHoldsSomething(t *testing.T) {
 	watchFlaps := func() {
 		got := reachOf(svc, pid)
 		switch {
-		case got.unreachable && got.reason == scan.RootEmpty:
+		case got.unreachable && got.reason == model.RootEmpty:
 			listedEmpty = true
 		case listedEmpty:
 			flapped = true
@@ -2016,7 +2019,7 @@ func TestAnEmptyMountPointIsAskedNothingUntilItHoldsSomething(t *testing.T) {
 	waitForWatch(t, func() bool { watchFlaps(); return len(rec.scans(pid, "")) > 0 }, "the catch-up of the empty mount point")
 	mu.Lock()
 	for _, got := range atCatchUp {
-		if !got.unreachable || got.reason != scan.RootEmpty {
+		if !got.unreachable || got.reason != model.RootEmpty {
 			flapped = true
 		}
 	}
@@ -2060,12 +2063,12 @@ func TestTheReachHookNeverBlocksTheWatcher(t *testing.T) {
 	}
 	tell.mu.Unlock()
 	before := markers(t, ctx, svc, uc.ID, eventLibraries, "")
-	word := func(reachable bool, err error) {
+	word := func(reachable bool, reason model.RootReason, err error) {
 		t.Helper()
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			svc.Roots.noteWatchReach(watch.Reach{Root: watch.Root{LibraryPID: model.PID(pid), Path: root}, Reachable: reachable, Err: err})
+			svc.Roots.noteWatchReach(watch.Reach{Root: watch.Root{LibraryPID: model.PID(pid), Path: root}, Reachable: reachable, Reason: reason, Err: err})
 		}()
 		select {
 		case <-done:
@@ -2073,11 +2076,11 @@ func TestTheReachHookNeverBlocksTheWatcher(t *testing.T) {
 			t.Fatal("the reach hook waited on its news")
 		}
 	}
-	word(false, &fs.PathError{Op: "stat", Path: root, Err: fs.ErrNotExist})
+	word(false, model.RootGone, &fs.PathError{Op: "stat", Path: root, Err: fs.ErrNotExist})
 	if !reachOf(svc, pid).unreachable {
 		t.Fatal("the hook did not note the word before it returned")
 	}
-	word(true, nil)
+	word(true, "", nil)
 	if n := markers(t, ctx, svc, uc.ID, eventLibraries, ""); n != before {
 		t.Fatalf("the hook told the accounts itself (%d events)", n-before)
 	}
@@ -2097,16 +2100,16 @@ func TestAReachWordForAnOldPathIsDropped(t *testing.T) {
 	root := filepath.Join(dataDir, "configured")
 	pid := tablePID(t, svc, root)
 	gone := &fs.PathError{Op: "stat", Err: fs.ErrNotExist}
-	svc.Roots.noteWatchReach(watch.Reach{Root: watch.Root{LibraryPID: model.PID(pid), Path: filepath.Join(dataDir, "old")}, Err: gone})
-	svc.Roots.noteWatchReach(watch.Reach{Root: watch.Root{LibraryPID: "not-a-library", Path: root}, Err: gone})
+	svc.Roots.noteWatchReach(watch.Reach{Root: watch.Root{LibraryPID: model.PID(pid), Path: filepath.Join(dataDir, "old")}, Reason: model.RootGone, Err: gone})
+	svc.Roots.noteWatchReach(watch.Reach{Root: watch.Root{LibraryPID: "not-a-library", Path: root}, Reason: model.RootGone, Err: gone})
 	if got := reachOf(svc, pid); got.unreachable {
 		t.Fatalf("a word for the library's old path landed: %+v", got)
 	}
 	if got := reachOf(svc, "not-a-library"); got != (reachAt{}) {
 		t.Fatalf("a word for a library the table does not hold landed: %+v", got)
 	}
-	svc.Roots.noteWatchReach(watch.Reach{Root: watch.Root{LibraryPID: model.PID(pid), Path: root}, Err: gone})
-	if got := reachOf(svc, pid); !got.unreachable || got.reason != scan.RootGone {
+	svc.Roots.noteWatchReach(watch.Reach{Root: watch.Root{LibraryPID: model.PID(pid), Path: root}, Reason: model.RootGone, Err: gone})
+	if got := reachOf(svc, pid); !got.unreachable || got.reason != model.RootGone {
 		t.Fatalf("a word for the library's own path = %+v, want it gone", got)
 	}
 }
@@ -2200,7 +2203,7 @@ func TestTheReachHookDoesNotWaitOnTheRootTable(t *testing.T) {
 	go func() {
 		defer close(done)
 		svc.Roots.noteWatchReach(watch.Reach{Root: watch.Root{LibraryPID: model.PID(pid), Path: root},
-			Err: &fs.PathError{Op: "stat", Path: root, Err: fs.ErrNotExist}})
+			Reason: model.RootGone, Err: &fs.PathError{Op: "stat", Path: root, Err: fs.ErrNotExist}})
 	}()
 	select {
 	case <-done:
@@ -2209,7 +2212,7 @@ func TestTheReachHookDoesNotWaitOnTheRootTable(t *testing.T) {
 		t.Fatal("the reach hook waited on the root table's lock")
 	}
 	unlock()
-	if got := reachOf(svc, pid); !got.unreachable || got.reason != scan.RootGone {
+	if got := reachOf(svc, pid); !got.unreachable || got.reason != model.RootGone {
 		t.Fatalf("the hook's word = %+v, want the library gone", got)
 	}
 }

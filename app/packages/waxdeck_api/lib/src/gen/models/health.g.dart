@@ -180,16 +180,19 @@ class FileDiagnostic {
   /// What was observed (`unsupported_format`, `legacy_only_tags`,
   /// `lyrics_partial`, `sidecar_skipped`, `cue_track_dropped`,
   /// `tag_write_lost`, `tag_write_unsynced`, `tag_write_owed`, `corrupt_audio`,
-  /// `sort_name_fallback`, `fingerprint_fallback`, `duplicate_copy`, or
-  /// `alternate_encoding`); new codes may appear, so treat an unknown value as
-  /// a generic finding. `duplicate_copy` marks a file holding the same audio as
-  /// its item's primary file and `alternate_encoding` another encoding of its
-  /// recording that ranked below the primary, both attached to the item as
-  /// copies with the primary's path as `detail`; `tag_write_owed` a value the
-  /// catalog holds but has not yet written to the file; `sort_name_fallback`
-  /// display fields filled from sort tags or a number taken from the file name;
-  /// and `fingerprint_fallback` a file fpcalc could not fingerprint, with
-  /// fpcalc's reason as `detail`.
+  /// `unplayed_audio`, `sort_name_fallback`, `fingerprint_fallback`,
+  /// `duplicate_copy`, or `alternate_encoding`); new codes may appear, so treat
+  /// an unknown value as a generic finding. `duplicate_copy` marks a file
+  /// holding the same audio as its item's primary file and `alternate_encoding`
+  /// another encoding of its recording that ranked below the primary, both
+  /// attached to the item as copies with the primary's path as `detail`;
+  /// `tag_write_owed` a value the catalog holds but has not yet written to the
+  /// file; `unplayed_audio` a file with sound audio the decoder does not play,
+  /// as chapters joined into one MP3 at another sample rate or a radio
+  /// recording whose station changed codec, with how much is left out as
+  /// `detail`; `sort_name_fallback` display fields filled from sort tags or a
+  /// number taken from the file name; and `fingerprint_fallback` a file fpcalc
+  /// could not fingerprint, with fpcalc's reason as `detail`.
   final String code;
 
   /// `info`, `warn`, or `error`.

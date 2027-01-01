@@ -67,6 +67,10 @@ type CatalogConsistencyDTO struct {
 	BookDurationDrift       int  `json:"bookDurationDrift"`
 	BookISBNKeyDrift        int  `json:"bookIsbnKeyDrift"`
 	AlbumYearDrift          int  `json:"albumYearDrift"`
+	AlbumCreditDrift        int  `json:"albumCreditDrift"`
+	AlbumValueDrift         int  `json:"albumValueDrift"`
+	OriginalDateDrift       int  `json:"originalDateDrift"`
+	ComposerDrift           int  `json:"composerDrift"`
 	ReleaseYearDrift        int  `json:"releaseYearDrift"`
 	CoverDrift              int  `json:"coverDrift"`
 	PlaylistPositionDrift   int  `json:"playlistPositionDrift"`
@@ -106,6 +110,10 @@ func (l *Library) verifyCatalog(ctx context.Context) (CatalogConsistencyDTO, err
 		BookDurationDrift:       rep.BookDurationDrift,
 		BookISBNKeyDrift:        rep.BookISBNKeyDrift,
 		AlbumYearDrift:          rep.AlbumYearDrift,
+		AlbumCreditDrift:        rep.AlbumCreditDrift,
+		AlbumValueDrift:         rep.AlbumValueDrift,
+		OriginalDateDrift:       rep.OriginalDateDrift,
+		ComposerDrift:           rep.ComposerDrift,
 		ReleaseYearDrift:        rep.ReleaseYearDrift,
 		CoverDrift:              rep.CoverDrift,
 		PlaylistPositionDrift:   rep.PlaylistPositionDrift,

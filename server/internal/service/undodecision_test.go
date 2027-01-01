@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/colespringer/waxbin"
-	"github.com/colespringer/waxbin/enrich"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxlabel/tag"
 
@@ -200,22 +199,14 @@ func TestAnUndoneImportSaysWhatItLeft(t *testing.T) {
 	}
 }
 
-// A cover the undo cannot put back, and an id another artist or album has taken
-// since, are each said by the name of what they are of.
+// A cover the undo cannot put back, and the release somebody has given another
+// album since, are each said by the name of what they are of.
 func TestAnUndoSaysWhichCoverAndIDsStayedOff(t *testing.T) {
 	t.Parallel()
 	covers := &fakeReleaseCovers{front: map[string][]byte{approvedRelease: thumbnailPNG(t, 30)}}
 	f := openApprovalTracks(t, covers, approvalTrack{title: "One", album: "Before", picture: thumbnailPNG(t, 200), tags: map[string]string{"MUSICBRAINZ_ALBUMID": rematchRelease}},
 		approvalTrack{title: "Else", album: "Elsewhere", tags: map[string]string{"ARTIST": "Someone Else"}})
 	f.asDownload(t, 0)
-	setID := func(et model.MergeEntity, pid model.PID, id string) {
-		t.Helper()
-		if _, err := f.svc.lib.EditEntity(f.ctx, et, pid, map[string]string{"mbid": id},
-			waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOff, Force: true}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	setID(model.MergeArtist, creditedArtist(t, f.ctx, f.svc, f.items[0].PID, "Test Ensemble"), nasID)
 	e := pendingMatch(t, f.ctx, f.svc, candidateOver(approvedRelease, approvedGroup, "One"), f.items[0])
 	if _, _, err := f.svc.Ingest.DecideReviewEntry(f.ctx, f.uc, e.ID, "approve", "", "", nil); err != nil {
 		t.Fatal(err)
@@ -224,12 +215,12 @@ func TestAnUndoSaysWhichCoverAndIDsStayedOff(t *testing.T) {
 	if err := os.Remove(f.svc.Ingest.keptCoverPath(e.ID, f.items[0].PID)); err != nil {
 		t.Fatal(err)
 	}
-	setID(model.MergeArtist, creditedArtist(t, f.ctx, f.svc, f.items[1].PID, "Someone Else"), nasID)
-	setID(model.MergeAlbum, f.item(t, 1).AlbumPID, rematchRelease)
+	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeAlbum, f.item(t, 1).AlbumPID, map[string]string{"mbid": rematchRelease}, waxbin.EntityEditOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	_, warnings := takeBack(t, f.ctx, f.svc, f.uc, e.ID)
 	for _, want := range []string{
 		filepath.Base(f.paths[0]) + ": the cover it had before",
-		"Test Ensemble: another artist in the library",
 		"Before: another album in the library",
 	} {
 		if n := len(slices.DeleteFunc(slices.Clone(warnings), func(w string) bool { return !strings.HasPrefix(w, want) })); n != 1 {

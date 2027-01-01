@@ -7,10 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/colespringer/waxbin"
+	"github.com/colespringer/waxbin/enrich"
 	"github.com/colespringer/waxbin/model"
 	"github.com/colespringer/waxbin/query"
 	waxlabel "github.com/colespringer/waxlabel"
@@ -653,12 +656,318 @@ func TestAWriteDriftFixPaysWhatAnApprovalLeftOwed(t *testing.T) {
 			tag.Barcode: approvedBarcode, tag.Label: "Tidal Works; Breakwater", tag.CatalogNumber: "TW019D",
 			tag.ReleaseCountry: "XW", tag.MBReleaseID: approvedRelease, tag.DiscTotal: "2",
 		} {
-			if got := fileTag(t, path, key); got != want {
+			if got := strings.Join(fileTags(t, path, key), "; "); got != want {
 				t.Errorf("%s %s = %q, want %q", filepath.Base(path), key, got, want)
 			}
 		}
 	}
 	if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, f.item(t, 0).AlbumPID, "barcode"); row == nil || !row.Locked || row.Provider != reviewMatchProvider {
 		t.Errorf("barcode = %+v, want it still MusicBrainz's, locked", row)
+	}
+}
+
+// fixUnsynced runs the write rule's fix over the library.
+func (f tracksFixture) fixUnsynced(t *testing.T) healthFixSummary {
+	t.Helper()
+	start, err := f.svc.Health.StartHealthFix(f.ctx, f.uc, ruleWriteUnsynced, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fixSummary(t, f.ctx, f.svc, f.uc, start.TaskID)
+}
+
+// wantUnsynced checks which tracks the write rule lists after a sweep.
+func (f tracksFixture) wantUnsynced(t *testing.T, step string, tracks ...int) {
+	t.Helper()
+	want := []string{}
+	for _, i := range tracks {
+		want = append(want, itemAPIPID(f.items[i]))
+	}
+	got := writeUnsyncedIssues(t, f.ctx, f.svc, f.uc)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s: tags out of sync = %v, want %v", step, got, want)
+	}
+}
+
+// artistOf is the artist of a track's name.
+func (f tracksFixture) artistOf(t *testing.T, i int, name string) model.PID {
+	t.Helper()
+	credits, err := f.svc.lib.Credits(f.ctx, f.items[i].PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range credits {
+		if c.Name == name && c.ArtistPID != "" {
+			return c.ArtistPID
+		}
+	}
+	t.Fatalf("no %q among %+v", name, credits)
+	return ""
+}
+
+// setArtistID types an artist's id in the artist editor.
+func (f tracksFixture) setArtistID(t *testing.T, artist model.PID, id string, p MetadataEditParams) EditOutcomeDTO {
+	t.Helper()
+	out, err := f.svc.Editor.EditEntity(f.ctx, "artist", apiPID(PrefixArtist, artist), map[string]string{"mbid": id}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+const (
+	nomadArtistID = "a1a1a1a1-0000-4000-8000-000000000001"
+	guestArtistID = "b2b2b2b2-0000-4000-8000-000000000002"
+)
+
+// An artist's id typed without writing it is owed by every file crediting
+// them, and one edit of the artist pays them all. Taken back the same way, it
+// comes off them again.
+func TestAWriteDriftFixPaysAnArtistIDAPersonGave(t *testing.T) {
+	t.Parallel()
+	for _, lock := range []bool{true, false} {
+		t.Run(fmt.Sprintf("locked %v", lock), func(t *testing.T) {
+			t.Parallel()
+			nomad := map[string]string{"ARTIST": "Nomad"}
+			f := openApprovalTracks(t, nil, approvalTrack{title: "One", album: "Wander", tags: nomad}, approvalTrack{title: "Two", album: "Settle", tags: nomad})
+			artist := f.artistOf(t, 0, "Nomad")
+			for _, id := range []string{nomadArtistID, ""} {
+				f.setArtistID(t, artist, id, MetadataEditParams{Lock: lock, Force: true})
+				f.wantUnsynced(t, fmt.Sprintf("id %q", id), 0, 1)
+				at, err := f.svc.lib.LatestChangeSeq(f.ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if sum := f.fixUnsynced(t); sum.Attempted != 2 || sum.Filled != 2 {
+					t.Fatalf("id %q: write fix %+v, want both tracks filled", id, sum)
+				}
+				for _, path := range f.paths {
+					if got := fileTag(t, path, tag.MBArtistID); got != id {
+						t.Errorf("%s artist id = %q, want %q", filepath.Base(path), got, id)
+					}
+				}
+				changes, err := f.svc.lib.Changes(f.ctx, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				edits := 0
+				for _, c := range changes {
+					if c.EntityPID == artist {
+						edits++
+					}
+				}
+				if edits != 1 {
+					t.Errorf("id %q: the fix edited the artist %d times, want once for both tracks", id, edits)
+				}
+				f.wantUnsynced(t, "after the fix")
+			}
+		})
+	}
+}
+
+// An artist's id an approval gave, or an undo put back, is the catalog's: no
+// file is asked to take it.
+func TestAnArtistIDNobodyTypedIsNotOwedToTheRule(t *testing.T) {
+	t.Parallel()
+	for _, by := range []waxbin.EntityEditOptions{
+		entityEditAs(model.SourceEnrichment, reviewMatchProvider, true, false),
+		entityEditAs(model.SourceTag, "", false, false),
+		entityEditAs(model.SourceNormalize, "", false, false),
+	} {
+		t.Run(string(by.Source), func(t *testing.T) {
+			t.Parallel()
+			f := openApprovalTracks(t, nil, approvalTrack{title: "One", album: "Wander", tags: map[string]string{"ARTIST": "Nomad"}})
+			if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeArtist, f.artistOf(t, 0, "Nomad"), map[string]string{"mbid": nomadArtistID}, by); err != nil {
+				t.Fatal(err)
+			}
+			f.wantUnsynced(t, "given to the catalog")
+		})
+	}
+}
+
+// A file lists an id for everybody it credits or for nobody, so one with a
+// guest nobody knows the id of refuses the artist's, whatever the fix does: it
+// is no longer listed, other edits of the track included, and the editor goes
+// on saying who is missing. The guest's id brings it back, and in goes both.
+func TestAFileThatCannotTakeAnArtistIDIsNotListed(t *testing.T) {
+	t.Parallel()
+	f := openApprovalTracks(t, nil,
+		approvalTrack{title: "One", album: "Wander", tags: map[string]string{"ARTIST": "Nomad"}},
+		approvalTrack{title: "Two", album: "Settle", tags: map[string]string{"ARTIST": "Nomad feat. Delta"}})
+	f.setArtistID(t, f.artistOf(t, 0, "Nomad"), nomadArtistID, MetadataEditParams{Lock: true})
+	if _, err := f.svc.Editor.EditItemMetadata(f.ctx, f.uc, itemAPIPID(f.items[1]), map[string]string{"genre": "Dub"}, MetadataEditParams{Lock: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.wantUnsynced(t, "before the fix", 0, 1)
+	if sum := f.fixUnsynced(t); sum.Filled != 1 || sum.Skipped["write refused"] != 1 {
+		t.Fatalf("write fix %+v, want one filled and one refused", sum)
+	}
+	if got := fileTag(t, f.paths[0], tag.MBArtistID); got != nomadArtistID {
+		t.Errorf("artist id = %q, want the one typed", got)
+	}
+	if got, ids := fileTag(t, f.paths[1], tag.Genre), fileTags(t, f.paths[1], tag.MBArtistID); got != "Dub" || len(ids) != 0 {
+		t.Errorf("the file with the guest has genre %q and ids %v, want the genre and no id", got, ids)
+	}
+	f.wantUnsynced(t, "after the fix")
+	issues, err := f.svc.Editor.writeBackIssues(f.ctx, f.uc, f.items[1].PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(issues, func(is WriteBackIssueDTO) bool { return strings.Contains(is.Detail, "none is known for Delta") }) {
+		t.Errorf("issues = %+v, want the guest named", issues)
+	}
+
+	f.setArtistID(t, f.artistOf(t, 1, "Delta"), guestArtistID, MetadataEditParams{Lock: true})
+	f.wantUnsynced(t, "the guest's id typed", 1)
+	if sum := f.fixUnsynced(t); sum.Filled != 1 {
+		t.Fatalf("write fix %+v, want the track filled", sum)
+	}
+	if got := fileTags(t, f.paths[1], tag.MBArtistID); !slices.Equal(got, []string{nomadArtistID, guestArtistID}) {
+		t.Errorf("artist ids = %v, want both", got)
+	}
+	f.wantUnsynced(t, "after the second fix")
+}
+
+// What a pass wrote by an id the album has since lost comes off the files, and
+// each disc keeps the catalog number and label its own file states.
+func TestAWriteDriftFixTakesAWrongReleasesValuesOffAlone(t *testing.T) {
+	t.Parallel()
+	for _, lock := range []bool{true, false} {
+		t.Run(fmt.Sprintf("locked %v", lock), func(t *testing.T) {
+			t.Parallel()
+			set := func(disc string) map[string]string {
+				return map[string]string{"ALBUMARTIST": "Nomad", "DISCNUMBER": disc, "MUSICBRAINZ_ALBUMID": approvedRelease}
+			}
+			f := openApprovalTracksWith(t, nil, func(c *Config) { c.EnrichmentProviders = []enrich.Provider{narrator{}} },
+				approvalTrack{title: "One", album: "Set", tags: set("1")}, approvalTrack{title: "Two", album: "Set", tags: set("2")}, approvalTrack{title: "Three", album: "Set", tags: set("3")})
+			album := f.item(t, 0).AlbumPID
+			if _, err := f.svc.lib.ApplyAlbumFacts(f.ctx, album, model.ReleaseFacts{MBID: approvedRelease,
+				Labels: []string{"Wrong Label"}, CatalogNumbers: []string{"WRONG 1"}, Whole: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.svc.lib.Enrich(f.ctx, waxbin.EnrichOptions{WriteTags: true}); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range f.paths {
+				if got := fileTag(t, path, tag.CatalogNumber); got != "WRONG 1" {
+					t.Fatalf("%s catalog number = %q; the pass wrote none", filepath.Base(path), got)
+				}
+			}
+			// The other discs are tagged by hand, each with the number on its spine.
+			for i, number := range []string{"TW 2", "TW 3"} {
+				setFileTag(t, f.paths[i+1], tag.CatalogNumber, number)
+				setFileTag(t, f.paths[i+1], tag.Label, "Tidal Works")
+			}
+			if _, err := f.svc.lib.Scan(f.ctx, waxbin.ScanRequest{Force: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.svc.Editor.EditEntity(f.ctx, "album", apiPID(PrefixAlbum, album), map[string]string{"mbid": rematchRelease},
+				MetadataEditParams{Lock: lock}); err != nil {
+				t.Fatal(err)
+			}
+			f.wantUnsynced(t, "the id corrected", 0, 1, 2)
+			if sum := f.fixUnsynced(t); sum.Filled != 3 {
+				t.Fatalf("write fix %+v, want the three discs filled", sum)
+			}
+			for i, want := range []struct{ number, label string }{{}, {"TW 2", "Tidal Works"}, {"TW 3", "Tidal Works"}} {
+				number, label, id := fileTag(t, f.paths[i], tag.CatalogNumber), fileTag(t, f.paths[i], tag.Label), fileTag(t, f.paths[i], tag.MBReleaseID)
+				if number != want.number || label != want.label || id != rematchRelease {
+					t.Errorf("disc %d has number %q, label %q, release %q; want %q, %q and the corrected one", i+1, number, label, id, want.number, want.label)
+				}
+			}
+			f.wantUnsynced(t, "after the fix")
+		})
+	}
+}
+
+// A field the fix cannot read is left as it is: writing what it does not know
+// would clear it.
+func TestAWriteDriftFixLeavesAnOriginalDateAlone(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, path, pid := managedTrackFixture(t)
+	it, err := svc.getItem(ctx, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.lib.EditEntity(ctx, model.MergeReleaseGroup, it.ReleaseGroupPID, map[string]string{"original_date": "1973-03-01"},
+		waxbin.EntityEditOptions{Lock: model.LockOn}); err != nil {
+		t.Fatal(err)
+	}
+	start, err := svc.Health.StartHealthFix(ctx, uc, ruleWriteUnsynced, []string{pid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := fixSummary(t, ctx, svc, uc, start.TaskID); sum.Skipped["still out of sync"] != 1 {
+		t.Errorf("summary %+v, want the track still out of sync", sum)
+	}
+	row := curationOf(t, ctx, svc, model.MergeReleaseGroup, it.ReleaseGroupPID, "original_date")
+	if row == nil || row.Value != "1973-03-01" {
+		t.Errorf("original date = %+v, want it kept", row)
+	}
+	if got := fileTag(t, path, tag.OriginalDate); got != "" {
+		t.Errorf("file original date = %q, want none", got)
+	}
+}
+
+// A release date owed to a file is written whole and stays whose it was, over
+// a year typed before it that the file never took as well.
+func TestAWriteDriftFixPaysAFullDate(t *testing.T) {
+	t.Parallel()
+	for _, typed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("year typed %v", typed), func(t *testing.T) {
+			t.Parallel()
+			ctx, svc, uc, path, pid := managedTrackFixture(t)
+			_, bare, _ := parseAPIPID(pid)
+			if typed {
+				if _, err := svc.Editor.EditItemMetadata(ctx, uc, pid, map[string]string{"year": "1999"}, MetadataEditParams{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := svc.lib.EditFields(ctx, bare, map[string]string{"date": "2019-03-08"}, waxbin.EditOptions{
+				Lock: model.LockOn, Source: model.SourceEnrichment, Provider: reviewMatchProvider,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			start, err := svc.Health.StartHealthFix(ctx, uc, ruleWriteUnsynced, []string{pid})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sum := fixSummary(t, ctx, svc, uc, start.TaskID); sum.Filled != 1 {
+				t.Errorf("summary %+v, want the track filled", sum)
+			}
+			if got := fileTag(t, path, tag.RecordingDate); got != "2019-03-08" {
+				t.Errorf("file date = %q, want the whole of it", got)
+			}
+			prov, err := svc.lib.Provenance(ctx, bare)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range prov {
+				if (p.Field == "date" || p.Field == "year") && (p.Provider != reviewMatchProvider || !p.Locked) {
+					t.Errorf("%s = %+v, want it MusicBrainz's, locked", p.Field, p)
+				}
+			}
+		})
+	}
+}
+
+// A performer is written with what they play, a value for each as taggers do.
+func TestAWriteDriftFixKeepsAPerformersInstruments(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, path, pid := managedTrackFixture(t)
+	if _, err := svc.Editor.SetItemCredits(ctx, uc, pid, "performer", []string{"Ann (guitar, lead vocals)", "Bo"}, MetadataEditParams{Lock: true}); err != nil {
+		t.Fatal(err)
+	}
+	start, err := svc.Health.StartHealthFix(ctx, uc, ruleWriteUnsynced, []string{pid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := fixSummary(t, ctx, svc, uc, start.TaskID); sum.Filled != 1 {
+		t.Fatalf("summary %+v, want the track filled", sum)
+	}
+	if got := fileTags(t, path, tag.Performer); !slices.Equal(got, []string{"Ann (guitar)", "Ann (lead vocals)", "Bo"}) {
+		t.Errorf("file performers = %v, want the instruments kept", got)
 	}
 }

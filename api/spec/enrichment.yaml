@@ -160,8 +160,9 @@ components:
           type: array
           description: >
             The phases a run started now would execute; empty exactly when
-            `configured` is false. `identity` and `releases` need the contact;
-            the rest need a source switched on that serves them.
+            `configured` is false. `identity`, `releases` and `album-facts`
+            need the contact; the rest need a source switched on that
+            serves them.
           items:
             $ref: "#/components/schemas/EnrichmentPhase"
         lastRun:
@@ -293,6 +294,8 @@ components:
           releaseGroupsMatched,
           albumsSearched,
           albumsMatched,
+          albumFactsEnriched,
+          albumFactsMatched,
           booksEnriched,
           booksMatched,
           lyricsEnriched,
@@ -311,6 +314,7 @@ components:
           albumFieldsMatched,
           retried,
           deferred,
+          unanswered,
           artFetched,
           auxArtFetched,
           artReused,
@@ -347,6 +351,14 @@ components:
             Albums it pinned to a release. Searched without matched is
             a library whose albums carry no identifiers, not a broken
             pass.
+        albumFactsEnriched:
+          type: integer
+          description: >
+            Albums with a release id whose release was looked up for the
+            label, catalog numbers, barcode, country and medium they lack.
+        albumFactsMatched:
+          type: integer
+          description: Albums whose release MusicBrainz knows.
         booksEnriched:
           type: integer
           description: Audiobooks the identity walk looked up.
@@ -422,6 +434,11 @@ components:
             not be asked, with a slot it serves still open. What the others
             answered was applied, and a later pass asks again. The walks
             above count them too.
+        unanswered:
+          type: integer
+          description: >
+            Targets MusicBrainz gave no answer about, busy or out of
+            reach. They stay due, and no walk above counts them.
         artFetched:
           type: integer
           description: >
@@ -472,8 +489,8 @@ components:
           type: array
           description: >
             Phases that ended early because every source serving them failed
-            three times in a row and sat out the pass. The lookups they owe
-            are asked once more on the next pass.
+            three times in a row and sat out the pass. What they did not
+            reach waits for a later pass.
           items:
             $ref: "#/components/schemas/EnrichmentPhase"
         finishedAt:
@@ -552,13 +569,16 @@ components:
       description: >
         One phase of the whole-library pass: `identity` is the MusicBrainz
         walks (artists, release groups, audiobooks), `releases` the release
-        match, `group-art` the release-group art backfill (a group's front
-        cover and its back, disc, booklet and background slots), and the rest
-        the backfills and fields walks they name.
+        match, `album-facts` the label, catalog numbers, barcode, country
+        and medium an album with a release id lacks, `group-art` the
+        release-group art backfill (a group's front cover and its back, disc,
+        booklet and background slots), and the rest the backfills and fields
+        walks they name.
       enum:
         [
           identity,
           releases,
+          album-facts,
           group-art,
           artist-art,
           album-art,

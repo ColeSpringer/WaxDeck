@@ -123,6 +123,34 @@
   "@errorCueSplitNoSheet": {
     "description": "Error sentence for a CUE split refused with `conflict` and the params' reason no-sheet: the album file has no .cue of the same name next to it. CUE is the sheet format's name, so it keeps its capitals."
   },
+  "errorDetachFolded": "A merged name keeps this track on the album. Give it another album title, or unfold that name in Library health.",
+  "@errorDetachFolded": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-folded: a merge's folded name leads the track back. The names are listed under Folded names in Library health, each with an Unfold button."
+  },
+  "errorDetachNoAlbum": "This track is on no album.",
+  "@errorDetachNoAlbum": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-no-album: the track has no album."
+  },
+  "errorDetachNoId": "No MusicBrainz ID keeps this track on its album, so there is nothing to detach it from.",
+  "@errorDetachNoId": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-no-id: the album is no identified release."
+  },
+  "errorDetachNotTrack": "Only a music track can be detached from a release.",
+  "@errorDetachNotTrack": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-not-track: the item is a book or an episode."
+  },
+  "errorDetachOwnTags": "The track's own album title and folder put it on this album, so it would stay. Give it another album title to take it off.",
+  "@errorDetachOwnTags": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-own-tags: the track would land on the same album again."
+  },
+  "errorDetachStripOwed": "The track is off its release already, but its file still names it. Detach it again with \"Write tags to files\" on.",
+  "@errorDetachStripOwed": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-strip-owed: only the file is left to write. The quoted name is metadataWriteBackTitle, the switch on the detach dialog."
+  },
+  "errorDetachUnmoved": "The track could not be taken off this album, so nothing changed.",
+  "@errorDetachUnmoved": {
+    "description": "Error sentence for a detach refused with `invalid-request` and the params' reason detach-unmoved: the track stayed for no reason the server can name."
+  },
   "errorDirectoryUnavailable": "The directory service did not answer. Try again later.",
   "@errorDirectoryUnavailable": {
     "description": "Error sentence for the spec code `directory-unavailable`, from the radio station directory or the podcast directory. Shared by both, so it names no way out; the surfaces asking add their own (see errorStationDirectoryUnavailable)."

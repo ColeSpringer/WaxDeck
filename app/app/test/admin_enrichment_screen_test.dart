@@ -465,6 +465,51 @@ void main() {
     );
   });
 
+  testWidgets('a pass shows the releases it filled albums from and what '
+      'MusicBrainz left unanswered', (tester) async {
+    await _pump(
+      tester,
+      status: _status(
+        phases: const ['identity', 'album-facts'],
+        lastRun: EnrichmentLastRun(
+          albumFactsEnriched: 41,
+          albumFactsMatched: 37,
+          unanswered: 23,
+          stalled: const ['album-facts'],
+          finishedAt: DateTime.utc(2026, 9, 27, 3, 45),
+        ),
+      ),
+    );
+    final table = find.byWidgetPredicate((w) => w is WaxTable);
+    for (final text in ['Release details', '41', '37']) {
+      expect(
+        find.descendant(of: table, matching: find.text(text)),
+        findsOneWidget,
+        reason: text,
+      );
+    }
+    final unanswered = find.ancestor(
+      of: find.text('MusicBrainz did not answer'),
+      matching: find.byType(StatTile),
+    );
+    expect(
+      find.descendant(of: unanswered, matching: find.text('23')),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Stopped early: Release details.'),
+      findsOneWidget,
+    );
+    await _tap(tester, SemanticsIds.enrichmentRunMode('phases'));
+    expect(
+      find.descendant(
+        of: find.byType(WaxSettingRow),
+        matching: find.text('Release details'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a pass that walked to the end says nothing of stalls', (
     tester,
   ) async {

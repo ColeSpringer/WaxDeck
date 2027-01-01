@@ -671,6 +671,19 @@
       }
     }
   },
+  "playlistNspGapEditionYear": "{field} here is your edition's, which an exported file cannot carry: use {original}.",
+  "@playlistNspGapEditionYear": {
+    "description": "NSP gap sentence, export: a rule or sort on the year or date of the edition in the library, where an exported file carries the original release's alone. {field} and {original} are the rule editor's labels, the second the field to use instead.",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "original": {
+        "type": "String",
+        "example": "Original year"
+      }
+    }
+  },
   "playlistNspGapEntityFiles": "A rule over files rather than items has no NSP form.",
   "@playlistNspGapEntityFiles": {
     "description": "NSP gap sentence, export: a rule over file rows."
@@ -924,6 +937,30 @@
       }
     }
   },
+  "playlistNspGapValueNotAdvisoryExport": "{field} is explicit, clean or empty, not {value}.",
+  "@playlistNspGapValueNotAdvisoryExport": {
+    "description": "NSP gap sentence, export: a rule compares a track's explicit or clean marking with something it cannot hold. {field} is the rule editor's label.",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "playlistNspGapValueNotAdvisoryImport": "{field} takes \"e\", \"c\" or an empty text, not {value}.",
+  "@playlistNspGapValueNotAdvisoryImport": {
+    "description": "NSP gap sentence, import: the document compares Navidrome's explicit status with something other than its own codes, e for explicit and c for clean. {field} and {value} are quoted.",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
   "playlistNspGapValueNotBooleanExport": "{field} holds {value}, which NSP cannot say as yes or no.",
   "@playlistNspGapValueNotBooleanExport": {
     "description": "NSP gap sentence, export: a stored yes-or-no value is neither. {field} is the rule editor's label.",
@@ -1019,6 +1056,16 @@
   "playlistRuleAddSort": "Sort key",
   "@playlistRuleAddSort": {
     "description": "Button adding a sort key. Reads after a plus glyph."
+  },
+  "playlistRuleAdvisory": "{value, select, explicit{explicit} clean{clean} none{not marked} other{{value}}}",
+  "@playlistRuleAdvisory": {
+    "description": "The explicit or clean markings a condition can test for, none being a track with neither. A value this client does not know draws as the server's own word.",
+    "placeholders": {
+      "value": {
+        "type": "String",
+        "example": "explicit"
+      }
+    }
   },
   "playlistRuleAllOf": "All of",
   "@playlistRuleAllOf": {
@@ -1143,6 +1190,10 @@
   "@playlistRuleFieldAddedAt": {
     "description": "Smart-rule field: when an item entered the library."
   },
+  "playlistRuleFieldAdvisory": "Advisory",
+  "@playlistRuleFieldAdvisory": {
+    "description": "Rule field: whether a track is marked explicit or clean."
+  },
   "playlistRuleFieldAlbum": "Album",
   "@playlistRuleFieldAlbum": {
     "description": "Smart-rule field: an item's album, series, or show."
@@ -1199,6 +1250,10 @@
   "@playlistRuleFieldContainer": {
     "description": "Smart-rule field: the file format holding the audio."
   },
+  "playlistRuleFieldDiscMedia": "Disc medium",
+  "@playlistRuleFieldDiscMedia": {
+    "description": "Rule field: the medium of the disc a track is on, as CD or vinyl."
+  },
   "playlistRuleFieldDiscNumber": "Disc number",
   "@playlistRuleFieldDiscNumber": {
     "description": "Smart-rule field: which disc of a release a track sits on."
@@ -1226,6 +1281,14 @@
   "playlistRuleFieldNarrator": "Narrator",
   "@playlistRuleFieldNarrator": {
     "description": "Smart-rule field: the narrator of an audiobook."
+  },
+  "playlistRuleFieldOriginalDate": "Original date",
+  "@playlistRuleFieldOriginalDate": {
+    "description": "Rule field: the date the music first came out."
+  },
+  "playlistRuleFieldOriginalYear": "Original year",
+  "@playlistRuleFieldOriginalYear": {
+    "description": "Rule field: the year the music first came out."
   },
   "playlistRuleFieldPath": "Path",
   "@playlistRuleFieldPath": {
@@ -1266,6 +1329,10 @@
   "playlistRuleFieldRelPath": "Path in library",
   "@playlistRuleFieldRelPath": {
     "description": "Smart-rule field: a file's path under its library folder, as opposed to the full path."
+  },
+  "playlistRuleFieldReleaseDate": "Release date",
+  "@playlistRuleFieldReleaseDate": {
+    "description": "Rule field: the release date of the edition in the library."
   },
   "playlistRuleFieldReleaseGroupMbid": "Release group MBID",
   "@playlistRuleFieldReleaseGroupMbid": {
@@ -1544,6 +1611,10 @@
   "playlistRuleOrderBy": "Order by",
   "@playlistRuleOrderBy": {
     "description": "Heading over the rule editor's sort keys."
+  },
+  "playlistRulePartialDateHint": "2019 or 2019-03-08",
+  "@playlistRulePartialDateHint": {
+    "description": "Hint in a date box that takes a year, a month or a day."
   },
   "playlistRulePickDate": "Pick a date",
   "@playlistRulePickDate": {

@@ -147,7 +147,7 @@
   },
   "podcastExplicit": "Explicit",
   "@podcastExplicit": {
-    "description": "Marks a show or an episode the feed flagged as explicit."
+    "description": "Marks a show or an episode the feed flagged as explicit, and a song marked so."
   },
   "podcastFetchEpisode": "Fetch {title} to the server",
   "@podcastFetchEpisode": {

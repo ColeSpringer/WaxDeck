@@ -135,7 +135,7 @@ func TestMetadataFieldsVocabulary(t *testing.T) {
 	if f := field(music, "isrc"); f == nil || !f.WriteBack {
 		t.Fatalf("music isrc = %+v, want writeBack true", f)
 	}
-	for _, name := range []string{"composer_sort", "track_total", "disc_total"} {
+	for _, name := range []string{"composer_sort", "track_total", "disc_total", "media"} {
 		if f := field(music, name); f == nil || !f.WriteBack {
 			t.Fatalf("music %s = %+v, want writeBack true", name, f)
 		}

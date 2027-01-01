@@ -124,8 +124,7 @@ func openCatalogLogging(t *testing.T, dataDir, libDir string, reset bool, w io.W
 }
 
 // A catalog from a different baseline is refused rather than opened, and the
-// refusal names a recovery a WaxDeck operator can actually perform. The catalog
-// message names `waxbin db reset`, a CLI they do not have.
+// refusal names a recovery a WaxDeck operator can perform.
 func TestStaleBaselineCatalogIsRefusedWithAWaxDeckRecovery(t *testing.T) {
 	t.Parallel()
 	dataDir, libDir := newStaleCatalog(t)
@@ -147,10 +146,7 @@ func TestStaleBaselineCatalogIsRefusedWithAWaxDeckRecovery(t *testing.T) {
 		t.Errorf("refusal does not name the env form of the recovery: %s", msg)
 	}
 	// The catalog's own refusal goes to the log for diagnosis, not into the
-	// sentence: its cure is a CLI the operator does not have.
-	if strings.Contains(msg, "waxbin db reset") {
-		t.Errorf("refusal repeats the catalog's CLI advice: %s", msg)
-	}
+	// sentence.
 	if !strings.Contains(logged.String(), "this build") {
 		t.Errorf("the catalog's refusal is not in the log: %s", logged.String())
 	}
@@ -332,30 +328,34 @@ func TestResetCatalogLeavesAHealthyCatalogAlone(t *testing.T) {
 	}
 }
 
-// staleBaseline is the predicate that decides whether discarding the catalog is
-// the cure, so it has to answer false for everything that is not a baseline
-// mismatch -- a missing file and a file that is not a catalog included.
-func TestStaleBaselineOnlyAnswersForABaselineMismatch(t *testing.T) {
+// Only a catalog refused for its baseline is discarded. One a newer build
+// made, or a file that is no catalog, stays where it is with the flag set.
+func TestResetCatalogKeepsWhatIsNotAStaleBaseline(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	dir := t.TempDir()
-
-	missing := filepath.Join(dir, "absent.db")
-	if staleBaseline(ctx, missing) {
-		t.Error("a missing catalog reads as a stale baseline")
-	}
-
-	notACatalog := filepath.Join(dir, "junk.db")
-	if err := os.WriteFile(notACatalog, []byte("not a database"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if staleBaseline(ctx, notACatalog) {
-		t.Error("a non-catalog file reads as a stale baseline")
-	}
-
-	dataDir, _ := newStaleCatalog(t)
-	if !staleBaseline(ctx, filepath.Join(dataDir, "waxbin.db")) {
-		t.Error("a genuinely stale catalog does not read as one")
+	for name, spoil := range map[string]func(t *testing.T, db string){
+		"a newer schema": func(t *testing.T, db string) {
+			execCatalog(t, db, "INSERT INTO schema_migrations (version, name, applied_at) VALUES (9999, 'later', 1)")
+		},
+		"no catalog": func(t *testing.T, db string) {
+			if err := os.WriteFile(db, []byte("not a database"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dataDir, libDir := newStaleCatalog(t)
+			db := filepath.Join(dataDir, "waxbin.db")
+			spoil(t, db)
+			_, stop, err := openCatalog(t, dataDir, libDir, true)
+			defer stop()
+			if err == nil {
+				t.Error("the catalog opened, want it refused")
+			}
+			if moved, err := filepath.Glob(db + ".stale-*"); err != nil || len(moved) != 0 {
+				t.Errorf("the catalog was moved aside to %v (%v), want it left", moved, err)
+			}
+		})
 	}
 }
 

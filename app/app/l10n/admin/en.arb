@@ -1167,6 +1167,14 @@
   "@adminEnrichmentPhaseAlbumArtHelp": {
     "description": "Info tip beside the album-covers phase."
   },
+  "adminEnrichmentPhaseAlbumFacts": "Release details",
+  "@adminEnrichmentPhaseAlbumFacts": {
+    "description": "The phase filling an album's edition from the release it is identified as, and its last-run row."
+  },
+  "adminEnrichmentPhaseAlbumFactsHelp": "Label, barcode, country and more for matched albums",
+  "@adminEnrichmentPhaseAlbumFactsHelp": {
+    "description": "Info tip beside the release details phase."
+  },
   "adminEnrichmentPhaseAlbumFields": "Album details",
   "@adminEnrichmentPhaseAlbumFields": {
     "description": "The phase filling album fields, and its last-run row."
@@ -1388,6 +1396,10 @@
   "adminEnrichmentTitle": "Enrichment",
   "@adminEnrichmentTitle": {
     "description": "Name of the admin console section about where artwork, lyrics and details come from, and its screen title."
+  },
+  "adminEnrichmentUnanswered": "MusicBrainz did not answer",
+  "@adminEnrichmentUnanswered": {
+    "description": "Tile: lookups MusicBrainz gave no answer to, busy or out of reach. A later pass asks them."
   },
   "adminEnrichmentWalkAlbums": "Albums",
   "@adminEnrichmentWalkAlbums": {
@@ -4053,9 +4065,9 @@
   "@adminUserPermDownloadTitle": {
     "description": "Permission switch in the account editor for downloading the stored files."
   },
-  "adminUserPermExplicitHelp": "Podcasts only. Music needs a content deny rule.",
+  "adminUserPermExplicitHelp": "Off hides songs, shows and episodes marked explicit.",
   "@adminUserPermExplicitHelp": {
-    "description": "Info tip on the account editor's Explicit content switch: off hides only the podcast shows and episodes their feed flags; music is hidden by a content deny rule further down the form."
+    "description": "Info tip on the account editor's Explicit content switch: what turning it off hides. Songs are marked by their file or in the metadata editor, shows and episodes by their feed."
   },
   "adminUserPermExplicitTitle": "Explicit content",
   "@adminUserPermExplicitTitle": {
@@ -4125,7 +4137,7 @@
   },
   "adminUserTagKeyLabel": "Tag key",
   "@adminUserTagKeyLabel": {
-    "description": "Field for the metadata tag name a rule matches on, such as ITUNESADVISORY. The key itself is not translated."
+    "description": "Field for the metadata tag name a rule matches on, such as KIDS. The key itself is not translated."
   },
   "adminUserTagValueLabel": "Value (optional)",
   "@adminUserTagValueLabel": {

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,8 +16,8 @@ import (
 )
 
 // detachSpecs are three members of one release pinned by a MusicBrainz
-// release id. Three, because detaching an album's last member is
-// refused: two must stay behind for the third to leave.
+// release id. Three, because an only track takes its album along: two
+// stay behind for the third to leave.
 func detachSpecs() []fixtures.Spec {
 	mk := func(name, title string, sec int) fixtures.Spec {
 		return fixtures.Spec{
@@ -91,45 +92,109 @@ func TestDetachItemLeavesThePinnedRelease(t *testing.T) {
 	}
 }
 
-// TestDetachItemRefusals pins the three cases upstream turns away, each
-// with a sentence the client shows as typed.
+// refusedDetach asks for a detach that is refused, and wants its reason
+// and a sentence that names nothing by its id.
+func refusedDetach(t *testing.T, h *harness, pid, reason string) {
+	t.Helper()
+	e := decodeStatus[Error](t, h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{}), 400, "a detach refused for "+reason)
+	if e.Code != "invalid-request" || e.Params == nil || (*e.Params)["reason"] != reason {
+		t.Errorf("refusal = %+v, want invalid-request for %s", e, reason)
+	}
+	if _, bare, _ := strings.Cut(pid, "-"); e.Message == "" || strings.Contains(e.Message, bare[:6]) {
+		t.Errorf("the refusal says %q, want a sentence with no id in it", e.Message)
+	}
+}
+
+// TestDetachItemRefusals: a track with nothing to detach it from is refused,
+// each case with a reason of its own.
 func TestDetachItemRefusals(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
+	music, books := t.TempDir(), t.TempDir()
+	if _, err := fixtures.Generate(music, fixtures.Spec{
+		Name: "loose", Codec: fixtures.CodecFLAC, Duration: 5 * time.Second,
+		Tags: map[string]string{"TITLE": "No Album", "ARTIST": "Lone Pin"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtures.GenerateM4B(filepath.Join(books, "Wren Vale", "Tide Book"), fixtures.Spec{
+		Name: "Tide Book", Duration: 6 * time.Second,
+		Tags: map[string]string{"TITLE": "Tide Book", "ALBUM": "Tide Book", "ARTIST": "Wren Vale"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, service.Root{Name: "music", Path: music}, service.Root{Name: "books", Path: books, Media: "audiobook"})
+	pids := map[string]string{}
+	var onAlbum string
+	for _, it := range h.items(t, "?limit=100").Items {
+		pids[it.Title] = it.Pid
+		if it.AlbumPid != nil {
+			onAlbum = it.Pid
+		}
+	}
+	// The demo library's album carries no MusicBrainz id.
+	refusedDetach(t, h, onAlbum, "detach-no-id")
+	refusedDetach(t, h, pids["No Album"], "detach-no-album")
+	refusedDetach(t, h, pids["Tide Book"], "detach-not-track")
+	wantStatus(t, h.postJSON(t, "/api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/detach", map[string]any{}),
+		404, "detaching an unknown item")
+}
 
-	// The demo library's album carries no MusicBrainz id, so there is
-	// no pin to leave.
-	loose := h.items(t, "").Items[0].Pid
-	wantStatus(t, h.postJSON(t, "/api/v1/items/"+loose+"/detach", map[string]any{}),
-		400, "detaching from an unpinned album")
-
+// An album's only track takes the album off the release: the album keeps its
+// pid and has no release id, nor has the file once it is written.
+func TestAnOnlyTrackIsDetachedWithItsAlbum(t *testing.T) {
+	t.Parallel()
 	single := t.TempDir()
-	if _, err := fixtures.Generate(single, fixtures.Spec{
+	paths, err := fixtures.Generate(single, fixtures.Spec{
 		Name: "solo", Codec: fixtures.CodecFLAC, Duration: 8 * time.Second,
 		Tags: map[string]string{
 			"TITLE": "Solo Pin", "ARTIST": "Lone Pin", "ALBUM": "Lone Release",
 			"MUSICBRAINZ_ALBUMID": "66666666-6666-6666-6666-666666666666",
 		},
-	}); err != nil {
-		t.Fatalf("generating the single fixture: %v", err)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	h2 := newHarness(t, service.Root{Name: "single", Path: single})
-	var solo string
-	for _, it := range h2.items(t, "?limit=100").Items {
-		if it.Title == "Solo Pin" {
-			solo = it.Pid
+	h := newHarness(t, service.Root{Name: "single", Path: single})
+	solo := h.itemTitled(t, h.token, "Solo Pin")
+	out := decodeStatus[DetachResult](t, h.postJSON(t, "/api/v1/items/"+solo.Pid+"/detach", map[string]any{"writeBack": true}),
+		200, "detaching an only track")
+	if deref(out.OldAlbumPid) != *solo.AlbumPid || deref(out.NewAlbumPid) != *solo.AlbumPid || out.StripsOwed != nil {
+		t.Errorf("detach = %+v, want it on its album (%s) still, with nothing owed", out, *solo.AlbumPid)
+	}
+	if album := decode[AlbumDetail](t, get(t, h.ts, "/api/v1/albums/"+*solo.AlbumPid, h.token)); album.Mbid != nil {
+		t.Errorf("the album names the release %s, want it off it", *album.Mbid)
+	}
+	if got := releaseIDOf(t, paths[0]); got != "" {
+		t.Errorf("the file names the release %s, want it stripped", got)
+	}
+	refusedDetach(t, h, solo.Pid, "detach-no-id")
+}
+
+// A copy of an album merged into the one that holds the release answers to it
+// by the merge's fold, so a detach would leave its song there.
+func TestDetachRefusesASongAMergeKeeps(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	album := map[string]string{}
+	for i, folder := range []string{"first", "second"} {
+		if _, err := fixtures.Generate(filepath.Join(dir, folder), fixtures.Spec{
+			Name: folder, Codec: fixtures.CodecFLAC, Duration: time.Duration(5+i) * time.Second,
+			Tags: map[string]string{"TITLE": folder, "ARTIST": "Folded Pair", "ALBUMARTIST": "Folded Pair", "ALBUM": "Folded Release"},
+		}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if solo == "" {
-		t.Fatal("the single fixture did not scan")
+	h := newHarness(t, service.Root{Name: "folded", Path: dir})
+	for _, title := range []string{"first", "second"} {
+		album[title] = *h.itemTitled(t, h.token, title).AlbumPid
 	}
-	// An album's last member has nothing to detach onto; the refusal
-	// names the whole-entity clear instead.
-	wantStatus(t, h2.postJSON(t, "/api/v1/items/"+solo+"/detach", map[string]any{}),
-		400, "detaching an album's last member")
-
-	wantStatus(t, h.postJSON(t, "/api/v1/items/tr-01JZX5N8QW3F4V9T2B7KD3M9R6/detach", map[string]any{}),
-		404, "detaching an unknown item")
+	wantStatus(t, h.postJSON(t, "/api/v1/library/duplicates/merge", map[string]any{
+		"entityType": "album", "survivorPid": album["first"], "loserPids": []string{album["second"]},
+	}), 200, "merging the copies")
+	wantStatus(t, h.patchJSON(t, "/api/v1/entities/album/"+album["first"], map[string]any{
+		"edits": map[string]string{"mbid": "77777777-7777-7777-7777-777777777777"},
+	}), 200, "naming the release")
+	refusedDetach(t, h, h.itemTitled(t, h.token, "second").Pid, "detach-folded")
 }
 
 // pinnedHarness serves the three pinned members and answers the album
@@ -214,8 +279,7 @@ func TestDetachWithWriteBackStripsWhatACatalogOnlyDetachLeft(t *testing.T) {
 	if releaseIDOf(t, path) == "" {
 		t.Fatal("a catalog-only detach wrote the file")
 	}
-	wantStatus(t, h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{}),
-		400, "detaching again without write-back")
+	refusedDetach(t, h, pid, "detach-strip-owed")
 
 	resp := h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{"writeBack": true})
 	if resp.StatusCode != 200 {
@@ -300,6 +364,13 @@ func TestADetachSaysWhenItsStripCannotBeWritten(t *testing.T) {
 	if out.ReadOnly == nil || !*out.ReadOnly {
 		t.Fatalf("readOnly = %v, want true for a read-only library", out.ReadOnly)
 	}
+	// Asked again it says the same, since the write a refusal would name is
+	// refused too.
+	again := detach(h, pid)
+	if again.StripsOwed == nil || *again.StripsOwed != 1 || again.ReadOnly == nil || !*again.ReadOnly ||
+		again.OldAlbumPid != nil || deref(again.NewAlbumPid) != deref(out.NewAlbumPid) {
+		t.Errorf("detached again = %+v, want the strip owed in a read-only library and the album it is on", again)
+	}
 	wantStatus(t, h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{"writeBack": true}),
 		409, "writing the strip to a read-only library")
 	if releaseIDOf(t, path) == "" {
@@ -310,8 +381,7 @@ func TestADetachSaysWhenItsStripCannotBeWritten(t *testing.T) {
 // A member of an album whose folder and tags key it, given its id in the
 // catalog alone (set by hand here: the API cannot send an enrichment
 // source, and WaxBin refuses both the same way), has nothing to leave:
-// a detach would put it back. The refusal is upstream's sentence under
-// invalid-request.
+// a detach would put it back.
 func TestDetachRefusesAMemberOfAnAlbumHoldingItsIDInItsColumn(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -348,12 +418,5 @@ func TestDetachRefusesAMemberOfAnAlbumHoldingItsIDInItsColumn(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	resp = h.postJSON(t, "/api/v1/items/"+pid+"/detach", map[string]any{})
-	if resp.StatusCode != 400 {
-		body, _ := io.ReadAll(resp.Body)
-		t.Fatalf("detach status = %d, want 400: %s", resp.StatusCode, body)
-	}
-	if e := decode[Error](t, resp); e.Code != "invalid-request" || e.Message == "" {
-		t.Fatalf("refusal = %+v, want invalid-request with upstream's sentence", e)
-	}
+	refusedDetach(t, h, pid, "detach-own-tags")
 }

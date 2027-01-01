@@ -45,7 +45,7 @@ func fullRequest(t enrich.TargetType) enrich.Request {
 	return enrich.Request{
 		Type: t, Title: "Signal Garden", Artist: "Test Ensemble", Album: "Signal Garden",
 		MBID: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", ASIN: "B00TEST000", ISBN: "9780000000002",
-		ISRC: "USTEST000001", Barcode: "0123456789012", CatalogNumber: "TEST-1",
+		ISRC: "USTEST000001", Barcode: "0123456789012", CatalogNumbers: []string{"TEST-1"},
 		ReleaseGroupMBID: "1f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", DurationSec: 200,
 	}
 }

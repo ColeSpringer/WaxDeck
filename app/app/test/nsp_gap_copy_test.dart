@@ -183,6 +183,28 @@ void main() {
 
   test('each sentence says what crosses, true for its direction', () {
     expect(
+      nspGapSentence(en, gap('edition_year', field: 'year'), export: true),
+      'Year here is your edition\'s, which an exported file cannot carry: use '
+      'Original year.',
+    );
+    expect(
+      nspGapSentence(
+        en,
+        gap('edition_year', field: 'releaseDate'),
+        export: true,
+      ),
+      'Release date here is your edition\'s, which an exported file cannot '
+      'carry: use Original date.',
+    );
+    expect(
+      nspGapSentence(
+        en,
+        gap('value_not_advisory', field: 'explicitstatus', op: 'is', value: 1),
+        export: false,
+      ),
+      '"explicitstatus" takes "e", "c" or an empty text, not 1.',
+    );
+    expect(
       nspGapSentence(
         en,
         gap('value_not_boolean', field: 'album', op: 'isMissing', value: 'x'),

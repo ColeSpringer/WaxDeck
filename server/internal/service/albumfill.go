@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -32,7 +33,7 @@ type AlbumFillDTO struct {
 const albumFillLookup = 20 * time.Second
 
 // albumFillFields is what a fill may write, in the order it is answered.
-var albumFillFields = []string{"barcode", "label", "catalog_number", "media", "country", "track_total", "disc_total", "genre", "credits"}
+var albumFillFields = []string{"barcode", "label", "catalog_number", "country", "track_total", "disc_total", "media", "genre", "credits"}
 
 // FillAlbum looks up the release an album's id names and writes what the
 // album and its tracks lack of it, and what MusicBrainz gave them before
@@ -103,7 +104,7 @@ func (l *Ingest) FillAlbum(ctx context.Context, apiAlbumPID string, writeBack bo
 			return AlbumFillDTO{}, classify(err)
 		}
 	}
-	failures, err := l.fillTotals(ctx, album, release, writeBack, filled)
+	failures, err := l.fillDiscFields(ctx, album, release, writeBack, filled)
 	if err != nil {
 		return AlbumFillDTO{}, err
 	}
@@ -187,14 +188,15 @@ func discOn(it *model.ItemView, release *match.Release) int {
 	return it.DiscNo
 }
 
-// fillTotals writes the album's tracks' totals from release in one batch,
-// noting in filled which of the two any track took, and answers the files
-// that did not take them. A track is on the disc its number names, or on
-// the only one, and takes no total its own number has passed.
-func (l *Ingest) fillTotals(ctx context.Context, album model.PID, release *match.Release, writeBack bool, filled map[string]bool) ([]WriteBackFailureDTO, error) {
-	perDisc := map[int]int{}
+// fillDiscFields writes what release says of each of the album's tracks' discs,
+// its totals and its medium, in one batch, noting in filled which of them any
+// track took, and answers the files that did not take them. A track is on the
+// disc its number names, or on the only one, and takes no total its own number
+// has passed.
+func (l *Ingest) fillDiscFields(ctx context.Context, album model.PID, release *match.Release, writeBack bool, filled map[string]bool) ([]WriteBackFailureDTO, error) {
+	perDisc := map[int]match.ReleaseTrack{}
 	for _, t := range release.Tracks {
-		perDisc[t.Disc] = t.TrackTotal
+		perDisc[t.Disc] = t
 	}
 	tracks, err := l.albumTracks(ctx, album, 200)
 	if err != nil {
@@ -204,16 +206,12 @@ func (l *Ingest) fillTotals(ctx context.Context, album model.PID, release *match
 	var pids []model.PID
 	for _, it := range tracks {
 		disc := discOn(it, release)
-		want := map[string]int{"disc_total": discTotal(disc, release.Media)}
-		if total := perDisc[disc]; it.TrackNo <= total {
-			want["track_total"] = total
+		want := map[string]string{"disc_total": zeroableInt(discTotal(disc, release.Media)), "media": perDisc[disc].Medium}
+		if total := perDisc[disc].TrackTotal; it.TrackNo <= total {
+			want["track_total"] = zeroableInt(total)
 		}
-		have := map[string]int{"disc_total": it.DiscTotal, "track_total": it.TrackTotal}
-		for field, total := range want {
-			if total == 0 || total == have[field] {
-				delete(want, field)
-			}
-		}
+		have := applyFields(it)
+		maps.DeleteFunc(want, func(field, v string) bool { return v == "" || v == have[field] })
 		if len(want) == 0 {
 			continue
 		}
@@ -222,10 +220,9 @@ func (l *Ingest) fillTotals(ctx context.Context, album model.PID, release *match
 			return nil, err
 		}
 		fields := map[string]string{}
-		for field, total := range want {
-			now := zeroableInt(have[field])
-			if !rows.persons(field, now) && (now == "" || rows.approvals(field)) {
-				fields[field], filled[field] = zeroableInt(total), true
+		for field, v := range want {
+			if now := have[field]; !rows.persons(field, now) && (now == "" || rows.approvals(field)) {
+				fields[field], filled[field] = v, true
 			}
 		}
 		if len(fields) > 0 {
@@ -235,9 +232,6 @@ func (l *Ingest) fillTotals(ctx context.Context, album model.PID, release *match
 	}
 	if len(batch) == 0 {
 		return nil, nil
-	}
-	if err := l.dropLooseHandLocks(ctx, pids); err != nil {
-		return nil, err
 	}
 	res, err := l.lib.EditItemsFields(ctx, batch, waxbin.EditOptions{
 		Lock: model.LockOn, Force: true, WriteBack: writeBack,

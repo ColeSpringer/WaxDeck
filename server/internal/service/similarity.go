@@ -455,7 +455,7 @@ func (l *Similarity) warmSimilarity(ctx context.Context) error {
 
 // StatusFor answers coverage. enabled reports whether an
 // analyzer can feed the surface. The counts are the whole library's for
-// a caller of full reach and the caller's own tracks' otherwise, both
+// a caller who sees everything and the caller's own tracks' otherwise, both
 // read off the latest analysisIndex, so they are the sweep's own reading
 // of the library: a vector kept for a trashed track counts nowhere, and
 // audio the analyzer judged unreadable leaves the total along with the
@@ -511,13 +511,13 @@ func (c analysisCoverage) total() int { return c.embedded + c.queued + c.pending
 // coverageOf counts the index's tracks the caller may enumerate against
 // the stored vectors and the queue, leaving out those the analyzer
 // judged it cannot read: nothing will ever drain them. Library grants are
-// read off the index; tag rules need the catalog, one count per chunk of
+// read off the index; content rules need the catalog, one count per chunk of
 // each class.
 func (l *Similarity) coverageOf(ctx context.Context, uc *UserCtx, idx *analysisIndex, stored map[string]bool, queue map[string]wdb.QueueState) (analysisCoverage, error) {
 	const embedded, queued, pending = 0, 1, 2
 	var counts [3]int
 	var pids [3][]string
-	ruled := tagRestricted(uc)
+	ruled := !uc.ContentUnrestricted()
 	for _, t := range idx.tracks {
 		if !uc.AllLibraries && !uc.Libraries[t.library] {
 			continue
@@ -540,7 +540,7 @@ func (l *Similarity) coverageOf(ctx context.Context, uc *UserCtx, idx *analysisI
 		}
 	}
 	if ruled {
-		rule := l.Grants.contentRuleNode(ctx, uc)
+		rule := l.Grants.contentNarrow(ctx, uc)
 		base := func() *query.Builder { return visibleItems().WhereNode(rule) }
 		for class := range pids {
 			n, err := l.countAmong(ctx, pids[class], base)

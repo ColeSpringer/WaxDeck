@@ -331,7 +331,7 @@ func VetRestore(waxdeckDB, catalogDB string) error {
 		return errors.New("its waxdeck.db is not a database this server can read")
 	}
 	switch _, err := port.ValidateBackup(ctx, catalogDB); {
-	case waxerr.Is(err, waxerr.CodeUnsupported):
+	case waxerr.ReasonOf(err) == port.ReasonStaleBackup:
 		return errors.New("its catalog was built from another schema baseline")
 	case err != nil:
 		return errors.New("its catalog is not one this server can read")

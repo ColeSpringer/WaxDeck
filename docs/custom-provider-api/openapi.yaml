@@ -214,11 +214,14 @@ components:
             Known barcode (UPC/EAN) for the release, verbatim as tagged,
             on every `release` request. Absent when the catalog holds
             none.
-        catalogNumber:
-          type: string
+        catalogNumbers:
+          type: array
           description: >
-            Known catalog number for the release, verbatim as tagged, on
-            every `release` request. Absent when the catalog holds none.
+            Known catalog numbers for the release, verbatim as tagged, on
+            every `release` request: a release with several labels has
+            one from each. Absent when the catalog holds none.
+          items:
+            type: string
         releaseGroupMbid:
           type: string
           description: >

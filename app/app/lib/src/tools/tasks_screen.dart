@@ -1721,6 +1721,10 @@ const _driftCounts = [
   'bookDurationDrift',
   'bookIsbnKeyDrift',
   'albumYearDrift',
+  'albumCreditDrift',
+  'albumValueDrift',
+  'originalDateDrift',
+  'composerDrift',
   'releaseYearDrift',
   'coverDrift',
 ];

@@ -39,7 +39,7 @@ type rootReach struct {
 // word, heldAtNS the held count.
 type reachAt struct {
 	unreachable bool
-	reason      scan.RootReason
+	reason      model.RootReason
 	missingHeld int
 	held        bool
 	atNS        int64
@@ -94,7 +94,7 @@ type reachNews struct {
 type reachChange struct {
 	pid    model.PID
 	name   string
-	reason scan.RootReason
+	reason model.RootReason
 }
 
 func (n *reachNews) add(o reachNews) {
@@ -131,7 +131,7 @@ func (r *rootReach) note(runs []scan.Result, startNS, endNS int64, whole bool) r
 		}
 		if run.RootUnreachable {
 			next.reason = run.RootReason
-			next.held = run.RootReason == scan.RootEmpty || run.RootReason == scan.RootUnreadable
+			next.held = run.RootReason == model.RootEmpty || run.RootReason == model.RootUnreadable
 		}
 		if next.held {
 			next.atNS = endNS
@@ -146,7 +146,7 @@ func (r *rootReach) note(runs []scan.Result, startNS, endNS int64, whole bool) r
 // held, since an empty mount point passes a stat. A word that agrees with
 // the record and names no other reason adds nothing, so a scan read late
 // that ended before it still lands. The held count is the scans' alone.
-func (r *rootReach) noteWord(pid model.PID, reachable bool, reason scan.RootReason, atNS int64) reachNews {
+func (r *rootReach) noteWord(pid model.PID, reachable bool, reason model.RootReason, atNS int64) reachNews {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var news reachNews
@@ -214,8 +214,8 @@ func (l *Roots) noteScanReach(ctx context.Context, j *model.Job) {
 	runs, whole := r.Runs, !l.scopedScans.scoped(j)
 	var news reachNews
 	ended := func(run scan.Result) bool {
-		at := l.lib.Scanned(run.LibraryPID).UnixNano()
-		return j.StartedAt <= at && at <= j.FinishedAt
+		_, at := l.lib.Scanned(run.LibraryPID)
+		return j.StartedAt <= at.UnixNano() && at.UnixNano() <= j.FinishedAt
 	}
 	if last := len(runs) - 1; j.State != model.JobDone && last >= 0 && !runs[last].RootUnreachable && !ended(runs[last]) {
 		if cut := runs[last]; cut.AudioFiles > cut.Errored {
@@ -238,7 +238,7 @@ func (l *Roots) noteReach(ctx context.Context, news reachNews) {
 	for _, c := range news.gone {
 		root, _ := rootOf(c)
 		msg := "library root is not reachable; its items stay listed and play once it is back"
-		if c.reason == scan.RootEmpty {
+		if c.reason == model.RootEmpty {
 			// WaxBin's own line names a CLI the image does not ship.
 			msg = "library root is not reachable: its folder is empty where the catalog knows files, so its items stay listed. " +
 				"Mount its volume (under Docker a volume mounted after the container started is seen once you restart the container), or if the library was emptied on purpose, use Mark gone files missing in its menu on the libraries screen"

@@ -30,8 +30,14 @@ paths:
         writing it (a value a clean-up pass normalized in the catalog
         alone does not count, nor does a track's recording id that
         another track holds, which stays out of the file because the
-        next scan would merge the two). Its fix writes those values and counts
-        an item filled only when none remains.
+        next scan would merge the two). An artist's MusicBrainz id
+        counts only where a person set or cleared it, and no longer
+        once a file refused it for crediting somebody whose id is not
+        known. Its fix writes those values and counts
+        an item filled only when none remains; an artist's id it writes
+        into every file crediting the artist, and what a release the
+        album no longer has left in the files it takes off, leaving a
+        value a file states itself.
         `genre-whitelist` flags an
         item carrying a genre the server's genre tree does not know; it
         is deliberately not bulk-fixable, because the background
@@ -539,6 +545,7 @@ components:
           - tag_write_unsynced
           - tag_write_owed
           - corrupt_audio
+          - unplayed_audio
           - sort_name_fallback
           - fingerprint_fallback
           - duplicate_copy
@@ -1074,15 +1081,20 @@ components:
             What was observed (`unsupported_format`, `legacy_only_tags`,
             `lyrics_partial`, `sidecar_skipped`, `cue_track_dropped`,
             `tag_write_lost`, `tag_write_unsynced`, `tag_write_owed`,
-            `corrupt_audio`, `sort_name_fallback`, `fingerprint_fallback`,
-            `duplicate_copy`, or `alternate_encoding`); new codes may
-            appear, so treat an unknown value as a generic finding.
+            `corrupt_audio`, `unplayed_audio`, `sort_name_fallback`,
+            `fingerprint_fallback`, `duplicate_copy`, or
+            `alternate_encoding`); new codes may appear, so treat an
+            unknown value as a generic finding.
             `duplicate_copy` marks a file holding the same audio as its
             item's primary file and `alternate_encoding` another encoding
             of its recording that ranked below the primary, both attached
             to the item as copies with the primary's path as `detail`;
             `tag_write_owed` a value the catalog holds but has not yet
-            written to the file; `sort_name_fallback` display fields
+            written to the file; `unplayed_audio` a file with sound audio
+            the decoder does not play, as chapters joined into one MP3 at
+            another sample rate or a radio recording whose station changed
+            codec, with how much is left out as `detail`;
+            `sort_name_fallback` display fields
             filled from sort tags or a number taken from the file name;
             and `fingerprint_fallback` a file fpcalc could not
             fingerprint, with fpcalc's reason as `detail`.

@@ -68,9 +68,8 @@ func walkJoins(t *testing.T, rnd *rand.Rand) {
 	how.byPass = how.place != "by id" && half()
 	none, gone := how.place == "nowhere", rnd.IntN(4) == 0
 	if gone && how.place != "by id" && !none {
-		// A song of it whose file somebody deletes: no id goes into a file of the
-		// album from then on.
-		// No approval stands that recorded it, and no file will say so.
+		// A song of it whose file somebody deletes, which keeps the ids out of no
+		// other file.
 		how.byPass = true
 		r.put(map[string]string{"in place": "Band/Album (2001)", "elsewhere": "First Channel/Album"}[how.place], "Gone", ripped("Gone"))
 	} else {
@@ -89,7 +88,7 @@ func walkJoins(t *testing.T, rnd *rand.Rand) {
 	// The nightly pass knows it on a server that writes no tags: its files name
 	// nothing, and nothing may write them.
 	silent := !none && !gone && how.place != "by id" && rnd.IntN(3) == 0
-	out := gone || silent
+	out := silent
 	var album model.PID
 	switch {
 	case silent:
@@ -159,7 +158,7 @@ func walkJoins(t *testing.T, rnd *rand.Rand) {
 		r.scan(true)
 	}
 
-	want, before, bare, theirs := map[string]bool{}, "", map[string]string{}, map[string]string{}
+	want, before, bare, theirs, owed := map[string]bool{}, "", map[string]string{}, map[string]string{}, map[string][]string{}
 	if !none {
 		want["One"], before, theirs = true, r.whole(album), r.bytes("One")
 	}
@@ -181,7 +180,7 @@ func walkJoins(t *testing.T, rnd *rand.Rand) {
 		on := order[:min(n, len(order))]
 		order = order[len(on):]
 		for _, s := range on {
-			bare[s] = r.said(s, joinedNames) + r.said(s, joinedFacts[2:])
+			bare[s], owed[s] = r.said(s, joinedNames)+r.said(s, joinedFacts[2:]), r.owes(s)
 		}
 		e := entry{d: decided{id: r.entry(r.release(on...), on...)}, songs: on}
 		logf("approve %v", on)
@@ -240,8 +239,11 @@ func walkJoins(t *testing.T, rnd *rand.Rand) {
 			}
 		}
 		r.untouched(fmt.Sprintf("%v undone", e.songs), theirs)
-		r.inSync(fmt.Sprintf("%v undone", e.songs), e.songs...)
 		for _, s := range e.songs {
+			// One of the names of the album's group is owed the id of that as it comes.
+			if got := r.owes(s); !slices.Equal(got, owed[s]) {
+				t.Errorf("%s undone, its file owes %v, want %v", s, got, owed[s])
+			}
 			if got := r.said(s, joinedNames) + r.said(s, joinedFacts[2:]); got != bare[s] {
 				t.Errorf("%s undone, its file says\n%swant\n%s", s, got, bare[s])
 			}

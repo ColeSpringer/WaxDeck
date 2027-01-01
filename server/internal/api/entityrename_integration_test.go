@@ -1,6 +1,7 @@
 package api
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -187,13 +188,14 @@ func TestARenameWithoutFieldsWritesTheNamesOwed(t *testing.T) {
 	}
 }
 
-// The tracks of a release one MusicBrainz id holds together can each spell its
-// title their own way, and each file gets its own.
+// The tracks of a release one MusicBrainz id holds together can each have a
+// title of their own for it, and each file gets its own.
 func TestARenameWithoutFieldsWritesEachTrackItsOwnName(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	specs := mbidTwinSpecs()
 	specs[1].Tags["MUSICBRAINZ_ALBUMID"] = specs[0].Tags["MUSICBRAINZ_ALBUMID"]
+	specs[1].Tags["ALBUM"] = "Twin Harbour (dark side)"
 	if _, err := fixtures.Generate(filepath.Join(h.library, "twin"), specs...); err != nil {
 		t.Fatal(err)
 	}
@@ -223,6 +225,43 @@ func TestARenameWithoutFieldsWritesEachTrackItsOwnName(t *testing.T) {
 			t.Errorf("%s is on %q, want the release still", pid, deref(on))
 		}
 	}
+}
+
+// An artist's new name stands where the old one did in a credit they share,
+// in the catalog and in the file. A name a credit reads as two artists is
+// refused with both named.
+func TestARenamedArtistKeepsTheRestOfASharedCredit(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	if _, err := fixtures.Generate(filepath.Join(h.library, "duet"), fixtures.Spec{
+		Name: "duet", Codec: fixtures.CodecFLAC, Duration: 5 * time.Second,
+		Tags: map[string]string{"TITLE": "Duet", "ARTIST": "Alpha feat. Beta", "ALBUMARTIST": "Alpha", "ALBUM": "Pairs"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.rescanAndWait(t)
+	duet := h.itemTitled(t, h.token, "Duet")
+	rename := func(name string) *http.Response {
+		return h.postJSON(t, "/api/v1/entities/artist/"+*duet.ArtistPid+"/rename", map[string]any{
+			"fields": map[string]string{"name": name}, "writeBack": true,
+		})
+	}
+	wantNames := func(artist, albumArtist string) {
+		t.Helper()
+		if got := h.itemMeta(t, duet.Pid).Fields["artist"]; got != artist {
+			t.Errorf("the catalog says %q, want %q", got, artist)
+		}
+		if tags := fileTagsOf(t, h, duet.Pid); tags[tag.Artist] != artist || tags[tag.AlbumArtist] != albumArtist {
+			t.Errorf("the file says %q by %q, want %q by %q", tags[tag.Artist], tags[tag.AlbumArtist], artist, albumArtist)
+		}
+	}
+	e := decodeStatus[Error](t, rename("Gamma feat. Delta"), 400, "a name of two artists")
+	if e.Code != "invalid-request" || !strings.Contains(e.Message, `"Gamma", "Delta"`) {
+		t.Errorf("refusal = %+v, want invalid-request naming both artists", e)
+	}
+	wantNames("Alpha feat. Beta", "Alpha")
+	decodeStatus[EntityRenameResult](t, rename("Gamma"), 200, "renaming the artist")
+	wantNames("Gamma feat. Beta", "Gamma")
 }
 
 // A file that takes no write leaves its names owed, and says so.
