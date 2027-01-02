@@ -32,8 +32,9 @@ paths:
       summary: Pull analysis work (worker)
       description: >
         Leases a batch of tracks awaiting embedding, each naming where to pull
-        its decode-ready audio (a cue-carved track's own window). Leases lapse
-        on their own; an empty batch means sleep `retryAfterSeconds`. Worker token.
+        its decode-ready audio (a cue-carved track's own window, a trimmed
+        track's whole file). Leases lapse on their own; an empty batch means
+        sleep `retryAfterSeconds`. Worker token.
 
 
         A server without the streaming engine cannot serve a carved
@@ -173,8 +174,8 @@ components:
           type: string
           description: >
             The analysis key: the audio essence, windowed for a
-            cue-carved track. Opaque to workers; echo it back with the
-            vector.
+            cue-carved track. A trim does not change it. Opaque to
+            workers; echo it back with the vector.
         audioUrl:
           type: string
           format: uri-reference
@@ -193,7 +194,9 @@ components:
         durationMs:
           type: integer
           format: int64
-          description: Track duration in milliseconds.
+          description: >
+            Length of the audio `audioUrl` serves, in milliseconds: a
+            trimmed track's is its whole file's.
         mediaType:
           $ref: "#/components/schemas/MediaType"
 

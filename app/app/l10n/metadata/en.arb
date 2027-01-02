@@ -901,6 +901,80 @@
   "@metadataTitle": {
     "description": "Title of the per-item metadata editor."
   },
+  "metadataTrimClear": "Use the whole file",
+  "@metadataTrimClear": {
+    "description": "Button in the editor's Start and end section taking both ends off, so the track plays its whole file again. Staged like the other edits."
+  },
+  "metadataTrimEmptyInvalid": "The end has to come after the start. Both stay unsaved until fixed.",
+  "@metadataTrimEmptyInvalid": {
+    "description": "Caution in the Start and end section while the typed end is not past the typed start."
+  },
+  "metadataTrimEnd": "End",
+  "@metadataTrimEnd": {
+    "description": "Label of the time a track ends at inside its file, and the spoken name of the handle on that end of the waveform."
+  },
+  "metadataTrimEndHere": "End at the playing position",
+  "@metadataTrimEndHere": {
+    "description": "What a screen reader hears on the button under the End field that reads metadataTrimUsePosition."
+  },
+  "metadataTrimEstimated": "After a jump, the playing position in this file can be a few seconds off. Check it with Play the start or Play the end.",
+  "@metadataTrimEstimated": {
+    "description": "Warning in the editor's Start and end section once a time was filled in from the playing position of an MP3 or bare AAC file the listener had jumped around in. Names the buttons metadataTrimPlayStart and metadataTrimPlayEnd."
+  },
+  "metadataTrimIntro": "Cut talking before a song or credits after it. Everybody hears the change, and the file itself stays as it is.",
+  "@metadataTrimIntro": {
+    "description": "The one line under the Start and end heading: what it is for, whom it affects, and that the audio file is never changed."
+  },
+  "metadataTrimOpen": "Set a start and an end",
+  "@metadataTrimOpen": {
+    "description": "Button that opens the Start and end section of the metadata editor."
+  },
+  "metadataTrimOutsideInvalid": "The file is {length} long, and both have to be inside it. They stay unsaved until fixed.",
+  "@metadataTrimOutsideInvalid": {
+    "description": "Caution in the Start and end section while a typed time is past the end of the file. {length} is a timecode.",
+    "placeholders": {
+      "length": {
+        "type": "String",
+        "example": "4:01"
+      }
+    }
+  },
+  "metadataTrimPlayEnd": "Play the end",
+  "@metadataTrimPlayEnd": {
+    "description": "Button playing the last five seconds before the end that is set, to hear where the track will stop."
+  },
+  "metadataTrimPlayStart": "Play the start",
+  "@metadataTrimPlayStart": {
+    "description": "Button playing five seconds from the start that is set, to hear where the track will begin."
+  },
+  "metadataTrimPreviewFailed": "That part could not be played. Try again.",
+  "@metadataTrimPreviewFailed": {
+    "description": "Said in the Start and end section when Play the start or Play the end came to nothing for a reason the server did not give."
+  },
+  "metadataTrimStart": "Start",
+  "@metadataTrimStart": {
+    "description": "Label of the time a track starts at inside its file, and the spoken name of the handle on that end of the waveform."
+  },
+  "metadataTrimStartHere": "Start at the playing position",
+  "@metadataTrimStartHere": {
+    "description": "What a screen reader hears on the button under the Start field that reads metadataTrimUsePosition."
+  },
+  "metadataTrimStop": "Stop",
+  "@metadataTrimStop": {
+    "description": "Takes the place of Play the start or Play the end while that part plays."
+  },
+  "metadataTrimTitle": "Start and end",
+  "@metadataTrimTitle": {
+    "description": "Heading of the metadata editor's section that sets where in its file a track starts and ends."
+  },
+  "metadataTrimUnreadInvalid": "Use times like 1:02.5. Start and end stay unsaved until fixed.",
+  "@metadataTrimUnreadInvalid": {
+    "description": "Caution in the Start and end section while a typed time does not parse."
+  },
+  "metadataTrimUsePosition": "Use the playing position",
+  "@metadataTrimUsePosition": {
+    "description": "Link under the Start and under the End field that fills the field with where the track is playing right now."
+  },
   "metadataUnlockField": "Unlock {field}",
   "@metadataUnlockField": {
     "description": "Accessible name of the control that unlocks one field. {field} is the field's localized label (an unknown field falls back to its wire name).",

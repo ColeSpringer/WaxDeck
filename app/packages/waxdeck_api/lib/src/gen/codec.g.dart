@@ -3732,6 +3732,8 @@ EpisodeDetail decodeEpisodeDetail(Map<String, Object?> json, WireContext ctx) {
     artistSort: readOptional(json, 'artistSort', type, wireString),
     artistSortKey: readOptional(json, 'artistSortKey', type, wireString),
     durationMs: readRequired(json, 'durationMs', type, wireInt),
+    spanStartMs: readOptional(json, 'spanStartMs', type, wireInt),
+    spanEndMs: readOptional(json, 'spanEndMs', type, wireInt),
     artUrl: readOptional(
       json,
       'artUrl',
@@ -3814,6 +3816,8 @@ Map<String, Object?> encodeEpisodeDetail(EpisodeDetail value) => {
   'artistSort': ?value.artistSort,
   'artistSortKey': ?value.artistSortKey,
   'durationMs': value.durationMs,
+  'spanStartMs': ?value.spanStartMs,
+  'spanEndMs': ?value.spanEndMs,
   'artUrl': ?value.artUrl,
   'season': ?value.season,
   'episodeNumber': ?value.episodeNumber,
@@ -3912,6 +3916,8 @@ EpisodeSummary decodeEpisodeSummary(
     artistSort: readOptional(json, 'artistSort', type, wireString),
     artistSortKey: readOptional(json, 'artistSortKey', type, wireString),
     durationMs: readRequired(json, 'durationMs', type, wireInt),
+    spanStartMs: readOptional(json, 'spanStartMs', type, wireInt),
+    spanEndMs: readOptional(json, 'spanEndMs', type, wireInt),
     artUrl: readOptional(
       json,
       'artUrl',
@@ -3956,6 +3962,8 @@ Map<String, Object?> encodeEpisodeSummary(EpisodeSummary value) => {
   'artistSort': ?value.artistSort,
   'artistSortKey': ?value.artistSortKey,
   'durationMs': value.durationMs,
+  'spanStartMs': ?value.spanStartMs,
+  'spanEndMs': ?value.spanEndMs,
   'artUrl': ?value.artUrl,
   'season': ?value.season,
   'episodeNumber': ?value.episodeNumber,
@@ -4818,6 +4826,8 @@ ItemDetail decodeItemDetail(Map<String, Object?> json, WireContext ctx) {
     artistSort: readOptional(json, 'artistSort', type, wireString),
     artistSortKey: readOptional(json, 'artistSortKey', type, wireString),
     durationMs: readRequired(json, 'durationMs', type, wireInt),
+    spanStartMs: readOptional(json, 'spanStartMs', type, wireInt),
+    spanEndMs: readOptional(json, 'spanEndMs', type, wireInt),
     artUrl: readOptional(
       json,
       'artUrl',
@@ -4874,6 +4884,8 @@ Map<String, Object?> encodeItemDetail(ItemDetail value) => {
   'artistSort': ?value.artistSort,
   'artistSortKey': ?value.artistSortKey,
   'durationMs': value.durationMs,
+  'spanStartMs': ?value.spanStartMs,
+  'spanEndMs': ?value.spanEndMs,
   'artUrl': ?value.artUrl,
   'genres': value.genres,
   'year': ?value.year,
@@ -4960,6 +4972,13 @@ ItemMetadata decodeItemMetadata(Map<String, Object?> json, WireContext ctx) {
       (v, at) => wireEnum(v, at, MediaType.fromWire),
     ),
     durationMs: readRequired(json, 'durationMs', type, wireInt),
+    fileDurationMs: readOptional(json, 'fileDurationMs', type, wireInt),
+    trim: readOptional(
+      json,
+      'trim',
+      type,
+      (v, at) => decodeItemTrim(wireObject(v, at), ctx),
+    ),
     fields: readRequired(
       json,
       'fields',
@@ -5046,6 +5065,8 @@ Map<String, Object?> encodeItemMetadata(ItemMetadata value) => {
   'pid': value.pid,
   'mediaType': value.mediaType.wireName,
   'durationMs': value.durationMs,
+  'fileDurationMs': ?value.fileDurationMs,
+  if (value.trim case final v?) 'trim': encodeItemTrim(v),
   'fields': value.fields,
   'lockedFields': value.lockedFields,
   'provenance': [for (final e in value.provenance) encodeFieldProvenance(e)],
@@ -5177,6 +5198,8 @@ ItemSummary decodeItemSummary(Map<String, Object?> json, WireContext ctx) {
     artistSort: readOptional(json, 'artistSort', type, wireString),
     artistSortKey: readOptional(json, 'artistSortKey', type, wireString),
     durationMs: readRequired(json, 'durationMs', type, wireInt),
+    spanStartMs: readOptional(json, 'spanStartMs', type, wireInt),
+    spanEndMs: readOptional(json, 'spanEndMs', type, wireInt),
     artUrl: readOptional(
       json,
       'artUrl',
@@ -5205,7 +5228,22 @@ Map<String, Object?> encodeItemSummary(ItemSummary value) => {
   'artistSort': ?value.artistSort,
   'artistSortKey': ?value.artistSortKey,
   'durationMs': value.durationMs,
+  'spanStartMs': ?value.spanStartMs,
+  'spanEndMs': ?value.spanEndMs,
   'artUrl': ?value.artUrl,
+};
+
+ItemTrim decodeItemTrim(Map<String, Object?> json, WireContext ctx) {
+  const type = 'ItemTrim';
+  return ItemTrim(
+    startMs: readRequired(json, 'startMs', type, wireInt),
+    endMs: readRequired(json, 'endMs', type, wireInt),
+  );
+}
+
+Map<String, Object?> encodeItemTrim(ItemTrim value) => {
+  'startMs': value.startMs,
+  'endMs': value.endMs,
 };
 
 Job decodeJob(Map<String, Object?> json, WireContext ctx) {
@@ -6279,6 +6317,12 @@ MetadataCommit decodeMetadataCommit(
         ) ??
         const [],
     unofficial: readOptional(json, 'unofficial', type, wireBool),
+    trim: readOptional(
+      json,
+      'trim',
+      type,
+      (v, at) => decodeItemTrim(wireObject(v, at), ctx),
+    ),
     writeBack: readOptional(json, 'writeBack', type, wireBool) ?? false,
     lock: readOptional(json, 'lock', type, wireBool) ?? true,
     force: readOptional(json, 'force', type, wireBool) ?? false,
@@ -6296,6 +6340,7 @@ Map<String, Object?> encodeMetadataCommit(MetadataCommit value) => {
   if (value.tagSets.isNotEmpty) 'tagSets': value.tagSets,
   if (value.tagRemoves.isNotEmpty) 'tagRemoves': value.tagRemoves,
   'unofficial': ?value.unofficial,
+  if (value.trim case final v?) 'trim': encodeItemTrim(v),
   'writeBack': value.writeBack,
   'lock': value.lock,
   'force': value.force,

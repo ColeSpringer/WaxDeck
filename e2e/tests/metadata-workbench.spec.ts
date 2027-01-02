@@ -10,13 +10,14 @@ import { SemanticsIds } from './semantics-ids';
 
 type EntityFold = components['schemas']['EntityFold'];
 
-// Three journeys over an album of this run's own, imported through the
+// Four journeys over an album of this run's own, imported through the
 // upload pipeline. Its genres: one added to both tracks, one of which has
 // another of its own. The release workbench: open it, edit one member in
 // the pane, bulk-write the pair, and rename the release in place. The
 // artist: credit the pair to a name of the run's own, rename that artist
 // from their page, and read the new name on the page and in the index
-// behind it. Everything mutated here entered the library through this
+// behind it. A track: given a start and an end, and made whole again.
+// Everything mutated here entered the library through this
 // spec, so no shared fixture is renamed out from under a sibling worker.
 
 // In order, in one worker: the later journeys take the pair the first
@@ -383,6 +384,43 @@ test('the workbench edits a member, bulk-writes the pair, and renames the releas
       }),
     );
   }
+});
+
+test('a track given a start and an end is as long as its trim on its row, and whole again once they are taken off', async ({ app, page }) => {
+  test.setTimeout(J.journey);
+  const { trackPids } = await ownAlbum(app, Date.now().toString(36));
+  const pid = trackPids[0];
+  const trimOf = async () =>
+    (await app.api.get('/items/{pid}/metadata', { path: { pid } })).trim;
+  // Goal first, then the click, as for the bulk save.
+  const save = async (wanted: Awaited<ReturnType<typeof trimOf>>) =>
+    expect(async () => {
+      if (JSON.stringify(await trimOf()) !== JSON.stringify(wanted)) {
+        await app.metadata.save().click({ timeout: T.step });
+      }
+      expect(await trimOf()).toEqual(wanted);
+    }).toPass({ timeout: T.fetch });
+
+  // Tall enough for the form to show whole: wheeling down it takes longer
+  // than a wheel into view is given.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 2400 });
+  await app.metadata.openEditor(pid);
+  await app.metadata.intoView(app.metadata.trimOpen());
+  await clickThrough(app.metadata.trimOpen(), app.metadata.trimStart());
+  await app.metadata.type(app.metadata.trimStart(), '2.5');
+  await app.metadata.type(app.metadata.trimEnd(), '6.5');
+  await save({ startMs: 2500, endMs: 6500 });
+
+  // The first of the pair, whose file runs seven seconds.
+  await app.music.openAlbumOf(pid);
+  await expect(app.music.entry(0)).toContainText('0:04', { timeout: T.fetch });
+
+  await app.metadata.openEditor(pid);
+  await app.metadata.intoView(app.metadata.trimClear());
+  await app.metadata.trimClear().click({ timeout: T.step });
+  await save(undefined);
+  await app.music.openAlbumOf(pid);
+  await expect(app.music.entry(0)).toContainText('0:07', { timeout: T.fetch });
 });
 
 const artistRename = async ({ app }: { app: App }) => {

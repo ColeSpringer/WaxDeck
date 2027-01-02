@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/pidpath"
 	"github.com/colespringer/waxbin/waxerr"
 
 	"github.com/colespringer/waxdeck/server/internal/bridge/flow"
@@ -13,8 +14,8 @@ import (
 )
 
 // StreamSource resolves an API item PID to everything the WaxFlow
-// bridge needs: the backing file's path and identity pin, the
-// virtual-track window when the item is a CUE-backed span, the source
+// bridge needs: the backing file's path and identity pin, the window
+// when the item is a CUE-backed span or a trimmed track, the source
 // codec facts the format policy reads, and the essence hash that keys
 // the analysis cache. It re-resolves on every call, which is what makes
 // organize-moves invisible to streaming. filePID selects one part of a
@@ -114,21 +115,43 @@ func (l *Playback) streamItem(ctx context.Context, apiItemPID, filePID string) (
 		if err != nil {
 			return nil, flow.Source{}, nil, classify(err)
 		}
-		from, to, err := loc.Span()
-		if err != nil {
-			return nil, flow.Source{}, nil, classify(err)
-		}
 		src.Path = loc.Path
-		src.Virtual = loc.Virtual
-		src.FromSample = from
-		src.ToSample = to
+		if src.Virtual = loc.Virtual; loc.Virtual {
+			if src.FromSample, src.ToSample, err = loc.Span(); err != nil {
+				return nil, flow.Source{}, nil, classify(err)
+			}
+		}
 		f, err = l.fileByPID(ctx, loc.FilePID)
 		if err != nil {
 			return nil, flow.Source{}, nil, err
 		}
+		// The item's own word: the location is kept from before a trim set
+		// a moment ago.
+		if it.Trimmed {
+			if err := playTrim(&src, f, it.StartMS, it.EndMS); err != nil {
+				return nil, flow.Source{}, nil, err
+			}
+		}
 	}
 	fileFacts(&src, f)
 	return it, src, f, nil
+}
+
+// playTrim has src play its file f from startMS to endMS, an end of 0 the
+// file's.
+func playTrim(src *flow.Source, f *model.File, startMS, endMS int64) error {
+	from, to, err := pidpath.Location{
+		FilePID: f.PID, SampleRate: f.SampleRate, Trimmed: true, StartMS: startMS, EndMS: endMS,
+	}.Span()
+	if err != nil {
+		return classify(err)
+	}
+	if endMS == 0 {
+		endMS = f.DurationMS
+	}
+	src.Trimmed, src.FromSample, src.ToSample = true, from, to
+	src.StartMS, src.EndMS, src.DurationMS = startMS, endMS, endMS-startMS
+	return nil
 }
 
 // attachFile fills the half of a source that comes off the backing
@@ -154,6 +177,7 @@ func fileFacts(src *flow.Source, f *model.File) {
 	src.EssenceHash = f.EssenceHash
 	src.BitrateKbps = f.Bitrate
 	src.SampleRate = f.SampleRate
+	src.FileDurationMS = f.DurationMS
 }
 
 // fileFormat answers a file's own codec and container where the scan read
@@ -584,11 +608,14 @@ func PlayPartAt(parts []PlayPart, positionMS int64) PlayPart {
 
 // DirectPlayResolution is direct playback of original bytes, the
 // no-transcoder path: the selected backing file, the duration of what
-// plays, and the playback window for items carved out of a larger
-// file (the client clips; nothing here rewrites audio).
+// plays, and the playback window for items that play a stretch of it
+// (the client clips; nothing here rewrites audio). Carved says the file
+// is one other tracks are cut from, which a listener who cannot clip is
+// not to be sent.
 type DirectPlayResolution struct {
 	File        DownloadFile
 	DurationMS  int64
+	Carved      bool
 	HasSpan     bool
 	SpanStartMS int64
 	SpanEndMS   int64
@@ -611,7 +638,7 @@ func (l *Playback) DirectPlayInfo(ctx context.Context, uc *UserCtx, apiItemPID, 
 	if err := inTrash(it, apiItemPID); err != nil {
 		return DirectPlayResolution{}, err
 	}
-	out := DirectPlayResolution{DurationMS: it.DurationMS}
+	out := DirectPlayResolution{DurationMS: it.DurationMS, Carved: it.Virtual}
 	if filePID != "" {
 		bd, err := l.lib.Book(ctx, it.PID)
 		if err != nil {
@@ -638,7 +665,7 @@ func (l *Playback) DirectPlayInfo(ctx context.Context, uc *UserCtx, apiItemPID, 
 		return DirectPlayResolution{}, err
 	}
 	out.File = df
-	if it.Virtual {
+	if playsSpan(it) {
 		out.HasSpan = true
 		out.SpanStartMS, out.SpanEndMS = spanWindow(it)
 	}

@@ -570,6 +570,47 @@ MirrorDatabase _upgradedFromV11() {
   );
 }
 
+/// The schema as v12 left it: v11's, with what a download was called. The
+/// path v13 runs on.
+final _v12Schema = [
+  for (final statement in _v11Schema)
+    statement.replaceFirst(
+      '"server" TEXT NULL, PRIMARY KEY ("pid", "file_index"));',
+      '"server" TEXT NULL, "title" TEXT NULL, '
+          'PRIMARY KEY ("pid", "file_index"));',
+    ),
+];
+
+/// The same, for a v12 install that was up to date, with a track downloaded
+/// before it was trimmed.
+MirrorDatabase _upgradedFromV12() {
+  return MirrorDatabase(
+    NativeDatabase.memory(
+      setup: (raw) {
+        for (final statement in _v12Schema) {
+          raw.execute(statement);
+        }
+        raw.execute(
+          'INSERT INTO mirror_items (pid, ulid, media_type, title, '
+          "duration_ms, sort_key) VALUES ('tr-Z', 'Z', 'music', "
+          "'The Zebra Song', 1000, 'zebra song');",
+        );
+        raw.execute(
+          'INSERT INTO download_records (pid, file_index, essence_hash, '
+          'etag, file_name, local_path, size_bytes, state, duration_ms) '
+          "VALUES ('tr-Z', 0, 'ess', '1-1', 'ess.flac', "
+          "'/tmp/media/ess.flac', 4096, 'complete', 1000);",
+        );
+        raw.execute(
+          'INSERT INTO sync_cursors (id, catalog_since, server_since, '
+          "server_account) VALUES (1, 'cur-12', 'scur-12', 'us-1');",
+        );
+        raw.userVersion = 12;
+      },
+    ),
+  );
+}
+
 /// Every table's columns, as sqlite reports them: name, type, and
 /// whether it is required. What a migration has to end up matching.
 Future<Map<String, List<String>>> _columns(MirrorDatabase db) async {
@@ -640,6 +681,7 @@ void main() {
       ('v9', _upgradedFromV9),
       ('v10', _upgradedFromV10),
       ('v11', _upgradedFromV11),
+      ('v12', _upgradedFromV12),
     ]) {
       final upgraded = open();
       try {
@@ -881,6 +923,41 @@ void main() {
 
     expect(repo.deltaCalls, isEmpty);
     expect((await mirrorItemByPid(db, 'ep-Z'))!.showPid, 'pc-S');
+  });
+
+  test('v12 upgrades and resnapshots, so a track trimmed since its download '
+      'plays its trim', () async {
+    final db = _upgradedFromV12();
+    final repo = _CatalogByKind();
+    final engine = SyncEngine(
+      db: db,
+      repository: repo,
+      channelFactory: neverConnects(),
+    );
+    addTearDown(() async {
+      engine.dispose();
+      await db.close();
+    });
+    repo.snapshot = CatalogSyncPage(
+      entries: [
+        CatalogSyncEntry(
+          op: 'upsert',
+          pid: 'tr-Z',
+          item: repo.item('tr-Z', 'The Zebra Song', span: (200, 900)),
+        ),
+      ],
+      nextSince: 'cur-13',
+    );
+
+    await engine.pullCatalog();
+
+    expect(repo.deltaCalls, isEmpty);
+    final file = await db.select(db.downloadRecords).getSingle();
+    expect((file.spanStartMs, file.spanEndMs), (200, 900));
+    final item = (await mirrorItemByPid(db, 'tr-Z'))!;
+    expect((item.spanStartMs, item.spanEndMs), (200, 900));
+    final cursors = await db.select(db.syncCursors).getSingle();
+    expect((cursors.catalogSince, cursors.serverSince), ('cur-13', 'scur-12'));
   });
 
   test(

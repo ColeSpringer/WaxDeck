@@ -12,9 +12,11 @@ import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/now_playing_slot.dart';
 import 'package:waxdeck/src/player/session_registry.dart';
+import 'package:waxdeck/src/player/waveform.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
 import 'package:waxdeck/src/queue/queue_item.dart';
+import 'package:waxdeck/src/queue/queue_recheck.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/settings/client_prefs.dart';
@@ -2236,6 +2238,401 @@ void main() {
     await pumpEventQueue();
     expect(h.engine.position, Duration.zero);
     expect(h.engine.playing, isFalse);
+  });
+
+  group('a track trimmed while it plays', () {
+    /// Plays [_a] from [media] up to [atMs] of its file, and trims it to [to],
+    /// from [from] where it was trimmed before, to go on [landsMs] into that.
+    Future<
+      ({ProviderContainer container, FakeRepository repo, FakeEngine engine})
+    >
+    trimmed(
+      String media, {
+      required int atMs,
+      required (int, int)? to,
+      required int landsMs,
+      (int, int)? from,
+      bool paused = false,
+    }) async {
+      final cut = media == 'a stream the server cuts';
+      final h = _harness(
+        items: [
+          testItem(_a, span: from),
+          testItem(_b),
+        ],
+        downloads: media == 'its download'
+            ? FakeDownloads(
+                local: {
+                  _a: testLocal(
+                    '/downloads/a.mp3',
+                    durationMs: _trackMs,
+                    spanStartMs: from?.$1,
+                    spanEndMs: from?.$2,
+                  ),
+                },
+              )
+            : null,
+      );
+      if (cut) h.repo.transcodedPids.add(_a);
+      // A cut stream is as long as what is left of its stretch.
+      void length((int, int)? span, {int lessMs = 0}) {
+        if (!cut) return;
+        final lasts = span == null ? _trackMs : span.$2 - span.$1;
+        h.engine.mediaDuration = Duration(milliseconds: lasts - lessMs);
+      }
+
+      length(from);
+      trimOnServer(h.repo, _a, from, cut: cut);
+      h.container.playback.play(h.repo.libraryItems.toList(), source: _album);
+      await pumpEventQueue();
+      await _skipTo(h.engine, atMs - (from?.$1 ?? 0));
+      if (paused) {
+        h.container.playback.togglePlayback();
+        await pumpEventQueue();
+      }
+      length(to, lessMs: landsMs);
+      trimOnServer(h.repo, _a, to, cut: cut);
+      await h.container.read(queueRecheckProvider).redraw();
+      await pumpEventQueue();
+      return h;
+    }
+
+    for (final media in [
+      'its file',
+      'a stream the server cuts',
+      'its download',
+    ]) {
+      for (final (where, atMs, from, to, landsMs) in [
+        ('inside what is left', 60000, null, (12000, 200000), 48000),
+        ('before the new start', 5000, null, (12000, 200000), 0),
+        ('past the new end', 205000, null, (12000, 200000), 187000),
+        ('at the new end', 200000, null, (12000, 200000), 187000),
+        ('and trimmed again', 60000, (12000, 200000), (30000, 90000), 30000),
+        ('and whole again', 60000, (12000, 200000), null, 60000),
+      ]) {
+        for (final paused in [false, true]) {
+          test('goes on in the new stretch of $media, '
+              '${paused ? 'paused' : 'playing'} $where', () async {
+            final h = await trimmed(
+              media,
+              atMs: atMs,
+              from: from,
+              to: to,
+              landsMs: landsMs,
+              paused: paused,
+            );
+            final now = h.container.read(nowPlayingProvider);
+            final session = now.session!;
+            final lasts = to == null ? _trackMs : to.$2 - to.$1;
+
+            expect(session.displayPosition.inMilliseconds, landsMs);
+            expect(h.engine.playing, !paused);
+            expect(now.item?.durationMs, lasts);
+            expect(session.item.durationMs, lasts);
+            expect(session.mediaDuration.inMilliseconds, lasts);
+            if (media == 'a stream the server cuts') {
+              expect(h.engine.loadedClipStart, isNull);
+              expect(h.repo.playInfoCalls.lastWhere((c) => c.pid == _a), (
+                pid: _a,
+                positionMs: landsMs > 0 ? landsMs : null,
+              ));
+            } else {
+              expect(
+                (
+                  h.engine.loadedClipStart?.inMilliseconds,
+                  h.engine.loadedClipEnd?.inMilliseconds,
+                ),
+                (to?.$1, to?.$2),
+              );
+            }
+            if (media == 'its download') {
+              expect(h.engine.loadedUrl, contains('/downloads/a.mp3'));
+              expect(h.repo.playInfoCalls.where((c) => c.pid == _a), isEmpty);
+            }
+
+            // Its end is the new one, and one listen heard all of it.
+            if (paused) h.container.playback.togglePlayback();
+            h.engine.advance(const Duration(seconds: 1));
+            await pumpEventQueue();
+            h.engine.advance(Duration(milliseconds: lasts - landsMs));
+            await pumpEventQueue();
+            expect(h.container.read(nowPlayingProvider).entry?.pid, _b);
+            expect(h.repo.reportedSessions.map((l) => (l.pid, l.finished)), [
+              // The last second on its own is no listen.
+              if (lasts - landsMs > 1000) (_a, true),
+            ]);
+          });
+        }
+      }
+    }
+
+    test('plays on as it is where its new media is refused, and is asked '
+        'for again', () async {
+      final h = _harness();
+      h.repo.transcodedPids.add(_a);
+      h.container.playback.play(h.repo.libraryItems.toList(), source: _album);
+      await pumpEventQueue();
+      await _skipTo(h.engine, 60000);
+      trimOnServer(h.repo, _a, (12000, 200000), cut: true);
+      h.repo.playInfoFailures.add(
+        const WaxDeckApiException(
+          code: 'transcode-limited',
+          message: 'busy',
+          statusCode: 429,
+        ),
+      );
+      final recheck = h.container.read(queueRecheckProvider);
+      await recheck.redraw();
+      await pumpEventQueue();
+
+      var now = h.container.read(nowPlayingProvider);
+      expect(now.error, isNull);
+      expect(now.session!.displayPosition.inMilliseconds, 60000);
+      expect(h.engine.loadedUrls, hasLength(1));
+      expect(h.engine.playing, isTrue);
+
+      h.engine.mediaDuration = const Duration(milliseconds: 188000);
+      await recheck.redraw();
+      await pumpEventQueue();
+      now = h.container.read(nowPlayingProvider);
+      expect(now.session!.displayPosition.inMilliseconds, 48000);
+      expect(h.engine.playing, isTrue);
+    });
+
+    test('stands at its new start once it has ended, and a play is of the '
+        'new stretch', () async {
+      final h = _harness(items: [testItem(_a)]);
+      h.container.playback.play([testItem(_a)], source: _album);
+      await pumpEventQueue();
+      await _skipTo(h.engine, 60000);
+      await _play(h.engine, 2000);
+      await _runOut(h.engine);
+      expect(h.engine.processingState, EngineProcessingState.completed);
+
+      trimOnServer(h.repo, _a, (12000, 200000));
+      await h.container.read(queueRecheckProvider).redraw();
+      await pumpEventQueue();
+      expect(h.engine.playing, isFalse);
+      expect(
+        h.container.read(nowPlayingProvider).session!.displayPosition,
+        Duration.zero,
+      );
+
+      h.container.playback.togglePlayback();
+      await pumpEventQueue();
+      expect(h.engine.playing, isTrue);
+      expect(h.engine.loadedClipStart, const Duration(seconds: 12));
+      await _play(h.engine, 2000);
+      h.engine.advance(const Duration(milliseconds: 188000));
+      await pumpEventQueue();
+      expect(h.repo.reportedSessions.map((l) => l.finished), [true, true]);
+    });
+
+    test('keeps its place by the new stretch, where it is long enough to keep '
+        'one', () async {
+      const mixMs = 3600000;
+      final h = _harness(
+        items: [testItem(_a, durationMs: mixMs)],
+        engine: FakeEngine(mediaDuration: const Duration(milliseconds: mixMs)),
+      );
+      trimOnServer(h.repo, _a, null, fileMs: mixMs);
+      h.container.playback.play(h.repo.libraryItems.toList(), source: _album);
+      await pumpEventQueue();
+      await _skipTo(h.engine, 600000);
+      trimOnServer(h.repo, _a, (60000, 3000000), fileMs: mixMs);
+      await h.container.read(queueRecheckProvider).redraw();
+      await pumpEventQueue();
+
+      expect(h.repo.playPositions[_a], 540000);
+    });
+
+    test('by the time its stream was asked for is left as it plays', () async {
+      // Trimmed on another device a moment before: the stream is of the new
+      // stretch, the list it was played from is not.
+      final h = _harness();
+      h.repo.transcodedPids.add(_a);
+      h.engine.mediaDuration = const Duration(milliseconds: 188000);
+      final stale = h.repo.libraryItems.toList();
+      trimOnServer(h.repo, _a, (12000, 200000), cut: true);
+      h.container.playback.play(stale, source: _album);
+      await pumpEventQueue();
+      await _skipTo(h.engine, 60000);
+      await h.container.read(queueRecheckProvider).redraw();
+      await pumpEventQueue();
+
+      expect(h.engine.loadedUrls, hasLength(1));
+      expect(h.engine.position, const Duration(seconds: 60));
+    });
+
+    for (final (what, cut, was, now) in [
+      ('a stream the server cuts', true, null, (12000, 200000)),
+      ('its file, whole again', false, (60000, 200000), null),
+    ]) {
+      test('by the time $what was asked for is trimmed again from where it '
+          'really is', () async {
+        final h = _harness(
+          items: [
+            testItem(_a, span: was),
+            testItem(_b),
+          ],
+        );
+        if (cut) h.repo.transcodedPids.add(_a);
+        final stale = h.repo.libraryItems.toList();
+        trimOnServer(h.repo, _a, now, cut: cut);
+        if (cut) {
+          h.engine.mediaDuration = const Duration(milliseconds: 188000);
+        }
+        h.container.playback.play(stale, source: _album);
+        await pumpEventQueue();
+        await _skipTo(h.engine, 50000);
+        final recheck = h.container.read(queueRecheckProvider);
+        await recheck.redraw();
+        await pumpEventQueue();
+        final inFile = 50000 + (now?.$1 ?? 0);
+        final session = h.container.read(nowPlayingProvider).session!;
+        expect(
+          (session.item.spanStartMs ?? 0) +
+              session.displayPosition.inMilliseconds,
+          inFile,
+          reason: 'the place the editor takes',
+        );
+
+        h.engine.mediaDuration = Duration(
+          milliseconds: cut ? 180000 - (inFile - 20000) : _trackMs,
+        );
+        trimOnServer(h.repo, _a, (20000, 200000), cut: cut);
+        await recheck.redraw();
+        await pumpEventQueue();
+        expect(session.displayPosition.inMilliseconds, inFile - 20000);
+      });
+    }
+
+    test(
+      'twice before this device heard of either goes on where it is',
+      () async {
+        final h = _harness(items: [testItem(_a, span: (60000, 200000))]);
+        final stale = h.repo.libraryItems.toList();
+        trimOnServer(h.repo, _a, null);
+        h.container.playback.play(stale, source: _album);
+        await pumpEventQueue();
+        await _skipTo(h.engine, 50000);
+        trimOnServer(h.repo, _a, (20000, 200000));
+        await h.container.read(queueRecheckProvider).redraw();
+        await pumpEventQueue();
+        expect(
+          h.container.read(nowPlayingProvider).session!.displayPosition,
+          const Duration(seconds: 30),
+        );
+      },
+    );
+
+    test('and made an audiobook keeps the clock it plays by', () async {
+      final h = _harness(items: [testItem(_a, span: (60000, 200000))]);
+      trimOnServer(h.repo, _a, (60000, 200000));
+      h.container.playback.play(h.repo.libraryItems.toList(), source: _album);
+      await pumpEventQueue();
+      await h.container.playback.followWindows({
+        ulidOf(_a): ItemSummary(
+          pid: 'bk-${ulidOf(_a)}',
+          mediaType: MediaType.audiobook,
+          title: 'A book now',
+          durationMs: _trackMs,
+        ),
+      });
+      expect(
+        h.container.read(nowPlayingProvider).session!.item.spanStartMs,
+        60000,
+      );
+    });
+
+    for (final drawn in [true, false]) {
+      test('has its waveform asked for again, '
+          '${drawn ? 'drawn' : 'the player closed'}', () async {
+        final h = _harness();
+        h.container.playback.play(h.repo.libraryItems.toList(), source: _album);
+        await pumpEventQueue();
+        var bar = h.container.listen(waveformProvider(_a), (_, _) {});
+        await pumpEventQueue();
+        // Held for as long as the track plays, whether or not a bar draws it.
+        if (!drawn) bar.close();
+        await pumpEventQueue();
+        trimOnServer(h.repo, _a, (12000, 200000));
+        await h.container.read(queueRecheckProvider).redraw();
+        await pumpEventQueue();
+        if (!drawn) bar = h.container.listen(waveformProvider(_a), (_, _) {});
+        await pumpEventQueue();
+        bar.close();
+
+        expect(h.repo.waveformCalls, [_a, _a]);
+      });
+    }
+  });
+
+  for (final (music, transitions) in [
+    ('gapless', kGaplessMusic),
+    ('crossfaded', const Transitions(music: MusicTransition.crossfade)),
+  ]) {
+    for (final copied in [false, true]) {
+      test('a track trimmed as it waits to follow $music plays its new '
+          'stretch${copied ? ' of its download' : ''}', () async {
+        final downloads = FakeDownloads(
+          local: {
+            if (copied)
+              _b: testLocal('/downloads/b.flac', durationMs: _trackMs),
+          },
+        );
+        final h = _harness(downloads: downloads, transitions: transitions);
+        h.container.playback.play(h.repo.libraryItems.toList(), source: _album);
+        await pumpEventQueue();
+        await _skipTo(h.engine, 190000);
+        expect(h.engine.preloadedUrl, isNotNull);
+        expect(h.engine.preloadedClipStart, isNull);
+
+        trimOnServer(h.repo, _b, (12000, 200000));
+        if (copied) {
+          downloads.byPid[_b] = testLocal(
+            '/downloads/b.flac',
+            durationMs: _trackMs,
+            spanStartMs: 12000,
+            spanEndMs: 200000,
+          );
+        }
+        await h.container.read(queueRecheckProvider).redraw();
+        await pumpEventQueue();
+
+        expect(
+          h.engine.loadedUrls,
+          hasLength(1),
+          reason: 'what plays is not touched',
+        );
+        expect(h.engine.preloadedClipStart, const Duration(seconds: 12));
+        expect(h.engine.preloadedClipEnd, const Duration(seconds: 200));
+      });
+    }
+  }
+
+  test('a track that fails as it is crossed into is passed over, as one '
+      'that will not load is', () async {
+    final h = _harness();
+    h.container.playback.play(h.repo.libraryItems.toList(), source: _album);
+    await pumpEventQueue();
+    await _skipTo(h.engine, 190000);
+    expect(h.engine.preloadedUrl, contains(_b));
+    // ExoPlayer opens a file in its list early and says that it cannot play
+    // it as the one before ends.
+    final failed = h.engine.itemBoundary.first.then((_) {
+      h.engine
+        ..failNextLoad = true
+        ..loadFault = MediaFault.source
+        ..failPlayback(fault: MediaFault.source);
+    });
+    h.engine.advance(const Duration(milliseconds: _trackMs - 190000));
+    await failed;
+    await pumpEventQueue();
+    await pumpEventQueue();
+
+    expect(h.container.read(nowPlayingProvider).entry?.pid, _c);
+    expect(h.engine.playing, isTrue);
   });
 
   test('a skip while radio has the engine does nothing', () async {

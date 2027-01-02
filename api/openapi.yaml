@@ -295,7 +295,8 @@ info:
       `tracks`: every track of the rips it named some of, comma-separated
       in the order they play, for the client to offer them together); a
       detach names why the track stays on its album (`detachItem` lists
-      the reasons); a URL download, a playlist source's link
+      the reasons); a trim names why it cannot be set (`setItemTrim`
+      lists the reasons, two of them under `conflict`); a URL download, a playlist source's link
       and an import's server address refused for the address itself
       also name why: `invalid-address` (a URL download's or playlist
       source's link that is not an `http` or `https` address, or any
@@ -5348,9 +5349,11 @@ paths:
       description: >
         Stores synced lines (LRC text) and/or a plain unsynchronized
         block for a track, locking the lyrics artifact by default.
+        A trimmed track's lines are timed by the trim, as they are
+        read, and the lines it had outside the trim go.
         `writeBack` also writes the `.lrc` sidecar next to the file
-        (crash-safe write) and embeds where the format allows; the
-        response surfaces typed drop warnings from the tag library
+        (crash-safe write), timed by the whole file, and embeds where
+        the format allows; the response surfaces typed drop warnings from the tag library
         (MP4 and Matroska refuse embedded synced lyrics, so only the
         sidecar carries them there) instead of silently losing
         content. Malformed LRC lines are reported with their line
@@ -6372,6 +6375,65 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/FieldLocked"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+
+  /items/{pid}/trim:
+    put:
+      operationId: setItemTrim
+      summary: Give a track a start and an end inside its file
+      description: >
+        The track then plays from `startMs` to `endMs` of its file, for
+        every listener and in every client: its duration is the trimmed
+        one wherever one is stated, its resume positions, waveform and
+        timed lyrics go by the trimmed clock, and a saved position
+        outside the trim reads as its nearer end. An `endMs` of 0 is the
+        end of the file, and both 0 take the trim off, which gives each
+        position back. The file is never written, so a track of a
+        read-only library takes one too.
+
+
+        The trim belongs to the audio it was set on. It is kept through
+        a rescan, a retag, a move and the trash, and goes when the
+        file's audio is replaced or the track is made a book.
+
+
+        Refused with `invalid-request` and `params.reason` `trim-book`,
+        `trim-episode`, `trim-cue-track` (its cue sheet says where it
+        starts and ends), `trim-empty` (the end is not past the start)
+        or `trim-outside` (the start or the end is not in the file), and
+        with `conflict` and `trim-no-file` (the file is in the trash or
+        gone) or `trim-unmeasured` (the file's length or sample rate is
+        not known). Administrators, or the user whose upload brought the
+        item in.
+      tags: [metadata]
+      parameters:
+        - $ref: "#/components/parameters/Pid"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ItemTrim"
+      responses:
+        "204":
+          description: The trim stands, or is off.
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: >
+            `conflict`: the track has no file to be trimmed in, or the
+            file's length is not known; `params.reason` says which.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
@@ -7972,18 +8034,25 @@ paths:
         keeps playing an original through the download endpoint, and
         answers `feature-unavailable` (`params.feature`
         `streaming-engine`, with `Retry-After`) only for a stream the
-        engine alone makes: a carved window, voice boost, a format or a
-        bitrate, which a re-request mints as the original. The url
+        engine alone makes: the cut of a carved or trimmed track, voice
+        boost, a format or a bitrate, which a re-request mints as the
+        original. The url
         dies with the session that asked for it. A capped account's
         transcoded stream is never wider than its ceiling, whether or
         not the request carries `maxBitrateKbps` (an original played
         directly is the file itself), and the stream
-        parameters are part of the url's credential. An
-        item carved out of a larger file additionally carries
-        `spanStartMs`/`spanEndMs` and the client plays only that
-        window; a client that does not implement the window MUST
+        parameters are part of the url's credential. A url that serves
+        a file whole for an item that plays a stretch of it
+        comes with `spanStartMs`/`spanEndMs` and the client plays only
+        that window; a client that does not implement the window MUST
         treat a span-bearing response as unplayable rather than play
-        the served audio whole. A multi-file audiobook resolves one
+        the served audio whole. A trimmed track is served so wherever
+        players seek its format exactly. The engine cuts an MP3 or a
+        bare AAC stream instead, which they seek by estimate, and a
+        track carved out of a larger file; without the engine these come
+        whole with their span too. Trimming a track again, or taking
+        the trim off, changes nothing about a url already minted. A
+        multi-file audiobook resolves one
         part per call:
         pass `positionMs` (book-timeline milliseconds) to get the part
         containing that position, and read `partIndex`, `partCount`, and
@@ -7991,8 +8060,8 @@ paths:
         a part, re-request play-info with the new book-timeline position.
         The response's `durationMs` is always the length of what the
         client plays: the resolved part for multi-file books, the item's
-        own window, never the backing file, for span-carved direct
-        playback, and the whole item or part for a stream cut at
+        own window, never the backing file, where the answer carries a
+        span, and the whole item or part for a stream cut at
         `positionMs` (see `startOffsetMs`); the book total lives on the
         item summary and the book detail. Positions reported
         to play-state for multi-file books are always book-timeline
@@ -8089,7 +8158,7 @@ paths:
           description: >
             The caller plays HLS. A stream the server would otherwise
             serve as a live encode (a bitrate cap, voice boost, a track
-            carved from a larger file) is then that item's own HLS
+            carved from a larger file, a trimmed MP3) is then that item's own HLS
             presentation, wherever the streaming engine renders one:
             `seekable` is true, `mimeType` is an HLS playlist type, and
             the player seeks it itself, so `positionMs` cuts nothing
@@ -8109,6 +8178,27 @@ paths:
             absent.
           schema:
             type: boolean
+        - name: trimStartMs
+          in: query
+          description: >
+            Answer as if the track were trimmed to start here, in
+            milliseconds of its file, whatever trim it has: how an
+            editor plays one before it is saved. Given with `trimEndMs`,
+            one left out reading as 0; both 0 are the whole file. Refused as `setItemTrim` refuses
+            the same range.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: trimEndMs
+          in: query
+          description: >
+            The end that goes with `trimStartMs`, exclusive; 0 is the end
+            of the file.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
       responses:
         "200":
           description: Stream resolution for the item.
@@ -8158,9 +8248,10 @@ paths:
         independently of tags and location; clients key their download
         store on it, so a retag or move never forces a re-download of
         audio they already hold (the restarted transfer replaces the
-        stored file under the same key). Items carved out of a larger
-        file (CUE-backed virtual tracks) resolve to their containing
-        file plus a `spanStartMs`/`spanEndMs` playback window. When a
+        stored file under the same key). An item that plays a stretch of
+        its file, a trimmed track or one carved out of a larger file
+        (CUE-backed virtual tracks), resolves to the whole file
+        plus a `spanStartMs`/`spanEndMs` playback window. When a
         URL expires mid-download, re-request download-info and resume by
         range against the fresh URL. A download URL whose file changed
         on disk answers `stream-stale`; re-request download-info. The
@@ -8680,7 +8771,10 @@ paths:
         A cue-carved track answers its window of its file's envelope,
         placed by the audio the buckets were measured over: `resolution`
         is its share of the buckets, `essenceHash` names the file, and the
-        `ETag` carries the window and the decoded length placing it.
+        `ETag` carries the window and the decoded length placing it. So
+        does a trimmed track, whose window ends with the decoded audio
+        where it would run past it. `span=file` answers the whole file's
+        envelope for either.
 
         Waveforms are per audio file: for a multi-file audiobook, pass
         `partIndex` to get the envelope of one part, in that part's own
@@ -8718,7 +8812,8 @@ paths:
 
         A `ready` answer is content-addressed by the audio essence of
         the file being described (so a multi-file book's parts carry
-        different validators) and cacheable for a day; revalidate with
+        different validators) and by the window of a carved or trimmed
+        track, and is asked about again on every use, with
         `If-None-Match`. `pending` and `unavailable` are `no-store`,
         since both are expected to change.
       tags: [playback]
@@ -8736,11 +8831,13 @@ paths:
         - name: span
           in: query
           description: >
-            What the envelope covers: one part (the default), or the
-            whole item stitched across its parts.
+            What the envelope covers: one part (the default), the
+            whole item stitched across its parts, or the whole file of a
+            track that plays a stretch of it. `file` is `part` for
+            anything else.
           schema:
             type: string
-            enum: ["part", "item"]
+            enum: ["part", "item", "file"]
             default: "part"
         - name: If-None-Match
           in: header
@@ -8754,16 +8851,16 @@ paths:
             ETag:
               description: >
                 The described file's audio essence (a multi-file book's
-                requested part), plus a carved track's window and the decoded
-                length placing it. Present on `ready` only.
+                requested part), plus the window of a carved or trimmed track
+                and the decoded length placing it. Present on `ready` only.
               schema:
                 type: string
             Cache-Control:
               description: >
-                `private, max-age=86400, stale-while-revalidate=604800`
-                for `ready`, `no-store` otherwise. Not `immutable`: the
-                URL names a pid, not the bytes, so re-analysis under the
-                same pid has to be able to invalidate it.
+                `private, no-cache` for `ready`, `no-store` otherwise:
+                the URL names a pid, not the bytes, and a new analyze
+                pass or a trim changes the answer under it, so a kept copy
+                is asked about on every use.
               schema:
                 type: string
             Vary:
@@ -8934,12 +9031,12 @@ paths:
         `endpoint-offline` means the target endpoint is not connected
         right now, and `timeout` means it is connected but did not
         answer in time. A queue the target cannot play answers
-        `feature-unavailable` naming the pid - a windowed track sent to
-        a device endpoint on a server running without the streaming
-        engine, say - which a controller can turn into an offer to play
+        `feature-unavailable` naming the pid - a track carved out of a
+        larger file sent to a device endpoint on a server running without
+        the streaming engine, say - which a controller can turn into an offer to play
         it somewhere that can, rather than a bare failure. While a
         configured engine is not reachable, a queue only it can render
-        for the target (a windowed track, or anything for the jukebox,
+        for the target (a carved track, or anything for the jukebox,
         which plays only what the engine renders) answers 503 with
         `params.feature` `streaming-engine` instead. When the
         target is a client endpoint, that client's own refusal code and
@@ -13248,7 +13345,8 @@ paths:
         changes back. Episodes accept `positionMs`
         for copy-link-at-timestamp. `allowDownload` additionally
         offers the original file and requires the caller's own
-        download permission. Episodes of private shows (the show
+        download permission; a trimmed track plays its trim through the
+        link and downloads whole. Episodes of private shows (the show
         schema says what makes one) refuse with `forbidden`: a
         capability URL must not leak paid content, and a list's
         episodes of such shows are left out of it. An episode the server has not fetched still
@@ -13350,8 +13448,9 @@ paths:
       summary: Pull analysis work (worker)
       description: >
         Leases a batch of tracks awaiting embedding, each naming where to pull
-        its decode-ready audio (a cue-carved track's own window). Leases lapse
-        on their own; an empty batch means sleep `retryAfterSeconds`. Worker token.
+        its decode-ready audio (a cue-carved track's own window, a trimmed
+        track's whole file). Leases lapse on their own; an empty batch means
+        sleep `retryAfterSeconds`. Worker token.
 
 
         A server without the streaming engine cannot serve a carved
@@ -16408,10 +16507,26 @@ components:
           format: int64
           description: >
             Duration in milliseconds. For a multi-file audiobook this
-            is the total across all parts; for a not-yet-fetched
-            podcast episode it is the feed-declared duration, or 0
-            when the feed declares none.
+            is the total across all parts; for a track that plays a
+            stretch of its file it is that stretch's; for a
+            not-yet-fetched podcast episode it is the feed-declared
+            duration, or 0 when the feed declares none.
           example: 214000
+        spanStartMs:
+          type: integer
+          format: int64
+          description: >
+            Where in its file the item starts, in milliseconds of the
+            file. Present only for a track that plays a stretch of its
+            file: one somebody trimmed, or one carved out of a larger
+            file (CUE-backed virtual tracks). A client that holds the
+            file plays this window of it.
+        spanEndMs:
+          type: integer
+          format: int64
+          description: >
+            Where in its file the item ends, exclusive. Present exactly
+            when `spanStartMs` is.
         artUrl:
           type: string
           format: uri-reference
@@ -20691,7 +20806,9 @@ components:
         wholeFile:
           type: boolean
           default: false
-          description: The lengths are of the whole file a cue-carved track is cut from.
+          description: >
+            The lengths are of the whole file of a track that plays a
+            stretch of it, cue-carved or trimmed.
 
     HealthFixRequest:
       type: object
@@ -22381,7 +22498,9 @@ components:
         timeMs:
           type: integer
           format: int64
-          description: Line start in milliseconds.
+          description: >
+            Line start in milliseconds, from the start of a trimmed
+            track's trim.
         text:
           type: string
           description: Line text.
@@ -22477,9 +22596,21 @@ components:
           format: int64
           description: >
             Length in milliseconds, as `ItemSummary.durationMs` counts it:
-            a book's is its parts together, a track of a CUE rip its own
-            stretch of the file. 0 when unknown.
+            a book's is its parts together, that of a track of a CUE rip
+            or of a trimmed one its own stretch of the file. 0 when
+            unknown.
           example: 214000
+        fileDurationMs:
+          type: integer
+          format: int64
+          description: >
+            How long a track's file runs, which is where a trim can end
+            at the latest. It differs from `durationMs` for a trimmed
+            track alone. Absent when unknown, and for anything that is
+            not a track.
+          example: 241000
+        trim:
+          $ref: "#/components/schemas/ItemTrim"
         fields:
           type: object
           additionalProperties:
@@ -22584,6 +22715,29 @@ components:
             `local`.
         acquisition:
           $ref: "#/components/schemas/ItemAcquisition"
+
+    ItemTrim:
+      type: object
+      description: >
+        Where in its own file a track starts and ends (`setItemTrim`).
+        An item's metadata carries it for a trimmed track alone, its
+        `endMs` then always the millisecond it ends at.
+      required: [startMs, endMs]
+      properties:
+        startMs:
+          type: integer
+          format: int64
+          minimum: 0
+          description: The start, in milliseconds of the file.
+          example: 12340
+        endMs:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            The end in milliseconds of the file, exclusive. Sent as 0 it
+            is the end of the file.
+          example: 226340
 
     ItemAcquisition:
       type: object
@@ -23231,6 +23385,14 @@ components:
             The release-status mark: true marks the item as having no
             canonical release, false clears the mark. Omitted leaves it
             alone.
+        trim:
+          allOf:
+            - $ref: "#/components/schemas/ItemTrim"
+          description: >
+            A start and an end inside the track's file, as for
+            `setItemTrim`; both 0 take them off. It is applied last, so
+            `lyrics` sent beside it are timed by the track as it played
+            before. No switch below applies to it.
         writeBack:
           type: boolean
           default: false
@@ -23345,7 +23507,7 @@ components:
       properties:
         part:
           type: string
-          enum: [fields, credit, lyrics, chapters, tagSet, tagRemove, releaseStatus]
+          enum: [fields, credit, lyrics, chapters, tagSet, tagRemove, releaseStatus, trim]
           description: >
             Which staged part this entry is about. `lyrics` covers both
             replacing them and clearing them.
@@ -23555,8 +23717,8 @@ components:
           type: boolean
           default: false
           description: >
-            Write the `.lrc` sidecar next to the file and embed
-            where the format allows.
+            Write the `.lrc` sidecar next to the file, timed by the
+            whole file, and embed where the format allows.
         lock:
           type: boolean
           default: true
@@ -25497,8 +25659,9 @@ components:
             in both directions: each part of a multi-file audiobook
             reports its own, so a client holding the downloaded parts can
             place a book-timeline position in one of them without asking
-            the server; and an item carved out of a larger file reports
-            the containing file's duration, with `spanStartMs` and
+            the server; and an item that plays a stretch of its file, a
+            trimmed track or one carved out of a larger file, reports
+            the whole file's duration, with `spanStartMs` and
             `spanEndMs` giving the item's window inside it.
         fileName:
           type: string
@@ -25544,7 +25707,8 @@ components:
           format: int64
           description: >
             Start of the item's playback window within its single backing
-            file, in milliseconds. Present only for items carved out of a
+            file, in milliseconds, as `ItemSummary.spanStartMs` states it.
+            Present only for a trimmed track and one carved out of a
             larger file (CUE-backed virtual tracks); offline playback
             plays the window, not the whole file.
         spanEndMs:
@@ -25598,7 +25762,7 @@ components:
             Duration in milliseconds. It is the length of what the client
             plays: the resolved part for a multi-file audiobook (the
             item's own `durationMs` is the book total), the item's own
-            window for a carved track, and the whole item or part for a
+            window for a carved or trimmed track, and the whole item or part for a
             stream cut at a position (`startOffsetMs`), not the cut
             audio's remainder.
           example: 214000
@@ -25609,7 +25773,7 @@ components:
             byte-range requests, or it is an HLS presentation (see
             `hls`), whose player fetches the segment a seek lands in.
             False for a live encode (a bitrate cap, voice boost, a track
-            carved from a larger file): such a stream is positioned by
+            carved from a larger file, a trimmed MP3): such a stream is positioned by
             requesting play-info again with `positionMs`, never by
             seeking the media past what it has buffered. Best effort for
             an unfetched podcast episode served
@@ -25679,9 +25843,10 @@ components:
           description: >
             Present exactly with `spanEndMs`, and only when the url
             serves the item's whole backing file while the item is a
-            window into it (direct playback of a track carved from a
-            larger rip, on a server running without the streaming
-            engine): the client must play only the
+            window into it (a trimmed track in a format players seek
+            exactly, or while no streaming engine answers any trimmed
+            track and one carved from a larger rip): the client must play
+            only the
             [`spanStartMs`, `spanEndMs`) window of the served audio.
             Absent whenever the server cuts the stream itself.
             `durationMs` remains the item's own duration, never the
@@ -25795,8 +25960,8 @@ components:
           type: integer
           description: >
             How many buckets `peaks` carries (`ready` only): 1000 per
-            file today, a carved track's share of its file's; read it
-            rather than assuming.
+            file today, the share of its file's for a carved or trimmed
+            track; read it rather than assuming.
           example: 1000
         essenceHash:
           type: string
@@ -29994,8 +30159,8 @@ components:
           type: string
           description: >
             The analysis key: the audio essence, windowed for a
-            cue-carved track. Opaque to workers; echo it back with the
-            vector.
+            cue-carved track. A trim does not change it. Opaque to
+            workers; echo it back with the vector.
         audioUrl:
           type: string
           format: uri-reference
@@ -30014,7 +30179,9 @@ components:
         durationMs:
           type: integer
           format: int64
-          description: Track duration in milliseconds.
+          description: >
+            Length of the audio `audioUrl` serves, in milliseconds: a
+            trimmed track's is its whole file's.
         mediaType:
           $ref: "#/components/schemas/MediaType"
 

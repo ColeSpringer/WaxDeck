@@ -428,6 +428,19 @@ final _rows = <_Row>[
     query: {'counts': 'false'},
   ),
   _Row(
+    'getWaveform leaves the span to the server by default',
+    (c) => c.getWaveform('bk-1'),
+    'GET',
+    '/items/bk-1/waveform',
+  ),
+  _Row(
+    'getWaveform asks for the span it is given',
+    (c) => c.getWaveform('bk-1', span: WaveformSpan.item),
+    'GET',
+    '/items/bk-1/waveform',
+    query: {'span': 'item'},
+  ),
+  _Row(
     'listLibraries asks for counts',
     (c) => c.listLibraries(counts: true),
     'GET',

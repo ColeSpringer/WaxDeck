@@ -590,9 +590,9 @@ func (b *Bridge) SweepTimelineSlots() {
 }
 
 // TimelineFor mints a timeline over the members and signs its master
-// playlist. A virtual track rides the timeline as a sample window into
+// playlist. A windowed track rides the timeline as a sample window into
 // its backing file when the sidecar advertises member windows; without
-// that support a virtual member has no timeline-member form, so the
+// that support such a member has no timeline-member form, so the
 // mint is refused and the caller treats the pid as timeline-ineligible.
 func (b *Bridge) TimelineFor(ctx context.Context, user string, members []TimelineMember, opts TimelineOptions) (*TimelineResult, error) {
 	caps := b.Caps()
@@ -642,8 +642,8 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 	var req client.TimelineRequest
 	var totalMS int64
 	for i, m := range members {
-		if m.Src.Virtual && !caps.Delivery.TimelineMemberWindows {
-			return nil, fmt.Errorf("%w: %s is a virtual track", ErrTimelineUnrenderable, m.PID)
+		if m.Src.Windowed() && !caps.Delivery.TimelineMemberWindows {
+			return nil, fmt.Errorf("%w: %s plays a window of its file", ErrTimelineUnrenderable, m.PID)
 		}
 		ref, err := b.srcRef(m.Src.Path)
 		if err != nil {
@@ -652,8 +652,8 @@ func (b *Bridge) TimelineFor(ctx context.Context, user string, members []Timelin
 			return nil, fmt.Errorf("%w: %s has no source the engine can reach", ErrTimelineUnrenderable, m.PID)
 		}
 		src := client.TimelineSrc{Src: ref}
-		if m.Src.Virtual {
-			// A carved track is the half-open sample window [from, to) of
+		if m.Src.Windowed() {
+			// A windowed track is the half-open sample window [from, to) of
 			// its backing file, the same span semantics /stream honors.
 			src.From = m.Src.FromSample
 			src.To = m.Src.ToSample

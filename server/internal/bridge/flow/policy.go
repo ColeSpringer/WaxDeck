@@ -17,11 +17,18 @@ type Source struct {
 	// Size and MTimeNS pin the file's identity for the id parameter.
 	Size    int64
 	MTimeNS int64
-	// Virtual marks a CUE-backed span of a larger file; FromSample and
-	// ToSample bound it (half-open, in source samples).
+	// Virtual marks a CUE-backed span of a larger file, Trimmed a track
+	// with a start and an end of its own in a file it has to itself;
+	// FromSample and ToSample bound either (half-open, in source samples,
+	// a ToSample of 0 the file's end).
 	Virtual    bool
+	Trimmed    bool
 	FromSample int64
 	ToSample   int64
+	// StartMS and EndMS are a trimmed track's window in milliseconds of
+	// its file, the end closed.
+	StartMS int64
+	EndMS   int64
 	// Codec and Container describe the source stream.
 	Codec     string
 	Container string
@@ -34,8 +41,10 @@ type Source struct {
 	// read none.
 	SampleRate int
 	// DurationMS is the item's duration (the span's for virtual tracks,
-	// the resolved part's for multi-file books).
-	DurationMS int64
+	// the resolved part's for multi-file books), FileDurationMS its
+	// file's.
+	DurationMS     int64
+	FileDurationMS int64
 	// AlbumPID is the album a music track is on, a bare pid, and DiscNo and
 	// TrackNo its place there, zero where nothing says: how a rendered queue
 	// tells the next track of one album from another song.
@@ -56,6 +65,31 @@ type Source struct {
 	// applied to a stream that is already near full scale clips.
 	IntegratedLUFS *float64
 	TruePeakDB     *float64
+}
+
+// Windowed reports whether the item is a window of its file, which the
+// engine cuts.
+func (s Source) Windowed() bool { return s.Virtual || s.Trimmed }
+
+// Untrimmed is s with any trim left out: the whole of its file, or still
+// the window of a cue track.
+func (s Source) Untrimmed() Source {
+	if s.Trimmed {
+		s.Trimmed, s.FromSample, s.ToSample, s.StartMS, s.EndMS = false, 0, 0, 0, 0
+		s.DurationMS = s.FileDurationMS
+	}
+	return s
+}
+
+// SeeksExactly reports whether players place a start and an end in src's
+// file to the sample. An MP3 and a bare AAC stream hold no index of their
+// frames, so players seek them by estimate, seconds off.
+func SeeksExactly(src Source) bool {
+	switch ContainerMime(src.Container) {
+	case "audio/mpeg", "audio/aac":
+		return false
+	}
+	return true
 }
 
 // voiceTargetLUFS is the spoken-word leveling target. Streaming
@@ -356,7 +390,7 @@ func canonicalize(accepts []string) map[string]string {
 //     transcode session and loses no quality, and forcing a format on it
 //     (even the source's own) would engage the engine for nothing.
 //   - Only a direct-play shape has original bytes to hand over. A
-//     virtual track is a window into a larger file and an engaged voice
+//     windowed track is a stretch of its file and an engaged voice
 //     boost is a DSP stage: both are going through the engine already,
 //     so answering "pass it through" for either would advertise the
 //     source's own type for a stream the engine is about to re-encode.
@@ -407,7 +441,7 @@ func lossless(codec string) bool { return model.LosslessCodec(codec) }
 
 // ShapeFor is the format policy, version zero: a pure function of the
 // source and the sidecar's live capabilities. Whole files direct-play
-// through the ladder (format auto). Virtual tracks must name a format:
+// through the ladder (format auto). Windowed tracks must name a format:
 // the source codec when the sidecar's cut supports it (zero-generation
 // packet move), FLAC for lossless sources (no loss), and Opus (or the
 // MP3 floor) for the lossy rest. An engaged voice boost is a DSP
@@ -420,7 +454,7 @@ func ShapeFor(src Source, caps *client.Caps, voiceBoost bool) Shape {
 		}
 		return pick("mp3")
 	}
-	if !src.Virtual {
+	if !src.Windowed() {
 		return Shape{Format: "auto", MimeType: ContainerMime(src.Container), Seekable: true}
 	}
 	if caps != nil && slices.Contains(caps.Delivery.CutFormats, src.Codec) {
@@ -471,7 +505,7 @@ const maxCastSampleRate = 96_000
 // ALAC shares its container and media type with AAC, and a receiver
 // handed what it cannot decode plays nothing.
 func CastPlays(src Source) bool {
-	if src.Virtual || src.SampleRate > maxCastSampleRate {
+	if src.Windowed() || src.SampleRate > maxCastSampleRate {
 		return false
 	}
 	mime := ContainerMime(src.Container)
@@ -536,7 +570,7 @@ func CappedShape(src Source, caps *client.Caps, shape Shape, capKbps int) (Shape
 		return shape, false
 	}
 	// Only a direct play is excused by the source's own bitrate: a shape
-	// already headed for an encode (voice boost, a CUE cut) emits at the
+	// already headed for an encode (voice boost, a cut) emits at the
 	// engine's choosing, so the cap has to ride along regardless of what
 	// the file on disk was.
 	if shape.Seekable && !lossless(src.Codec) && src.BitrateKbps > 0 && src.BitrateKbps <= capKbps {

@@ -52,6 +52,12 @@ type ItemSummary struct {
 	AlbumArtistKey string
 	DurationMS     int64
 	Virtual        bool
+	// Trimmed is a track with a start and an end somebody gave it. It and
+	// Virtual are what playsSpan answers for, in SpanStartMS and SpanEndMS,
+	// the window in the file with its end closed.
+	Trimmed     bool
+	SpanStartMS int64
+	SpanEndMS   int64
 	// AdvisoryFlagged is a track that says it is explicit, or an episode
 	// flagged by its feed or its show's. Never a book.
 	AdvisoryFlagged bool

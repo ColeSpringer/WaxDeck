@@ -121,7 +121,7 @@ class PlaybackSession {
   PlaybackSession({
     required this.repository,
     required this.engine,
-    required this.item,
+    required this._item,
     required this.clientId,
     this.sync,
     this.downloads,
@@ -156,7 +156,11 @@ class PlaybackSession {
   /// The account [repository] is for, null for one that names none.
   final String? _account;
   final AudioEnginePort engine;
-  final ItemSummary item;
+
+  /// The item as this session took it up, or as [followWindow] was told of it
+  /// since.
+  ItemSummary get item => _item;
+  ItemSummary _item;
 
   /// The timeline member this item is, when a whole queue is playing as
   /// one stream. Null is the ordinary path: one item, one stream URL, which
@@ -365,6 +369,21 @@ class PlaybackSession {
   /// that failed before loading has no position of its own: the engine's
   /// is the previous item's, or zero.
   bool _loaded = false;
+
+  /// The stretch of its file the loaded media plays, where the media says:
+  /// null for a stream the server cut, whose length alone tells.
+  _Window? _window;
+
+  /// Whether the loaded media is a file players find a place in by estimate,
+  /// and whether it was begun or moved anywhere but to its top.
+  bool _byEstimate = false;
+  bool _sought = false;
+
+  /// Whether [displayPosition] can be seconds off what is heard: an MP3 or a
+  /// bare AAC stream holds no index of its frames, so after a jump in one of a
+  /// variable rate the player's clock says another place than its sound.
+  bool get placeEstimated =>
+      _byEstimate && (_sought || (_window?.startMs ?? 0) > 0);
 
   /// The play-info the loaded media was minted from. Null for a timeline
   /// member, which nothing here can mint again, and for a device copy.
@@ -828,7 +847,7 @@ class PlaybackSession {
   /// again and nothing is minted.
   Future<void> adoptCopy(LocalPlayback copy) => _adopt(() {
     _copy = copy;
-    _moveTimeline(durationMs: _fileLengthMs(copy));
+    _moveTimeline(durationMs: _fileLengthMs(copy), copy: copy);
   });
 
   Future<void> _adopt(void Function() moveTimeline) async {
@@ -849,6 +868,21 @@ class PlaybackSession {
     // play transition that already happened under the previous session,
     // so this one is told what it walked into.
     if (engine.playing) _onPlayingChanged(true);
+    _hearLostFailure();
+  }
+
+  /// Takes an engine standing idle as it is taken over for the media having
+  /// failed: ExoPlayer finds out that it cannot play a file as it crosses into
+  /// it, and may have said so before anybody listened here.
+  void _hearLostFailure() {
+    if (engine.processingState != EngineProcessingState.idle) return;
+    _onMediaFailed(
+      const MediaFailure(
+        MediaFault.transport,
+        'the item failed as it was crossed into',
+        wasPlaying: true,
+      ),
+    );
   }
 
   /// The in-flight (or finished) config load, so a write that arrives
@@ -948,6 +982,82 @@ class PlaybackSession {
       resume: engine.playing,
       rendered: rendered,
     );
+  }
+
+  /// Whether the loaded media plays another stretch of the file than the track
+  /// does as [now] has it: trimmed meanwhile, whole again, or its cue sheet
+  /// corrected. Not asked of an end held for the next play, which moves on.
+  bool playsOtherThan(ItemSummary now) {
+    if (!_isMusic || now.mediaType != MediaType.music) return false;
+    if (_disposed || !_loaded || _atEnd == _AtEnd.held) return false;
+    return _loadedWindow(now) != _windowIn(now);
+  }
+
+  /// Takes [now] for its item where the loaded media plays the stretch [now]
+  /// does and the item names another: the media was asked for after a change
+  /// this device had not heard of. Its place in the file, and where the next
+  /// change is counted from, go by the item.
+  void takeUp(ItemSummary now) {
+    if (!_isMusic || now.mediaType != MediaType.music) return;
+    if (!_loaded || _atEnd == _AtEnd.held) return;
+    if (_windowIn(now) != _windowIn(_item) && !playsOtherThan(now)) _item = now;
+  }
+
+  /// Opens the track anew as [now] has it, where it plays another stretch of
+  /// its file than the loaded media does ([playsOtherThan]): at the same place
+  /// in the file, or at the edge of the stretch nearer to it, whose end is its
+  /// last second, as of any load past one. One that had ended stands at its
+  /// start. Playing or paused as it was, and the listen goes on. Media that
+  /// cannot be had leaves what is loaded playing, for the next call to try
+  /// again. Answers whether it was opened.
+  Future<bool> followWindow(ItemSummary now) async {
+    if (_busy || !playsOtherThan(now)) return false;
+    final from = _loadedWindow(now);
+    final to = _windowIn(now);
+    final ended =
+        _endedMs != null ||
+        engine.processingState == EngineProcessingState.completed;
+    int moved(int ms) => from.startMs + ms - to.startMs;
+    bool inside(int ms) =>
+        moved(ms) >= 0 && (now.durationMs <= 0 || moved(ms) < now.durationMs);
+    final place = moved(displayPosition.inMilliseconds);
+    final at = switch (place) {
+      _ when ended || place < 0 => 0,
+      _ when now.durationMs <= 0 || place < now.durationMs => place,
+      _ => now.durationMs > 1000 ? now.durationMs - 1000 : 0,
+    };
+    final was = (item: _item, copy: _copy, before: _placeBefore);
+    _item = now;
+    if (was.copy case final copy?) {
+      _copy = LocalPlayback(
+        parts: copy.parts,
+        spanStartMs: now.spanStartMs,
+        spanEndMs: now.spanEndMs,
+      );
+    }
+    if (was.before case final before?) {
+      _placeBefore = inside(before) ? moved(before) : 0;
+    }
+    if (ended) _beginAgain();
+    final opened = await _reloadKeeping(
+      atMs: at,
+      resume: !ended && engine.playing,
+      rendered: timeline != null,
+    );
+    if (_disposed) return false;
+    if (!opened) {
+      _item = was.item;
+      _copy = was.copy;
+      _placeBefore = was.before;
+      return false;
+    }
+    // Places by the old window say nothing any more.
+    _placeLanded = null;
+    _playedEndMs = 0;
+    if (_recoveredAtMs != null) _recoveredAtMs = at;
+    _announceSeekLanded();
+    unawaited(_checkpoint());
+    return true;
   }
 
   /// Whether a stream lost again may be reloaded again: not once reloads
@@ -1175,6 +1285,7 @@ class PlaybackSession {
   }) async {
     if (_withinPart(targetMs) && !_needsCut(targetMs)) {
       await engine.seek(_inMedia(targetMs));
+      _sought = targetMs > 0;
       if (_disposed) return _Moved.not;
       _announceSeekLanded();
       unawaited(_checkpoint());
@@ -1328,18 +1439,7 @@ class PlaybackSession {
   /// [after] is what is left of the silence after the play that ended, waited
   /// out at the top as [start] does.
   Future<void> replay({bool play = true, SeamBreak? after}) async {
-    _atEnd = _AtEnd.none;
-    _outroFired = false;
-    _lastJumpedSpan = -1;
-    _finished = false;
-    // The end belonged to that play. Left standing, the next checkpoint
-    // would write it rather than where this play actually stopped.
-    _endedMs = null;
-    _stirs++;
-    _heardMs = 0;
-    _placeBefore = 0;
-    _placeHeld = false;
-    _moved = true;
+    _beginAgain();
     if (_disposed || !_loaded) return;
     if (_busy) {
       // Joins the load under way: it lands at the top, as asked.
@@ -1371,6 +1471,22 @@ class PlaybackSession {
     } on MediaLoadException catch (error) {
       _announceFailed(error, meantToPlay: true);
     }
+  }
+
+  /// What a play from the top owes the one before it: nothing.
+  void _beginAgain() {
+    _atEnd = _AtEnd.none;
+    _outroFired = false;
+    _lastJumpedSpan = -1;
+    _finished = false;
+    // The end belonged to that play. Left standing, the next checkpoint
+    // would write it rather than where this play actually stopped.
+    _endedMs = null;
+    _stirs++;
+    _heardMs = 0;
+    _placeBefore = 0;
+    _placeHeld = false;
+    _moved = true;
   }
 
   /// Stops playback, flushing a final checkpoint and the listen report:

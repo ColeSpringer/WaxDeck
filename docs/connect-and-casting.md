@@ -95,10 +95,13 @@ that track alone.
 Item by item, a Chromecast is sent the file itself where it can decode
 it, and a converted stream where it cannot, which takes a transcode
 slot: ALAC, AIFF, WMA, WavPack and Monkey's Audio files, anything above
-96 kHz, tracks carved out of a larger file, and speech with voice boost
+96 kHz, tracks carved out of a larger file, tracks given a start and an
+end of their own, and speech with voice boost
 on. With no streaming engine to convert them, those files and carved
 tracks are refused where you start one, saying why, and a queue passes
-over them.
+over them. A track given a start and an end is then sent whole: it starts
+where it should and its clock is right, but the speaker plays on to the
+end of the file, the clock standing at the track's end.
 
 A browser renders the run of music ahead in the queue the same way. A
 podcast or a book ends that run and plays on its own. Editing the queue

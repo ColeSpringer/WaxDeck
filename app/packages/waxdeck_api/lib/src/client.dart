@@ -979,18 +979,6 @@ class WaxDeckClient extends _WaxDeckCalls
   });
 
   @override
-  Future<Waveform> getWaveform(String pid, {bool wholeItem = false}) => _guard(
-    () async {
-      final response = await _getWaveform(pid, span: wholeItem ? 'item' : null);
-      return _decode(
-        response,
-        'getWaveform',
-        (v, at) => decodeWaveform(wireObject(v, at), _wire),
-      );
-    },
-  );
-
-  @override
   Future<PlaylistSyncPreview> previewPlaylistSync(
     String pid, {
     String? mode,

@@ -449,10 +449,26 @@ components:
           format: int64
           description: >
             Duration in milliseconds. For a multi-file audiobook this
-            is the total across all parts; for a not-yet-fetched
-            podcast episode it is the feed-declared duration, or 0
-            when the feed declares none.
+            is the total across all parts; for a track that plays a
+            stretch of its file it is that stretch's; for a
+            not-yet-fetched podcast episode it is the feed-declared
+            duration, or 0 when the feed declares none.
           example: 214000
+        spanStartMs:
+          type: integer
+          format: int64
+          description: >
+            Where in its file the item starts, in milliseconds of the
+            file. Present only for a track that plays a stretch of its
+            file: one somebody trimmed, or one carved out of a larger
+            file (CUE-backed virtual tracks). A client that holds the
+            file plays this window of it.
+        spanEndMs:
+          type: integer
+          format: int64
+          description: >
+            Where in its file the item ends, exclusive. Present exactly
+            when `spanStartMs` is.
         artUrl:
           type: string
           format: uri-reference

@@ -244,8 +244,9 @@ func (s *Service) landLocked(sess *session, index int, positionMS int64, playing
 // carryOn reads the place of an entry its device moved onto by itself,
 // pid, and sends the device there, as a skip starts it. It plays on where
 // it is when it is past the place already or refuses, and the place is
-// what leaving it soon puts back.
-func (s *Service) carryOn(ctx context.Context, sess *session, pid string) {
+// what leaving it soon puts back. early says it stands before the entry's
+// start, in a trimmed track's whole file.
+func (s *Service) carryOn(ctx context.Context, sess *session, pid string, early bool) {
 	entry := s.placeOf(ctx, sess.ownerID, pid)
 	s.mu.Lock()
 	if sess.ended || sess.entry != nil || sess.q.currentPID() != pid {
@@ -253,7 +254,7 @@ func (s *Service) carryOn(ctx context.Context, sess *session, pid string) {
 		return
 	}
 	sess.entry = entry
-	behind := sess.q.Playing && sess.moving == 0 && entry.hadMS > sess.q.extrapolate(s.cfg.Now())
+	behind := sess.q.Playing && sess.moving == 0 && (early || entry.hadMS > sess.q.extrapolate(s.cfg.Now()))
 	driver, tm := sess.driver, sess.timeline
 	s.mu.Unlock()
 	if !behind {

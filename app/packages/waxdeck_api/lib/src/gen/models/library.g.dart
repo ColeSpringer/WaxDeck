@@ -651,6 +651,8 @@ class ItemDetail extends ItemSummary {
     super.sortKey,
     super.artistSort,
     super.artistSortKey,
+    super.spanStartMs,
+    super.spanEndMs,
     super.artUrl,
     this.genres = const [],
     this.year,
@@ -992,7 +994,7 @@ class SearchResults {
 class SyncedLine {
   const SyncedLine({required this.timeMs, required this.text});
 
-  /// Line start in milliseconds.
+  /// Line start in milliseconds, from the start of a trimmed track's trim.
   final int timeMs;
 
   /// Line text.

@@ -32,6 +32,12 @@ class MirrorItems extends Table {
   TextColumn get albumPid => text().nullable()();
   TextColumn get showPid => text().nullable()();
 
+  /// The stretch of its file the item plays, as its summary states it, which
+  /// the downloads of it take from here. Null for one that plays its file
+  /// whole. Last, for [DownloadRecords.durationMs]'s reason.
+  IntColumn get spanStartMs => integer().nullable()();
+  IntColumn get spanEndMs => integer().nullable()();
+
   @override
   Set<Column> get primaryKey => {pid};
 
@@ -161,6 +167,9 @@ class DownloadRecords extends Table {
   /// `pending` while the file waits or moves, `paused` while the
   /// listener holds its item, `complete` when the bytes are on disk.
   TextColumn get state => text()();
+
+  /// The stretch of the file its item plays: as download-info gave it, and
+  /// from then on as the sync brings the item.
   IntColumn get spanStartMs => integer().nullable()();
   IntColumn get spanEndMs => integer().nullable()();
 
@@ -363,7 +372,7 @@ class MirrorDatabase extends _$MirrorDatabase {
   });
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -445,6 +454,13 @@ class MirrorDatabase extends _$MirrorDatabase {
           'UPDATE download_records SET title = (SELECT title FROM mirror_items '
           'WHERE mirror_items.pid = download_records.pid)',
         );
+      }
+      if (from < 13) {
+        // As in the v10 step: the resnapshot fills the rows, and with them
+        // the downloads of what was trimmed since.
+        await m.addColumn(mirrorItems, mirrorItems.spanStartMs);
+        await m.addColumn(mirrorItems, mirrorItems.spanEndMs);
+        await customStatement('UPDATE sync_cursors SET catalog_since = NULL');
       }
     },
   );

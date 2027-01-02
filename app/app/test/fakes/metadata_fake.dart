@@ -195,7 +195,13 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     return ItemMetadata(
       pid: pid,
       mediaType: item?.mediaType ?? MediaType.music,
-      durationMs: item?.durationMs ?? 0,
+      durationMs: switch (itemTrims[pid]) {
+        final trim? => trim.endMs - trim.startMs,
+        null => item?.durationMs ?? 0,
+      },
+      fileDurationMs: itemFileDurations[pid],
+      trim: itemTrims[pid],
+      virtualTrack: virtualTrackPids.contains(pid),
       fields: Map.of(itemFieldsByPid[pid] ?? const {}),
       lockedFields: (lockedFieldsByPid[pid] ?? const <String>{}).toList()
         ..sort(),
@@ -318,7 +324,11 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
             detail: detail,
             status: MetadataCommitStatus.refused,
             // No status code: the response itself succeeded.
-            refusal: WaxDeckApiException(code: e.code, message: e.message),
+            refusal: WaxDeckApiException(
+              code: e.code,
+              message: e.message,
+              params: e.params,
+            ),
           ),
         );
       }
@@ -416,6 +426,12 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
           writeBack: commit.writeBack,
         ),
       );
+    }
+    if (commit.trim case final trim?) {
+      await part(MetadataCommitPartKind.trim, null, () async {
+        await setItemTrim(pid, startMs: trim.startMs, endMs: trim.endMs);
+        return null;
+      });
     }
     return MetadataCommitResult(
       parts: parts,
@@ -945,6 +961,45 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
       applied: true,
       writeBackFailures: clearItemAcquisitionFailures,
     );
+  }
+
+  /// How long the file of a track is, by pid. A track not in it takes no
+  /// trim, as one whose length the server does not know.
+  final Map<String, int> itemFileDurations = {};
+
+  /// The trims [getItemMetadata] answers, by pid.
+  final Map<String, ItemTrim> itemTrims = {};
+
+  /// Tracks carved out of a larger file by a cue sheet.
+  final Set<String> virtualTrackPids = {};
+
+  /// Thrown by [setItemTrim] when set, once the call is recorded.
+  WaxDeckApiException? setItemTrimError;
+
+  /// Called as a trim lands, for what the server keeps by its clock.
+  void Function()? onItemTrimmed;
+
+  /// Every [setItemTrim] call, those a commit made included.
+  final List<({String pid, int startMs, int endMs})> setItemTrimCalls = [];
+
+  @override
+  Future<void> setItemTrim(
+    String pid, {
+    required int startMs,
+    required int endMs,
+  }) async {
+    final error = metadataError;
+    if (error != null) throw error;
+    setItemTrimCalls.add((pid: pid, startMs: startMs, endMs: endMs));
+    final refusal = setItemTrimError;
+    if (refusal != null) throw refusal;
+    final end = endMs == 0 ? itemFileDurations[pid] ?? 0 : endMs;
+    if (startMs == 0 && end == itemFileDurations[pid]) {
+      itemTrims.remove(pid);
+    } else {
+      itemTrims[pid] = ItemTrim(startMs: startMs, endMs: end);
+    }
+    onItemTrimmed?.call();
   }
 
   @override

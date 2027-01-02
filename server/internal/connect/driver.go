@@ -34,8 +34,12 @@ type MediaItem struct {
 	// the entry this item plays part or all of.
 	Entry int
 	// PartStartMS is where this item begins on its entry's own
-	// timeline; zero for an entry rendered whole.
+	// timeline; zero for an entry rendered whole, and negative for a
+	// trimmed track sent as its whole file, which begins before it.
 	PartStartMS int64
+	// Trimmed says this is such a file, which can play on past the
+	// entry's end whether or not it begins before its start.
+	Trimmed bool
 	// Refusal is why the endpoint cannot play this item, nil where it can.
 	// Drivers are handed none that has one.
 	Refusal error

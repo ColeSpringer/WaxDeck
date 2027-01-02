@@ -526,6 +526,7 @@ enums:
   DatePrecision: {fallback: year}
   DeviceSession.kind: {as: SessionKind, fallback: device}
   DiscoveryList: {}
+  getWaveform.span: {as: WaveformSpan}
   # A reason this build has not heard of leaves its group out, as the
   # server leaves out a finding it cannot word.
   DuplicateGroup.reason: {as: DuplicateReason, fallback: drop}
@@ -712,9 +713,7 @@ operations:
   # No staged restore is a state, not an error, for callers.
   getStagedRestore: {nullOn: [404]}
   getWaveform:
-    hand: true
     params:
-      span: {as: wholeItem, type: bool, default: false}
       partIndex: {omit: true}
       If-None-Match: {omit: true}
   importBackup: {long: true, body: openRead, length: sizeBytes}

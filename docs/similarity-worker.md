@@ -8,7 +8,8 @@ incremental: new tracks join the queue half a minute after a scan goes
 quiet (a long scan is swept every ten minutes as it runs), and
 identical audio never re-analyzes (embeddings are keyed by the audio
 essence hash, which survives retags and moves; a track carved out of a
-shared file by a cue sheet adds its window to that key). Until a track
+shared file by a cue sheet adds its window to that key, and a trimmed
+track keeps the whole file's). Until a track
 is analyzed, discovery answers with metadata heuristics, so nothing
 waits on coverage.
 
@@ -72,8 +73,8 @@ bearer:
    and poll again.
 2. `GET /media/analysis/{pid}?format=wav|flac` serves decode-ready
    audio: 16 kHz mono, gain untouched, and for a carved track only
-   its own window of the file. WAV is the loopback default;
-   remote workers request FLAC for losslessly identical input at
+   its own window of the file, for a trimmed one all of it. WAV is
+   the loopback default; remote workers request FLAC for losslessly identical input at
    roughly half the bytes. Needs the streaming engine.
 3. `POST /api/v1/similarity/embeddings` records a batch:
    `{model, dims, embeddings: [{pid, essence, vector}]}`. Echo the
@@ -104,7 +105,8 @@ Rules of the contract:
   computes.
 - Vectors must be deterministic for identical audio.
 - Only music tracks are analyzed, cue-carved ones included: each is
-  analyzed over its own window of the shared file.
+  analyzed over its own window of the shared file. A trimmed track is
+  analyzed whole, so trimming it changes nothing here.
 
 ## Same-host mode
 

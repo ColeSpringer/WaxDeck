@@ -1258,6 +1258,9 @@ func TestAcquireFromURL(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("owner mark-unofficial status = %d", resp.StatusCode)
 	}
+	if resp = putReq(digger, "/api/v1/items/"+trackPid+"/trim", map[string]any{"startMs": 1000, "endMs": 0}); resp.StatusCode != 204 {
+		t.Fatalf("owner trim status = %d", resp.StatusCode)
+	}
 
 	resp = h.postJSON(t, "/api/v1/users", map[string]any{
 		"username": "bystander", "password": "long-enough-pw",
@@ -1271,6 +1274,9 @@ func TestAcquireFromURL(t *testing.T) {
 	})
 	if resp.StatusCode != 403 {
 		t.Fatalf("bystander edit status = %d, want 403", resp.StatusCode)
+	}
+	if resp = putReq(bystander, "/api/v1/items/"+trackPid+"/trim", map[string]any{"startMs": 0, "endMs": 0}); resp.StatusCode != 403 {
+		t.Fatalf("bystander trim status = %d, want 403", resp.StatusCode)
 	}
 
 	// The read answers all three the same way, so mayCurate is the only

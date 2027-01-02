@@ -82,8 +82,12 @@ class ScriptedPlayer extends AudioPlayerPlatform {
   final List<Duration?> loadStarts = <Duration?>[];
   final List<Duration?> seeks = <Duration?>[];
 
-  /// Every URL put behind the item playing, in order.
-  final List<String> prepared = <String>[];
+  /// Every source put behind the item playing, in order, and its URL.
+  final List<UriAudioSourceMessage> preparedSources = <UriAudioSourceMessage>[];
+  Iterable<String> get prepared => preparedSources.map((source) => source.uri);
+
+  /// The stretch of its file each of them was given, of those given one.
+  final List<({Duration? start, Duration? end})> preparedClips = [];
 
   /// The plays, pauses and seeks this player was asked for, in order.
   final List<String> transport = <String>[];
@@ -222,9 +226,12 @@ class ScriptedPlayer extends AudioPlayerPlatform {
   Future<ConcatenatingInsertAllResponse> concatenatingInsertAll(
     ConcatenatingInsertAllRequest request,
   ) async {
-    prepared.addAll(
-      request.children.expand(_leaves).map((source) => source.uri),
-    );
+    preparedSources.addAll(request.children.expand(_leaves));
+    for (final child in request.children) {
+      if (child is ClippingAudioSourceMessage) {
+        preparedClips.add((start: child.start, end: child.end));
+      }
+    }
     return ConcatenatingInsertAllResponse();
   }
 

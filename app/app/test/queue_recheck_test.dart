@@ -234,6 +234,31 @@ void main() {
     await _end(tester, s);
   });
 
+  testWidgets('a track trimmed on another device goes on in its new stretch, '
+      'and the deck and the queue say its new length', (tester) async {
+    final s = _session();
+    final playback = s.container.read(nowPlayingProvider.notifier);
+    playback.play([testItem(_a), testItem(_b)], source: _album);
+    await _pumpQueueAndDeck(tester, s.container);
+    await tester.pump();
+    s.engine.advance(const Duration(seconds: 60));
+    await tester.pump();
+    expect(_onDeck('3:34'), findsOneWidget);
+    expect(_inQueue('3:34'), findsNWidgets(2));
+
+    trimOnServer(s.repo, _a, (12000, 200000));
+    await s.sync.pullCatalog();
+    await _settle(tester);
+    await tester.pump();
+
+    expect(playback.liveSession!.displayPosition, const Duration(seconds: 48));
+    expect(s.engine.loadedClipStart, const Duration(seconds: 12));
+    expect(s.engine.playing, isTrue);
+    expect(_onDeck('3:08'), findsOneWidget);
+    expect(_inQueue('3:08'), findsOneWidget);
+    await _end(tester, s);
+  });
+
   testWidgets('a playlist lets an entry that changed kind go too', (
     tester,
   ) async {

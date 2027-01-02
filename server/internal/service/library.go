@@ -781,9 +781,13 @@ func summary(it *model.ItemView, art artVersions) ItemSummary {
 		ArtistSort:      artistSort(it),
 		DurationMS:      it.DurationMS,
 		Virtual:         it.Virtual,
+		Trimmed:         it.Trimmed,
 		AdvisoryFlagged: it.AdvisoryFlagged(),
 		ArtistSortKey:   artistSortKey(it),
 		ArtHash:         art[it.PID],
+	}
+	if playsSpan(it) {
+		out.SpanStartMS, out.SpanEndMS = spanWindow(it)
 	}
 	if it.Kind == model.KindTrack {
 		out.ArtistKey = identity.MatchKey(it.Artist)

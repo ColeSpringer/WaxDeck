@@ -637,8 +637,8 @@ podcast-management verbs; `getUser` claims no share or podcast role, so
 clients hide those controls. `getPlaylists` lists only your own view,
 so naming another account in `username` is refused (error 50), for an
 administrator too; and the views answer GET, HEAD and POST, any other
-method HTTP 405. A track cut from a CD image by a cue sheet carries no
-size. `recent` and `frequent` read at most the first 20,000 tracks of
+method HTTP 405. A track cut from a CD image by a cue sheet, or given a
+start and an end, carries no size. `recent` and `frequent` read at most the first 20,000 tracks of
 the list each comes from (a music folder's own, under `musicFolderId`).
 
 The test suite replays the startup, browse, and play request
@@ -664,7 +664,10 @@ described below. A `format` on its own, with no cap beside it, leaves a
 track that plays as its file alone: there is no encode for it to aim. A
 cue track of an MP3 rip has to be encoded whatever the client asks, so
 it arrives in the format named, or as MP3 when that is `raw` or none, at
-the rip's own bitrate (Opus at the engine's default).
+the rip's own bitrate (Opus at the engine's default). So does an MP3 given
+a start and an end: streams of a trimmed track are trimmed, in any format,
+while `download` hands over the whole original. Without the streaming
+engine the stream is the whole file too.
 
 `timeOffset` starts the stream that many seconds in, fractions to the
 millisecond, through the streaming engine. A track that would otherwise

@@ -64,7 +64,8 @@ func (tm *TimelineMedia) fadeMS(at int) int64 {
 // mediaSlot is one loaded media item's place in the queue: the entry
 // it belongs to and where on that entry's own timeline it begins. A
 // queue of whole items is one slot per entry starting at zero; a
-// multi-file audiobook is one entry over one slot per part.
+// multi-file audiobook is one entry over one slot per part. A trimmed
+// track sent as its whole file starts before zero.
 //
 // Starts rather than windows, so the table reads the way the timeline
 // boundaries do: a slot runs until the next slot of the same entry
@@ -74,6 +75,7 @@ func (tm *TimelineMedia) fadeMS(at int) int64 {
 type mediaSlot struct {
 	Entry   int
 	StartMS int64
+	Trimmed bool // a trimmed track's whole file
 }
 
 // slotsFor maps a rendered media list back to the queue it was
@@ -81,7 +83,7 @@ type mediaSlot struct {
 func slotsFor(items []MediaItem) []mediaSlot {
 	slots := make([]mediaSlot, len(items))
 	for i, it := range items {
-		slots[i] = mediaSlot{Entry: it.Entry, StartMS: it.PartStartMS}
+		slots[i] = mediaSlot{Entry: it.Entry, StartMS: it.PartStartMS, Trimmed: it.Trimmed}
 	}
 	return slots
 }

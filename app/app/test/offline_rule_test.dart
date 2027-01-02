@@ -124,6 +124,8 @@ class _Server extends FakeRepository {
     bool? voiceBoostDefault,
     int? maxBitrateKbps,
     bool? hls,
+    int? trimStartMs,
+    int? trimEndMs,
   }) {
     playInfoAsked++;
     return super.getPlayInfo(
@@ -133,6 +135,8 @@ class _Server extends FakeRepository {
       voiceBoostDefault: voiceBoostDefault,
       maxBitrateKbps: maxBitrateKbps,
       hls: hls,
+      trimStartMs: trimStartMs,
+      trimEndMs: trimEndMs,
     );
   }
 

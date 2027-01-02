@@ -37,3 +37,5 @@ List of current bugs or correctness issues. Also an area for me to keep my rambl
 [12-31-26] You can't select (meaning you cant copy) release information under albums. You also can't select the tags that show underneath such as the year and genres.
 
 [1-1-27] Audio books should have something close to completed or in progress with either time remaining or the time you are at or chapter you are at displayed. Podcasts can just have completed or time left off at for episodes. If they have play counts I don't think it overly important to display at all times for audio books and podcast episodes like we do music (playing the same books and podcast episodes over and over isnt as common) but users should still be able to find it in their details if they want.
+
+[1-1-27] Add audiobooks to the review queue process. Needs sources i believe. waxbin updates needed?

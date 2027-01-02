@@ -45,6 +45,12 @@ Options at creation:
 - `positionMs` - for episodes, copy-link-at-timestamp: the page
   starts playback at that position.
 
+A track given a start and an end plays from one to the other on the page,
+while its download is the original file, whole. An MP3 or a bare AAC file
+is cut by the streaming engine for that, as a track of a CD image is; any
+other format, and every one on a server without the engine, is the file
+itself with the stretch to play, so the player shows the file's length.
+
 Episodes of [private shows](podcasts-and-audiobooks.md#private-feeds)
 refuse to be shared: a capability URL must never leak paid content. A
 playlist link leaves such episodes out.

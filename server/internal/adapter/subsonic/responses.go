@@ -538,7 +538,7 @@ func songChild(tr track, al *album) child {
 		// to getSongsByGenre.
 		c.Genre = tr.Genres[0]
 	}
-	if !tr.Virtual {
+	if !tr.Virtual && !tr.Trimmed { // a stream of either is not the file
 		c.Size = tr.SizeBytes
 	}
 	if al != nil {

@@ -429,6 +429,8 @@ class ItemSummary {
     this.sortKey,
     this.artistSort,
     this.artistSortKey,
+    this.spanStartMs,
+    this.spanEndMs,
     this.artUrl,
   });
 
@@ -514,9 +516,20 @@ class ItemSummary {
   final String? artistSortKey;
 
   /// Duration in milliseconds. For a multi-file audiobook this is the total
-  /// across all parts; for a not-yet-fetched podcast episode it is the
-  /// feed-declared duration, or 0 when the feed declares none.
+  /// across all parts; for a track that plays a stretch of its file it is that
+  /// stretch's; for a not-yet-fetched podcast episode it is the feed-declared
+  /// duration, or 0 when the feed declares none.
   final int durationMs;
+
+  /// Where in its file the item starts, in milliseconds of the file. Present
+  /// only for a track that plays a stretch of its file: one somebody trimmed,
+  /// or one carved out of a larger file (CUE-backed virtual tracks). A client
+  /// that holds the file plays this window of it.
+  final int? spanStartMs;
+
+  /// Where in its file the item ends, exclusive. Present exactly when
+  /// `spanStartMs` is.
+  final int? spanEndMs;
 
   /// Origin-relative URL of the item's cover, carrying its version in `v`.
   /// Absent when the item has no cover; a replaced cover changes the URL.

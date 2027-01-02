@@ -12,12 +12,14 @@ abstract interface class MetadataApi {
   /// `PUT /items/{pid}/lyrics`: Set lyrics.
   ///
   /// Stores synced lines (LRC text) and/or a plain unsynchronized block for a
-  /// track, locking the lyrics artifact by default. `writeBack` also writes the
-  /// `.lrc` sidecar next to the file (crash-safe write) and embeds where the
-  /// format allows; the response surfaces typed drop warnings from the tag
-  /// library (MP4 and Matroska refuse embedded synced lyrics, so only the
-  /// sidecar carries them there) instead of silently losing content. Malformed
-  /// LRC lines are reported with their line numbers.
+  /// track, locking the lyrics artifact by default. A trimmed track's lines are
+  /// timed by the trim, as they are read, and the lines it had outside the trim
+  /// go. `writeBack` also writes the `.lrc` sidecar next to the file
+  /// (crash-safe write), timed by the whole file, and embeds where the format
+  /// allows; the response surfaces typed drop warnings from the tag library
+  /// (MP4 and Matroska refuse embedded synced lyrics, so only the sidecar
+  /// carries them there) instead of silently losing content. Malformed LRC
+  /// lines are reported with their line numbers.
   Future<MetadataEditResult> setItemLyrics(
     String pid, {
     String? lrc,
@@ -461,6 +463,33 @@ abstract interface class MetadataApi {
     bool writeBack = false,
     bool lock = true,
     bool force = false,
+  });
+
+  /// `PUT /items/{pid}/trim`: Give a track a start and an end inside its file.
+  ///
+  /// The track then plays from `startMs` to `endMs` of its file, for every
+  /// listener and in every client: its duration is the trimmed one wherever one
+  /// is stated, its resume positions, waveform and timed lyrics go by the
+  /// trimmed clock, and a saved position outside the trim reads as its nearer
+  /// end. An `endMs` of 0 is the end of the file, and both 0 take the trim off,
+  /// which gives each position back. The file is never written, so a track of a
+  /// read-only library takes one too.
+  ///
+  /// The trim belongs to the audio it was set on. It is kept through a rescan,
+  /// a retag, a move and the trash, and goes when the file's audio is replaced
+  /// or the track is made a book.
+  ///
+  /// Refused with `invalid-request` and `params.reason` `trim-book`,
+  /// `trim-episode`, `trim-cue-track` (its cue sheet says where it starts and
+  /// ends), `trim-empty` (the end is not past the start) or `trim-outside` (the
+  /// start or the end is not in the file), and with `conflict` and
+  /// `trim-no-file` (the file is in the trash or gone) or `trim-unmeasured`
+  /// (the file's length or sample rate is not known). Administrators, or the
+  /// user whose upload brought the item in.
+  Future<void> setItemTrim(
+    String pid, {
+    required int startMs,
+    required int endMs,
   });
 
   /// `PUT /items/{pid}/tags/{key}`: Set a custom tag.

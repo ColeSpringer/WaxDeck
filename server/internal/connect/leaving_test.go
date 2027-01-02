@@ -525,3 +525,99 @@ func TestASeekIsNotHeard(t *testing.T) {
 		t.Errorf("listens = %+v, want the 14 seconds that played", h)
 	}
 }
+
+// trimmedTwo has the device sent tr-two's file whole, which starts thirty
+// seconds before the track does and ends after it.
+func trimmedTwo(cfg *Config) {
+	cfg.Resolver.(*fakeResolver).trims = map[string]int64{"tr-two": 30_000}
+}
+
+// A device sent a trimmed track's whole file starts it where the track
+// starts, and is read on the track's own clock, which stands at the track's
+// end while the device plays the rest of the file.
+func TestATrimmedTrackSentWholePlaysFromItsStart(t *testing.T) {
+	t.Parallel()
+	sp := newSpeakerWith(t, trimmedTwo, nil, 0, "tr-two", "tr-one")
+	if got := sp.driver.lastLoad(t); got.index != 0 || got.positionMS != 30_000 {
+		t.Fatalf("loaded at %d ms of item %d, want the track's start, 30000 of the first", got.positionMS, got.index)
+	}
+	sp.plays(0, 30_000).after(40*time.Second).plays(0, 70_000)
+	if s := sp.session(); s.PositionMS != 40_000 {
+		t.Errorf("forty seconds in the session stands at %d", s.PositionMS)
+	}
+	sp.does("seek", CommandArgs{PositionMS: new(int64(80_000))})
+	if got := sp.seeks(); !slices.Equal(got, []int64{110_000}) {
+		t.Errorf("the device was sent to %v, want 110000 of its file", got)
+	}
+	// Past the track's end, in what was cut off.
+	sp.after(10*time.Second).plays(0, 120_000).after(20*time.Second).plays(0, 140_000)
+	if s := sp.session(); s.Index != 0 || s.PositionMS != 90_000 {
+		t.Errorf("past its end the session stands at %d of entry %d, want the end, 90000", s.PositionMS, s.Index)
+	}
+	sp.does("pause", CommandArgs{}).reports(DriverEvent{Index: 0, PositionMS: 141_000})
+	if s := sp.session(); s.PositionMS != 90_000 {
+		t.Errorf("paused there it stands at %d, want the end", s.PositionMS)
+	}
+	sp.does("play", CommandArgs{}).plays(0, 141_000).after(time.Second).plays(1, 0)
+	if left := sp.left(1); left[0].PID != "tr-two" || !left[0].Ended || left[0].StoodMS != 90_000 {
+		t.Errorf("left %+v, want the trimmed track at its end", left[0])
+	}
+	if h := sp.heard(); len(h) != 1 || h[0].ms != 50_000 {
+		t.Errorf("heard %+v, want the fifty seconds of the track", h)
+	}
+}
+
+// One that only its end is cut off starts where its file does, and its clock
+// stands at its end all the same.
+func TestATrimmedEndHoldsTheClockWithNoStart(t *testing.T) {
+	t.Parallel()
+	sp := newSpeakerWith(t, func(cfg *Config) {
+		cfg.Resolver.(*fakeResolver).trims = map[string]int64{"tr-two": 0}
+	}, nil, 0, "tr-two", "tr-one")
+	sp.plays(0, 0).after(90*time.Second).plays(0, 90_000).after(30*time.Second).plays(0, 120_000)
+	if s := sp.session(); s.Index != 0 || s.PositionMS != 90_000 {
+		t.Errorf("in the cut-off part the session stands at %d of entry %d, want the end, 90000", s.PositionMS, s.Index)
+	}
+	sp.plays(1, 0)
+	if h := sp.heard(); len(h) != 1 || h[0].ms != 90_000 {
+		t.Errorf("heard %+v, want the track's ninety seconds", h)
+	}
+}
+
+// A device that moves on to a trimmed track by itself starts its file from
+// the top, and is sent to where the track starts.
+func TestADeviceMovingOnToATrimmedTrackIsSentToItsStart(t *testing.T) {
+	t.Parallel()
+	sp := newSpeakerWith(t, trimmedTwo, nil, 0, "tr-one", "tr-two")
+	sp.plays(0, 0).after(60*time.Second).plays(1, 0)
+	waitFor(t, func() bool { return slices.Equal(sp.seeks(), []int64{30_000}) })
+	if s := sp.session(); s.Index != 1 || s.PositionMS != 0 {
+		t.Errorf("the session stands at %d of entry %d, want the track's start", s.PositionMS, s.Index)
+	}
+	sp.after(5*time.Second).plays(1, 35_000)
+	if s := sp.session(); s.PositionMS != 5_000 {
+		t.Errorf("five seconds on it stands at %d", s.PositionMS)
+	}
+
+	// One that will not seek plays what comes before, at no place of the track.
+	deaf := newSpeakerWith(t, trimmedTwo, nil, 0, "tr-one", "tr-two")
+	deaf.driver.failSeek = true
+	deaf.plays(0, 0).after(60*time.Second).plays(1, 0).after(5*time.Second).plays(1, 5_000)
+	if s := deaf.session(); s.Index != 1 || s.PositionMS != 0 {
+		t.Errorf("before the track's start the session stands at %d of entry %d", s.PositionMS, s.Index)
+	}
+}
+
+// The last of a queue runs out where its file does, which ends it.
+func TestATrimmedTrackSentWholeEndsWithItsFile(t *testing.T) {
+	t.Parallel()
+	sp := newSpeakerWith(t, trimmedTwo, nil, 0, "tr-two")
+	sp.plays(0, 30_000).after(90*time.Second).plays(0, 120_000).after(30 * time.Second)
+	sp.reports(DriverEvent{Index: 0, PositionMS: 150_000, Finished: true})
+	if left := sp.left(1); !left[0].Ended || left[0].StoodMS != 90_000 {
+		t.Errorf("left %+v, want the track ended", left[0])
+	}
+	if s := sp.session(); s.Playing || s.PositionMS != 90_000 {
+		t.Errorf("session = playing %v at %d, want it stopped at the track's end", s.Playing, s.PositionMS)
+	}
+}

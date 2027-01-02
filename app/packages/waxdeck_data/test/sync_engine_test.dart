@@ -54,12 +54,15 @@ class ScriptedRepository implements WaxDeckRepository {
     String title, {
     MediaType mediaType = MediaType.music,
     String? sortKey,
+    (int, int)? span,
   }) => ItemSummary(
     pid: pid,
     mediaType: mediaType,
     title: title,
-    durationMs: 1000,
+    durationMs: span == null ? 1000 : span.$2 - span.$1,
     sortKey: sortKey,
+    spanStartMs: span?.$1,
+    spanEndMs: span?.$2,
   );
 
   /// When set, a catalog read answers only once this completes.
@@ -1113,6 +1116,113 @@ void main() {
       expect(await pidsIn(db.queueEntries), ['tr-DDD']);
     },
   );
+
+  var cursor = 0;
+
+  /// The stretch each download plays, by pid.
+  Future<Map<String, (int?, int?)>> spans() async => {
+    for (final r in await db.select(db.downloadRecords).get())
+      r.pid: (r.spanStartMs, r.spanEndMs),
+  };
+
+  /// One page that lists [pid] playing [span] of its file.
+  CatalogSyncPage playing(
+    String pid,
+    (int, int)? span, {
+    MediaType mediaType = MediaType.music,
+  }) => CatalogSyncPage(
+    entries: [
+      CatalogSyncEntry(
+        op: 'upsert',
+        pid: pid,
+        item: repo.item(pid, 'Alpha', mediaType: mediaType, span: span),
+      ),
+    ],
+    nextSince: 'cur-${++cursor}',
+  );
+
+  for (final again in ['a delta', 'a re-mirror']) {
+    test('a download plays the stretch of its file its item does, as $again '
+        'brings it', () async {
+      repo.catalogPages.add(playing('tr-AAA', null));
+      await engine.pullCatalog();
+      await keepFor('tr-AAA');
+
+      // Trimmed, trimmed again or its cue sheet corrected, and whole again.
+      for (final span in [(12340, 226340), (0, 200000), null]) {
+        repo.catalogPages.add(playing('tr-AAA', span));
+        if (again == 'a delta') {
+          await engine.pullCatalog();
+        } else {
+          await engine.resyncCatalog();
+        }
+
+        expect(await spans(), {'tr-AAA': (span?.$1, span?.$2)});
+        final row = (await mirrorItemByPid(db, 'tr-AAA'))!;
+        expect((row.spanStartMs, row.spanEndMs), (span?.$1, span?.$2));
+      }
+      expect(repo.downloadInfoAsked, isEmpty, reason: 'nothing fetched again');
+    });
+  }
+
+  test('a download plays the stretch given to it here at once, and what the '
+      'sync brings of other items leaves it', () async {
+    repo.catalogPages
+      ..add(playing('tr-AAA', null))
+      ..add(playing('tr-BBB', (0, 9000)));
+    await engine.pullCatalog();
+    await engine.pullCatalog();
+    await keepFor('tr-AAA');
+    await keepFor('tr-BBB');
+
+    await engine.playStretch('tr-AAA', startMs: 12340, endMs: 226340);
+    expect((await spans())['tr-AAA'], (12340, 226340));
+    repo.catalogPages.add(playing('tr-BBB', (0, 8000)));
+    await engine.pullCatalog();
+    expect(await spans(), {'tr-AAA': (12340, 226340), 'tr-BBB': (0, 8000)});
+
+    await engine.playStretch('tr-AAA', startMs: null, endMs: null);
+    expect((await spans())['tr-AAA'], (null, null));
+  });
+
+  for (final (was, span, answered) in [
+    ('trimmed', (12340, 226340), 'at once'),
+    ('trimmed', (12340, 226340), 'at the next connect'),
+    ('carved out of a rip', (0, 60000), 'at once'),
+  ]) {
+    test('a one-file download of a track $was moves onto the book that is '
+        'that file, and plays it whole, the server answering '
+        '$answered', () async {
+      repo.catalogPages.add(playing('tr-CCC', span));
+      await engine.pullCatalog();
+      await keepFor('tr-CCC');
+      repo.catalogPages.add(playing('tr-CCC', span));
+      await engine.pullCatalog();
+      expect(await spans(), {'tr-CCC': span});
+
+      // Treat as audiobook, which takes the stretch off.
+      repo.serveFiles('bk-CCC', ['tr-CCC-e0']);
+      if (answered != 'at once') {
+        repo.downloadInfoError = const WaxDeckApiException(
+          code: 'internal',
+          message: 'no',
+          statusCode: 500,
+        );
+      }
+      repo.catalogPages.add(
+        playing('bk-CCC', null, mediaType: MediaType.audiobook),
+      );
+      await engine.pullCatalog();
+      if (answered != 'at once') {
+        expect(await spans(), {'tr-CCC': span});
+        repo.downloadInfoError = null;
+        await engine.reconcile();
+      }
+
+      expect(await spans(), {'bk-CCC': (null, null)});
+      expect(await engine.pendingFrees(), isEmpty);
+    });
+  }
 
   test('a one-file download is not moved onto a book, which may hold '
       'more', () async {
@@ -2179,11 +2289,7 @@ void main() {
       });
     }
 
-    for (final (book, carved) in [
-      ('one part of several', false),
-      ('other audio', false),
-      ('the whole file a carved track was cut from', true),
-    ]) {
+    for (final book in ['one part of several', 'other audio']) {
       test('reclaims whole a one-file download the book holds as $book, '
           'what was queued staying with it until it is freed', () async {
         final reclaimed = await remirror(
@@ -2193,17 +2299,10 @@ void main() {
             await keepFor('tr-XXX');
             await db
                 .update(db.downloadRecords)
-                .write(
-                  DownloadRecordsCompanion(
-                    server: const Value(null),
-                    spanStartMs: Value(carved ? 0 : null),
-                    spanEndMs: Value(carved ? 60000 : null),
-                  ),
-                );
+                .write(const DownloadRecordsCompanion(server: Value(null)));
             repo.serveFiles('bk-XXX', switch (book) {
               'one part of several' => ['tr-XXX-e0', 'other-e1'],
-              'other audio' => ['other-e0'],
-              _ => ['tr-XXX-e0'],
+              _ => ['other-e0'],
             });
           },
         );

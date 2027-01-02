@@ -151,7 +151,7 @@ func hlsFormatFor(shape Shape, caps *client.Caps) string {
 
 // itemRenderingFor mints src as one item's HLS presentation in format,
 // carrying the encode its live stream would have had: the cap, the boost
-// and a carved track's window. ok is false, and the reason logged, when
+// and a windowed track's window. ok is false, and the reason logged, when
 // the engine will not render it, so the caller mints the live stream.
 func (b *Bridge) itemRenderingFor(ctx context.Context, user, apiItemPID string, src Source, opts PlayOptions,
 	format string, capKbps int, gainDB float64, boost bool) (PlayInfo, bool) {

@@ -69,6 +69,12 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
   /// The hls each [getPlayInfo] call carried, in order.
   final List<bool?> playInfoHls = [];
 
+  /// The media type a pid's file is served as, FLAC where none is given.
+  final Map<String, String> playInfoMimeTypes = {};
+
+  /// The unsaved trim each [getPlayInfo] call carried, in order.
+  final List<({int? startMs, int? endMs})> playInfoTrims = [];
+
   /// The voice boost asks each [getPlayInfo] call carried, in order.
   final List<({bool? voiceBoost, bool? voiceBoostDefault})> playInfoBoosts = [];
 
@@ -106,6 +112,8 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
     bool? voiceBoostDefault,
     int? maxBitrateKbps,
     bool? hls,
+    int? trimStartMs,
+    int? trimEndMs,
   }) async {
     playInfoAsks++;
     final error = playInfoGone.contains(pid)
@@ -119,6 +127,7 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
     playInfoCalls.add((pid: pid, positionMs: positionMs));
     playInfoMaxBitrates.add(maxBitrateKbps);
     playInfoHls.add(hls);
+    playInfoTrims.add((startMs: trimStartMs, endMs: trimEndMs));
     playInfoBoosts.add((
       voiceBoost: voiceBoost,
       voiceBoostDefault: voiceBoostDefault,
@@ -190,14 +199,23 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
         startOffsetMs: bookCut.offsetMs,
       );
     }
-    final span = playInfoSpans[pid];
+    // As the server does for an unsaved trim: the file with its span, and a
+    // cut stream with none for what it encodes.
+    final trimmed = trimStartMs == null
+        ? null
+        : (startMs: trimStartMs, endMs: trimEndMs!);
+    final span = trimmed == null
+        ? playInfoSpans[pid]
+        : (transcodedPids.contains(pid) ? null : trimmed);
     final boosted = voiceBoostPids.contains(pid);
     // The server clears seekable for anything it encodes live, voice boost
     // included, so that flag is how a client that asked for no HLS tells
     // a transcode from a passthrough.
     final encoded = boosted || transcodedPids.contains(pid);
     final seekable = !encoded || presents;
-    final durationMs = playInfoDurations[pid] ?? episode?.durationMs ?? 214000;
+    final durationMs = trimmed != null
+        ? trimmed.endMs - trimmed.startMs
+        : playInfoDurations[pid] ?? episode?.durationMs ?? 214000;
     // As the server does: clamped into the item when it has a length, cut
     // where asked when a feed gave it none.
     final cut = cutAt(
@@ -211,7 +229,7 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
           : '/media/stream?pid=$pid&mt=${_token()}${cut.query}',
       mimeType: encoded && presents
           ? 'application/vnd.apple.mpegurl'
-          : 'audio/flac',
+          : playInfoMimeTypes[pid] ?? 'audio/flac',
       durationMs: durationMs,
       seekable: seekable,
       voiceBoost: boosted,
@@ -495,14 +513,14 @@ mixin FakePlayback on FakeRepositoryState implements PlaybackApi {
   }
 
   @override
-  Future<Waveform> getWaveform(String pid, {bool wholeItem = false}) async {
+  Future<Waveform> getWaveform(String pid, {WaveformSpan? span}) async {
     waveformCalls.add(pid);
-    if (wholeItem) wholeItemWaveformCalls.add(pid);
+    if (span == WaveformSpan.item) wholeItemWaveformCalls.add(pid);
     final error = waveformError;
     if (error != null) throw error;
-    // Keyed like the skip map's parts: a test that seeds the whole-item
-    // answer separately can prove which span a face asked for.
-    final keyed = wholeItem ? waveforms['$pid#item'] : null;
+    // Keyed like the skip map's parts: a test that seeds the whole-item or
+    // whole-file answer separately can prove which span a face asked for.
+    final keyed = span == null ? null : waveforms['$pid#${span.name}'];
     return keyed ?? waveforms[pid] ?? const Waveform(state: 'pending');
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,7 +24,8 @@ import 'queue_item.dart';
 /// replaced (a book played from its screen composed again from a fresh read
 /// of its detail, as its play composed it) and its row read again, and the
 /// entry playing is named anew where it stands: its session, its stream and
-/// its place are not touched. One that is now another kind leaves the
+/// its place are not touched, but for a track that plays another stretch of
+/// its file now, which goes on in that. One that is now another kind leaves the
 /// queue, as a watched kind change lets it go, whatever the queue was built
 /// from: the conversion was somebody's act. Unless it is the entry playing
 /// or parked, which has its summary replaced, its row read again and a park
@@ -189,6 +191,8 @@ class QueueRecheck {
       _said.remove(ulid);
       if (shown != null) container.invalidate(row);
     }
+    // Not waited for: it can take a load.
+    unawaited(playback.followWindows(answers));
     if (whole) _missed = missed;
     // A playing book's chapter marks, which no lookup row carries.
     await playback.rereadBook();
@@ -236,4 +240,5 @@ bool _drawsAs(ItemSummary held, ItemSummary now) =>
     held.trackNumber == now.trackNumber &&
     held.discNumber == now.discNumber &&
     held.durationMs == now.durationMs &&
+    playsSameStretch(held, now) &&
     held.artUrl == now.artUrl;

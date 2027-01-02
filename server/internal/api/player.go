@@ -59,8 +59,10 @@ type delivery struct {
 // jukebox gets wav, a Chromecast the file itself where it decodes that
 // and an encode where not, and renderers the best format they and the
 // engine agree on, falling back to the mp3 floor. Without the engine,
-// span tracks are refused, each on its own item: partial support that
-// loses positions is worse than a clear error. While a configured engine
+// carved tracks are refused, each on its own item: partial support that
+// loses positions is worse than a clear error. A trimmed track then goes
+// out as its whole file, which starts where the track does and plays to
+// the file's end. While a configured engine
 // is away the refusal says so, and so does the jukebox's, for the whole
 // queue, since it plays nothing but what the engine makes.
 //
@@ -191,16 +193,19 @@ func (r *ConnectResolver) wholeItem(ctx context.Context, uc *service.UserCtx, us
 	if d.engineOnly {
 		return connect.MediaItem{}, r.engineRefusal(e.PID, res.File.Path, "", "this endpoint plays only what the streaming engine renders")
 	}
-	if res.HasSpan {
+	if res.Carved {
 		item.Refusal = r.unconverted(e.PID, res.File.Path, "windowed-track", "this track is a window into a larger file, which only the streaming engine cuts")
 		return item, nil
+	}
+	if res.HasSpan {
+		item.PartStartMS, item.DurationMS, item.Trimmed = -res.SpanStartMS, res.File.DurationMS, true
 	}
 	if d.cast {
 		src, err := r.Svc.Playback.StreamSource(ctx, e.PID, "")
 		if err != nil {
 			return connect.MediaItem{}, err
 		}
-		item.Refusal = r.castRefusal(e.PID, src)
+		item.Refusal = r.castRefusal(e.PID, src.Untrimmed())
 	}
 	item.URL = r.downloadURL(userID, e.PID, res.File.ETag, "", d)
 	item.MimeType = res.File.MimeType
@@ -366,8 +371,8 @@ func (r *ConnectResolver) Timeline(ctx context.Context, userID string, entries [
 		if err != nil || src.SpokenWord {
 			return nil, nil
 		}
-		if src.Virtual && !r.Bridge.TimelineMemberWindowsSupported() {
-			// A carved track can join a gapless timeline only where the
+		if src.Windowed() && !r.Bridge.TimelineMemberWindowsSupported() {
+			// A window of a file can join a gapless timeline only where the
 			// sidecar takes member windows; otherwise fall back per item.
 			return nil, nil
 		}
@@ -833,8 +838,8 @@ func (s *Server) CreateQueueTimeline(ctx context.Context, req CreateQueueTimelin
 		if err != nil {
 			return nil, refuse(http.StatusConflict, "conflict", "this item cannot join a timeline: "+pid)
 		}
-		if src.Virtual && !engine.TimelineWindows {
-			return nil, refuse(http.StatusConflict, "conflict", "virtual tracks cannot join a timeline: "+pid)
+		if src.Windowed() && !engine.TimelineWindows {
+			return nil, refuse(http.StatusConflict, "conflict", "tracks that play a window of their file cannot join a timeline: "+pid)
 		}
 		if opts.ReplayGain {
 			s.svc.Playback.FillLoudness(ctx, &src)

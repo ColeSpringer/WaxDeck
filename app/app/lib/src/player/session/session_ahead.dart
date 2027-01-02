@@ -62,6 +62,7 @@ extension SessionAhead on PlaybackSession {
     if (trimEnabled.value) unawaited(_loadSkipMap());
     if (_configFailed) _keepWaiting();
     if (engine.playing) _onPlayingChanged(true);
+    _hearLostFailure();
   }
 
   /// The downloaded copy the item plays from, null for the server's stream.

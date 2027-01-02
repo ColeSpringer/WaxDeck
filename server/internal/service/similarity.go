@@ -370,7 +370,8 @@ var errNoWindow = errors.New("the track's window cannot be placed in its file")
 // file (to 0 running to the end), [0, 0) for a whole file: read off the
 // view its analysis key was taken from.
 func sonicWindow(it *model.ItemView) (from, to int64, err error) {
-	// Placed the way streaming places it.
+	// Placed the way streaming places it, but for a trim: the key is the
+	// whole file's, so the vector has to be.
 	loc := pidpath.Location{FilePID: it.FilePID, SampleRate: it.SampleRate,
 		Virtual: it.Virtual, StartFrames: it.StartFrames, EndFrames: it.EndFrames}
 	switch from, to, err = loc.Span(); {
@@ -392,7 +393,8 @@ func (l *Similarity) retireAnalysis(ctx context.Context, w wdb.SimilarityWork, r
 
 // analysisKey names the audio a vector describes: the file's essence, or
 // for a cue-carved track the essence and its frame window, so the tracks
-// of one rip never share a vector. Opaque to workers.
+// of one rip never share a vector. A trimmed track's is its file's. Opaque
+// to workers.
 func analysisKey(essence string, it *model.ItemView) string {
 	return windowKey(essence, it.Virtual, it.StartFrames, it.EndFrames)
 }
@@ -634,7 +636,7 @@ func (l *Similarity) walkAnalysis(ctx context.Context, version int64) (*analysis
 			}
 			key := analysisKey(essence, it)
 			// Under the floor the analyzer refuses it, every time it is asked.
-			if analyzer.TooShort(it.DurationMS) {
+			if analyzer.TooShort(it.FileDurationMS) {
 				idx.refused[key] = true
 				continue
 			}
@@ -865,7 +867,7 @@ func (l *Similarity) LeaseSimilarityWork(ctx context.Context, limit int, windows
 				PID:        apiPID(PrefixTrack, model.PID(w.ItemPID)),
 				Essence:    w.Essence,
 				MediaType:  "music",
-				DurationMs: it.DurationMS,
+				DurationMs: it.FileDurationMS,
 			}
 			// A carved track's file is the whole rip; only its audio URL
 			// serves the window.

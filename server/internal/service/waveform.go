@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/colespringer/waxbin/model"
+	"github.com/colespringer/waxbin/pidpath"
 )
 
 // Waveform overviews: the amplitude envelope a seek bar paints behind
@@ -30,8 +31,9 @@ type WaveformResult struct {
 	Version    int
 	Resolution int
 	Peaks      []byte
-	// Window is a carved track's frame window and the decoded span placing
-	// it, for the validator only: siblings share one essence and version.
+	// Window is the stretch of its file a carved or trimmed track draws and
+	// the decoded length placing it, for the validator only: the file's
+	// essence and version are the same for every stretch.
 	Window string
 }
 
@@ -43,14 +45,15 @@ const (
 
 // WaveformFor answers one item's waveform. partIndex selects a
 // multi-file book's part (ignored elsewhere), exactly as SkipMapFor
-// takes it.
+// takes it. wholeFile answers the whole file's for a track that plays a
+// stretch of one.
 //
 // The three states are not "found, queued, refused": they are three
 // populations that all read as an absent peaks row upstream, and telling
 // them apart is the whole of this function. Getting it wrong ships a
 // spinner that never resolves, because a client polling `pending` has
 // been told to wait for something that will never arrive.
-func (l *Playback) WaveformFor(ctx context.Context, uc *UserCtx, apiItemPID string, partIndex int) (WaveformResult, error) {
+func (l *Playback) WaveformFor(ctx context.Context, uc *UserCtx, apiItemPID string, partIndex int, wholeFile bool) (WaveformResult, error) {
 	it, err := l.Grants.getVisibleItem(ctx, uc, apiItemPID)
 	if err != nil {
 		return WaveformResult{}, err
@@ -103,16 +106,15 @@ func (l *Playback) WaveformFor(ctx context.Context, uc *UserCtx, apiItemPID stri
 			Peaks:       narrowPeaks(pk.Data, pk.Buckets),
 			PartIndex:   partOut,
 		}
-		if it.Virtual {
-			// A carved track draws its window of the file's buckets, placed
-			// by the audio they were built from, not the header's length.
-			lo, hi, ok := windowBuckets(pk.Buckets, pk.Frames, pk.SampleRate, it.StartFrames, it.EndFrames)
-			if !ok {
+		if playsSpan(it) && !wholeFile {
+			from, to, err := waveformSpan(it, pk.Frames, pk.SampleRate)
+			lo, hi, ok := windowBuckets(pk.Buckets, pk.Frames, from, to)
+			if err != nil || !ok {
 				return WaveformResult{State: waveformStateUnavailable}, nil
 			}
 			res.Resolution = hi - lo
 			res.Peaks = narrowPeaks(pk.Data[lo*2:hi*2], hi-lo)
-			res.Window = waveformWindow(it.StartFrames, it.EndFrames, pk.Frames, pk.SampleRate)
+			res.Window = waveformWindow(from, to, pk.Frames, pk.SampleRate)
 		}
 		return res, nil
 	}
@@ -173,7 +175,7 @@ func (l *Playback) WaveformForItem(ctx context.Context, uc *UserCtx, apiItemPID 
 	// One file is one envelope: the whole item IS the part, so this is
 	// the answer the default span already gives.
 	if len(parts) < 2 {
-		return l.WaveformFor(ctx, uc, apiItemPID, 0)
+		return l.WaveformFor(ctx, uc, apiItemPID, 0, false)
 	}
 
 	stored, err := l.lib.PeaksForItem(ctx, it.PID)
@@ -358,22 +360,30 @@ func stitchPeaks(parts []model.BookPart, byFile map[string]model.PeaksData, tota
 	return wire
 }
 
-// windowBuckets is the non-empty run of buckets over frames decoded samples
-// at rate covering the CD-frame window [startFrames, endFrames), 0 ending at
-// the audio's end; not ok when the audio cannot hold it or it is reversed.
-func windowBuckets(buckets int, frames int64, rate int, startFrames, endFrames int64) (lo, hi int, ok bool) {
-	if frames <= 0 || rate <= 0 {
-		return 0, 0, false
+// waveformSpan is the stretch of its file a carved or trimmed track plays, in
+// the frames decoded samples at rate its peaks were built from, to 0 at the
+// audio's end. A trim is set by the length the header states, which can run
+// past the audio, so its end is the audio's there.
+func waveformSpan(it *model.ItemView, frames int64, rate int) (from, to int64, err error) {
+	from, to, err = pidpath.Location{FilePID: it.FilePID, SampleRate: rate,
+		Virtual: it.Virtual, StartFrames: it.StartFrames, EndFrames: it.EndFrames,
+		Trimmed: it.Trimmed, StartMS: it.StartMS, EndMS: it.EndMS}.Span()
+	if it.Trimmed {
+		to = min(to, frames)
 	}
-	// Multiplied first, as upstream converts a window to samples.
-	from := startFrames * int64(rate) / model.FramesPerSecond
-	to := endFrames * int64(rate) / model.FramesPerSecond
-	if from >= frames || to > frames || (endFrames > 0 && endFrames < startFrames) {
+	return from, to, err
+}
+
+// windowBuckets is the non-empty run of buckets over frames decoded samples
+// covering the samples [from, to), a to of 0 ending at the audio's end; not
+// ok when the audio cannot hold them or they are reversed.
+func windowBuckets(buckets int, frames, from, to int64) (lo, hi int, ok bool) {
+	if frames <= 0 || from >= frames || to > frames || (to > 0 && to < from) {
 		return 0, 0, false
 	}
 	n := int64(buckets)
 	lo64, hi64 := from*n/frames, n
-	if endFrames > 0 {
+	if to > 0 {
 		hi64 = (to*n + frames - 1) / frames
 	}
 	lo, hi = int(min(max(lo64, 0), n-1)), int(min(hi64, n))
@@ -383,10 +393,10 @@ func windowBuckets(buckets int, frames int64, rate int, startFrames, endFrames i
 	return lo, hi, true
 }
 
-// waveformWindow is a carved track's part of its validator: the window,
-// and the decoded span it was placed by.
-func waveformWindow(startFrames, endFrames, frames int64, rate int) string {
-	return fmt.Sprintf("%d-%d-of-%d@%d", startFrames, endFrames, frames, rate)
+// waveformWindow is a stretch's part of its validator: its samples, and the
+// decoded length it was placed by.
+func waveformWindow(from, to, frames int64, rate int) string {
+	return fmt.Sprintf("%d-%d-of-%d@%d", from, to, frames, rate)
 }
 
 // narrowPeaks converts the stored little-endian uint16 buckets to the

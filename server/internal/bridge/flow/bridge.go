@@ -609,6 +609,12 @@ type PlayInfo struct {
 	// book) the served audio begins; positive only when the mint cut a
 	// stream that cannot be range-seeked.
 	StartOffsetMS int64
+	// HasSpan says the URL serves a trimmed track's file whole
+	// (PlayOptions.PlaysSpan), of which the client plays SpanStartMS to
+	// SpanEndMS.
+	HasSpan     bool
+	SpanStartMS int64
+	SpanEndMS   int64
 }
 
 // PlayOptions select a part of a multi-file item and request DSP.
@@ -644,7 +650,7 @@ type PlayOptions struct {
 	MaxBitrateKbps int
 	// CapFormat is the lossy format an encode should land in when the
 	// caller named one it can decode: one a cap forces, or the lossy one
-	// a window of a larger file (a cue track) takes with no cap. Only a
+	// a window of a file (a cue track, a trimmed one) takes with no cap. Only a
 	// preference, and nothing else reads it: the ladder decides
 	// otherwise. A client that plays mp3 and is handed Ogg gets silence
 	// with nothing to explain it, which is what this exists to prevent.
@@ -667,6 +673,10 @@ type PlayOptions struct {
 	// the receiver decodes that, else its HLS presentation, which the
 	// receiver seeks.
 	Cast bool
+	// PlaysSpan says the caller plays a stretch of a file it is sent
+	// whole, so a trimmed track it can place exactly (SeeksExactly) is
+	// the original with its span. Anybody else gets the engine's cut.
+	PlaysSpan bool
 }
 
 // forceFormats is the closed set of client-visible format hints. The
@@ -727,6 +737,10 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 	}
 	gainDB, boost := VoiceBoostParams(src, caps, opts.VoiceBoost)
 	shape := ShapeFor(src, caps, boost)
+	span := opts.PlaysSpan && src.Trimmed && SeeksExactly(src)
+	if span {
+		shape = ShapeFor(src.Untrimmed(), caps, boost)
+	}
 	force := opts.ForceFormat
 	advertise := ""
 	if len(opts.DeviceFormats) > 0 {
@@ -847,7 +861,7 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 	// A window no cap applies to is still a lossy encode where its codec is
 	// neither lossless nor one the engine cuts by moving packets.
 	windowFormat := false
-	if src.Virtual && !boost && !forced && capKbps == 0 && lossyBitrateFormats[shape.Format] &&
+	if src.Windowed() && !boost && !forced && capKbps == 0 && lossyBitrateFormats[shape.Format] &&
 		!slices.Contains(caps.Delivery.CutFormats, src.Codec) {
 		aimed := toClient(shape)
 		windowFormat = aimed.Format != shape.Format
@@ -902,6 +916,10 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 			params.Set("br", strconv.Itoa(br))
 		}
 	}
+	span = span && shape.Seekable
+	if src.Trimmed && !span {
+		params.Set("tw", trimWindow(src))
+	}
 	shapeKey := streamShape(params)
 	token, exp := b.tokens.MintFor(auth.MediaClaims{
 		User: user, Cred: opts.Cred, Purpose: auth.PurposeStream, PID: apiItemPID, Shape: shapeKey,
@@ -917,7 +935,7 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 		streamURL += "&t=" + strconv.FormatFloat(float64(cutMS)/1000, 'f', -1, 64)
 		offset = cutMS
 	}
-	return PlayInfo{
+	info := PlayInfo{
 		URL:                streamURL,
 		MimeType:           shape.MimeType,
 		DurationMS:         src.DurationMS,
@@ -926,7 +944,41 @@ func (b *Bridge) PlayInfoForSource(ctx context.Context, user, apiItemPID string,
 		VoiceBoost:         boost,
 		AppliedBitrateKbps: capKbps,
 		StartOffsetMS:      offset,
-	}, nil
+	}
+	if span {
+		info.HasSpan, info.SpanStartMS, info.SpanEndMS = true, src.StartMS, src.EndMS
+	}
+	return info, nil
+}
+
+// trimWindow is the window a cut stream of a trimmed track states on its
+// URL (tw), so that trimming the track again changes nothing about a URL
+// already minted.
+func trimWindow(src Source) string {
+	return strconv.FormatInt(src.FromSample, 10) + "-" + strconv.FormatInt(src.ToSample, 10)
+}
+
+// trimmedTo is src playing the window tw of its file, or with none the
+// whole of it, whatever trim the track has by now. A cue track plays its own
+// window. The token binds tw, so it is the mint's own.
+func trimmedTo(src Source, tw string) Source {
+	src = src.Untrimmed()
+	from, to, ok := strings.Cut(tw, "-")
+	if !ok {
+		return src
+	}
+	src.Trimmed = true
+	src.FromSample, _ = strconv.ParseInt(from, 10, 64)
+	src.ToSample, _ = strconv.ParseInt(to, 10, 64)
+	if rate := int64(src.SampleRate); rate > 0 {
+		ms := func(samples int64) int64 { return (samples*1000 + rate/2) / rate }
+		src.StartMS, src.EndMS = ms(src.FromSample), src.FileDurationMS
+		if src.ToSample > 0 {
+			src.EndMS = ms(src.ToSample)
+		}
+		src.DurationMS = src.EndMS - src.StartMS
+	}
+	return src
 }
 
 // ownBitrate is the rate of a lossy encode of src that no cap holds: a lossy
@@ -969,7 +1021,7 @@ func StreamShape(q url.Values) string { return streamShape(q) }
 // free.
 func streamShape(q url.Values) string {
 	v := url.Values{}
-	for _, k := range []string{"f", "vb", "fmt", "br", "enc", "join"} {
+	for _, k := range []string{"f", "vb", "fmt", "br", "enc", "join", "tw"} {
 		if x := q.Get(k); x != "" {
 			v.Set(k, x)
 		}
@@ -1253,6 +1305,7 @@ func (b *Bridge) ServeStream(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "not-found", "no streamable item with pid "+pid)
 		return
 	}
+	src = trimmedTo(src, q.Get("tw"))
 	caps := b.Caps()
 	if caps == nil {
 		b.serveWithoutEngine(w, r, q, src)
@@ -1276,7 +1329,7 @@ func (b *Bridge) ServeStream(w http.ResponseWriter, r *http.Request) {
 		// A hint naming what the file already holds asks for a copy of
 		// the source, so the auto shape stands and the original bytes
 		// serve: no engine, no session, no slot. Seekable is exactly
-		// "not virtual and not boosted", and either of those means the
+		// "not windowed and not boosted", and either of those means the
 		// source is not what would be served.
 		//
 		// The mint's encode marker (enc) is what says this hint is not
@@ -1353,10 +1406,10 @@ func sourceID(src Source) string { return fmt.Sprintf("%d-%d", src.Size, src.MTi
 // OriginalBytes reports whether the stream parameters q name the
 // source's own bytes, which serve with no engine: no voice boost, no
 // encode or bitrate the mint chose, no joined book, and no format but a
-// copy of the source. A window of a larger file is the engine's to cut,
-// which a caller weighs apart (src.Virtual).
+// copy of the source, and no window of its file (tw). A window of a larger
+// file is the engine's to cut, which a caller weighs apart (src.Virtual).
 func OriginalBytes(q url.Values, src Source) bool {
-	if q.Get("vb") != "" || q.Get("enc") != "" || q.Get("br") != "" || q.Get("join") != "" {
+	if q.Get("vb") != "" || q.Get("enc") != "" || q.Get("br") != "" || q.Get("join") != "" || q.Get("tw") != "" {
 		return false
 	}
 	f := q.Get("fmt")
@@ -1443,9 +1496,11 @@ func streamCut(raw string, shape Shape, durationMS int64) (string, int64, error)
 // ServeShareStream streams one item for an anonymous share listener.
 // The API layer resolved the share token and enforces per-share
 // concurrency; this shapes exactly like ServeStream (direct play for
-// whole files, a named format for virtual windows) and bills any
+// whole files, a named format for windows) and bills any
 // engine session against the share owner, so a public link never
-// becomes someone else's CPU. It answers ErrEngineDown, having written
+// becomes someone else's CPU. A trimmed track is its whole file, which the
+// page's player plays a stretch of, unless the URL asks for its cut
+// (ShareCutKey). It answers ErrEngineDown, having written
 // nothing, for an item under no root the bridge maps, for the caller to
 // serve as it does with the engine away.
 func (b *Bridge) ServeShareStream(w http.ResponseWriter, r *http.Request, apiItemPID, ownerUserID string) error {
@@ -1458,6 +1513,9 @@ func (b *Bridge) ServeShareStream(w http.ResponseWriter, r *http.Request, apiIte
 	if err != nil {
 		writeJSONError(w, http.StatusNotFound, "not-found", "no streamable item with pid "+apiItemPID)
 		return nil
+	}
+	if !r.URL.Query().Has(ShareCutKey) {
+		src = src.Untrimmed()
 	}
 	ref, err := b.srcRef(src.Path)
 	if err != nil {
@@ -1497,10 +1555,14 @@ func (b *Bridge) ServeShareStream(w http.ResponseWriter, r *http.Request, apiIte
 	return nil
 }
 
-// setWindow bounds a virtual source to its window. An end at the end of
+// ShareCutKey on a share's stream URL asks for the engine's cut of a trimmed
+// track, for the formats its page cannot play a stretch of.
+const ShareCutKey = "cut"
+
+// setWindow bounds a windowed source to its window. An end at the end of
 // the file is omitted: the sidecar reads to=0 as the empty span.
 func setWindow(params url.Values, src Source) {
-	if !src.Virtual {
+	if !src.Windowed() {
 		return
 	}
 	params.Set("from", strconv.FormatInt(src.FromSample, 10))
@@ -1515,7 +1577,8 @@ func setWindow(params url.Values, src Source) {
 var analysisFormats = map[string]bool{"wav": true, "flac": true}
 
 // ServeAnalysisAudio proxies decode-ready audio for the similarity worker:
-// 16 kHz mono, gain untouched, a carved track's own window. The API layer
+// 16 kHz mono, gain untouched, a carved track's own window and a trimmed
+// one's whole file, whose audio its vector is kept by. The API layer
 // authenticates the worker; the sidecar's live-slot admission guards playback.
 func (b *Bridge) ServeAnalysisAudio(w http.ResponseWriter, r *http.Request, apiItemPID string) {
 	format := r.URL.Query().Get("format")
@@ -1553,7 +1616,7 @@ func (b *Bridge) ServeAnalysisAudio(w http.ResponseWriter, r *http.Request, apiI
 	params.Set("rate", "16000")
 	params.Set("ch", "1")
 	params.Set("id", sourceID(src))
-	setWindow(params, src)
+	setWindow(params, src.Untrimmed())
 	r = r.WithContext(context.WithValue(r.Context(), upstreamQueryKey{}, params.Encode()))
 	b.proxy.ServeHTTP(w, r)
 }

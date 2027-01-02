@@ -301,7 +301,7 @@
   },
   "healthDurationDetailFile": "Whole file: header {header}, audio {audio}",
   "@healthDurationDetailFile": {
-    "description": "Under a cue-carved track failing `duration-mismatch`: the lengths are of the whole file the track is cut from.",
+    "description": "Under a cue-carved or trimmed track failing `duration-mismatch`: the lengths are of its whole file.",
     "placeholders": {
       "header": {
         "type": "String",

@@ -373,46 +373,6 @@ The standing list of things WaxDeck wants from the sibling Wax repos.
   long a busy MusicBrainz is asked again. Injected providers pace
   themselves and do not pass through it. Shipped workaround: none. The
   two run side by side.
-- **A track cannot be given a start and an end inside its own file.** A
-  window exists only for the tracks a cue sheet carves out of a rip
-  (`PutScannedVirtualTracks`), and no call sets one on a track that has
-  a file to itself. The columns it uses would not do for one: a re-tag,
-  a move, a forced scan or a restore from the trash links the file again
-  whole (`linkPrimaryFile`), and `start_frames` marks a file as shared,
-  so write-back refuses it, Organize holds it and it exports no
-  fingerprint. Real use: a song downloaded as a music video opens with
-  talking or ends on half a minute of credits, a live recording runs on
-  into applause, a rip has ten minutes of silence before a hidden track.
-  iTunes keeps a start and a stop time for this and leaves the file
-  alone. Wanted: a call that sets or clears a track's start and end, in
-  milliseconds (a CD frame turns a typed 12.34 s into 12.33 or 12.35),
-  an end of 0 being the file's. It is refused, with a reason each, for a
-  book, an episode, a cue track, a file whose length or sample rate is
-  unknown, and a range that is empty or outside the file. Nothing is
-  written to the file, and a read-only library's track takes one.
-  - `ItemView` carries it apart from a cue window: `StartMS` and `EndMS`
-    with a flag of its own, `Virtual` false. `Location.Span` answers it
-    in samples.
-  - The item's duration is the trimmed one, in the view, the
-    `duration_ms` field, the rollups and the stats.
-  - It belongs to the audio it was set on. It is kept through a forced
-    scan, a re-tag from outside, a move, Organize, the trash and back,
-    and where an identical copy takes the file's place. Another encoding
-    that becomes the primary plays whole. It goes when the file's audio
-    is replaced or the track is made a book.
-  - Everything about the file stays the whole file's: tag write-back,
-    Organize, delete, upgrades, loudness, peaks, the fingerprint, and
-    the length a `PortableRef` is matched by.
-  - Setting it moves resume positions and bookmarks with their audio, as
-    `SetChapters` does, one left outside going to the nearer edge, and
-    logs an item change.
-  - `Lyrics` answers timed lines on the trimmed track's clock and
-    `SetLyrics` takes them on it, so lines from the file, a sidecar or a
-    person move with the start. A provider's were matched by the old
-    length or by none, so they stand until a pass asks again by the new
-    one.
-
-  Shipped workaround: none. The track plays whole.
 - **Another album title for one song of a merged album renames the whole
   album.** An album of three songs, one in folder a and two in folder b,
   made one by a merge or by moving two of the three. The song in a is the
@@ -632,10 +592,13 @@ The standing list of things WaxDeck wants from the sibling Wax repos.
   the parts itself (`internal/mp3join`), all of it goes out.
 - **An MP3 cannot be cut without re-encoding.** `cutCodecs` in `cut.go`
   holds Opus and AAC, so a from/to span of an MP3 is encoded again. Real
-  use: an album ripped to one MP3 with a cue sheet. Each play of one of
-  its tracks is encoded as it streams, which costs a second lossy pass
+  use: an album ripped to one MP3 with a cue sheet, and a music video
+  saved as MP3 whose talking somebody trimmed off. Each play of either
+  is encoded as it streams, which costs a second lossy pass
   and a transcode slot, where a track of an Opus or AAC rip is moved as
-  it is. Wanted: one span of an MP3 on the packet cut, as an MP3. It
+  it is. A player cannot be left to place the trim in the whole file: in
+  one of variable rate Firefox starts up to 7 s late and Chromium up to
+  2 s early. Wanted: one span of an MP3 on the packet cut, as an MP3. It
   starts one frame early, since the first frame kept overlaps the one
   before it, and as many more as that earlier frame's bit reservoir
   reaches back. Those frames, with what lies before the asked start, are
@@ -651,4 +614,4 @@ The standing list of things WaxDeck wants from the sibling Wax repos.
   has the track encoded, to Opus or AAC as the player takes it. It is
   encoded to MP3 a second time for a DLNA renderer that does not take
   MP4 audio, and for a Subsonic client that sets a bitrate cap and names
-  no format.
+  no format. WaxFlow has it since `4e2fc00`.

@@ -10,6 +10,7 @@ import 'package:waxdeck/src/l10n/off_tree.dart';
 import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/providers.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
+import 'package:waxdeck/src/queue/queue_recheck.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/settings/prefs_controller.dart';
@@ -494,6 +495,39 @@ void main() {
     expect(
       handler.playbackState.value.updatePosition,
       const Duration(seconds: 65),
+    );
+  });
+
+  test('a track trimmed while it plays is published at its new length, where '
+      'it then stands', () async {
+    const pid = 'tr-01JZX5N8QW3F4V9T2B7KDTRACKA';
+    final repo = FakeRepository(items: [testItem(pid)]);
+    final engine = FakeEngine(mediaDuration: const Duration(seconds: 214));
+    final container = appContainer(repo: repo, engine: engine);
+    final playback = container.read(nowPlayingProvider.notifier);
+    final handler = WaxDeckAudioHandler(
+      engine: engine,
+      onPlayFromMediaId: (_) async {},
+      position: () => playback.liveSession?.displayPosition ?? engine.position,
+      controlLabels: mediaControlLabels(l10nFor(const [Locale('en')])),
+    );
+    container.read(mediaSessionProvider).bind(handler);
+    final feeding = container.listen(mediaSessionFeedProvider, (_, _) {});
+    addTearDown(feeding.close);
+    playback.play([
+      testItem(pid),
+    ], source: const QueueSource(kind: QueueSourceKind.single, label: ''));
+    await pumpEventQueue();
+    engine.advance(const Duration(seconds: 60));
+    await pumpEventQueue();
+
+    trimOnServer(repo, pid, (12000, 200000));
+    await container.read(queueRecheckProvider).redraw();
+    await pumpEventQueue();
+    expect(handler.mediaItem.value?.duration, const Duration(seconds: 188));
+    expect(
+      handler.playbackState.value.updatePosition,
+      const Duration(seconds: 48),
     );
   });
 

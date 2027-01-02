@@ -1,13 +1,27 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/metadata/metadata_controller.dart';
+import 'package:waxdeck/src/metadata/metadata_form.dart';
 import 'package:waxdeck/src/player/playback_session.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart';
 import 'package:waxdeck_player/waxdeck_player.dart';
 import 'package:waxdeck_player_testing/waxdeck_player_testing.dart';
 
+import 'app_host.dart';
 import 'fakes.dart';
+
+/// A device that fetches nothing.
+class _NoTransfers implements TransferEnginePort {
+  @override
+  Stream<TransferEvent> get events => const Stream.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName} moves a file');
+}
 
 void main() {
   const unreachable = WaxDeckApiException(
@@ -34,6 +48,141 @@ void main() {
     expect(engine.playing, isTrue);
     await session.dispose();
   });
+
+  test('a track trimmed since it was downloaded plays its trim offline, and '
+      'whole again once the trim is off', () async {
+    final dir = Directory.systemTemp.createTempSync('waxdeck-trimmed');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/AAA.mp3')..writeAsBytesSync(const [1, 2]);
+    final repo = FakeRepository(items: [testItem('tr-AAA')]);
+    final db = inMemoryMirrorDatabase();
+    addTearDown(db.close);
+    await db
+        .into(db.downloadRecords)
+        .insert(
+          DownloadRecordsCompanion.insert(
+            pid: 'tr-AAA',
+            fileIndex: 0,
+            essenceHash: 'AAA',
+            etag: '1-1',
+            fileName: 'AAA.mp3',
+            localPath: file.path,
+            sizeBytes: 2,
+            state: 'complete',
+            durationMs: const Value(214000),
+          ),
+        );
+    final sync = SyncEngine(
+      db: db,
+      repository: repo,
+      channelFactory: deadChannelFactory(),
+    );
+    addTearDown(sync.dispose);
+    final downloads = BackgroundDownloadManager(
+      db: db,
+      repository: () => repo,
+      engine: _NoTransfers(),
+      copy: () => DownloadCopy(
+        downloading: (progress) => progress,
+        downloaded: 'Downloaded',
+        failed: 'Failed',
+        part: (title, number, total) => title,
+      ),
+    );
+
+    for (final span in [null, (12000, 200000), (0, 90000), null]) {
+      // What this or another device did while the server was in reach.
+      trimOnServer(repo, 'tr-AAA', span);
+      repo.playInfoError = null;
+      await sync.pullCatalog();
+      repo
+        ..playInfoError = unreachable
+        ..getPlayStateError = unreachable;
+      final engine = FakeEngine(mediaDuration: const Duration(seconds: 214));
+      final session = PlaybackSession(
+        repository: repo,
+        engine: engine,
+        item: (await mirrorItemByPid(db, 'tr-AAA'))!,
+        clientId: 'test',
+        downloads: downloads,
+      );
+      await session.start();
+
+      expect(engine.loadedUrl, Uri.file(file.path).toString());
+      expect(
+        (
+          engine.loadedClipStart?.inMilliseconds,
+          engine.loadedClipEnd?.inMilliseconds,
+        ),
+        (span?.$1, span?.$2),
+      );
+      expect(
+        session.mediaDuration.inMilliseconds,
+        span == null ? 214000 : span.$2 - span.$1,
+      );
+      expect(session.item.durationMs, session.mediaDuration.inMilliseconds);
+      await session.dispose();
+    }
+  });
+
+  for (final atOnce in [true, false]) {
+    test('a downloaded track trimmed in the editor here plays its trim with '
+        'the sync yet to come, '
+        '${atOnce ? 'saved in one' : 'saved part by part'}', () async {
+      final repo = FakeRepository(items: [testItem('tr-AAA')])
+        ..itemFieldsByPid['tr-AAA'] = {'title': 'AAA'}
+        ..itemFileDurations['tr-AAA'] = 214000;
+      final db = inMemoryMirrorDatabase();
+      addTearDown(db.close);
+      await db
+          .into(db.downloadRecords)
+          .insert(
+            DownloadRecordsCompanion.insert(
+              pid: 'tr-AAA',
+              fileIndex: 0,
+              essenceHash: 'AAA',
+              etag: '1-1',
+              fileName: 'AAA.flac',
+              localPath: '/downloads/AAA.flac',
+              sizeBytes: 2,
+              state: 'complete',
+              durationMs: const Value(214000),
+            ),
+          );
+      final sync = SyncEngine(
+        db: db,
+        repository: repo,
+        channelFactory: deadChannelFactory(),
+      );
+      addTearDown(sync.dispose);
+      final container = appContainer(repo: repo, sync: sync, mirror: db);
+      if (!atOnce) {
+        container.read(compoundSaveProvider.notifier).unsupported();
+      }
+      final editor = metadataControllerProvider('tr-AAA');
+      container.listen(editor, (_, _) {});
+      await container.read(editor.future);
+
+      // An end of 0 is the file's, and both take the trim off.
+      for (final (trim, span) in [
+        ((startMs: 12340, endMs: 200000), (12340, 200000)),
+        ((startMs: 20000, endMs: 0), (20000, 214000)),
+        ((startMs: 0, endMs: 0), (null, null)),
+      ]) {
+        final outcome = await container
+            .read(editor.notifier)
+            .saveAll(
+              MetadataChanges(trim: trim),
+              writeBack: false,
+              lock: true,
+              force: false,
+            );
+        expect(outcome.refusal, isNull);
+        final record = await db.select(db.downloadRecords).getSingle();
+        expect((record.spanStartMs, record.spanEndMs), span);
+      }
+    });
+  }
 
   test('an offline carved track clips to its stored window', () async {
     final repo = FakeRepository(items: [testItem('tr-AAA')]);
@@ -3604,6 +3753,8 @@ class _Holding extends FakeRepository {
     bool? voiceBoostDefault,
     int? maxBitrateKbps,
     bool? hls,
+    int? trimStartMs,
+    int? trimEndMs,
   }) async {
     asked.add('play-info $pid');
     await _reads.future;
@@ -3614,6 +3765,8 @@ class _Holding extends FakeRepository {
       voiceBoostDefault: voiceBoostDefault,
       maxBitrateKbps: maxBitrateKbps,
       hls: hls,
+      trimStartMs: trimStartMs,
+      trimEndMs: trimEndMs,
     );
   }
 

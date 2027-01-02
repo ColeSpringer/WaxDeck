@@ -67,3 +67,6 @@ GET /library/enrichment added the new `album-facts` enum value to the `lastRun/s
 GET /library/enrichment added the new `album-facts` enum value to the `phases/items/` response property for the response status `200`
 PUT /library/enrichment/sources added the new `album-facts` enum value to the `lastRun/stalled/items/` response property for the response status `200`
 PUT /library/enrichment/sources added the new `album-facts` enum value to the `phases/items/` response property for the response status `200`
+# A commit reports a part of its own kind for a start and an end given to
+# a track, and only to a caller that sent one.
+POST /items/{pid}/metadata/commit added the new `trim` enum value to the `parts/items/part` response property for the response status `200`

@@ -137,6 +137,12 @@ func (s *Server) itemMetadataJSON(d service.ItemMetadataDTO) ItemMetadata {
 	setOpt(&out.ArtistPid, d.ArtistPID)
 	setOpt(&out.AlbumPid, d.AlbumPID)
 	setOpt(&out.ReleaseGroupPid, d.ReleaseGroupPID)
+	if d.FileDurationMS > 0 {
+		out.FileDurationMs = new(d.FileDurationMS)
+	}
+	if d.Trim != nil {
+		out.Trim = &ItemTrim{StartMs: d.Trim.StartMS, EndMs: d.Trim.EndMS}
+	}
 	if d.SourceType != "" {
 		out.SourceType = &d.SourceType
 	}
@@ -332,6 +338,9 @@ func metadataCommitDTO(b MetadataCommit) service.MetadataCommitDTO {
 	if b.TagRemoves != nil {
 		out.TagRemoves = *b.TagRemoves
 	}
+	if b.Trim != nil {
+		out.Trim = &service.TrimDTO{StartMS: b.Trim.StartMs, EndMS: b.Trim.EndMs}
+	}
 	return out
 }
 
@@ -386,6 +395,22 @@ func (s *Server) partRefusal(err error) Error {
 		body.Params = &answer.Params
 	}
 	return body
+}
+
+// SetItemTrim gives a track a start and an end inside its own file, under
+// the gate of the other item edits.
+func (s *Server) SetItemTrim(ctx context.Context, req SetItemTrimRequestObject) (SetItemTrimResponseObject, error) {
+	uc := userCtx(ctx)
+	if !s.svc.Ingest.CanCurateItem(ctx, uc, string(req.Pid)) {
+		return nil, refuse(http.StatusForbidden, "forbidden", "administrators, or the user whose upload brought the item in")
+	}
+	if req.Body == nil {
+		return nil, errNoBody()
+	}
+	if err := s.svc.Editor.SetTrim(ctx, uc, req.Pid, service.TrimDTO{StartMS: req.Body.StartMs, EndMS: req.Body.EndMs}); err != nil {
+		return nil, err
+	}
+	return SetItemTrim204Response{}, nil
 }
 
 func (s *Server) BulkEditMetadata(ctx context.Context, req BulkEditMetadataRequestObject) (BulkEditMetadataResponseObject, error) {

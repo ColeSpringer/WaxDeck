@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/base64"
@@ -1059,6 +1060,74 @@ func TestSubsonicStreamServesACueTrackInAFormatTheClientPlays(t *testing.T) {
 			t.Errorf("stream%s = %d as %q, want %q", hint, resp.StatusCode, h.flowReq.format, want)
 		}
 	}
+}
+
+// A trimmed track streams as its trim: an MP3 as an MP3 at its own bitrate
+// for a client that names no format, and an offset counts from where the trim
+// starts. Its song states no size, which a stream of it would not have, and its
+// download is the original. With no engine to cut it the file plays whole.
+func TestSubsonicStreamsATrimmedTrack(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	secret := newSubsonicSecret(t, h)
+	song := func(title string) map[string]any {
+		t.Helper()
+		env := mustOK(t, h, secret, "test", "search3.view", "&query="+url.QueryEscape(title))
+		return jmap(jlist(jmap(env["searchResult3"])["song"])[0])
+	}
+	bravo := song("Bravo Song")
+	id, _ := bravo["id"].(string)
+	size, rate := bravo["size"], bravo["bitRate"]
+	if size == nil || rate == nil {
+		t.Fatalf("the whole song = %v, want its size and bitrate", bravo)
+	}
+	original := fetchBytes(t, h, streamRedirect(t, h, "/rest/download?apiKey="+secret+"&id="+id))
+	h.trim(t, id, 234, 1456)
+	alpha := musicPid(t, h, "Alpha Song")
+	h.trim(t, alpha, 234, 1456)
+
+	// Listings follow the change feed, which is a poll behind a write.
+	waitFor2(t, func() bool { return song("Bravo Song")["size"] == nil })
+	if cut := song("Bravo Song"); cut["size"] != nil || cut["duration"] != float64(1) || cut["bitRate"] != rate || cut["contentType"] != "audio/mpeg" {
+		t.Errorf("the trimmed song = %v, want no size, a second long, still %v of audio/mpeg", cut, rate)
+	}
+	for _, c := range []struct{ id, query, format, bitrate, cut string }{
+		{id, "", "mp3", fmt.Sprint(rate), ""},
+		{id, "&format=raw", "mp3", fmt.Sprint(rate), ""},
+		{id, "&maxBitRate=64", "mp3", "64", ""},
+		{id, "&timeOffset=1", "mp3", fmt.Sprint(rate), "1"},
+		{alpha, "", "flac", "", ""},
+		{alpha, "&timeOffset=1", "flac", "", "1"},
+	} {
+		fetchBytes(t, h, streamRedirect(t, h, "/rest/stream.view?apiKey="+secret+"&id="+c.id+c.query))
+		if got := engineWindow(h); got != "10319-64209" || h.flowReq.format != c.format || h.flowReq.bitrate != c.bitrate || h.flowReq.cut != c.cut {
+			t.Errorf("stream%s of %s: %q as %s at %q from %q, want 10319-64209 as %s at %q from %q", c.query, c.id,
+				got, h.flowReq.format, h.flowReq.bitrate, h.flowReq.cut, c.format, c.bitrate, c.cut)
+		}
+	}
+	download := func(h *harness, secret, id, verb string) []byte {
+		t.Helper()
+		loc := streamRedirect(t, h, "/rest/"+verb+"?apiKey="+secret+"&id="+id)
+		if !strings.HasPrefix(loc, "/media/download?") {
+			t.Errorf("%s redirects to %s, want the file", verb, loc)
+		}
+		return fetchBytes(t, h, loc)
+	}
+	if !bytes.Equal(download(h, secret, id, "download"), original) {
+		t.Error("the trimmed song's download is not the original")
+	}
+	takeEngineAway(t, h)
+	if !bytes.Equal(download(h, secret, id, "stream"), original) {
+		t.Error("with the engine away the stream is not the whole file")
+	}
+	direct := newHarnessDirect(t)
+	pid := musicPid(t, direct, "Alpha Song")
+	direct.trim(t, pid, 234, 1456)
+	download(direct, newSubsonicSecret(t, direct), pid, "stream")
+
+	bringEngineBack(t, h)
+	h.trim(t, id, 0, 0)
+	waitFor2(t, func() bool { return song("Bravo Song")["size"] == size })
 }
 
 // streamRedirect issues a /rest/stream call and returns the location it

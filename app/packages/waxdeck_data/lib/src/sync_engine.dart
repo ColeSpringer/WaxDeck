@@ -651,6 +651,7 @@ class SyncEngine {
           }
         }
       }
+      await _spansFromMirror();
       // With the mirror, so a pid is never left waiting for a snapshot
       // that did not commit, nor lost to one that did.
       await _savePidsAt(_kindsKey, unsure..sort());
@@ -860,6 +861,7 @@ class SyncEngine {
         final left =
             item != null &&
             await _rekey(old, item.pid, track: track, sole: check?.essence);
+        await _spansFromMirror();
         if (left) await _pending.condemn(old);
         await _settleKinds(decided: [old]);
         return left;
@@ -1026,6 +1028,7 @@ class SyncEngine {
             // Unrecognized ops are dropped by contract.
           }
         }
+        if (upserted.isNotEmpty) await _spansFromMirror();
         since = page.nextSince;
         if (!page.more) break;
       }
@@ -1978,8 +1981,38 @@ class SyncEngine {
       artistPid: Value(item.artistPid),
       albumPid: Value(item.albumPid),
       showPid: Value(item.showPid),
+      spanStartMs: Value(item.spanStartMs),
+      spanEndMs: Value(item.spanEndMs),
     );
   }
+
+  /// Has every download play the stretch of its file its item now plays, by
+  /// the mirror's rows: a track trimmed, or whose cue sheet was corrected,
+  /// since it was downloaded. The bytes are the whole file's either way.
+  Future<void> _spansFromMirror() => db.customUpdate(
+    'UPDATE download_records SET span_start_ms = m.span_start_ms, '
+    'span_end_ms = m.span_end_ms FROM mirror_items AS m '
+    'WHERE m.pid = download_records.pid '
+    'AND (download_records.span_start_ms IS NOT m.span_start_ms '
+    'OR download_records.span_end_ms IS NOT m.span_end_ms)',
+    updates: {db.downloadRecords},
+  );
+
+  /// Has the downloads of [pid] play [startMs] to [endMs] of their file, the
+  /// stretch just given to it on this device, ahead of the sync that brings
+  /// it. Its row takes it too, or the next sync would put the old one back.
+  Future<void> playStretch(
+    String pid, {
+    required int? startMs,
+    required int? endMs,
+  }) => db.transaction(() async {
+    final (start, end) = (Value(startMs), Value(endMs));
+    await (db.update(db.mirrorItems)..where((t) => t.pid.equals(pid))).write(
+      MirrorItemsCompanion(spanStartMs: start, spanEndMs: end),
+    );
+    await (db.update(db.downloadRecords)..where((t) => t.pid.equals(pid)))
+        .write(DownloadRecordsCompanion(spanStartMs: start, spanEndMs: end));
+  });
 
   /// Every pid the device holds a download for.
   Future<List<String>> _downloadedPids() =>
@@ -2140,10 +2173,7 @@ class SyncEngine {
       return e.isRefusal ? none : (answered: false, essence: null);
     }
     final file = info.files.singleOrNull;
-    return file != null &&
-            file.essenceHash == held.essenceHash &&
-            info.spanStartMs == held.spanStartMs &&
-            info.spanEndMs == held.spanEndMs
+    return file != null && file.essenceHash == held.essenceHash
         ? (answered: true, essence: held.essenceHash)
         : none;
   }

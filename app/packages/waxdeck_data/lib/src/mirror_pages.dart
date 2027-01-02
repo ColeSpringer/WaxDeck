@@ -94,6 +94,8 @@ Future<List<ItemSummary>> _summaries(
         showPid: r.showPid,
         sortKey: r.sortKey,
         durationMs: r.durationMs,
+        spanStartMs: r.spanStartMs,
+        spanEndMs: r.spanEndMs,
         artUrl: artUrlFor != null && pinned.containsKey(r.pid)
             ? _versioned(
                 artUrlFor(r.pid),

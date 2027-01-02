@@ -44,21 +44,22 @@ abstract interface class PlayerApi {
   /// `endpoint-offline` means the target endpoint is not connected right now,
   /// and `timeout` means it is connected but did not answer in time. A queue
   /// the target cannot play answers `feature-unavailable` naming the pid - a
-  /// windowed track sent to a device endpoint on a server running without the
-  /// streaming engine, say - which a controller can turn into an offer to play
-  /// it somewhere that can, rather than a bare failure. While a configured
-  /// engine is not reachable, a queue only it can render for the target (a
-  /// windowed track, or anything for the jukebox, which plays only what the
-  /// engine renders) answers 503 with `params.feature` `streaming-engine`
-  /// instead. When the target is a client endpoint, that client's own refusal
-  /// code and message are what arrive here - `endpoint-failed` where it took
-  /// the load and could not carry it out. Starting playback somewhere else from
-  /// a device that is playing is a handoff, and a device plays one thing: the
-  /// queue, index, position, rate, and repeat move to the target, and the
-  /// source silences itself. The order in `itemPids` is the play order, so a
-  /// shuffled queue arrives shuffled whatever `shuffle` says. A caller that
-  /// holds a mirror session's id transfers it instead; one that does not passes
-  /// `handoffFrom` here and stops its own playback when this call answers.
+  /// track carved out of a larger file sent to a device endpoint on a server
+  /// running without the streaming engine, say - which a controller can turn
+  /// into an offer to play it somewhere that can, rather than a bare failure.
+  /// While a configured engine is not reachable, a queue only it can render for
+  /// the target (a carved track, or anything for the jukebox, which plays only
+  /// what the engine renders) answers 503 with `params.feature`
+  /// `streaming-engine` instead. When the target is a client endpoint, that
+  /// client's own refusal code and message are what arrive here -
+  /// `endpoint-failed` where it took the load and could not carry it out.
+  /// Starting playback somewhere else from a device that is playing is a
+  /// handoff, and a device plays one thing: the queue, index, position, rate,
+  /// and repeat move to the target, and the source silences itself. The order
+  /// in `itemPids` is the play order, so a shuffled queue arrives shuffled
+  /// whatever `shuffle` says. A caller that holds a mirror session's id
+  /// transfers it instead; one that does not passes `handoffFrom` here and
+  /// stops its own playback when this call answers.
   Future<PlaybackSessionInfo> createPlaybackSession({
     required String endpointId,
     required List<String> itemPids,

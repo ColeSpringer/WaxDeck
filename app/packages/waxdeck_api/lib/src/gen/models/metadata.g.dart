@@ -929,6 +929,8 @@ class ItemMetadata {
     this.hasArtwork = false,
     this.hasOwnArtwork = false,
     this.writeBackIssues = const [],
+    this.fileDurationMs,
+    this.trim,
     this.lyrics,
     this.chapters = const [],
     this.albumPid,
@@ -945,9 +947,16 @@ class ItemMetadata {
   final MediaType mediaType;
 
   /// Length in milliseconds, as `ItemSummary.durationMs` counts it: a book's is
-  /// its parts together, a track of a CUE rip its own stretch of the file. 0
-  /// when unknown.
+  /// its parts together, that of a track of a CUE rip or of a trimmed one its
+  /// own stretch of the file. 0 when unknown.
   final int durationMs;
+
+  /// How long a track's file runs, which is where a trim can end at the latest.
+  /// It differs from `durationMs` for a trimmed track alone. Absent when
+  /// unknown, and for anything that is not a track.
+  final int? fileDurationMs;
+
+  final ItemTrim? trim;
 
   /// The item's scalar fields by name (the kind's vocabulary from the fields
   /// endpoint); empty values are omitted.
@@ -1033,6 +1042,20 @@ class ItemPermissions {
   final bool mayCurate;
 }
 
+/// Where in its own file a track starts and ends (`setItemTrim`). An item's
+/// metadata carries it for a trimmed track alone, its `endMs` then always the
+/// millisecond it ends at.
+class ItemTrim {
+  const ItemTrim({required this.startMs, required this.endMs});
+
+  /// The start, in milliseconds of the file.
+  final int startMs;
+
+  /// The end in milliseconds of the file, exclusive. Sent as 0 it is the end of
+  /// the file.
+  final int endMs;
+}
+
 /// One item kind's editable vocabulary.
 class KindFields {
   const KindFields({
@@ -1087,8 +1110,8 @@ class LyricsEdit {
   /// A plain unsynchronized block.
   final String? plain;
 
-  /// Write the `.lrc` sidecar next to the file and embed where the format
-  /// allows.
+  /// Write the `.lrc` sidecar next to the file, timed by the whole file, and
+  /// embed where the format allows.
   final bool writeBack;
 
   /// Lock the lyrics artifact.
@@ -1145,6 +1168,7 @@ class MetadataCommit {
     this.tagSets = const {},
     this.tagRemoves = const [],
     this.unofficial,
+    this.trim,
     this.writeBack = false,
     this.lock = true,
     this.force = false,
@@ -1187,6 +1211,11 @@ class MetadataCommit {
   /// The release-status mark: true marks the item as having no canonical
   /// release, false clears the mark. Omitted leaves it alone.
   final bool? unofficial;
+
+  /// A start and an end inside the track's file, as for `setItemTrim`; both 0
+  /// take them off. It is applied last, so `lyrics` sent beside it are timed by
+  /// the track as it played before. No switch below applies to it.
+  final ItemTrim? trim;
 
   /// Also write the new values into the backing file's tags, for the parts that
   /// have a tag form (fields, credits, lyrics, custom tags, the release

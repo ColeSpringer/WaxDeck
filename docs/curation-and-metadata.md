@@ -55,7 +55,9 @@ MusicBrainz's own comment, label, catalog number, country, format as
 MusicBrainz names it ("2xCD") and track count, with the barcode under
 them, so two editions of one album can be told apart. A track carved
 from a CUE rip has no fingerprint of its own and
-goes by its tags and length. Where fingerprints point at a release
+goes by its tags and length. A trimmed track's is its whole file's and
+is looked up by that file's length, while releases are compared with
+the trimmed one. Where fingerprints point at a release
 group, identification reads the editions in it (up to a hundred to a
 paced request, fewer where they are long, and up to ten requests) so
 that the right edition can rank among the five candidates
@@ -925,7 +927,10 @@ committed
 reports per-file detail and surfaces as an out-of-sync diagnostic
 rather than failing the edit. Lyrics write-back writes the `.lrc`
 sidecar, with its audio file's permissions, so corrections stay
-portable to every other player; removing the lyrics with write-back
+portable to every other player. A trimmed track's lyrics are typed on
+its trimmed clock and the sidecar has them on the file's, so a scan reads
+them back where they were; lines outside the trim go when the lyrics are
+saved. Removing the lyrics with write-back
 deletes that sidecar, while lyrics embedded in the audio's own tags
 stay. Custom tags and the unofficial mark are written with the rest.
 
@@ -934,6 +939,49 @@ its MusicBrainz recording id come back on the item read, and the app's
 Details sheet (any item's overflow menu) shows them beside the file's
 technical facts, so a curated tempo or identifier is visible to
 everyone rather than only to whoever opens the editor.
+
+### A track's start and end
+
+A song taken from a music video often opens with talking or sound
+effects and closes with credits. **Start and end**, under the tags in a
+track's editor, sets where in its file the track begins and where it
+stops. Drag the two handles over the file's waveform, step a handle with
+the arrow keys, or type the times, with a fraction where a second is too
+coarse ("0:12.34"); an empty End is the end of the file. While the track
+plays in the app, **Use the playing position** fills either time with
+where it is. In an MP3 or a bare AAC file that is a guess once you have
+jumped around in it, and the editor says so: listen to it with one of
+the two buttons below before you save. **Play the start** and **Play the
+end** play the five seconds after the one and before the other, before
+anything is saved, and **Use the whole file** takes both off. They are
+saved by the same bar as the rest of the form.
+
+Everybody hears the change, in every client: the track's length is the
+trimmed one wherever it is shown, and a place somebody had saved before
+the start or after the end reads as that edge. Administrators can set a
+start and an end, and so can whoever's upload or download brought the
+track in.
+
+The file is never changed, so nothing is lost: take the trim off and the
+track plays whole again, its saved places where they were. It also means
+that a track of a read-only library takes one. The trim belongs to the
+audio. It stays through a retag by any program, a move, a rescan and the
+trash, and goes when the file is replaced by other audio or the track is
+made an audiobook. A track of a CUE rip already starts and ends where its
+sheet says, so its editor has no such section, and neither does a book's
+or an episode's.
+
+Timed lyrics follow: the editor shows them timed from the trimmed start,
+and lines outside the trim are left out. Lyrics saved together with a new
+start are read as timed by the track as it played before.
+
+Players place a start exactly in a FLAC, WAV, M4A, Ogg or Opus file. In an
+MP3 or a bare AAC file many of them only estimate it, so a trimmed one is
+cut by the streaming engine, which encodes an MP3 again for it. Where there
+is no engine, and in the app from a downloaded copy, the file is played as
+it is: an MP3 of a constant bitrate is still exact, and one of a variable
+bitrate can start or stop up to a few seconds off. On Android and Linux a
+downloaded one is exact too.
 
 ### Where a cover came from
 
@@ -1223,9 +1271,9 @@ paths disagree with the organize template, files whose tags lag the
 catalog, legacy-only tag values, and corrupt audio. Files whose
 header states a length the audio does not have (off by more than two
 seconds and two percent) are listed with both lengths as the sweep
-found them, naming the part of a book or, for a cue-carved track, the
-whole file; the check reads the analyze pass's measurements, so it
-covers analyzed files only. The
+found them, naming the part of a book or, for a cue-carved or trimmed
+track, the whole file; the check reads the analyze pass's
+measurements, so it covers analyzed files only. The
 file rules (corrupt audio, tags lagging the catalog, legacy-only tags,
 a misstated length) look at every part of a multi-file book, so one
 damaged part flags the book. Tags lag the catalog when a write-back

@@ -547,6 +547,24 @@ void main() {
     });
   });
 
+  test('an episode that fails as it is crossed into is passed over', () async {
+    final h = _Harness(transitions: _spokenJoined);
+    await h.start([...h.episodes.take(2), testItem(_a)], positionMs: 100000);
+    await h.skipTo(190000);
+    expect(h.engine.preloadedUrl, contains(_e2));
+    final failed = h.engine.itemBoundary.first.then((_) {
+      h.engine
+        ..failNextLoad = true
+        ..loadFault = MediaFault.source
+        ..failPlayback(fault: MediaFault.source);
+    });
+    await h.listen(24500);
+    await failed;
+    await pumpEventQueue();
+    expect(h.current, _a);
+    expect(h.engine.playing, isTrue);
+  });
+
   group('a start after a load', () {
     // Pumped by hand: the wait is a timer, and the engine's own clock is
     // the test's.

@@ -722,7 +722,9 @@ components:
         wholeFile:
           type: boolean
           default: false
-          description: The lengths are of the whole file a cue-carved track is cut from.
+          description: >
+            The lengths are of the whole file of a track that plays a
+            stretch of it, cue-carved or trimmed.
 
     HealthFixRequest:
       type: object

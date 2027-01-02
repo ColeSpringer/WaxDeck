@@ -2623,6 +2623,28 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     );
   });
 
+  Future<Response<Object?>> _setItemTrim(
+    String pid, {
+    required ItemTrim body,
+  }) => _send(
+    'PUT',
+    '/items/${Uri.encodeComponent(pid)}/trim',
+    body: encodeItemTrim(body),
+    contentType: 'application/json',
+  );
+
+  @override
+  Future<void> setItemTrim(
+    String pid, {
+    required int startMs,
+    required int endMs,
+  }) => _guard(() async {
+    await _setItemTrim(
+      pid,
+      body: ItemTrim(startMs: startMs, endMs: endMs),
+    );
+  });
+
   Future<Response<Object?>> _setItemTag(
     String pid,
     String key, {
@@ -3515,6 +3537,8 @@ mixin _PlaybackCalls on _WaxDeckTransport implements PlaybackApi {
     bool? voiceBoostDefault,
     int? maxBitrateKbps,
     bool? hls,
+    int? trimStartMs,
+    int? trimEndMs,
   }) => _send(
     'GET',
     '/items/${Uri.encodeComponent(pid)}/play-info',
@@ -3524,6 +3548,8 @@ mixin _PlaybackCalls on _WaxDeckTransport implements PlaybackApi {
       'voiceBoostDefault': ?voiceBoostDefault,
       'maxBitrateKbps': ?maxBitrateKbps,
       'hls': ?hls,
+      'trimStartMs': ?trimStartMs,
+      'trimEndMs': ?trimEndMs,
     },
   );
 
@@ -3535,6 +3561,8 @@ mixin _PlaybackCalls on _WaxDeckTransport implements PlaybackApi {
     bool? voiceBoostDefault,
     int? maxBitrateKbps,
     bool? hls,
+    int? trimStartMs,
+    int? trimEndMs,
   }) => _guard(() async {
     final response = await _getPlayInfo(
       pid,
@@ -3543,6 +3571,8 @@ mixin _PlaybackCalls on _WaxDeckTransport implements PlaybackApi {
       voiceBoostDefault: voiceBoostDefault,
       maxBitrateKbps: maxBitrateKbps,
       hls: hls,
+      trimStartMs: trimStartMs,
+      trimEndMs: trimEndMs,
     );
     return _decode(
       response,
@@ -3823,22 +3853,25 @@ mixin _PlaybackCalls on _WaxDeckTransport implements PlaybackApi {
   Future<Response<Object?>> _getWaveform(
     String pid, {
     int? partIndex,
-    String? span = 'part',
+    WaveformSpan? span = WaveformSpan.part,
     String? ifNoneMatch,
-    CancelToken? cancelToken,
-    ProgressCallback? onSendProgress,
-    bool Function(int?)? validateStatus,
-    Map<String, Object?>? extra,
   }) => _send(
     'GET',
     '/items/${Uri.encodeComponent(pid)}/waveform',
-    query: {'partIndex': ?partIndex, 'span': ?span},
+    query: {'partIndex': ?partIndex, 'span': ?span?.wireName},
     headers: {'If-None-Match': ?ifNoneMatch},
-    extra: extra,
-    cancelToken: cancelToken,
-    onSendProgress: onSendProgress,
-    validateStatus: validateStatus,
   );
+
+  @override
+  Future<Waveform> getWaveform(String pid, {WaveformSpan? span}) =>
+      _guard(() async {
+        final response = await _getWaveform(pid, span: span);
+        return _decode(
+          response,
+          'getWaveform',
+          (v, at) => decodeWaveform(wireObject(v, at), _wire),
+        );
+      });
 
   Future<Response<Object?>> _listPlayStates({required PlayStateQuery body}) =>
       _send(

@@ -67,7 +67,8 @@ paths:
         changes back. Episodes accept `positionMs`
         for copy-link-at-timestamp. `allowDownload` additionally
         offers the original file and requires the caller's own
-        download permission. Episodes of private shows (the show
+        download permission; a trimmed track plays its trim through the
+        link and downloads whole. Episodes of private shows (the show
         schema says what makes one) refuse with `forbidden`: a
         capability URL must not leak paid content, and a list's
         episodes of such shows are left out of it. An episode the server has not fetched still

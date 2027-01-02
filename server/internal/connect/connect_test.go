@@ -127,6 +127,9 @@ type fakeResolver struct {
 	books map[string][]int64
 	// refuses holds why the device plays one of them not at all.
 	refuses map[string]error
+	// trims holds where in its file each trimmed track starts, for a device
+	// sent the files whole.
+	trims map[string]int64
 
 	mu      sync.Mutex
 	targets []EndpointTarget
@@ -152,7 +155,9 @@ func (r *fakeResolver) StreamItems(_ context.Context, _ string, entries []QueueE
 	for i, e := range entries {
 		parts := r.books[e.PID]
 		if len(parts) == 0 {
-			out = append(out, MediaItem{PID: e.PID, URL: base + "/media/" + e.PID, MimeType: "audio/flac", Title: e.Title, DurationMS: e.DurationMS, Entry: i, Refusal: r.refuses[e.PID]})
+			start, trimmed := r.trims[e.PID]
+			out = append(out, MediaItem{PID: e.PID, URL: base + "/media/" + e.PID, MimeType: "audio/flac", Title: e.Title, DurationMS: e.DurationMS, Entry: i,
+				PartStartMS: -start, Trimmed: trimmed, Refusal: r.refuses[e.PID]})
 			continue
 		}
 		var start int64

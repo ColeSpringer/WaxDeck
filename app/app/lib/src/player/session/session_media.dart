@@ -138,28 +138,46 @@ extension _SessionMedia on PlaybackSession {
       partIndex: info.partIndex,
       partCount: info.partCount,
       partStartMs: info.partStartMs ?? 0,
+      sought: inMediaMs > 0,
     );
   }
 
   /// Points the display timeline at what the engine now holds, in one
   /// step: the stream it was minted from ([info]; none for a timeline
-  /// member, which nothing here can mint again, or a device copy),
-  /// where a cut stream begins, the loaded media's length, and where a
-  /// part sits in its book.
+  /// member, which nothing here can mint again, or a device [copy]), where a
+  /// cut stream begins, the loaded media's length, where a part sits in its
+  /// book, and whether it was begun past its top ([sought]).
   void _moveTimeline({
     PlayInfo? info,
+    LocalPlayback? copy,
     int cutMs = 0,
     required int durationMs,
     int? partIndex,
     int? partCount,
     int partStartMs = 0,
+    bool sought = false,
   }) {
+    // No cut is seeked but one the server presents as HLS: this is the file.
+    final file =
+        info != null && info.seekable && !info.mimeType.contains('mpegurl');
     if (info == null) {
       _info = null;
       _staleAt = null;
     } else {
       _hold(info);
     }
+    _window = switch (info) {
+      PlayInfo(:final spanStartMs?, :final spanEndMs) => (
+        startMs: spanStartMs,
+        endMs: spanEndMs,
+      ),
+      _ when file => (startMs: 0, endMs: null),
+      _ => copy == null ? null : _windowOf(copy),
+    };
+    _byEstimate = copy != null
+        ? _estimatedFile.hasMatch(copy.parts.first.path)
+        : file && _estimatedTypes.contains(info.mimeType);
+    _sought = sought;
     _cutMs = cutMs;
     _loadedDurationMs = durationMs;
     _partIndex = partIndex;
@@ -537,6 +555,27 @@ extension _SessionMedia on PlaybackSession {
     }
   }
 
+  /// The stretch of its one file that [local] plays. An end of 0 is one a
+  /// record kept from before the server closed them: the file's.
+  _Window _windowOf(LocalPlayback local) => (
+    startMs: local.spanStartMs ?? 0,
+    endMs: (local.spanEndMs ?? 0) > 0 ? local.spanEndMs : null,
+  );
+
+  /// The stretch of its file that [item] plays.
+  _Window _windowIn(ItemSummary item) =>
+      (startMs: item.spanStartMs ?? 0, endMs: item.spanEndMs);
+
+  /// The stretch the loaded media plays. A stream the server cut was cut by
+  /// the item as it was, unless it has the length of [now] and not that one's:
+  /// it was asked for after the change, and before this device heard of it.
+  _Window _loadedWindow(ItemSummary now) {
+    if (_window case final window?) return window;
+    bool lasts(ItemSummary item) =>
+        (_loadedDurationMs - item.durationMs).abs() <= _lengthSlackMs;
+    return _windowIn(lasts(now) && !lasts(item) ? now : item);
+  }
+
   /// The length of [local]'s one file as the engine will play it.
   int _fileLengthMs(LocalPlayback local) {
     // A carved item's file duration is the whole rip's, and the engine
@@ -569,7 +608,11 @@ extension _SessionMedia on PlaybackSession {
           : Duration(milliseconds: local.spanEndMs!),
     );
     if (_disposed) return;
-    _moveTimeline(durationMs: _fileLengthMs(local));
+    _moveTimeline(
+      durationMs: _fileLengthMs(local),
+      copy: local,
+      sought: atMs > 0,
+    );
   }
 
   /// What the sync engine says of the server's reach, for a start that may
@@ -622,6 +665,17 @@ extension _SessionMedia on PlaybackSession {
     return port.localFor(item.pid);
   }
 }
+
+/// A stretch of a file, in milliseconds of it; no end is the file's.
+typedef _Window = ({int startMs, int? endMs});
+
+/// The files a player finds a place in by estimate, as the server serves them
+/// and as a download is named.
+const _estimatedTypes = {'audio/mpeg', 'audio/aac'};
+final _estimatedFile = RegExp(r'\.(mp3|aac)$', caseSensitive: false);
+
+/// How far apart two readings of one length can be.
+const _lengthSlackMs = 50;
 
 /// What is known of the server's reach at a start (see `_reach`).
 enum _Reach { up, unknown, out }

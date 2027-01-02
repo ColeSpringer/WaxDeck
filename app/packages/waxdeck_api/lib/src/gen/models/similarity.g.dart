@@ -144,8 +144,8 @@ class SimilarityWorkItem {
   /// The track to analyze.
   final String pid;
 
-  /// The analysis key: the audio essence, windowed for a cue-carved track.
-  /// Opaque to workers; echo it back with the vector.
+  /// The analysis key: the audio essence, windowed for a cue-carved track. A
+  /// trim does not change it. Opaque to workers; echo it back with the vector.
   final String essence;
 
   /// Origin-relative URL serving decode-ready audio (16 kHz mono, gain
@@ -160,7 +160,8 @@ class SimilarityWorkItem {
   /// for a cue-carved track, whose file is the whole rip.
   final String? localPath;
 
-  /// Track duration in milliseconds.
+  /// Length of the audio `audioUrl` serves, in milliseconds: a trimmed track's
+  /// is its whole file's.
   final int durationMs;
 
   final MediaType mediaType;

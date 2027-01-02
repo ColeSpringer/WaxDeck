@@ -619,6 +619,16 @@ abstract final class SemanticsIds {
   static const String metadataRematch = 'metadata-rematch';
   static const String metadataSave = 'metadata-save';
   static const String metadataSaveBar = 'metadata-save-bar';
+  static const String metadataTrimClear = 'metadata-trim-clear';
+  static const String metadataTrimEnd = 'metadata-trim-end';
+  static const String metadataTrimEndHandle = 'metadata-trim-end-handle';
+  static const String metadataTrimEndHere = 'metadata-trim-end-here';
+  static const String metadataTrimOpen = 'metadata-trim-open';
+  static const String metadataTrimPreviewEnd = 'metadata-trim-preview-end';
+  static const String metadataTrimPreviewStart = 'metadata-trim-preview-start';
+  static const String metadataTrimStart = 'metadata-trim-start';
+  static const String metadataTrimStartHandle = 'metadata-trim-start-handle';
+  static const String metadataTrimStartHere = 'metadata-trim-start-here';
   static const String metadataWorkbench = 'metadata-workbench';
   static const String metadataWriteback = 'metadata-writeback';
   static const String metadataWritebackWarning = 'metadata-writeback-warning';

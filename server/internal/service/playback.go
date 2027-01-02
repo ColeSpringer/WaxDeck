@@ -104,8 +104,12 @@ const (
 
 // inTrackTail reports whether a position on a track is in its tail.
 func inTrackTail(it *model.ItemView, positionMS int64) bool {
-	return it.Kind == model.KindTrack && it.DurationMS > 0 &&
-		positionMS >= it.DurationMS-min(trackTail.Milliseconds(), it.DurationMS/trackTailDivisor)
+	return it.Kind == model.KindTrack && it.DurationMS > 0 && positionMS >= it.DurationMS-tailOf(it)
+}
+
+// tailOf is the length of a track's tail.
+func tailOf(it *model.ItemView) int64 {
+	return min(trackTail.Milliseconds(), it.DurationMS/trackTailDivisor)
 }
 
 // placeAt is the place kept for a position reached: none in a track's
@@ -116,6 +120,18 @@ func placeAt(it *model.ItemView, positionMS int64) int64 {
 		return 0
 	}
 	return positionMS
+}
+
+// placeThen is placeAt for a place recorded a while ago. One well past the
+// end of a trimmed track was reached before it was trimmed so, by the clock
+// of then, which the catalog turns into the track's own.
+func placeThen(it *model.ItemView, positionMS int64) int64 {
+	if it.Trimmed && positionMS > it.DurationMS+tailOf(it) {
+		whole := *it
+		whole.DurationMS = it.FileDurationMS
+		it = &whole
+	}
+	return placeAt(it, positionMS)
 }
 
 // PlayState returns the calling user's state for one item. Items never
@@ -325,6 +341,9 @@ func (l *Playback) checkpointLocked(ctx context.Context, uc *UserCtx, it *model.
 		return false, nil
 	}
 	positionMS := placeAt(it, reachedMS)
+	if w.recordedAt != nil {
+		positionMS = placeThen(it, reachedMS)
+	}
 	stampNS := time.Now().UnixNano()
 	// A replay's catalog writes land at the time they were recorded,
 	// not now: the catalog stamps last-progress there and never moves a

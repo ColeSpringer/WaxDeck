@@ -470,6 +470,7 @@ func TestTimelineForVirtualMemberWindows(t *testing.T) {
 	res, err := b.TimelineFor(context.Background(), "us-alice", []TimelineMember{
 		{PID: "tr-whole", Src: Source{Path: path, DurationMS: 60000}},
 		{PID: "tr-carved", Src: Source{Path: path, DurationMS: 30000, Virtual: true, FromSample: 100, ToSample: 200}},
+		{PID: "tr-trimmed", Src: Source{Path: path, DurationMS: 30000, Trimmed: true, FromSample: 300}},
 	}, TimelineOptions{})
 	if err != nil {
 		t.Fatalf("windowed virtual member refused: %v", err)
@@ -477,15 +478,19 @@ func TestTimelineForVirtualMemberWindows(t *testing.T) {
 	if res.JobPID != "" {
 		t.Fatal("unexpected job")
 	}
-	if len(gotSrcs) != 2 {
-		t.Fatalf("mint saw %d srcs, want 2", len(gotSrcs))
+	if len(gotSrcs) != 3 {
+		t.Fatalf("mint saw %d srcs, want 3", len(gotSrcs))
 	}
-	// The whole file carries no window; the carved track carries [100, 200).
+	// The whole file carries no window; the carved track carries [100, 200)
+	// and the trimmed one its start, to the file's end.
 	if gotSrcs[0].From != 0 || gotSrcs[0].To != 0 {
 		t.Fatalf("whole-file member windowed: %+v", gotSrcs[0])
 	}
 	if gotSrcs[1].From != 100 || gotSrcs[1].To != 200 {
 		t.Fatalf("carved member window = [%d,%d), want [100,200)", gotSrcs[1].From, gotSrcs[1].To)
+	}
+	if gotSrcs[2].From != 300 || gotSrcs[2].To != 0 {
+		t.Fatalf("trimmed member window = [%d,%d), want [300,0)", gotSrcs[2].From, gotSrcs[2].To)
 	}
 }
 

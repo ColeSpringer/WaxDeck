@@ -284,6 +284,12 @@ final audioEngineProvider = Provider<AudioEnginePort>((ref) {
   return engine;
 });
 
+/// Makes a player for a few seconds beside [audioEngineProvider]'s, which
+/// keeps its item. Whoever makes one disposes it.
+final sideEngineProvider = Provider<AudioEnginePort Function()>(
+  (_) => JustAudioEngine.new,
+);
+
 /// The app's handle on the OS media session's extra control.
 ///
 /// Bound by `initMediaSession` where the platform registers one, and a

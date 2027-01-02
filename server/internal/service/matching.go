@@ -2171,26 +2171,31 @@ func storedTracks(docs []reviewTrackDoc) []match.Track {
 // matchTracks converts stored track docs to engine input, computing
 // fingerprints for real files when the fingerprint binary is present.
 // A track carved from a rip has none, whatever its entry stored: the
-// file's opening audio is another track's.
+// file's opening audio is another track's. A trimmed one's is of its whole
+// file, and goes with that file's length.
 func (l *Ingest) matchTracks(ctx context.Context, docs []reviewTrackDoc) ([]match.Track, error) {
-	carved, err := l.carvedTracks(ctx, docs)
+	items, err := l.docItems(ctx, docs)
 	if err != nil {
 		return nil, err
 	}
 	out := storedTracks(docs)
 	for i, d := range docs {
-		if t := &out[i]; carved[d.PID] {
+		t, it, fileMS := &out[i], items[d.PID], d.DurationMS
+		if it != nil && it.Trimmed {
+			fileMS = it.FileDurationMS
+			t.FileDurationSec = float64(fileMS) / 1000
+		}
+		if it != nil && it.Virtual {
 			t.Fingerprint = ""
 		} else if t.Fingerprint == "" && filepath.IsAbs(d.Path) {
-			t.Fingerprint, _, _ = l.fingerprintFile(ctx, d.Path, time.Duration(d.DurationMS)*time.Millisecond)
+			t.Fingerprint, _, _ = l.fingerprintFile(ctx, d.Path, time.Duration(fileMS)*time.Millisecond)
 		}
 	}
 	return out, nil
 }
 
-// carvedTracks is which of docs' catalog items are cut from a shared rip,
-// by pid.
-func (l *Ingest) carvedTracks(ctx context.Context, docs []reviewTrackDoc) (map[string]bool, error) {
+// docItems is docs' catalog items as they are now, by pid.
+func (l *Ingest) docItems(ctx context.Context, docs []reviewTrackDoc) (map[string]*model.ItemView, error) {
 	var pids []model.PID
 	for _, d := range docs {
 		if d.PID != "" {
@@ -2204,13 +2209,11 @@ func (l *Ingest) carvedTracks(ctx context.Context, docs []reviewTrackDoc) (map[s
 	if err != nil {
 		return nil, classify(err)
 	}
-	carved := map[string]bool{}
+	items := make(map[string]*model.ItemView, len(views))
 	for _, it := range views {
-		if it.Virtual {
-			carved[string(it.PID)] = true
-		}
+		items[string(it.PID)] = it
 	}
-	return carved, nil
+	return items, nil
 }
 
 // markUploadDates flags an acquired file's DATE as its upload's: beside an

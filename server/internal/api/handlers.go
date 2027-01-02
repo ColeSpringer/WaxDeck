@@ -743,8 +743,8 @@ const (
 	artRevalidate = service.ArtRevalidate
 	artVary       = "Cookie, Authorization"
 	// dayCacheControl is the freshness of a picture whose URL carries no
-	// version (a waveform, a station logo): a day fresh, a week stale
-	// while revalidating.
+	// version and seldom changes (a station logo): a day fresh, a week
+	// stale while revalidating.
 	dayCacheControl = "private, max-age=86400, stale-while-revalidate=604800"
 	// maxArtHeaderURL bounds the fetch URL echoed as a response header.
 	// Generous for a real cover address, well under where an
@@ -1104,6 +1104,17 @@ func (s *Server) GetPlayInfo(ctx context.Context, req GetPlayInfoRequestObject) 
 		return nil, err
 	}
 
+	// A trim not saved yet: refused before anything else, and its source
+	// stands in for the item's own on either path below.
+	var preview *flow.Source
+	if start, end := req.Params.TrimStartMs, req.Params.TrimEndMs; start != nil || end != nil {
+		src, err := s.svc.Playback.SourceTrimmedTo(ctx, uc, req.Pid, service.TrimDTO{StartMS: derefInt64(start), EndMS: derefInt64(end)})
+		if err != nil {
+			return nil, err
+		}
+		preview = &src
+	}
+
 	// Multi-file books resolve one part per call, selected by the
 	// book-timeline position.
 	var positionMS int64
@@ -1126,7 +1137,7 @@ func (s *Server) GetPlayInfo(ctx context.Context, req GetPlayInfoRequestObject) 
 	}
 
 	if !s.bridge.Up() {
-		return s.directPlayInfo(ctx, uc, p, req.Pid, part)
+		return s.directPlayInfo(ctx, uc, p, req.Pid, part, preview)
 	}
 
 	// Resolved at mint time: an explicit parameter, else the caller's
@@ -1137,16 +1148,23 @@ func (s *Server) GetPlayInfo(ctx context.Context, req GetPlayInfoRequestObject) 
 	// inside the resolved part; the bridge clamps it to the part's end. A
 	// caller that plays HLS is handed such a stream as a presentation it
 	// seeks itself instead, where the engine renders one.
-	info, err := s.bridge.PlayInfoFor(ctx, uc.ID, req.Pid, flow.PlayOptions{
+	opts := flow.PlayOptions{
 		Cred:           sessionCred(p),
 		FilePID:        part.FilePID,
 		VoiceBoost:     boost,
 		MaxBitrateKbps: maxKbps,
 		StartMS:        max(positionMS-part.StartMS, 0),
 		HLS:            derefBool(req.Params.Hls),
-	})
+		PlaysSpan:      true,
+	}
+	var info flow.PlayInfo
+	if preview != nil {
+		info, err = s.bridge.PlayInfoForSource(ctx, uc.ID, req.Pid, *preview, opts)
+	} else {
+		info, err = s.bridge.PlayInfoFor(ctx, uc.ID, req.Pid, opts)
+	}
 	if errors.Is(err, flow.ErrEngineDown) {
-		return s.directPlayInfo(ctx, uc, p, req.Pid, part)
+		return s.directPlayInfo(ctx, uc, p, req.Pid, part, preview)
 	}
 	if err != nil {
 		if out, ok := s.enclosurePlayInfo(ctx, uc.ID, sessionCred(p), req.Pid, err); ok {
@@ -1172,6 +1190,9 @@ func (s *Server) GetPlayInfo(ctx context.Context, req GetPlayInfoRequestObject) 
 	if info.StartOffsetMS > 0 {
 		out.StartOffsetMs = &info.StartOffsetMS
 	}
+	if info.HasSpan {
+		out.SpanStartMs, out.SpanEndMs = &info.SpanStartMS, &info.SpanEndMS
+	}
 	if part.MultiPart {
 		out.PartIndex = &part.Index
 		out.PartCount = &part.Count
@@ -1184,8 +1205,9 @@ func (s *Server) GetPlayInfo(ctx context.Context, req GetPlayInfoRequestObject) 
 // through the same token-authenticated endpoint downloads use: what a
 // server without the streaming engine always serves, and one whose
 // engine is away serves until it answers. Span items ride whole with the
-// window in the response; DSP (voice boost) is simply unavailable.
-func (s *Server) directPlayInfo(ctx context.Context, uc *service.UserCtx, p *auth.Principal, pid string, part service.PlayPart) (GetPlayInfoResponseObject, error) {
+// window in the response, preview's where there is one; DSP (voice boost)
+// is simply unavailable.
+func (s *Server) directPlayInfo(ctx context.Context, uc *service.UserCtx, p *auth.Principal, pid string, part service.PlayPart, preview *flow.Source) (GetPlayInfoResponseObject, error) {
 	if s.media == nil {
 		return nil, errStreamingUnavailable
 	}
@@ -1195,6 +1217,10 @@ func (s *Server) directPlayInfo(ctx context.Context, uc *service.UserCtx, p *aut
 			return out, nil
 		}
 		return nil, err
+	}
+	if preview != nil {
+		res.DurationMS, res.HasSpan = preview.DurationMS, preview.Trimmed
+		res.SpanStartMS, res.SpanEndMS = preview.StartMS, preview.EndMS
 	}
 	token, exp := s.media.MintFor(auth.MediaClaims{
 		User: p.User.ID, Cred: sessionCred(p), Purpose: auth.PurposeStream, PID: pid,
@@ -1382,6 +1408,9 @@ func summaryJSON(it service.ItemSummary) ItemSummary {
 		DurationMs: it.DurationMS,
 		ArtUrl:     artURL(it.PID, it.ArtHash),
 	}
+	if it.Virtual || it.Trimmed {
+		s.SpanStartMs, s.SpanEndMs = new(it.SpanStartMS), new(it.SpanEndMS)
+	}
 	if it.Artist != "" {
 		s.Artist = new(it.Artist)
 	}
@@ -1428,6 +1457,9 @@ func (s *Server) itemJSON(d service.ItemDetail) Item {
 		Title:      d.Title,
 		DurationMs: d.DurationMS,
 		ArtUrl:     artURL(d.PID, d.ArtHash),
+	}
+	if d.Virtual || d.Trimmed {
+		it.SpanStartMs, it.SpanEndMs = new(d.SpanStartMS), new(d.SpanEndMS)
 	}
 	if d.Artist != "" {
 		it.Artist = new(d.Artist)

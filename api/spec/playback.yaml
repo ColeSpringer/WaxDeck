@@ -27,18 +27,25 @@ paths:
         keeps playing an original through the download endpoint, and
         answers `feature-unavailable` (`params.feature`
         `streaming-engine`, with `Retry-After`) only for a stream the
-        engine alone makes: a carved window, voice boost, a format or a
-        bitrate, which a re-request mints as the original. The url
+        engine alone makes: the cut of a carved or trimmed track, voice
+        boost, a format or a bitrate, which a re-request mints as the
+        original. The url
         dies with the session that asked for it. A capped account's
         transcoded stream is never wider than its ceiling, whether or
         not the request carries `maxBitrateKbps` (an original played
         directly is the file itself), and the stream
-        parameters are part of the url's credential. An
-        item carved out of a larger file additionally carries
-        `spanStartMs`/`spanEndMs` and the client plays only that
-        window; a client that does not implement the window MUST
+        parameters are part of the url's credential. A url that serves
+        a file whole for an item that plays a stretch of it
+        comes with `spanStartMs`/`spanEndMs` and the client plays only
+        that window; a client that does not implement the window MUST
         treat a span-bearing response as unplayable rather than play
-        the served audio whole. A multi-file audiobook resolves one
+        the served audio whole. A trimmed track is served so wherever
+        players seek its format exactly. The engine cuts an MP3 or a
+        bare AAC stream instead, which they seek by estimate, and a
+        track carved out of a larger file; without the engine these come
+        whole with their span too. Trimming a track again, or taking
+        the trim off, changes nothing about a url already minted. A
+        multi-file audiobook resolves one
         part per call:
         pass `positionMs` (book-timeline milliseconds) to get the part
         containing that position, and read `partIndex`, `partCount`, and
@@ -46,8 +53,8 @@ paths:
         a part, re-request play-info with the new book-timeline position.
         The response's `durationMs` is always the length of what the
         client plays: the resolved part for multi-file books, the item's
-        own window, never the backing file, for span-carved direct
-        playback, and the whole item or part for a stream cut at
+        own window, never the backing file, where the answer carries a
+        span, and the whole item or part for a stream cut at
         `positionMs` (see `startOffsetMs`); the book total lives on the
         item summary and the book detail. Positions reported
         to play-state for multi-file books are always book-timeline
@@ -144,7 +151,7 @@ paths:
           description: >
             The caller plays HLS. A stream the server would otherwise
             serve as a live encode (a bitrate cap, voice boost, a track
-            carved from a larger file) is then that item's own HLS
+            carved from a larger file, a trimmed MP3) is then that item's own HLS
             presentation, wherever the streaming engine renders one:
             `seekable` is true, `mimeType` is an HLS playlist type, and
             the player seeks it itself, so `positionMs` cuts nothing
@@ -164,6 +171,27 @@ paths:
             absent.
           schema:
             type: boolean
+        - name: trimStartMs
+          in: query
+          description: >
+            Answer as if the track were trimmed to start here, in
+            milliseconds of its file, whatever trim it has: how an
+            editor plays one before it is saved. Given with `trimEndMs`,
+            one left out reading as 0; both 0 are the whole file. Refused as `setItemTrim` refuses
+            the same range.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: trimEndMs
+          in: query
+          description: >
+            The end that goes with `trimStartMs`, exclusive; 0 is the end
+            of the file.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
       responses:
         "200":
           description: Stream resolution for the item.
@@ -213,9 +241,10 @@ paths:
         independently of tags and location; clients key their download
         store on it, so a retag or move never forces a re-download of
         audio they already hold (the restarted transfer replaces the
-        stored file under the same key). Items carved out of a larger
-        file (CUE-backed virtual tracks) resolve to their containing
-        file plus a `spanStartMs`/`spanEndMs` playback window. When a
+        stored file under the same key). An item that plays a stretch of
+        its file, a trimmed track or one carved out of a larger file
+        (CUE-backed virtual tracks), resolves to the whole file
+        plus a `spanStartMs`/`spanEndMs` playback window. When a
         URL expires mid-download, re-request download-info and resume by
         range against the fresh URL. A download URL whose file changed
         on disk answers `stream-stale`; re-request download-info. The
@@ -735,7 +764,10 @@ paths:
         A cue-carved track answers its window of its file's envelope,
         placed by the audio the buckets were measured over: `resolution`
         is its share of the buckets, `essenceHash` names the file, and the
-        `ETag` carries the window and the decoded length placing it.
+        `ETag` carries the window and the decoded length placing it. So
+        does a trimmed track, whose window ends with the decoded audio
+        where it would run past it. `span=file` answers the whole file's
+        envelope for either.
 
         Waveforms are per audio file: for a multi-file audiobook, pass
         `partIndex` to get the envelope of one part, in that part's own
@@ -773,7 +805,8 @@ paths:
 
         A `ready` answer is content-addressed by the audio essence of
         the file being described (so a multi-file book's parts carry
-        different validators) and cacheable for a day; revalidate with
+        different validators) and by the window of a carved or trimmed
+        track, and is asked about again on every use, with
         `If-None-Match`. `pending` and `unavailable` are `no-store`,
         since both are expected to change.
       tags: [playback]
@@ -791,11 +824,13 @@ paths:
         - name: span
           in: query
           description: >
-            What the envelope covers: one part (the default), or the
-            whole item stitched across its parts.
+            What the envelope covers: one part (the default), the
+            whole item stitched across its parts, or the whole file of a
+            track that plays a stretch of it. `file` is `part` for
+            anything else.
           schema:
             type: string
-            enum: ["part", "item"]
+            enum: ["part", "item", "file"]
             default: "part"
         - name: If-None-Match
           in: header
@@ -809,16 +844,16 @@ paths:
             ETag:
               description: >
                 The described file's audio essence (a multi-file book's
-                requested part), plus a carved track's window and the decoded
-                length placing it. Present on `ready` only.
+                requested part), plus the window of a carved or trimmed track
+                and the decoded length placing it. Present on `ready` only.
               schema:
                 type: string
             Cache-Control:
               description: >
-                `private, max-age=86400, stale-while-revalidate=604800`
-                for `ready`, `no-store` otherwise. Not `immutable`: the
-                URL names a pid, not the bytes, so re-analysis under the
-                same pid has to be able to invalidate it.
+                `private, no-cache` for `ready`, `no-store` otherwise:
+                the URL names a pid, not the bytes, and a new analyze
+                pass or a trim changes the answer under it, so a kept copy
+                is asked about on every use.
               schema:
                 type: string
             Vary:
@@ -1359,8 +1394,9 @@ components:
             in both directions: each part of a multi-file audiobook
             reports its own, so a client holding the downloaded parts can
             place a book-timeline position in one of them without asking
-            the server; and an item carved out of a larger file reports
-            the containing file's duration, with `spanStartMs` and
+            the server; and an item that plays a stretch of its file, a
+            trimmed track or one carved out of a larger file, reports
+            the whole file's duration, with `spanStartMs` and
             `spanEndMs` giving the item's window inside it.
         fileName:
           type: string
@@ -1406,7 +1442,8 @@ components:
           format: int64
           description: >
             Start of the item's playback window within its single backing
-            file, in milliseconds. Present only for items carved out of a
+            file, in milliseconds, as `ItemSummary.spanStartMs` states it.
+            Present only for a trimmed track and one carved out of a
             larger file (CUE-backed virtual tracks); offline playback
             plays the window, not the whole file.
         spanEndMs:
@@ -1460,7 +1497,7 @@ components:
             Duration in milliseconds. It is the length of what the client
             plays: the resolved part for a multi-file audiobook (the
             item's own `durationMs` is the book total), the item's own
-            window for a carved track, and the whole item or part for a
+            window for a carved or trimmed track, and the whole item or part for a
             stream cut at a position (`startOffsetMs`), not the cut
             audio's remainder.
           example: 214000
@@ -1471,7 +1508,7 @@ components:
             byte-range requests, or it is an HLS presentation (see
             `hls`), whose player fetches the segment a seek lands in.
             False for a live encode (a bitrate cap, voice boost, a track
-            carved from a larger file): such a stream is positioned by
+            carved from a larger file, a trimmed MP3): such a stream is positioned by
             requesting play-info again with `positionMs`, never by
             seeking the media past what it has buffered. Best effort for
             an unfetched podcast episode served
@@ -1541,9 +1578,10 @@ components:
           description: >
             Present exactly with `spanEndMs`, and only when the url
             serves the item's whole backing file while the item is a
-            window into it (direct playback of a track carved from a
-            larger rip, on a server running without the streaming
-            engine): the client must play only the
+            window into it (a trimmed track in a format players seek
+            exactly, or while no streaming engine answers any trimmed
+            track and one carved from a larger rip): the client must play
+            only the
             [`spanStartMs`, `spanEndMs`) window of the served audio.
             Absent whenever the server cuts the stream itself.
             `durationMs` remains the item's own duration, never the
@@ -1657,8 +1695,8 @@ components:
           type: integer
           description: >
             How many buckets `peaks` carries (`ready` only): 1000 per
-            file today, a carved track's share of its file's; read it
-            rather than assuming.
+            file today, the share of its file's for a carved or trimmed
+            track; read it rather than assuming.
           example: 1000
         essenceHash:
           type: string

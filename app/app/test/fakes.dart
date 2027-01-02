@@ -13,6 +13,7 @@ import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart';
 
+import 'fakes/models.dart';
 import 'fakes/admin_fake.dart';
 import 'fakes/auth_fake.dart';
 import 'fakes/books_fake.dart';
@@ -348,6 +349,26 @@ LocalPlayback testLocal(
   spanStartMs: spanStartMs,
   spanEndMs: spanEndMs,
 );
+
+/// Trims the track [pid] to [span] of its file on the server, null for the
+/// whole [fileMs] again. Its stream is the file with the span, or with [cut]
+/// the engine's cut of it.
+void trimOnServer(
+  FakeRepository repo,
+  String pid,
+  (int, int)? span, {
+  bool cut = false,
+  int fileMs = 214000,
+}) {
+  final at = repo.libraryItems.indexWhere((i) => i.pid == pid);
+  final item = testItem(pid, durationMs: fileMs, span: span);
+  repo.libraryItems[at] = item;
+  repo.playInfoDurations[pid] = item.durationMs;
+  repo.playInfoSpans.remove(pid);
+  if (span != null && !cut) {
+    repo.playInfoSpans[pid] = (startMs: span.$1, endMs: span.$2);
+  }
+}
 
 /// A multi-part book "on disk": equal parts of [partMs] each, named after
 /// their index.

@@ -22,8 +22,8 @@ type DownloadFile struct {
 	// DurationMS is this file's own duration, zero when the catalog does
 	// not know it. It is what lets an offline client place a
 	// book-timeline position in one part of a multi-file audiobook
-	// without the server; for a carved item it is the containing file's,
-	// and the span is the item's window inside it.
+	// without the server; for an item that plays a stretch of its file it
+	// is the whole file's, and the span is the item's window inside it.
 	DurationMS  int64
 	EssenceHash string
 	// ETag validates the exact file bytes (size plus mtime, which the
@@ -38,6 +38,8 @@ type DownloadResolution struct {
 	SpanStartMS int64
 	SpanEndMS   int64
 	HasSpan     bool
+	// Carved says the one file is a rip other tracks are cut from too.
+	Carved bool
 }
 
 // DownloadInfo resolves the caller-visible item's original files for
@@ -118,17 +120,21 @@ func (l *Playback) downloadResolution(ctx context.Context, it *model.ItemView) (
 	if err != nil {
 		return out, err
 	}
-	out.Files = []DownloadFile{df}
-	if it.Virtual {
+	out.Files, out.Carved = []DownloadFile{df}, it.Virtual
+	if playsSpan(it) {
 		out.HasSpan = true
 		out.SpanStartMS, out.SpanEndMS = spanWindow(it)
 	}
 	return out, nil
 }
 
-// spanWindow reports a carved item's playback window with the sheet's
-// open-ended last track closed by the item's own duration; the wire
-// contracts promise a closed window, never the upstream 0 sentinel.
+// playsSpan reports whether an item plays a stretch of its file: a track a
+// cue sheet carves out of a rip, or one somebody trimmed.
+func playsSpan(it *model.ItemView) bool { return it.Virtual || it.Trimmed }
+
+// spanWindow reports such an item's playback window, an open end closed
+// by the item's own duration; the wire contracts promise a closed window,
+// never the upstream 0 sentinel.
 func spanWindow(it *model.ItemView) (startMS, endMS int64) {
 	endMS = it.EndMS
 	if endMS == 0 {

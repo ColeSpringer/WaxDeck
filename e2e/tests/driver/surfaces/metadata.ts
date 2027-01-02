@@ -44,6 +44,35 @@ export class Metadata extends Surface {
     return this.ctx.page.locator(sem(SemanticsIds.metadataField(name)));
   }
 
+  /// Cold-load the editor of one item.
+  async openEditor(pid: string): Promise<void> {
+    await this.ctx.page.goto(`/metadata/${pid}`);
+    await loaded(this.ctx.page);
+    await this.editor().waitFor({ timeout: T.nav });
+  }
+
+  /// The button that opens the Start and end section of a track that plays
+  /// its whole file.
+  trimOpen(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.metadataTrimOpen));
+  }
+
+  trimStart(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.metadataTrimStart));
+  }
+
+  trimEnd(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.metadataTrimEnd));
+  }
+
+  trimClear(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.metadataTrimClear));
+  }
+
+  save(): Locator {
+    return this.ctx.page.locator(sem(SemanticsIds.metadataSave));
+  }
+
   /// The editor's fetch button, which previews before anything lands.
   enrichButton(): Locator {
     return this.ctx.page.locator(sem(SemanticsIds.metadataEnrich));

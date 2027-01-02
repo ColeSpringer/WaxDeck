@@ -19,6 +19,8 @@ class ComponentsPage extends StatefulWidget {
 class _ComponentsPageState extends State<ComponentsPage> {
   bool _starred = false;
   Duration _position = const Duration(minutes: 2, seconds: 41);
+  Duration _trimStart = const Duration(seconds: 12);
+  Duration _trimEnd = const Duration(minutes: 3, seconds: 46);
   String _destination = 'Home';
   bool _sidebarCollapsed = false;
   String _filter = 'all';
@@ -524,7 +526,7 @@ class _ComponentsPageState extends State<ComponentsPage> {
         ),
         const SizedBox(height: WaxSpace.s24),
 
-        const SectionHeader(overline: 'Controls', title: 'Seek bars'),
+        const SectionHeader(overline: 'Controls', title: 'Seek and trim bars'),
         WaxSeekBar(
           position: _position,
           duration: const Duration(minutes: 4, seconds: 5),
@@ -537,6 +539,17 @@ class _ComponentsPageState extends State<ComponentsPage> {
           duration: const Duration(minutes: 4, seconds: 5),
           peaks: SampleLibrary.peaks(),
           onSeek: _seek,
+        ),
+        const SizedBox(height: WaxSpace.s12),
+        WaxTrimBar(
+          length: const Duration(minutes: 4, seconds: 5),
+          start: _trimStart,
+          end: _trimEnd,
+          startLabel: 'Start',
+          endLabel: 'End',
+          peaks: SampleLibrary.peaks(),
+          onStart: (at) => setState(() => _trimStart = at),
+          onEnd: (at) => setState(() => _trimEnd = at),
         ),
         const SizedBox(height: WaxSpace.s24),
 

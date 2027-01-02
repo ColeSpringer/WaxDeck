@@ -135,8 +135,9 @@ String explainRefusal(AppLocalizations l10n, Object error) {
   if (_invalidRequest(l10n, error) case final refined?) return refined;
   // An entry someone already decided, or one another decision still holds,
   // one whose files or songs are gone or changed, one whose song an album
-  // has, a name that is not free, and an invite that is over: the sentence
-  // names nothing, so the table words it.
+  // has, a name that is not free, an invite that is over, and a track with
+  // no file to trim or no length to trim it by: the sentence names nothing,
+  // so the table words it.
   if (error.code == 'conflict' &&
       const {
         'decided',
@@ -151,6 +152,8 @@ String explainRefusal(AppLocalizations l10n, Object error) {
         'username-asked-for',
         'invite-revoked',
         'invite-used',
+        'trim-no-file',
+        'trim-unmeasured',
       }.contains(error.params?['reason'])) {
     return _conflict(l10n, error)!;
   }
@@ -280,6 +283,11 @@ String? _invalidRequest(AppLocalizations l, WaxDeckApiException e) =>
         'detach-own-tags' => l.errorDetachOwnTags,
         'detach-strip-owed' => l.errorDetachStripOwed,
         'detach-unmoved' => l.errorDetachUnmoved,
+        'trim-book' => l.errorTrimBook,
+        'trim-cue-track' => l.errorTrimCueTrack,
+        'trim-empty' => l.errorTrimEmpty,
+        'trim-episode' => l.errorTrimEpisode,
+        'trim-outside' => l.errorTrimOutside,
         _ => null,
       };
 
@@ -325,6 +333,8 @@ String? _conflict(AppLocalizations l, WaxDeckApiException e) {
     'username-asked-for' => l.errorUsernameAskedFor,
     'invite-revoked' => l.errorInviteRevoked,
     'invite-used' => l.errorInviteUsedUp,
+    'trim-no-file' => l.errorTrimNoFile,
+    'trim-unmeasured' => l.errorTrimUnmeasured,
     'task-running' => l.errorToolTaskRunning,
     'task-parked' => l.errorToolTaskParked,
     'library-unreachable' => l.errorLibraryUnreachable(p['library'] ?? ''),

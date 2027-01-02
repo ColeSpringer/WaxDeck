@@ -86,6 +86,7 @@ extension _SessionRecovery on PlaybackSession {
             await _loadAt(0);
           } else {
             await engine.seek(_inMedia(0));
+            _sought = false;
           }
           await _waitOut(after);
         },

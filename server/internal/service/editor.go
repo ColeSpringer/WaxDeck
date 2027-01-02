@@ -180,6 +180,10 @@ type ItemMetadataDTO struct {
 	PID        string
 	MediaType  string
 	DurationMS int64
+	// FileDurationMS is the length of a track's whole file, and Trim the
+	// stretch of it a trimmed track plays, nil for any other item.
+	FileDurationMS int64
+	Trim           *TrimDTO
 	// SourceType is how the item arrived: its recorded origin's type, else
 	// its show's for an episode, else local.
 	SourceType      string

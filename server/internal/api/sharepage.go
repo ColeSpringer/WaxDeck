@@ -110,7 +110,7 @@ func (s *Server) ServeSharePage(w http.ResponseWriter, r *http.Request) {
 		blob, err := s.svc.Reads.PublicArt(r.Context(), pub.ArtItemPID, shareArtSize)
 		art = err == nil && !artTooBigForSize(blob)
 	}
-	page := newSharePage(pub, loc, "/s/"+url.PathEscape(r.PathValue("token")), art, s.publicBase)
+	page := newSharePage(pub, loc, "/s/"+url.PathEscape(r.PathValue("token")), art, s.publicBase, s.engineCuts(r.Context(), pub))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy",
 		"default-src 'none'; media-src 'self'; img-src 'self'; style-src 'unsafe-inline'")
@@ -147,9 +147,26 @@ type sharePageRow struct {
 	Playable  bool
 }
 
+// engineCuts answers the trimmed members of a share the engine is to cut, by
+// pid: those a browser cannot play a stretch of exactly.
+func (s *Server) engineCuts(ctx context.Context, pub *service.SharePublic) map[string]bool {
+	cuts := map[string]bool{}
+	if !s.bridge.Up() {
+		return cuts
+	}
+	for _, it := range pub.Items {
+		if !it.Trimmed {
+			continue
+		}
+		src, err := s.svc.Playback.StreamSource(ctx, it.PID, "")
+		cuts[it.PID] = err == nil && !flow.SeeksExactly(src) && s.bridge.Maps(src.Path)
+	}
+	return cuts
+}
+
 // newSharePage lays out a resolved share; art reports whether its cover
-// resolved.
-func newSharePage(pub *service.SharePublic, loc *pagetext.Strings, base string, art bool, publicBase string) sharePage {
+// resolved, and cuts is engineCuts.
+func newSharePage(pub *service.SharePublic, loc *pagetext.Strings, base string, art bool, publicBase string, cuts map[string]bool) sharePage {
 	page := sharePage{
 		Lang:     loc.Lang,
 		T:        loc,
@@ -175,10 +192,16 @@ func newSharePage(pub *service.SharePublic, loc *pagetext.Strings, base string, 
 	}
 	for i, it := range pub.Items {
 		streamURL := base + "/stream?i=" + strconv.Itoa(i)
-		if i == 0 && pub.Share.PositionMs > 0 {
+		switch {
+		case i == 0 && pub.Share.PositionMs > 0:
 			// A media fragment starts playback at the shared timestamp
 			// without a line of script.
 			streamURL += "#t=" + strconv.FormatInt(pub.Share.PositionMs/1000, 10)
+		case cuts[it.PID]:
+			streamURL += "&" + flow.ShareCutKey + "=1"
+		case it.Trimmed:
+			// So does it play the stretch of the file a trim leaves.
+			streamURL += "#t=" + fragmentSeconds(it.SpanStartMS) + "," + fragmentSeconds(it.SpanEndMS)
 		}
 		page.Rows = append(page.Rows, sharePageRow{
 			Index:     i,
@@ -190,6 +213,10 @@ func newSharePage(pub *service.SharePublic, loc *pagetext.Strings, base string, 
 		})
 	}
 	return page
+}
+
+func fragmentSeconds(ms int64) string {
+	return strconv.FormatFloat(float64(ms)/1000, 'f', -1, 64)
 }
 
 func formatShareDuration(ms int64) string {
@@ -269,9 +296,11 @@ func (s *Server) ServeShareStream(w http.ResponseWriter, r *http.Request) {
 	// original file, and for a virtual track that is the whole backing
 	// rip: far more audio than the owner shared. Refuse rather than
 	// over-serve (the same posture as direct playback, which refuses
-	// span-carved tracks it cannot cut). An engine that is configured
-	// and away is a wait, said with when to come back.
-	if it.Virtual {
+	// span-carved tracks it cannot cut). A trimmed track's player that
+	// asks for the engine's cut would play the file from its top. An
+	// engine that is configured and away is a wait, said with when to
+	// come back.
+	if it.Virtual || it.Trimmed && r.URL.Query().Has(flow.ShareCutKey) {
 		if s.bridge.Up() && s.shareCarvedNameRefused(r, it.PID) {
 			// The engine is up and never takes this track's library, so no
 			// wait helps.

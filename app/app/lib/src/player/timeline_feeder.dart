@@ -64,6 +64,18 @@ class _Minted {
         rest.every((id) => fadesOutMs(id) == other.fadesOutMs(id));
   }
 
+  /// Whether [without] took an entry out.
+  bool get holdsOutdated => queueIds.contains('');
+
+  /// The same rendering, holding none of the entries [gone] any more.
+  _Minted without(Set<String> gone) => _Minted(
+    media,
+    [for (final id in queueIds) gone.contains(id) ? '' : id],
+    pid,
+    server,
+    fade,
+  );
+
   /// The same rendering, for a listener who now asks for a fade of [seconds].
   _Minted askedFor(double seconds) =>
       _Minted(media, queueIds, pid, server, seconds);
@@ -169,9 +181,11 @@ class TimelineFeeder {
 
   Timer? _retry;
 
-  /// The mints that are out. A replacement waits for them; what is to play
-  /// now does not, and makes them stale ([_starts]).
-  int _minting = 0;
+  /// The mints that are out, each with the entries [outdate] named since it
+  /// was asked for, which the server renders by what it knew then. A
+  /// replacement waits for them; what is to play now does not, and makes them
+  /// stale ([_starts]).
+  final _mints = <Set<String>>[];
   int _starts = 0;
 
   /// Bumped by every teardown. A mint already awaiting cannot be
@@ -273,7 +287,15 @@ class TimelineFeeder {
       _forgetRemint();
       return promoted;
     }
-    final minted = await _mintFrom(queue(), entry);
+    var minted = await _mintFrom(queue(), entry);
+    if (minted != null &&
+        minted.indexOf(entry.queueId) < 0 &&
+        generation == _generation &&
+        start == _starts) {
+      // Given another stretch of its file while this start waited for it.
+      _replace(minted, _loaded);
+      minted = await _mintFrom(queue(), entry);
+    }
     if (minted == null) {
       // Of the old seams, where there is no other.
       return start == _starts ? _slotIn(_loaded, entry, start: true) : null;
@@ -477,6 +499,22 @@ class TimelineFeeder {
     }
     final left = Duration(milliseconds: minted.media.seamMs(0)) - at.position;
     return left > lead && (seamAhead?.left ?? left) > lead;
+  }
+
+  /// The entries of [pid] play another stretch of their file than they were
+  /// rendered with: nothing held has them any more, as if the queue had been
+  /// edited there. One that plays is minted anew as its session asks.
+  void outdate(String pid) {
+    final gone = {
+      for (final entry in queue().entries)
+        if (entry.pid == pid) entry.queueId,
+    };
+    _loaded = _loaded?.without(gone);
+    _pending = _pending?.without(gone);
+    for (final outdated in _mints) {
+      outdated.addAll(gone);
+    }
+    _wanted = null;
   }
 
   /// How long the track before the one playing is still heard, fading out.
@@ -867,7 +905,8 @@ class TimelineFeeder {
   Future<_Minted?> _mintFrom(QueueState queue, QueueEntry entry) async {
     final start = queue.entries.indexWhere((e) => e.queueId == entry.queueId);
     if (start < 0) return null;
-    _minting++;
+    final outdated = <String>{};
+    _mints.add(outdated);
     final generation = _generation;
     try {
       final run = await _musicRun(queue, start);
@@ -927,7 +966,7 @@ class TimelineFeeder {
         tl.pid,
         server,
         fade,
-      );
+      ).without(outdated);
     } on WaxDeckApiException catch (e) {
       _handleMintRefusal(e, cleared: generation != _generation);
       return null;
@@ -937,7 +976,7 @@ class TimelineFeeder {
       debugPrint('timeline mint failed: $error');
       return null;
     } finally {
-      _minting--;
+      _mints.remove(outdated);
     }
   }
 
@@ -986,7 +1025,7 @@ class TimelineFeeder {
       // One at a time, and the one out may be of what this replaces. What
       // takes over at once would cut off a track still fading out, which it is
       // for as long as it is paused there.
-      if (_minting > 0 || fadeLeft > Duration.zero) {
+      if (_mints.isNotEmpty || fadeLeft > Duration.zero) {
         _scheduleRemint();
         return;
       }
@@ -1026,7 +1065,7 @@ class TimelineFeeder {
         // own nothing else asks, and only after an edit is the answer another.
         _replace(minted, _loaded);
         _chosen = _chosen && next != queue.nextEntry?.queueId;
-        if (_chosen) _scheduleRemint();
+        if (_chosen || minted.holdsOutdated) _scheduleRemint();
         return;
       }
       final loaded = _loaded;

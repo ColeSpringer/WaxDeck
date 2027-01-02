@@ -1,6 +1,7 @@
 package match
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sort"
@@ -558,7 +559,7 @@ func (e *Engine) fingerprintConsensus(ctx context.Context, unit Unit) ([]string,
 			break
 		}
 		voters++
-		hits, err := e.source.LookupFingerprint(ctx, Fingerprint{Value: t.Fingerprint, DurationSec: int(t.DurationSec + 0.5)})
+		hits, err := e.source.LookupFingerprint(ctx, Fingerprint{Value: t.Fingerprint, DurationSec: int(cmp.Or(t.FileDurationSec, t.DurationSec) + 0.5)})
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err

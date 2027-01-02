@@ -263,6 +263,7 @@ enum MetadataCommitPartKind {
   tagSet('tagSet'),
   tagRemove('tagRemove'),
   releaseStatus('releaseStatus'),
+  trim('trim'),
   unknown('unknown');
 
   const MetadataCommitPartKind(this.wireName);
@@ -526,5 +527,27 @@ enum UploadGrouping {
       if (value.wireName == wire) return value;
     }
     return auto;
+  }
+}
+
+/// What the envelope covers: one part (the default), the whole item stitched
+/// across its parts, or the whole file of a track that plays a stretch of it.
+/// `file` is `part` for anything else.
+enum WaveformSpan {
+  part('part'),
+  item('item'),
+  file('file');
+
+  const WaveformSpan(this.wireName);
+
+  /// The value as the wire spells it.
+  final String wireName;
+
+  /// The member [wire] spells, or null for one this build does not know.
+  static WaveformSpan? fromWire(String? wire) {
+    for (final value in values) {
+      if (value.wireName == wire) return value;
+    }
+    return null;
   }
 }

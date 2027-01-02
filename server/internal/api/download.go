@@ -135,7 +135,8 @@ type downloadSources interface {
 // be the engine's cut and this route would hand over the whole file.
 // Without the engine a window plays directly, whole with its span, and
 // so does one in a library the bridge does not map, for which no engine
-// token is ever minted.
+// token is ever minted. A trimmed track's file is its own, and a token for
+// the engine's cut of it says so (tw).
 func (s *Server) streamOpensDownload(src flow.Source, bound url.Values) bool {
 	return flow.OriginalBytes(bound, src) && (!src.Virtual || !s.bridge.Up() || !s.bridge.Maps(src.Path))
 }

@@ -684,3 +684,37 @@ func TestServeStreamAsksTheGate(t *testing.T) {
 		t.Errorf("refused fetches reached the engine %d times", reached-1)
 	}
 }
+
+// A share's player asks for the cut of a trimmed track or for its file, and the
+// analysis worker is sent the file, whose audio its answer is kept by.
+func TestATrimmedTrackIsCutOnlyWhereItIsAskedFor(t *testing.T) {
+	t.Parallel()
+	var engine sidecar
+	b := newTestBridge(t, engine.serve, cutSource(t, "song.mp3", Source{
+		Codec: "mp3", Container: "mp3", SampleRate: 44100, FileDurationMS: 5000,
+		Trimmed: true, FromSample: 44100, ToSample: 88200, StartMS: 1000, EndMS: 2000, DurationMS: 1000,
+	}))
+	for name, c := range map[string]struct {
+		serve  func(http.ResponseWriter, *http.Request)
+		url    string
+		format string
+		from   string
+	}{
+		"a share's file": {func(w http.ResponseWriter, r *http.Request) { b.ServeShareStream(w, r, "tr-X", "us-1") },
+			"/s/x/stream?i=0", "auto", ""},
+		"a share's cut": {func(w http.ResponseWriter, r *http.Request) { b.ServeShareStream(w, r, "tr-X", "us-1") },
+			"/s/x/stream?i=0&cut=1", "opus", "44100"},
+		"the worker's audio": {func(w http.ResponseWriter, r *http.Request) { b.ServeAnalysisAudio(w, r, "tr-X") },
+			"/media/analysis/tr-X", "wav", ""},
+	} {
+		engine.got = nil
+		rec := httptest.NewRecorder()
+		c.serve(rec, httptest.NewRequest("GET", c.url, nil))
+		if rec.Code != http.StatusOK || len(engine.got) != 1 {
+			t.Fatalf("%s = %d: %s", name, rec.Code, rec.Body.String())
+		}
+		if got := engine.got[0]; got.Get("format") != c.format || got.Get("from") != c.from || got.Has("to") != (c.from != "") {
+			t.Errorf("%s reached the engine as %v, want %s from %q", name, got, c.format, c.from)
+		}
+	}
+}

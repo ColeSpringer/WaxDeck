@@ -628,14 +628,6 @@ func (s *Server) GetSkipMap(ctx context.Context, req GetSkipMapRequestObject) (G
 	return GetSkipMap200JSONResponse(out), nil
 }
 
-// waveformCacheControl is a ready waveform's freshness: peaks are
-// deterministic per audio essence, but the URL names a pid rather than
-// the bytes (so re-analysis under the same pid must be able to
-// invalidate), and the answer follows the item's visibility (so a shared
-// browser must not serve one account from another's copy). Neither
-// `public` nor `immutable`, for those two reasons in that order.
-const waveformCacheControl = dayCacheControl
-
 func (s *Server) GetWaveform(ctx context.Context, req GetWaveformRequestObject) (GetWaveformResponseObject, error) {
 	uc := userCtx(ctx)
 	partIndex := 0
@@ -644,15 +636,18 @@ func (s *Server) GetWaveform(ctx context.Context, req GetWaveformRequestObject) 
 	}
 	// The whole-item span ignores partIndex by contract: a book's
 	// timeline is the book, and naming a part inside it names nothing.
-	wholeItem := req.Params.Span != nil && *req.Params.Span == GetWaveformParamsSpanItem
+	span := GetWaveformParamsSpanPart
+	if req.Params.Span != nil {
+		span = *req.Params.Span
+	}
 	var (
 		wf  service.WaveformResult
 		err error
 	)
-	if wholeItem {
+	if span == GetWaveformParamsSpanItem {
 		wf, err = s.svc.Playback.WaveformForItem(ctx, uc, req.Pid)
 	} else {
-		wf, err = s.svc.Playback.WaveformFor(ctx, uc, req.Pid, partIndex)
+		wf, err = s.svc.Playback.WaveformFor(ctx, uc, req.Pid, partIndex, span == GetWaveformParamsSpanFile)
 	}
 	if err != nil {
 		kind := service.KindOf(err)
@@ -679,15 +674,17 @@ func (s *Server) GetWaveform(ctx context.Context, req GetWaveformRequestObject) 
 	// validator is the source hash scoped by the requested size. The
 	// essence alone is not enough: an analysis-version bump re-analyzes
 	// audio whose essence never changed and can rewrite both the values
-	// and the bucket count, which a client would otherwise not see for
-	// a day of freshness plus a week of stale-while-revalidate.
+	// and the bucket count.
 	tag := fmt.Sprintf("%s-%d", wf.EssenceHash, wf.Version)
 	if wf.Window != "" {
-		// Carved siblings share the file's essence and version.
+		// Every stretch of a file shares its essence and version.
 		tag += "-w" + wf.Window
 	}
 	etag := fmt.Sprintf("%q", tag)
-	cacheControl, vary := waveformCacheControl, artVary
+	// Asked about on every use: a trim or a new pass changes the answer
+	// under the one URL a pid has. Private, as it follows the item's
+	// visibility.
+	cacheControl, vary := artRevalidate, artVary
 	if req.Params.IfNoneMatch != nil && httpcache.ETagMatches(*req.Params.IfNoneMatch, etag) {
 		return GetWaveform304Response{Headers: GetWaveform304ResponseHeaders{
 			ETag:         &etag,

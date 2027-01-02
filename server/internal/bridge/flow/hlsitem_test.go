@@ -1060,6 +1060,7 @@ func TestPlayInfoSendsAChromecastOnlyWhatItDecodes(t *testing.T) {
 		{"aiff", "a.aiff", Source{Codec: "pcm", Container: "aiff", SampleRate: 44100}, false, false},
 		{"wavpack", "a.wv", Source{Codec: "wavpack", Container: "wavpack", SampleRate: 44100}, false, false},
 		{"a carved track", "a.flac", Source{Codec: "flac", Container: "flac", SampleRate: 44100, Virtual: true, FromSample: 44100, ToSample: 882000}, false, false},
+		{"a trimmed track", "a.mp3", Source{Codec: "mp3", Container: "mp3", SampleRate: 44100, Trimmed: true, FromSample: 44100, ToSample: 882000}, false, false},
 		{"a boosted episode", "a.mp3", Source{Codec: "mp3", Container: "mp3", SampleRate: 44100, SpokenWord: true, IntegratedLUFS: new(-24.0)}, true, false},
 	} {
 		c.src.DurationMS = length

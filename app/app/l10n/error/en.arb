@@ -620,6 +620,34 @@
   "@errorTransportTimeout": {
     "description": "Error sentence for the client's own `transport-timeout` code: the connection itself ran out of time."
   },
+  "errorTrimBook": "An audiobook cannot be given a start and an end.",
+  "@errorTrimBook": {
+    "description": "Error sentence for a track's start and end refused with `invalid-request` and the params' reason trim-book."
+  },
+  "errorTrimCueTrack": "This track starts and ends where its cue sheet says.",
+  "@errorTrimCueTrack": {
+    "description": "Error sentence for a track's start and end refused with `invalid-request` and the params' reason trim-cue-track."
+  },
+  "errorTrimEmpty": "The end has to come after the start.",
+  "@errorTrimEmpty": {
+    "description": "Error sentence for a track's start and end refused with `invalid-request` and the params' reason trim-empty."
+  },
+  "errorTrimEpisode": "A podcast episode cannot be given a start and an end.",
+  "@errorTrimEpisode": {
+    "description": "Error sentence for a track's start and end refused with `invalid-request` and the params' reason trim-episode."
+  },
+  "errorTrimNoFile": "This track's file is in the trash or gone, so it cannot be given a start and an end.",
+  "@errorTrimNoFile": {
+    "description": "Error sentence for a track's start and end refused with `conflict` and the params' reason trim-no-file."
+  },
+  "errorTrimOutside": "The start or the end is not inside the track's file.",
+  "@errorTrimOutside": {
+    "description": "Error sentence for a track's start and end refused with `invalid-request` and the params' reason trim-outside."
+  },
+  "errorTrimUnmeasured": "How long this track's file runs is not known, so it cannot be given a start and an end.",
+  "@errorTrimUnmeasured": {
+    "description": "Error sentence for a track's start and end refused with `conflict` and the params' reason trim-unmeasured."
+  },
   "errorUnauthenticated": "Sign in again to carry on.",
   "@errorUnauthenticated": {
     "description": "Error sentence for the spec code `unauthenticated`: the session is gone, or was never there."

@@ -151,6 +151,16 @@ Future<({MediaFault fault, StreamRefusal? refusal})> probedMediaFailureOf(
 /// Whether [url] is a file on this device.
 bool _isLocal(String url) => Uri.tryParse(url)?.isScheme('file') ?? false;
 
+/// Has ExoPlayer place a stretch of an MP3 by an index it makes as it reads
+/// the file up to there: by its estimate one of a variable rate starts up to
+/// 1.6 s early (measured, media3 1.4.1). For a file on the device alone, since
+/// over a network that reading is the wait. No other backend reads it.
+const _exactMp3 = ProgressiveAudioSourceOptions(
+  androidExtractorOptions: AndroidExtractorOptions(
+    mp3Flags: AndroidExtractorOptions.flagMp3EnableIndexSeeking,
+  ),
+);
+
 /// How far past [probedMediaFailureOf]'s position the segment a
 /// presentation needed is looked for. Where playback stopped is where the
 /// segment it could not fetch begins, give or take a frame, so the one
@@ -423,7 +433,7 @@ class JustAudioEngine implements AudioEnginePort {
         () => _player.setAudioSources(
           [source],
           initialIndex: 0,
-          initialPosition: initialPosition,
+          initialPosition: _loadedAt(source, initialPosition),
         ),
       );
       try {
@@ -884,12 +894,27 @@ class JustAudioEngine implements AudioEnginePort {
   AudioSource _sourceFor(String url, Duration? clipStart, Duration? clipEnd) {
     // The MIME hint is unused: just_audio sniffs the container itself on
     // every backend this engine targets.
-    final source = AudioSource.uri(Uri.parse(url));
-    if (clipStart == null && clipEnd == null) return source;
+    final uri = Uri.parse(url);
+    // The top of the file is no start to name: mpv seeks to one that is, and
+    // a seek drops what its output still holds of the song before.
+    final start = clipStart == Duration.zero ? null : clipStart;
+    if (start == null && clipEnd == null) return AudioSource.uri(uri);
+    final source = _isLocal(url) && uri.path.toLowerCase().endsWith('.mp3')
+        ? ProgressiveAudioSource(uri, options: _exactMp3)
+        : AudioSource.uri(uri);
     // The clip window makes positions, duration, and completion
     // window-relative, which is exactly the port's contract.
-    return ClippingAudioSource(child: source, start: clipStart, end: clipEnd);
+    return ClippingAudioSource(child: source, start: start, end: clipEnd);
   }
+
+  /// [position] of [source] as a load takes it. just_audio_media_kit goes to a
+  /// load's place as one of the file, where its seeks add the clip's start.
+  Duration? _loadedAt(AudioSource source, Duration? position) =>
+      switch (source) {
+        ClippingAudioSource(:final start?) when _onMpv && position != null =>
+          start + position,
+        _ => position,
+      };
 
   @override
   Future<void> play() async {
@@ -1027,7 +1052,7 @@ class JustAudioEngine implements AudioEnginePort {
         () => _player.setAudioSources(
           [source],
           initialIndex: 0,
-          initialPosition: from,
+          initialPosition: _loadedAt(source, from),
         ),
       ),
       _loadDeadline,

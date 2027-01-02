@@ -300,7 +300,8 @@ class HealthIssueDetail {
   /// The multi-file book part the lengths are of, zero-based.
   final int? partIndex;
 
-  /// The lengths are of the whole file a cue-carved track is cut from.
+  /// The lengths are of the whole file of a track that plays a stretch of it,
+  /// cue-carved or trimmed.
   final bool wholeFile;
 }
 

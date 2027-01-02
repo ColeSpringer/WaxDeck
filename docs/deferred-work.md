@@ -362,6 +362,22 @@ Every entry carries a gate tag saying what actually blocks it:
   the pointer enters a card, or the driver's budget runs short when a
   first attempt spends most of it bringing the card into reach, is open.
 
+- `[third-party]` **On Linux and Windows, Gapless cuts a quarter second
+  off the song before one that starts inside its file.** That is a
+  downloaded cue track, or any on a server without the streaming engine,
+  and a trimmed song played from its file. mpv seeks to a file's `start`
+  as it opens it, and the seek drops what its output still holds of the
+  song playing (measured on mpv 0.41: a song ending at 16.00 last heard
+  at 15.7). `gapless-audio=no` keeps the end and leaves 20 ms of silence
+  at every other join, and a shorter `audio-buffer` only cuts less. A
+  clip that starts at 0 names no start and is whole. What would do it is
+  the clip as an `edl://` address, which names none either: right from
+  disk with mpv alone, but just_audio passes an address through `Uri`,
+  which cannot hold one, so its platform has to be wrapped, and there is
+  no Windows here to try that on. Rarely (2 of some 350 such joins, both
+  on a loaded machine) the next song's clip was not applied at all, not
+  reproduced since.
+
 ## Connect and casting
 
 - `[hardware]` **Stop on a DLNA renderer's own remote in the middle of a
@@ -441,17 +457,6 @@ Every entry carries a gate tag saying what actually blocks it:
   approved the files keep their own tags until someone edits them. The
   owner left it out of the review overhaul as its natural next step, to
   be built when the owner says.
-
-- `[upstream]` **A track's start and end cannot be set.** The talking a
-  music video opens with, or the credits it ends on, stay in the song.
-  The file itself is never to be changed for this (the owner's decision
-  of 2026-12-26), so it waits on "A track cannot be given a start and an
-  end inside its own file" in upstream-requests.md. With it:
-  `PUT /items/{pid}/trim` with a start and an end in milliseconds, taken
-  by every player, stream, download, share and cast that knows a cue
-  track's window, without the refusals a shared rip needs, and a section
-  in the metadata editor with the waveform, typed times, "Use the
-  playing position" and a preview of both ends.
 
 - `[in-repo]` **A fix on Health leaves the bell's rows about files that
   owed their tags.** A save whose files kept their old tags is a row on

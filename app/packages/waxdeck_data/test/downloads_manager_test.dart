@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:waxdeck_api/waxdeck_api.dart';
 import 'package:waxdeck_data/waxdeck_data.dart';
 
-import 'sync_engine_test.dart' show ScriptedRepository;
+import 'sync_engine_test.dart' show ScriptedRepository, neverConnects;
 
 const _book = 'bk-01JZX5N8QW3F4V9T2B7KDBOOK01';
 const _track = 'tr-01JZX5N8QW3F4V9T2B7KDTRACK1';
@@ -3321,6 +3321,43 @@ void main() {
 
         final local = await manager.localFor(_track);
         expect((local!.spanStartMs, local.spanEndMs), (startMs, endMs));
+      }
+      expect(engine.started, hasLength(1), reason: 'nothing is fetched again');
+    });
+
+    test('a held file, and one still downloading, play the window the sync '
+        'brings', () async {
+      final sync = SyncEngine(
+        db: db,
+        repository: repo,
+        channelFactory: neverConnects(),
+      );
+      addTearDown(sync.dispose);
+      Future<void> trimmed((int, int)? span) async {
+        repo.catalogPages.add(
+          CatalogSyncPage(
+            entries: [
+              CatalogSyncEntry(
+                op: 'upsert',
+                pid: _track,
+                item: repo.item(_track, 'Track', span: span),
+              ),
+            ],
+            nextSince: 'cur-1',
+          ),
+        );
+        await sync.pullCatalog();
+      }
+
+      repo.infoByPid[_track] = _info(_track, parts: 1);
+      await manager.download(_track);
+      await trimmed((12340, 48340));
+      await completeAll(_track);
+      for (final span in [(12340, 48340), (0, 50000), null]) {
+        await trimmed(span);
+
+        final local = await manager.localFor(_track);
+        expect((local!.spanStartMs, local.spanEndMs), (span?.$1, span?.$2));
       }
       expect(engine.started, hasLength(1), reason: 'nothing is fetched again');
     });

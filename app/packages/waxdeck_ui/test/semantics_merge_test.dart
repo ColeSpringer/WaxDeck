@@ -447,7 +447,7 @@ final List<_Scenario> _scenarios = <_Scenario>[
     ),
   ),
   _scenario(
-    'seek bars, the slider, the segmented control and a progress bar',
+    'seek bars, the trim bar, the slider, the segmented control and a progress bar',
     () => Column(
       children: <Widget>[
         WaxSeekBar(
@@ -460,6 +460,15 @@ final List<_Scenario> _scenarios = <_Scenario>[
           duration: const Duration(minutes: 4),
           peaks: List<double>.filled(48, 0.5),
           onSeek: (_) {},
+        ),
+        WaxTrimBar(
+          length: const Duration(minutes: 4),
+          start: const Duration(minutes: 1),
+          end: const Duration(minutes: 3),
+          startLabel: 'Start',
+          endLabel: 'End',
+          onStart: (_) {},
+          onEnd: (_) {},
         ),
         WaxSlider(
           value: 0.6,

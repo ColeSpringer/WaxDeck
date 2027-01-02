@@ -804,8 +804,9 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, uc *service.Use
 	// asked for the best quality it could play. A client that names no
 	// format gets MP3, the one lossy format every client decodes. A
 	// format makes no encode of its own: without a cap, the client's or
-	// the account's, it aims only that of a cue track of a lossy rip,
-	// which has no file of its own for raw to mean, so raw gets MP3 too.
+	// the account's, it aims only that of a cue track of a lossy rip or a
+	// trimmed track of a lossy file, neither of which is a file for raw
+	// to mean, so raw gets MP3 too.
 	opts := flow.PlayOptions{Cred: credOf(r), CapFormat: format}
 	if format == "" || format == "raw" {
 		opts.CapFormat = "mp3"
@@ -853,7 +854,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request, uc *service.Use
 // route: what a server without the streaming engine always does, and one
 // whose engine is away does until it answers. Subsonic clients cannot
 // clip, so a track carved out of a larger file is the one thing this
-// must refuse; and an offset is refused where a configured engine does
+// must refuse (a trimmed track plays its whole file); and an offset is refused where a configured engine does
 // not cut (away, unmapped, or for good in a library it refused for its
 // name), since a client positioning by timeOffset alone would read its
 // clock as the place it asked for while the file plays from its top.
@@ -903,7 +904,7 @@ func (h *Handler) streamDirect(w http.ResponseWriter, r *http.Request, uc *servi
 		h.failFromService(w, r, err, "no such song")
 		return
 	}
-	if res.HasSpan {
+	if res.Carved {
 		h.fail(w, r, 0, "this track is a window into a larger file; playing it needs the streaming engine")
 		return
 	}
@@ -1025,8 +1026,9 @@ func (h *Handler) download(w http.ResponseWriter, r *http.Request, uc *service.U
 		return
 	}
 	// One song is one file to a Subsonic client: a book in parts, or a
-	// track carved out of a larger file, has no such file to hand over.
-	if len(res.Files) != 1 || res.HasSpan {
+	// track carved out of a larger file, has no such file to hand over. A
+	// trimmed track's is the original, whole.
+	if len(res.Files) != 1 || res.Carved {
 		h.fail(w, r, 0, "this item is not one whole file; download it from the WaxDeck app")
 		return
 	}

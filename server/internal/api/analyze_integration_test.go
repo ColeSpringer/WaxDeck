@@ -288,7 +288,7 @@ func TestWaveformCaching(t *testing.T) {
 	if etag == "" {
 		t.Fatal("a ready waveform must carry an ETag")
 	}
-	if got := resp.Header.Get("Cache-Control"); got != "private, max-age=86400, stale-while-revalidate=604800" {
+	if got := resp.Header.Get("Cache-Control"); got != artRevalidate {
 		t.Fatalf("ready Cache-Control = %q", got)
 	}
 	if got := resp.Header.Get("Vary"); got != "Cookie, Authorization" {

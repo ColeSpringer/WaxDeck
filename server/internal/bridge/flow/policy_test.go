@@ -57,6 +57,9 @@ func TestShapeForVirtualTracks(t *testing.T) {
 		if shape.Format == "auto" {
 			t.Errorf("virtual %s: format auto disqualifies the cut and must never be used", c.codec)
 		}
+		if trimmed := ShapeFor(Source{Trimmed: true, Codec: c.codec}, caps, false); trimmed != shape {
+			t.Errorf("trimmed %s: shape = %+v, want a cue track's %+v", c.codec, trimmed, shape)
+		}
 	}
 
 	// Without an opus encoder the lossy fallback is the MP3 floor.

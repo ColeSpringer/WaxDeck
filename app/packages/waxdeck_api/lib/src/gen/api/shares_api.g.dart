@@ -30,17 +30,17 @@ abstract interface class SharesApi {
   /// that denies it); it resumes when that changes back. Episodes accept
   /// `positionMs` for copy-link-at-timestamp. `allowDownload` additionally
   /// offers the original file and requires the caller's own download
-  /// permission. Episodes of private shows (the show schema says what makes
-  /// one) refuse with `forbidden`: a capability URL must not leak paid content,
-  /// and a list's episodes of such shows are left out of it. An episode the
-  /// server has not fetched still plays through the link, relayed from the
-  /// show's own host (the visitor's address never reaches it), and offers no
-  /// download; one whose feed names no audio the relay serves (a YouTube show's
-  /// never does) refuses with `conflict` until the server has fetched its
-  /// audio, which one whose feed names none at all never has. Anonymous
-  /// playback through the link is billed against the caller's transcode limits
-  /// and bitrate ceiling, and a relayed episode takes one of the caller's
-  /// relayed streams.
+  /// permission; a trimmed track plays its trim through the link and downloads
+  /// whole. Episodes of private shows (the show schema says what makes one)
+  /// refuse with `forbidden`: a capability URL must not leak paid content, and
+  /// a list's episodes of such shows are left out of it. An episode the server
+  /// has not fetched still plays through the link, relayed from the show's own
+  /// host (the visitor's address never reaches it), and offers no download; one
+  /// whose feed names no audio the relay serves (a YouTube show's never does)
+  /// refuses with `conflict` until the server has fetched its audio, which one
+  /// whose feed names none at all never has. Anonymous playback through the
+  /// link is billed against the caller's transcode limits and bitrate ceiling,
+  /// and a relayed episode takes one of the caller's relayed streams.
   Future<Share> createShare({
     required String pid,
     int? expiresInHours,

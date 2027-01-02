@@ -39,6 +39,7 @@ type MetadataCommitDTO struct {
 	TagSets     map[string][]string
 	TagRemoves  []string
 	Unofficial  *bool
+	Trim        *TrimDTO
 	Params      MetadataEditParams
 }
 
@@ -65,6 +66,7 @@ const (
 	CommitPartTagSet        = "tagSet"
 	CommitPartTagRemove     = "tagRemove"
 	CommitPartReleaseStatus = "releaseStatus"
+	CommitPartTrim          = "trim"
 
 	CommitCommitted = "committed"
 	CommitRefused   = "refused"
@@ -260,7 +262,7 @@ func validateCommit(c MetadataCommitDTO) error {
 	}
 	empty := len(c.Fields) == 0 && len(c.Credits) == 0 && c.Lyrics == nil &&
 		!c.ClearLyrics && c.Chapters == nil && len(c.TagSets) == 0 &&
-		len(c.TagRemoves) == 0 && c.Unofficial == nil
+		len(c.TagRemoves) == 0 && c.Unofficial == nil && c.Trim == nil
 	if empty {
 		return errInvalid("a commit must carry at least one staged part")
 	}
@@ -306,6 +308,13 @@ func (l *Editor) commitSteps(pid string, uc *UserCtx, c MetadataCommitDTO) []com
 		steps = append(steps, commitStep{rows: w.rows, run: func(ctx context.Context) (EditOutcomeDTO, error) {
 			_, outcome, err := l.writeItemTags(ctx, uc, pid, w.edits, w.typed, w.opts)
 			return outcome, err
+		}})
+	}
+	// Last: lyrics of the same draft are timed by the track as the editor
+	// read it, before this trim.
+	if c.Trim != nil {
+		steps = append(steps, commitStep{part: CommitPartTrim, run: func(ctx context.Context) (EditOutcomeDTO, error) {
+			return EditOutcomeDTO{}, l.SetTrim(ctx, uc, pid, *c.Trim)
 		}})
 	}
 	return steps

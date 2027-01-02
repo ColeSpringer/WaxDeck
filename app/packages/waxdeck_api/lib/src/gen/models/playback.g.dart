@@ -30,9 +30,9 @@ class DownloadFileInfo {
   /// item's, and the two differ in both directions: each part of a multi-file
   /// audiobook reports its own, so a client holding the downloaded parts can
   /// place a book-timeline position in one of them without asking the server;
-  /// and an item carved out of a larger file reports the containing file's
-  /// duration, with `spanStartMs` and `spanEndMs` giving the item's window
-  /// inside it.
+  /// and an item that plays a stretch of its file, a trimmed track or one
+  /// carved out of a larger file, reports the whole file's duration, with
+  /// `spanStartMs` and `spanEndMs` giving the item's window inside it.
   final int? durationMs;
 
   /// Suggested file name (the original base name), also sent as the download's
@@ -69,9 +69,9 @@ class DownloadInfo {
   final List<DownloadFileInfo> files;
 
   /// Start of the item's playback window within its single backing file, in
-  /// milliseconds. Present only for items carved out of a larger file
-  /// (CUE-backed virtual tracks); offline playback plays the window, not the
-  /// whole file.
+  /// milliseconds, as `ItemSummary.spanStartMs` states it. Present only for a
+  /// trimmed track and one carved out of a larger file (CUE-backed virtual
+  /// tracks); offline playback plays the window, not the whole file.
   final int? spanStartMs;
 
   /// End of the playback window in milliseconds, exclusive. Present exactly
@@ -251,20 +251,20 @@ class PlayInfo {
 
   /// Duration in milliseconds. It is the length of what the client plays: the
   /// resolved part for a multi-file audiobook (the item's own `durationMs` is
-  /// the book total), the item's own window for a carved track, and the whole
-  /// item or part for a stream cut at a position (`startOffsetMs`), not the cut
-  /// audio's remainder.
+  /// the book total), the item's own window for a carved or trimmed track, and
+  /// the whole item or part for a stream cut at a position (`startOffsetMs`),
+  /// not the cut audio's remainder.
   final int durationMs;
 
   /// Whether a client can seek anywhere in the stream: it answers byte-range
   /// requests, or it is an HLS presentation (see `hls`), whose player fetches
   /// the segment a seek lands in. False for a live encode (a bitrate cap, voice
-  /// boost, a track carved from a larger file): such a stream is positioned by
-  /// requesting play-info again with `positionMs`, never by seeking the media
-  /// past what it has buffered. Best effort for an unfetched podcast episode
-  /// served by enclosure passthrough: the relay forwards ranges, but whether
-  /// the podcast host honours them is unknown until the first upstream request,
-  /// so a client should degrade rather than assume.
+  /// boost, a track carved from a larger file, a trimmed MP3): such a stream is
+  /// positioned by requesting play-info again with `positionMs`, never by
+  /// seeking the media past what it has buffered. Best effort for an unfetched
+  /// podcast episode served by enclosure passthrough: the relay forwards
+  /// ranges, but whether the podcast host honours them is unknown until the
+  /// first upstream request, so a client should degrade rather than assume.
   final bool seekable;
 
   /// Milliseconds into the resolved item (into the resolved part, for a
@@ -306,12 +306,12 @@ class PlayInfo {
   final int? appliedBitrateKbps;
 
   /// Present exactly with `spanEndMs`, and only when the url serves the item's
-  /// whole backing file while the item is a window into it (direct playback of
-  /// a track carved from a larger rip, on a server running without the
-  /// streaming engine): the client must play only the [`spanStartMs`,
-  /// `spanEndMs`) window of the served audio. Absent whenever the server cuts
-  /// the stream itself. `durationMs` remains the item's own duration, never the
-  /// backing file's.
+  /// whole backing file while the item is a window into it (a trimmed track in
+  /// a format players seek exactly, or while no streaming engine answers any
+  /// trimmed track and one carved from a larger rip): the client must play only
+  /// the [`spanStartMs`, `spanEndMs`) window of the served audio. Absent
+  /// whenever the server cuts the stream itself. `durationMs` remains the
+  /// item's own duration, never the backing file's.
   final int? spanStartMs;
 
   /// End of the playback window in served-audio milliseconds. Present exactly
@@ -581,8 +581,9 @@ class Waveform {
   /// scale (`ready` only). Downsample to the pixel width being drawn.
   final List<int> peaks;
 
-  /// How many buckets `peaks` carries (`ready` only): 1000 per file today, a
-  /// carved track's share of its file's; read it rather than assuming.
+  /// How many buckets `peaks` carries (`ready` only): 1000 per file today, the
+  /// share of its file's for a carved or trimmed track; read it rather than
+  /// assuming.
   final int? resolution;
 
   /// Content hash of the analyzed audio essence, matching the download

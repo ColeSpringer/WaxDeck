@@ -220,7 +220,7 @@ type HealthIssueDTO struct {
 }
 
 // DurationMismatchDTO is a file's header length beside its decoded one:
-// a book's part PartIndex, or the whole file a carved track is cut from.
+// a book's part PartIndex, or the whole file of a carved or trimmed track.
 type DurationMismatchDTO struct {
 	HeaderMS  int64 `json:"headerMs"`
 	DecodedMS int64 `json:"decodedMs"`
@@ -659,7 +659,7 @@ func (l *Health) itemFindings(ctx context.Context, it *model.ItemView, findings 
 	}
 	d := ff.duration()
 	if d != nil {
-		d.WholeFile = it.Virtual
+		d.WholeFile = playsSpan(it)
 	}
 	return ff.rules, d, ff.owed
 }

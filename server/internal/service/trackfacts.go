@@ -50,7 +50,7 @@ type TrackFacts struct {
 	Container  string
 
 	// SizeBytes and BitrateKbps are the primary file's (a carved track's
-	// are the whole rip's); AddedAt is when the track entered the
+	// are the whole rip's, a trimmed one's its whole file's); AddedAt is when the track entered the
 	// library, the clock the recently-added list orders by.
 	SizeBytes   int64
 	BitrateKbps int
@@ -70,9 +70,11 @@ type TrackFacts struct {
 
 	// LibraryPID is the library holding the primary file (lb-...), which
 	// musicFolderId scopes by. Virtual marks a track carved out of a
-	// larger file by a cue sheet, whose file is the whole rip.
+	// larger file by a cue sheet, whose file is the whole rip, and Trimmed
+	// one that plays a stretch of a file of its own.
 	LibraryPID string
 	Virtual    bool
+	Trimmed    bool
 }
 
 // trackFactsCache holds the compatibility surface's cache: the
@@ -375,6 +377,7 @@ func (l *Reads) sweepTrackFacts(ctx context.Context, uc *UserCtx) ([]TrackFacts,
 
 				LibraryPID: entityAPIPID(PrefixLibrary, it.LibraryPID),
 				Virtual:    it.Virtual,
+				Trimmed:    it.Trimmed,
 			})
 		}
 		if !page.HasMore {

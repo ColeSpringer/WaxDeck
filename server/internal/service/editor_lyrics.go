@@ -61,19 +61,20 @@ func (l *Editor) SetItemLyrics(ctx context.Context, uc *UserCtx, apiPID, lrc, pl
 	}
 	out := EditOutcomeDTO{Warnings: warnings}
 	if p.WriteBack {
-		if fail := l.writeLyricsSidecar(ctx, it, synced, plain); fail != nil {
+		if fail := l.writeLyricsSidecar(ctx, it); fail != nil {
 			out.Failures = append(out.Failures, *fail)
 		}
 	}
 	return out, nil
 }
 
-// writeLyricsSidecar writes the .lrc sidecar next to the item's backing
-// file. The catalog edit has already committed, so any refusal or
-// failure is reported as a write-back failure, never an error. A carved
-// track's would be the whole rip's, which a scan reads into none of its
-// tracks.
-func (l *Editor) writeLyricsSidecar(ctx context.Context, it *model.ItemView, synced []model.SyncedLine, plain string) *WriteBackFailureDTO {
+// writeLyricsSidecar writes the item's stored lyrics to the .lrc sidecar
+// next to its backing file, timed by that file as a scan reads them, which
+// for a trimmed track is not the clock they were typed on. The catalog edit
+// has already committed, so any refusal or failure is reported as a
+// write-back failure, never an error. A carved track's would be the whole
+// rip's, which a scan reads into none of its tracks.
+func (l *Editor) writeLyricsSidecar(ctx context.Context, it *model.ItemView) *WriteBackFailureDTO {
 	if it.Virtual {
 		return sidecarFailure(it, it.DisplayPath, "the backing file is shared by several items; sidecar write-back is refused")
 	}
@@ -81,9 +82,13 @@ func (l *Editor) writeLyricsSidecar(ctx context.Context, it *model.ItemView, syn
 	if fail != nil {
 		return fail
 	}
-	content := plain
-	if len(synced) > 0 {
-		content = syncedLRC(synced)
+	ly, err := l.lib.FileLyrics(ctx, it.PID)
+	if err != nil {
+		return sidecarFailure(it, sidecar, "the stored lyrics could not be read: "+err.Error())
+	}
+	content := ly.Unsynced
+	if len(ly.Synced) > 0 {
+		content = syncedLRC(ly.Synced)
 	}
 	if !strings.HasSuffix(content, "\n") {
 		content += "\n"

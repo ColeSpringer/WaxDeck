@@ -1251,6 +1251,7 @@ func (s *Service) onDriverEvent(sessionID string, gen int, ev DriverEvent) {
 	// place in a book by hours.
 	stood, durationMS := sess.q.extrapolate(now), sess.q.currentDurationMS()
 	index, posMS := sess.q.Index, stood
+	early := false
 	switch {
 	case sess.timeline != nil && ev.Unplaced:
 		// One stream has nothing but its position to say which entry plays.
@@ -1259,6 +1260,11 @@ func (s *Service) onDriverEvent(sessionID string, gen int, ev DriverEvent) {
 	case ev.Index >= 0 && ev.Index < len(sess.slots):
 		sess.mediaIndex = ev.Index
 		index, posMS = locate(sess.slots, ev.Index, ev.PositionMS)
+		if sess.slots[ev.Index].Trimmed && index < len(sess.q.Entries) {
+			// A trimmed track's whole file plays on past the track's ends.
+			early = posMS < 0
+			posMS = min(max(posMS, 0), sess.q.Entries[index].DurationMS)
+		}
 	case len(sess.slots) == 0 && ev.Index >= 0 && ev.Index < len(sess.q.Entries):
 		// No table, which means a reload failed and the device is
 		// playing something this session can no longer describe. One
@@ -1375,7 +1381,7 @@ func (s *Service) onDriverEvent(sessionID string, gen int, ev DriverEvent) {
 		// Nothing is written for the entry it moved onto: the place it
 		// has is where it carries on, and what leaving it soon puts back.
 		s.settleDeparture(ctx, left)
-		s.carryOn(ctx, sess, pid)
+		s.carryOn(ctx, sess, pid, early)
 	case replayed:
 		if err := s.remoteSeek(ctx, sess, driver, tm, posMS, false); err != nil {
 			s.cfg.Logger.Warn("carrying on at the session's place", "pid", pid, "err", err)

@@ -160,24 +160,6 @@ void main() {
     });
   });
 
-  group('getWaveform', () {
-    test('asks for the part by default', () async {
-      final sent = await requestOf((c) => c.getWaveform('bk-1'));
-      expect(sent.method, 'GET');
-      expect(sent.path, '/items/bk-1/waveform');
-      expect(sent.query, isEmpty);
-    });
-
-    test('asks for the whole item with span=item', () async {
-      final sent = await requestOf(
-        (c) => c.getWaveform('bk-1', wholeItem: true),
-      );
-      expect(sent.query, {
-        'span': ['item'],
-      });
-    });
-  });
-
   group('resolving pids', () {
     test('no entity pids is nothing to ask', () async {
       final adapter = RecordingAdapter(body: {'entities': <Object?>[]});

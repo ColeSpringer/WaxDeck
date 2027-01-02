@@ -40,7 +40,7 @@ test.skip(({ browserName }) => browserName === 'webkit', 'Safari runs the JavaSc
 // after the editor has been scrolled end to end (the two agreed). They may
 // only go down: lowering one is the point of a change that does, and a higher
 // number is a regression to fix, not a ceiling to raise.
-const EDITOR_CEILINGS = { platformViews: 1, semanticsNodes: 150 };
+const EDITOR_CEILINGS = { platformViews: 0, semanticsNodes: 150 };
 
 // A fixture track nothing else in the suite edits or sets art on.
 const TRACK = 'Bravo Song';
@@ -74,19 +74,17 @@ test.describe('a visitor\'s page', () => {
     rawPage: page,
   }, testInfo) => {
     const { pid } = await app.seed.item(TRACK);
+    // The form asks for the track's pictures as it is drawn, which on a slow
+    // machine can be after the network first goes quiet.
+    const drawn = page.waitForResponse(
+      (r) => new URL(r.url()).pathname.endsWith(`/items/${pid}/art-roles`),
+      { timeout: T.nav + T.fetch },
+    );
     await arrive(page, `/metadata/${pid}`);
+    await drawn;
     expect(new URL(page.url()).pathname, 'the signed-in editor, not the login form').toBe(
       `/metadata/${pid}`,
     );
-    // The empty lyrics preview's prose view mounts a little after the network
-    // goes quiet on a slow machine, so wait for the editor to have drawn
-    // before reading.
-    await expect
-      .poll(async () => (await readCounts(page)).platformViews, {
-        timeout: T.nav,
-        message: 'the editor drew its lyrics preview',
-      })
-      .toBeGreaterThan(0);
     const counts = await readCounts(page);
     note(testInfo, `unmarked editor: ${JSON.stringify(counts)}`);
     expect(counts.semantics, 'semantics nodes on a visitor\'s page').toBe(0);

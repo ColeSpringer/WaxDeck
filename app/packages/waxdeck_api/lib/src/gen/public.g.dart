@@ -21,7 +21,8 @@ export 'enums.g.dart'
         StatsMediaType,
         SubscribedEpisodes,
         ThemePref,
-        UploadGrouping;
+        UploadGrouping,
+        WaveformSpan;
 export 'models/admin.g.dart'
     show
         AdminSettings,
@@ -171,6 +172,7 @@ export 'models/metadata.g.dart'
         ItemAcquisition,
         ItemMetadata,
         ItemPermissions,
+        ItemTrim,
         KindFields,
         LyricsState,
         MetadataCommit,

@@ -7606,6 +7606,34 @@
   "@errorTransportTimeout": {
     "description": "Error sentence for the client's own `transport-timeout` code: the connection itself ran out of time."
   },
+  "errorTrimBook": "An audiobook cannot be given a start and an end.",
+  "@errorTrimBook": {
+    "description": "Error sentence for a track's start and end refused with `invalid-request` and the params' reason trim-book."
+  },
+  "errorTrimCueTrack": "This track starts and ends where its cue sheet says.",
+  "@errorTrimCueTrack": {
+    "description": "Error sentence for a track's start and end refused with `invalid-request` and the params' reason trim-cue-track."
+  },
+  "errorTrimEmpty": "The end has to come after the start.",
+  "@errorTrimEmpty": {
+    "description": "Error sentence for a track's start and end refused with `invalid-request` and the params' reason trim-empty."
+  },
+  "errorTrimEpisode": "A podcast episode cannot be given a start and an end.",
+  "@errorTrimEpisode": {
+    "description": "Error sentence for a track's start and end refused with `invalid-request` and the params' reason trim-episode."
+  },
+  "errorTrimNoFile": "This track's file is in the trash or gone, so it cannot be given a start and an end.",
+  "@errorTrimNoFile": {
+    "description": "Error sentence for a track's start and end refused with `conflict` and the params' reason trim-no-file."
+  },
+  "errorTrimOutside": "The start or the end is not inside the track's file.",
+  "@errorTrimOutside": {
+    "description": "Error sentence for a track's start and end refused with `invalid-request` and the params' reason trim-outside."
+  },
+  "errorTrimUnmeasured": "How long this track's file runs is not known, so it cannot be given a start and an end.",
+  "@errorTrimUnmeasured": {
+    "description": "Error sentence for a track's start and end refused with `conflict` and the params' reason trim-unmeasured."
+  },
   "errorUnauthenticated": "Sign in again to carry on.",
   "@errorUnauthenticated": {
     "description": "Error sentence for the spec code `unauthenticated`: the session is gone, or was never there."
@@ -7934,7 +7962,7 @@
   },
   "healthDurationDetailFile": "Whole file: header {header}, audio {audio}",
   "@healthDurationDetailFile": {
-    "description": "Under a cue-carved track failing `duration-mismatch`: the lengths are of the whole file the track is cut from.",
+    "description": "Under a cue-carved or trimmed track failing `duration-mismatch`: the lengths are of its whole file.",
     "placeholders": {
       "header": {
         "type": "String",
@@ -10188,6 +10216,80 @@
   "metadataTitle": "Edit metadata",
   "@metadataTitle": {
     "description": "Title of the per-item metadata editor."
+  },
+  "metadataTrimClear": "Use the whole file",
+  "@metadataTrimClear": {
+    "description": "Button in the editor's Start and end section taking both ends off, so the track plays its whole file again. Staged like the other edits."
+  },
+  "metadataTrimEmptyInvalid": "The end has to come after the start. Both stay unsaved until fixed.",
+  "@metadataTrimEmptyInvalid": {
+    "description": "Caution in the Start and end section while the typed end is not past the typed start."
+  },
+  "metadataTrimEnd": "End",
+  "@metadataTrimEnd": {
+    "description": "Label of the time a track ends at inside its file, and the spoken name of the handle on that end of the waveform."
+  },
+  "metadataTrimEndHere": "End at the playing position",
+  "@metadataTrimEndHere": {
+    "description": "What a screen reader hears on the button under the End field that reads metadataTrimUsePosition."
+  },
+  "metadataTrimEstimated": "After a jump, the playing position in this file can be a few seconds off. Check it with Play the start or Play the end.",
+  "@metadataTrimEstimated": {
+    "description": "Warning in the editor's Start and end section once a time was filled in from the playing position of an MP3 or bare AAC file the listener had jumped around in. Names the buttons metadataTrimPlayStart and metadataTrimPlayEnd."
+  },
+  "metadataTrimIntro": "Cut talking before a song or credits after it. Everybody hears the change, and the file itself stays as it is.",
+  "@metadataTrimIntro": {
+    "description": "The one line under the Start and end heading: what it is for, whom it affects, and that the audio file is never changed."
+  },
+  "metadataTrimOpen": "Set a start and an end",
+  "@metadataTrimOpen": {
+    "description": "Button that opens the Start and end section of the metadata editor."
+  },
+  "metadataTrimOutsideInvalid": "The file is {length} long, and both have to be inside it. They stay unsaved until fixed.",
+  "@metadataTrimOutsideInvalid": {
+    "description": "Caution in the Start and end section while a typed time is past the end of the file. {length} is a timecode.",
+    "placeholders": {
+      "length": {
+        "type": "String",
+        "example": "4:01"
+      }
+    }
+  },
+  "metadataTrimPlayEnd": "Play the end",
+  "@metadataTrimPlayEnd": {
+    "description": "Button playing the last five seconds before the end that is set, to hear where the track will stop."
+  },
+  "metadataTrimPlayStart": "Play the start",
+  "@metadataTrimPlayStart": {
+    "description": "Button playing five seconds from the start that is set, to hear where the track will begin."
+  },
+  "metadataTrimPreviewFailed": "That part could not be played. Try again.",
+  "@metadataTrimPreviewFailed": {
+    "description": "Said in the Start and end section when Play the start or Play the end came to nothing for a reason the server did not give."
+  },
+  "metadataTrimStart": "Start",
+  "@metadataTrimStart": {
+    "description": "Label of the time a track starts at inside its file, and the spoken name of the handle on that end of the waveform."
+  },
+  "metadataTrimStartHere": "Start at the playing position",
+  "@metadataTrimStartHere": {
+    "description": "What a screen reader hears on the button under the Start field that reads metadataTrimUsePosition."
+  },
+  "metadataTrimStop": "Stop",
+  "@metadataTrimStop": {
+    "description": "Takes the place of Play the start or Play the end while that part plays."
+  },
+  "metadataTrimTitle": "Start and end",
+  "@metadataTrimTitle": {
+    "description": "Heading of the metadata editor's section that sets where in its file a track starts and ends."
+  },
+  "metadataTrimUnreadInvalid": "Use times like 1:02.5. Start and end stay unsaved until fixed.",
+  "@metadataTrimUnreadInvalid": {
+    "description": "Caution in the Start and end section while a typed time does not parse."
+  },
+  "metadataTrimUsePosition": "Use the playing position",
+  "@metadataTrimUsePosition": {
+    "description": "Link under the Start and under the End field that fills the field with where the track is playing right now."
   },
   "metadataUnlockField": "Unlock {field}",
   "@metadataUnlockField": {

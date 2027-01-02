@@ -266,6 +266,29 @@ void runAudioEngineConformance(String name, AudioEngineHarness harness) {
       expectNear(engine.position, half, 'position after seeking in a window');
     });
 
+    test('a clip loaded part way in starts there in its window', () async {
+      // By when it ends too, so that a player that starts at that place of
+      // the file, and says another, is found out: it ends later by the
+      // clip's start, which has to be longer than what is waited here.
+      final start = harness.mediaDuration ~/ 2;
+      final end = harness.mediaDuration * 7 ~/ 8;
+      final at = harness.mediaDuration ~/ 8;
+      await engine.load(
+        harness.mediaUrl,
+        clipStart: start,
+        clipEnd: end,
+        initialPosition: at,
+      );
+      expectNear(engine.position, at, 'position after the load');
+      await engine.play();
+      final done = engine.completed.first;
+      await harness.advance(
+        engine,
+        end - start - at + const Duration(seconds: 1),
+      );
+      await done.timeout(const Duration(seconds: 1));
+    });
+
     test('a window that names no start runs from the head', () async {
       // The first track carved out of a rip: a window that ends early
       // and starts where the file does.

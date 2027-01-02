@@ -32,6 +32,7 @@ import 'session_registry.dart';
 import 'timeline_feeder.dart';
 import 'sleep_timer.dart';
 import 'stream_quality.dart';
+import 'waveform.dart';
 
 // The controller's sections live in the parts, as mixins over
 // _NowPlayingCore, which holds the state: an extension cannot use a
@@ -736,8 +737,8 @@ class NowPlayingController extends _NowPlayingCore
   /// Holds [item] for [pid], read again and drawn differently: the same
   /// item, renamed, credited anew or moved. An episode keeps what the
   /// lookup's row lacks, such as whether it is downloaded. The entry playing
-  /// is named anew where it stands; the session keeps the summary it
-  /// started with, of which it reads only what such a change leaves alone.
+  /// is named anew where it stands; its session keeps the summary it has,
+  /// which [followWindows] replaces where it plays another stretch of its file.
   void redrawSummary(String pid, ItemSummary item) {
     final playing = state.entry?.pid == pid ? state.item : null;
     final held = _known[pid] ?? playing;
@@ -746,14 +747,50 @@ class NowPlayingController extends _NowPlayingCore
         : item;
     _known[pid] = next;
     _parkFollowsKnown();
-    if (playing == null) return;
-    state = NowPlaying(
-      entry: state.entry,
-      item: next,
-      session: state.session,
-      error: state.error,
-      loading: state.loading,
-    );
+    if (held != null && !playsSameStretch(held, next)) _feeder.outdate(pid);
+    if (playing != null) _drawAgain(next);
+  }
+
+  /// Publishes what plays anew, as [item] where it is named again.
+  void _drawAgain([ItemSummary? item]) => state = NowPlaying(
+    entry: state.entry,
+    item: item ?? state.item,
+    session: state.session,
+    error: state.error,
+    loading: state.loading,
+  );
+
+  /// Has what plays, and what is prepared to follow it, play the stretch of
+  /// its file the server now says it does ([now], by ULID): a track trimmed,
+  /// here or elsewhere, whole again, or whose cue sheet was corrected. Asked
+  /// of what the media plays rather than of the summaries, since either can
+  /// have been had before the change and the other after it. The playing
+  /// track's waveform is asked for again with it.
+  Future<void> followWindows(Map<String, ItemSummary> now) async {
+    final armed = _preload;
+    final next = armed == null ? null : now[ulidOf(armed.entry.pid)];
+    if (next != null && _preparedOtherwise(armed!, next)) {
+      _spoiled = armed;
+      unawaited(_syncPreload());
+    }
+    final session = _session;
+    final entry = _liveEntry;
+    final playing = entry == null ? null : now[ulidOf(entry.pid)];
+    if (session == null || playing == null) return;
+    while (session.isMoving) {
+      await session.landed;
+    }
+    if (!ref.mounted || !identical(_session, session) || _startOut) return;
+    session.takeUp(playing);
+    if (!session.playsOtherThan(playing)) return;
+    final rendered = session.timeline != null;
+    if (rendered) _feeder.outdate(entry!.pid);
+    final opened = await session.followWindow(playing);
+    if (!ref.mounted || !identical(_session, session)) return;
+    if (rendered && session.timeline == null) _feeder.clear();
+    if (!opened) return;
+    ref.container.invalidate(trackWaveformProvider(entry!.pid));
+    _drawAgain();
   }
 
   /// Reads the playing book's detail again and, where its chapter marks
@@ -763,13 +800,7 @@ class NowPlayingController extends _NowPlayingCore
     final session = state.session;
     if (session == null || !await session.rereadBook()) return;
     if (!ref.mounted || !identical(state.session, session)) return;
-    state = NowPlaying(
-      entry: state.entry,
-      item: state.item,
-      session: session,
-      error: state.error,
-      loading: state.loading,
-    );
+    _drawAgain();
   }
 
   /// Counts the starts this controller has begun.
@@ -782,6 +813,26 @@ class NowPlayingController extends _NowPlayingCore
   /// exception is const-constructible, and a client that caches one
   /// hands back the same instance every time.
   int get startGeneration => _startToken;
+}
+
+/// Whether [a] and [b], two readings of one item, play the same stretch of its
+/// file.
+bool playsSameStretch(ItemSummary a, ItemSummary b) =>
+    a.spanStartMs == b.spanStartMs && a.spanEndMs == b.spanEndMs;
+
+/// Whether [armed] was prepared to play another stretch of its file than its
+/// track does as [now] has it.
+bool _preparedOtherwise(_Armed armed, ItemSummary now) {
+  if (armed.part || armed.item.mediaType != MediaType.music) return false;
+  final copy = armed.copy;
+  if (copy != null) {
+    return (copy.spanStartMs, copy.spanEndMs) !=
+        (now.spanStartMs, now.spanEndMs);
+  }
+  final info = armed.info;
+  return info?.spanStartMs == null
+      ? !playsSameStretch(armed.item, now)
+      : (info!.spanStartMs, info.spanEndMs) != (now.spanStartMs, now.spanEndMs);
 }
 
 /// [held] with the row [now] draws: an episode's own fields kept, and

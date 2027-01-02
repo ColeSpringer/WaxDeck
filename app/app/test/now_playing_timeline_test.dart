@@ -9,6 +9,7 @@ import 'package:waxdeck/src/player/now_playing_controller.dart';
 import 'package:waxdeck/src/player/sleep_timer.dart';
 import 'package:waxdeck/src/player/now_playing_slot.dart';
 import 'package:waxdeck/src/queue/queue_controller.dart';
+import 'package:waxdeck/src/queue/queue_recheck.dart';
 import 'package:waxdeck/src/queue/queue_state.dart';
 import 'package:waxdeck/src/radio/radio_controller.dart';
 import 'package:waxdeck/src/settings/client_prefs.dart';
@@ -63,6 +64,10 @@ class _TimingRepository extends FakeRepository {
   /// Holds every mint until completed.
   Completer<void>? mintGate;
 
+  /// Holds what a mint answers, worked out as it was asked for: a server that
+  /// measures the queue before it renders it.
+  Completer<void>? answerGate;
+
   @override
   Future<QueueTimeline> createQueueTimeline(
     List<String> pids, {
@@ -71,12 +76,14 @@ class _TimingRepository extends FakeRepository {
     List<String>? formats,
   }) async {
     await mintGate?.future;
-    return super.createQueueTimeline(
+    final answer = await super.createQueueTimeline(
       pids,
       crossfadeSeconds: crossfadeSeconds,
       gainDb: gainDb,
       formats: formats,
     );
+    await answerGate?.future;
+    return answer;
   }
 
   @override
@@ -1414,6 +1421,182 @@ void main() {
       expect(h.engine.position.inMilliseconds, closeTo(60000, 500));
     });
   });
+
+  for (final (music, transitions) in [
+    ('joined', kGaplessMusic),
+    ('faded', const Transitions(music: MusicTransition.crossfade)),
+  ]) {
+    group('a track trimmed while its queue plays as one $music stream', () {
+      /// Plays a minute of the queue, and trims [pid].
+      Future<
+        ({
+          ProviderContainer container,
+          _TimingRepository repo,
+          FakeEngine engine,
+        })
+      >
+      trimmed(
+        String pid, {
+        bool paused = false,
+        WaxDeckApiException? refusal,
+      }) async {
+        final h = _harness(transitions: transitions);
+        h.container.playback.play(h.repo.libraryItems.toList(), source: _album);
+        await pumpEventQueue();
+        await _play(h.engine, 60000);
+        if (paused) h.container.playback.togglePlayback();
+        await pumpEventQueue();
+        h.repo.timelineError = refusal;
+        trimOnServer(h.repo, pid, (12000, 200000));
+        await h.container.read(queueRecheckProvider).redraw();
+        await pumpEventQueue();
+        return h;
+      }
+
+      for (final paused in [false, true]) {
+        test('before where it stands runs on into the next'
+            '${paused ? ' once played' : ''}', () async {
+          final h = _harness(transitions: transitions);
+          h.container.playback.play(
+            h.repo.libraryItems.toList(),
+            source: _album,
+          );
+          await pumpEventQueue();
+          await _play(h.engine, 204000);
+          expect(h.container.queueState.currentPid, _a);
+          if (paused) h.container.playback.togglePlayback();
+          await pumpEventQueue();
+          trimOnServer(h.repo, _a, (12000, 200000));
+          await h.container.read(queueRecheckProvider).redraw();
+          await pumpEventQueue();
+          expect(h.engine.playing, !paused);
+          if (paused) {
+            expect(h.container.queueState.currentPid, _a);
+            h.container.playback.togglePlayback();
+            await pumpEventQueue();
+          }
+
+          await _play(h.engine, 4000);
+          await _settleRemint();
+          expect(h.container.queueState.currentPid, _b);
+          expect(h.engine.playing, isTrue);
+          final now = h.container.read(nowPlayingProvider);
+          expect(now.error, isNull);
+          expect(now.item?.pid, _b);
+          expect(
+            now.session!.displayPosition,
+            lessThan(const Duration(seconds: 12)),
+          );
+          expect(h.repo.reportedSessions.map((l) => (l.pid, l.finished)), [
+            (_a, true),
+          ]);
+        });
+      }
+
+      for (final (which, pid) in [('next', _b), ('after the next', _c)]) {
+        test(
+          '$which, as a rendering it is on is made, is heard trimmed',
+          () async {
+            final h = _harness(transitions: transitions);
+            h.repo.timelineError = const WaxDeckApiException(
+              statusCode: 202,
+              code: 'timeline-measuring',
+              message: 'measuring',
+            );
+            h.container.playback.play(
+              h.repo.libraryItems.toList(),
+              source: _album,
+            );
+            await pumpEventQueue();
+            expect(h.engine.loadedTimeline, isNull);
+            h.repo.timelineError = null;
+            final rendering = h.repo.answerGate = Completer<void>();
+            await Future<void>.delayed(const Duration(milliseconds: 3100));
+            await pumpEventQueue();
+            expect(h.repo.timelineCalls, hasLength(2));
+
+            trimOnServer(h.repo, pid, (12000, 200000));
+            await h.container.read(queueRecheckProvider).redraw();
+            await pumpEventQueue();
+            h.repo.answerGate = null;
+            rendering.complete();
+            await _settleRemint();
+
+            for (var turn = 0; turn < (pid == _b ? 1 : 2); turn++) {
+              await _play(h.engine, _trackMs + 2000);
+              await _settleRemint();
+            }
+            expect(h.container.queueState.currentPid, pid);
+            final timeline = h.engine.loadedTimeline!;
+            expect(timeline.members[h.engine.currentMember].pid, pid);
+            expect(timeline.memberDurationMs(h.engine.currentMember), 188000);
+          },
+        );
+      }
+
+      for (final paused in [false, true]) {
+        test('goes on where it stood in a stream of its new '
+            'stretch${paused ? ', paused' : ''}', () async {
+          final h = await trimmed(_a, paused: paused);
+          expect(h.repo.timelineCalls.map((c) => c.pids), [
+            [_a, _b, _c],
+            [_a, _b, _c],
+          ]);
+          final timeline = h.engine.loadedTimeline!;
+          expect(timeline.url, contains('test-token-2'));
+          expect(timeline.memberDurationMs(0), 188000);
+          expect(h.engine.currentMember, 0);
+          expect(h.engine.position.inMilliseconds, 48000);
+          expect(h.engine.playing, !paused);
+          expect(h.repo.timelineReleases, ['tl-fake1']);
+
+          if (paused) h.container.playback.togglePlayback();
+          await _play(h.engine, 142000);
+          expect(h.container.queueState.currentPid, _b);
+          expect(h.engine.loadedTimeline?.url, timeline.url);
+          expect(h.repo.reportedSessions.map((l) => (l.pid, l.finished)), [
+            (_a, true),
+          ]);
+        });
+      }
+
+      for (final (which, pid, turns) in [
+        ('next', _b, 1),
+        ('after the next', _c, 2),
+      ]) {
+        test('and waiting $which is heard trimmed, what plays left '
+            'alone', () async {
+          final h = await trimmed(pid);
+          final playing = h.engine.loadedUrl;
+          await _settleRemint();
+          expect(h.engine.loadedUrl, playing);
+          expect(h.engine.position.inMilliseconds, 60000);
+
+          await _play(h.engine, 156000);
+          await _settleRemint();
+          for (var turn = 1; turn < turns; turn++) {
+            await _play(h.engine, _trackMs);
+            await _settleRemint();
+          }
+          expect(h.container.queueState.currentPid, pid);
+          final timeline = h.engine.loadedTimeline!;
+          final member = h.engine.currentMember;
+          expect(timeline.members[member].pid, pid);
+          expect(timeline.memberDurationMs(member), 188000);
+        });
+      }
+
+      test('plays on its own where the new stream is refused', () async {
+        final h = await trimmed(_a, refusal: _busy);
+        expect(h.engine.loadedTimeline, isNull);
+        expect(h.engine.loadedUrl, contains('pid=$_a'));
+        expect(h.engine.loadedClipStart, const Duration(seconds: 12));
+        expect(h.engine.position.inMilliseconds, 48000);
+        expect(h.engine.playing, isTrue);
+        expect(h.repo.timelineReleases, ['tl-fake1']);
+      });
+    });
+  }
 
   test('a queue put back is not taken for the one playing', () async {
     final h = _harness();

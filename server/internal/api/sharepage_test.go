@@ -41,7 +41,7 @@ func TestCountableShareFetch(t *testing.T) {
 func renderSharePage(t *testing.T, pub *service.SharePublic, lang language.Tag, art bool) string {
 	t.Helper()
 	var out strings.Builder
-	if err := sharePageTmpl.Execute(&out, newSharePage(pub, pagetext.For(lang), "/s/tok", art, "")); err != nil {
+	if err := sharePageTmpl.Execute(&out, newSharePage(pub, pagetext.For(lang), "/s/tok", art, "", nil)); err != nil {
 		t.Fatal(err)
 	}
 	return out.String()

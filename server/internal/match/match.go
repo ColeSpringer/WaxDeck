@@ -30,6 +30,9 @@ type Track struct {
 	Tags map[string]string
 	// DurationSec is the decoded audio length in seconds (0 = unknown).
 	DurationSec float64
+	// FileDurationSec is the length of the whole file, which Fingerprint is
+	// of, where the track plays a stretch of it; 0 = DurationSec.
+	FileDurationSec float64
 	// Fingerprint is a compressed Chromaprint fingerprint, empty when
 	// unavailable (no fpcalc, or the source exports none).
 	Fingerprint string

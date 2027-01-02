@@ -124,7 +124,25 @@ final bookWaveformProvider = FutureProvider.autoDispose
     .family<List<double>?, String>((ref, pid) async {
       try {
         return normalisedPeaks(
-          await ref.watch(repositoryProvider).getWaveform(pid, wholeItem: true),
+          await ref
+              .watch(repositoryProvider)
+              .getWaveform(pid, span: WaveformSpan.item),
+        );
+      } on WaxDeckApiException {
+        // Decoration, as on the music face: draw the plain bar.
+        return null;
+      }
+    });
+
+/// The peaks of a track's whole file, whatever stretch of it the track
+/// plays, or null when there are none: what its start and end are set over.
+final fileWaveformProvider = FutureProvider.autoDispose
+    .family<List<double>?, String>((ref, pid) async {
+      try {
+        return normalisedPeaks(
+          await ref
+              .watch(repositoryProvider)
+              .getWaveform(pid, span: WaveformSpan.file),
         );
       } on WaxDeckApiException {
         // Decoration, as on the music face: draw the plain bar.

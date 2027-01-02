@@ -503,6 +503,9 @@ func TestServeStreamRefusesAnEngineShapeWhileDown(t *testing.T) {
 	virtual := src
 	virtual.Virtual, virtual.FromSample, virtual.ToSample = true, 44100, 88200
 	vb := connectedBridge(t, e, virtual)
+	trimmed := src
+	trimmed.Trimmed, trimmed.FromSample, trimmed.ToSample = true, 44100, 88200
+	tb := connectedBridge(t, e, trimmed)
 	cut := tokenURL(t, b, "tr-X") + "&t=12"
 
 	for _, tc := range []struct {
@@ -514,6 +517,7 @@ func TestServeStreamRefusesAnEngineShapeWhileDown(t *testing.T) {
 		{"a format", b, shapedURL(t, b, "tr-X", url.Values{"fmt": {"mp3"}})},
 		{"a bitrate", b, shapedURL(t, b, "tr-X", url.Values{"fmt": {"opus"}, "enc": {"1"}, "br": {"128"}})},
 		{"a window", vb, tokenURL(t, vb, "tr-V")},
+		{"a trimmed track's cut", tb, tokenURL(t, tb, "tr-T")},
 		{"a joined book", b, shapedURL(t, b, "bk-X", url.Values{"join": {"1"}, "fmt": {"mp3"}, "br": {"64"}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

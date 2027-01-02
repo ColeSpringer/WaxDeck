@@ -1,4 +1,5 @@
-/// The slider, the seek bar and the pointer pipeline they share.
+/// The slider, the seek bar, the trim bar and the pointer pipeline they
+/// share.
 library;
 
 import 'dart:async';
@@ -20,3 +21,4 @@ import 'icon_button.dart';
 part 'seek_bar.dart';
 part 'slider.dart';
 part 'track_gestures.dart';
+part 'trim_bar.dart';

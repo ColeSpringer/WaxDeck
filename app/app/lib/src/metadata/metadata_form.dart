@@ -219,6 +219,7 @@ class MetadataChanges {
     this.tagRemoves = const [],
     this.unofficial,
     this.chapters,
+    this.trim,
   });
 
   /// Scalar fields, serialized for the wire (a toggle as `true`/`false`,
@@ -245,6 +246,9 @@ class MetadataChanges {
   /// endpoint's contract, not a quirk of this form.
   final List<ChapterMark>? chapters;
 
+  /// The new start and end, or null when they did not change.
+  final TrimRange? trim;
+
   int get count =>
       fields.length +
       credits.length +
@@ -252,7 +256,8 @@ class MetadataChanges {
       tagSets.length +
       tagRemoves.length +
       (unofficial != null ? 1 : 0) +
-      (chapters != null ? 1 : 0);
+      (chapters != null ? 1 : 0) +
+      (trim != null ? 1 : 0);
 
   bool get isEmpty => count == 0;
 
@@ -270,12 +275,45 @@ class MetadataChanges {
         (lyrics == null || lyrics == sent.lyrics) &&
         (!clearLyrics || sent.clearLyrics) &&
         (unofficial == null || unofficial == sent.unofficial) &&
+        (trim == null || trim == sent.trim) &&
         (mine == null ||
             its != null &&
                 mine.length == its.length &&
                 mine.indexed.every((e) => same(e.$2, its[e.$1])));
   }
 }
+
+/// Where in its file a track starts and ends, in milliseconds of the file.
+/// An end of 0 is the file's, as the server takes one.
+typedef TrimRange = ({int startMs, int endMs});
+
+/// What keeps a typed start and end from being saved.
+enum TrimFault {
+  /// A time that does not parse.
+  unread,
+
+  /// An end that is not past the start.
+  empty,
+
+  /// A start or an end past the end of the file.
+  outside,
+}
+
+/// Whether [metadata] is a track that takes a start and an end: music with a
+/// file of its own, whose length is known.
+bool takesTrim(ItemMetadata metadata) =>
+    metadata.mediaType == MediaType.music &&
+    !metadata.virtualTrack &&
+    (metadata.fileDurationMs ?? 0) > 0;
+
+/// The trim [metadata] holds, its end 0 where that is the file's.
+TrimRange _storedTrim(ItemMetadata metadata) => switch (metadata.trim) {
+  final trim? => (
+    startMs: trim.startMs,
+    endMs: trim.endMs == metadata.fileDurationMs ? 0 : trim.endMs,
+  ),
+  null => (startMs: 0, endMs: 0),
+};
 
 /// One staged chapter row: a title and a start on the book timeline.
 ///
@@ -375,9 +413,19 @@ int? parseTimecodeMs(String text) {
   return (seconds * 1000).round();
 }
 
+/// [formatTimecode] of [ms] with the fraction of its second kept
+/// ("0:12.34"), which [parseTimecodeMs] reads back to the millisecond.
+String formatTimecodeMs(int ms) {
+  final whole = formatTimecode(Duration(milliseconds: ms));
+  final rest = ms % 1000;
+  if (rest == 0) return whole;
+  final digits = '$rest'.padLeft(3, '0').replaceFirst(RegExp(r'0+$'), '');
+  return '$whole.$digits';
+}
+
 /// The draft's parts that are not one field: each announces its own
 /// changes, so a section listens to its part rather than to the form.
-enum MetadataPart { credits, tags, chapters, unofficial }
+enum MetadataPart { credits, tags, chapters, unofficial, trim }
 
 /// A listenable the draft pings by hand.
 class _Ping extends ChangeNotifier {
@@ -411,8 +459,8 @@ class _ChangeCount extends ChangeNotifier implements ValueListenable<int> {
 /// clean without anything being reset by hand.
 ///
 /// A change reaches only what shows it. Each field row listens to its own
-/// field ([fieldListenable]), the credits, tags, chapters and release
-/// status to their [MetadataPart], and the save bar to [changeCount], so a
+/// field ([fieldListenable]), the credits, tags, chapters, release status
+/// and trim to their [MetadataPart], and the save bar to [changeCount], so a
 /// keystroke rebuilds its row and the bar rather than the form.
 class MetadataDraft {
   final _controllers = <String, TextEditingController>{};
@@ -433,6 +481,14 @@ class MetadataDraft {
   final _tagSets = <String, List<String>>{};
   final _tagRemoves = <String>{};
   List<MetadataChapterRow>? _chapterRows;
+
+  /// The typed start and end. An empty start is the file's, and so is an
+  /// empty end.
+  final trimStart = TextEditingController();
+  final trimEnd = TextEditingController();
+
+  /// What they were seeded with, null until [seedTrim].
+  TrimRange? _seededTrim;
 
   /// Rows taken out of the staged list whose controllers may still be
   /// mounted this frame: disposing immediately would trip the field's
@@ -509,6 +565,8 @@ class MetadataDraft {
       controller.dispose();
     }
     lyrics.dispose();
+    trimStart.dispose();
+    trimEnd.dispose();
     for (final row in <MetadataChapterRow>[
       ..._chapterRows ?? const [],
       ..._retiredChapterRows,
@@ -620,6 +678,78 @@ class MetadataDraft {
   void setUnofficial({required bool value}) {
     _unofficial = value;
     _announce(MetadataPart.unofficial);
+  }
+
+  /// Fills the two times with what [stored] holds, on first sight.
+  void seedTrim(ItemMetadata stored) {
+    if (_seededTrim != null) return;
+    _writeTrim(_storedTrim(stored));
+    for (final controller in [trimStart, trimEnd]) {
+      controller.addListener(_onText(controller, MetadataPart.trim));
+    }
+  }
+
+  void _writeTrim(TrimRange trim) {
+    _seededTrim = trim;
+    trimStart.text = formatTimecodeMs(trim.startMs);
+    trimEnd.text = trim.endMs == 0 ? '' : formatTimecodeMs(trim.endMs);
+  }
+
+  /// The typed start and end, or null while one does not parse.
+  TrimRange? get _typedTrim {
+    int? read(TextEditingController field) =>
+        field.text.trim().isEmpty ? 0 : parseTimecodeMs(field.text);
+    final (start, end) = (read(trimStart), read(trimEnd));
+    return start == null || end == null ? null : (startMs: start, endMs: end);
+  }
+
+  /// What keeps the typed times from being saved to [stored]'s track, or
+  /// null for a pair that can be.
+  TrimFault? trimFault(ItemMetadata stored) {
+    final typed = _typedTrim;
+    final length = stored.fileDurationMs ?? 0;
+    return switch (typed) {
+      null => TrimFault.unread,
+      _ when typed.startMs >= length || typed.endMs > length =>
+        TrimFault.outside,
+      // A typed 0 reads as an end and not as the file's.
+      _ when typed.endMs == 0 && trimEnd.text.trim().isEmpty => null,
+      _ when typed.endMs <= typed.startMs => TrimFault.empty,
+      _ => null,
+    };
+  }
+
+  /// The stretch of the file the typed times keep, for a pair that can be
+  /// saved; both its ends are given.
+  TrimRange? trimWindow(ItemMetadata stored) {
+    if (trimFault(stored) != null) return null;
+    final typed = _typedTrim!;
+    return typed.endMs == 0
+        ? (startMs: typed.startMs, endMs: stored.fileDurationMs!)
+        : typed;
+  }
+
+  /// Stages a start, or an end, at [ms] of the file.
+  void setTrimStart(int ms) => trimStart.text = formatTimecodeMs(ms);
+
+  void setTrimEnd(ItemMetadata stored, int ms) => trimEnd.text =
+      ms >= (stored.fileDurationMs ?? 0) ? '' : formatTimecodeMs(ms);
+
+  /// Stages the whole file.
+  void clearTrim() {
+    trimStart.text = formatTimecodeMs(0);
+    trimEnd.clear();
+  }
+
+  TrimRange? _trimChange(ItemMetadata stored) {
+    if (_seededTrim == null) return null;
+    final window = trimWindow(stored);
+    if (window == null) return null;
+    final staged = (
+      startMs: window.startMs,
+      endMs: window.endMs == stored.fileDurationMs ? 0 : window.endMs,
+    );
+    return staged == _storedTrim(stored) ? null : staged;
   }
 
   bool tagRemovalStaged(String key) => _tagRemoves.contains(key);
@@ -915,6 +1045,16 @@ class MetadataDraft {
       _seededUnofficial = storedUnofficial;
     }
 
+    final trim = _storedTrim(state.metadata);
+    if (_seededTrim case final seeded?) {
+      final typed = _typedTrim;
+      if (typed == trim) {
+        _seededTrim = trim;
+      } else if (typed == seeded) {
+        _writeTrim(trim);
+      }
+    }
+
     // Tag staging is a delta, so anything the store now reflects is no
     // longer a change to make.
     final storedTags = {
@@ -1047,6 +1187,7 @@ class MetadataDraft {
       tagRemoves: tagRemoves,
       unofficial: unofficial,
       chapters: _chapterChanges(state.metadata.chapters),
+      trim: _trimChange(state.metadata),
     );
   }
 
@@ -1084,6 +1225,7 @@ class MetadataDraft {
     if (changes.unofficial case final sent?) {
       _seededUnofficial = sent;
     }
+    if (changes.trim case final sent?) _seededTrim = sent;
     if (changes.chapters case final sent?) {
       // Committed whole, so the staging is spent: dropping it lets the
       // refetched echo re-seed the rows - which is also what makes a

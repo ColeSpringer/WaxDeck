@@ -284,6 +284,13 @@ func (l *Editor) ItemMetadataFor(ctx context.Context, uc *UserCtx, apiPID string
 		ReleaseGroupPID: entityAPIPID(PrefixReleaseGroup, it.ReleaseGroupPID),
 		WriteBackIssues: issues,
 	}
+	if it.Kind == model.KindTrack {
+		out.FileDurationMS = it.FileDurationMS
+	}
+	if it.Trimmed {
+		out.Trim = new(TrimDTO)
+		out.Trim.StartMS, out.Trim.EndMS = spanWindow(it)
+	}
 	// The same predicate the twelve item-scoped mutations gate on, so
 	// the form the client draws and the answer it gets back cannot
 	// drift; a lookup that fails says nothing rather than no.

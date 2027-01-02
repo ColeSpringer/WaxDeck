@@ -32,6 +32,7 @@ import 'leave_guard.dart';
 import 'metadata_controller.dart';
 import 'metadata_form.dart';
 import 'tags_owed.dart';
+import 'trim_section.dart';
 
 /// The per-item metadata editor, deep-linkable at `/metadata/<pid>`.
 /// Always pushed: a review row, a book, and the lyrics view all open it,
@@ -289,6 +290,12 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       // refusal the parts that did not land must stay the user's edits.
       if (outcome.refusal == null) {
         _draft.markSaved(state, changes);
+        // The read after the save came before that, when what was sent still
+        // counted as an edit: what the server made of it is taken up now.
+        final read = ref.read(metadataControllerProvider(widget.pid));
+        if (read case AsyncData(:final value) when !identical(value, state)) {
+          _draft.adopt(value);
+        }
       } else {
         _sent = null;
       }
@@ -586,6 +593,14 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       _fieldsSection(context, state),
       MetadataCreditsSection(state: state, draft: _draft, busy: busy),
       MetadataTagsSection(state: state, draft: _draft, busy: busy),
+      if (takesTrim(state.metadata))
+        MetadataTrimSection(
+          key: const ValueKey('trim'),
+          pid: widget.pid,
+          state: state,
+          draft: _draft,
+          busy: busy,
+        ),
       if (state.metadata.mediaType == MediaType.audiobook)
         MetadataChaptersSection(
           pid: widget.pid,
@@ -1198,7 +1213,7 @@ class _LyricsPreview extends StatelessWidget {
             .where((line) => line.trim().isNotEmpty)
             .toList();
         if (lines.isEmpty) {
-          return WaxProse(
+          return Text(
             l10n.metadataNothingToPreview,
             style: WaxType.caption.copyWith(color: colors.textTertiary),
           );

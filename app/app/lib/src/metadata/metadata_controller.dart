@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
@@ -5,6 +6,7 @@ import '../auth/auth_controller.dart';
 import '../providers.dart';
 import '../settings/settings_registry.dart';
 import '../sync/catalog_writes.dart';
+import '../sync/sync_providers.dart';
 import 'genre_edit.dart';
 import 'item_provenance.dart';
 import 'metadata_form.dart';
@@ -106,8 +108,8 @@ class MetadataController extends AsyncNotifier<MetadataEditorState> {
   }
 
   /// Commits everything the draft staged, in one pass: the scalar
-  /// fields, then credits, lyrics, chapters, tags, and the release
-  /// status. The write switches ride every call that takes them.
+  /// fields, then credits, lyrics, chapters, tags, the release status,
+  /// and the trim. The write switches ride every call that takes them.
   ///
   /// One request where the server has the compound endpoint, the same
   /// parts as sequential calls where it does not. Sequentially that is
@@ -191,6 +193,10 @@ class MetadataController extends AsyncNotifier<MetadataEditorState> {
           tagSets: changes.tagSets,
           tagRemoves: changes.tagRemoves,
           unofficial: changes.unofficial,
+          trim: switch (changes.trim) {
+            final trim? => ItemTrim(startMs: trim.startMs, endMs: trim.endMs),
+            null => null,
+          },
           writeBack: writeBack,
           lock: lock,
           force: force,
@@ -206,6 +212,14 @@ class MetadataController extends AsyncNotifier<MetadataEditorState> {
       await _refetchedQuietly(own: true);
       return MetadataSaveOutcome(refusal: e);
     }
+    if (changes.trim case final trim?
+        when result.parts.any(
+          (p) =>
+              p.part == MetadataCommitPartKind.trim &&
+              p.status == MetadataCommitStatus.committed,
+        )) {
+      await _trimHere(trim);
+    }
     // A refusal partway still committed the parts before it.
     writes.landed();
     await _refetchedQuietly();
@@ -217,6 +231,27 @@ class MetadataController extends AsyncNotifier<MetadataEditorState> {
       warnings: result.warnings,
       refusal: result.refusal,
     );
+  }
+
+  /// Has a copy of the track downloaded here play [trim] at once. The sync
+  /// brings it only seconds later, and a save is followed by a play to hear
+  /// it, or by the queue coming to the track. The trim stands either way.
+  Future<void> _trimHere(TrimRange trim) async {
+    final whole = trim.startMs == 0 && trim.endMs == 0;
+    final end = trim.endMs == 0
+        ? state.value?.metadata.fileDurationMs
+        : trim.endMs;
+    try {
+      await ref
+          .read(syncEngineProvider)
+          ?.playStretch(
+            pid,
+            startMs: whole ? null : trim.startMs,
+            endMs: whole ? null : end,
+          );
+    } on Object catch (error) {
+      debugPrint('the download waits for the sync to be trimmed: $error');
+    }
   }
 
   /// One call per staged part, kept for servers without the compound
@@ -328,6 +363,15 @@ class MetadataController extends AsyncNotifier<MetadataEditorState> {
             writeBack: writeBack,
           ),
         );
+      }
+      // Last: lyrics sent beside it are timed by the track as it played.
+      if (changes.trim case final trim?) {
+        await repository.setItemTrim(
+          pid,
+          startMs: trim.startMs,
+          endMs: trim.endMs,
+        );
+        await _trimHere(trim);
       }
     } on WaxDeckApiException catch (e) {
       refusal = e;

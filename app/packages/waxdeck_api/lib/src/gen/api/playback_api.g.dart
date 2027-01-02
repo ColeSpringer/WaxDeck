@@ -24,33 +24,38 @@ abstract interface class PlaybackApi {
   /// play-info). A stream url minted before the engine went away keeps playing
   /// an original through the download endpoint, and answers
   /// `feature-unavailable` (`params.feature` `streaming-engine`, with
-  /// `Retry-After`) only for a stream the engine alone makes: a carved window,
-  /// voice boost, a format or a bitrate, which a re-request mints as the
-  /// original. The url dies with the session that asked for it. A capped
-  /// account's transcoded stream is never wider than its ceiling, whether or
-  /// not the request carries `maxBitrateKbps` (an original played directly is
-  /// the file itself), and the stream parameters are part of the url's
-  /// credential. An item carved out of a larger file additionally carries
-  /// `spanStartMs`/`spanEndMs` and the client plays only that window; a client
-  /// that does not implement the window MUST treat a span-bearing response as
-  /// unplayable rather than play the served audio whole. A multi-file audiobook
-  /// resolves one part per call: pass `positionMs` (book-timeline milliseconds)
-  /// to get the part containing that position, and read `partIndex`,
-  /// `partCount`, and `partStartMs` from the response; when playback crosses
-  /// the end of a part, re-request play-info with the new book-timeline
-  /// position. The response's `durationMs` is always the length of what the
-  /// client plays: the resolved part for multi-file books, the item's own
-  /// window, never the backing file, for span-carved direct playback, and the
-  /// whole item or part for a stream cut at `positionMs` (see `startOffsetMs`);
-  /// the book total lives on the item summary and the book detail. Positions
-  /// reported to play-state for multi-file books are always book-timeline
-  /// milliseconds (`partStartMs` plus the in-part position). A podcast episode
-  /// whose audio has not been fetched to the server resolves by enclosure
-  /// passthrough: the url points at `/media/enclosure`, which relays the feed's
-  /// own enclosure through this origin (a proxy, not a redirect, so the
-  /// listener's address never reaches the podcast host and the web build can
-  /// play it). Ranges pass both ways, so scrubbing works when the host honours
-  /// them. Passthrough audio is not analyzed, so the skip map stays
+  /// `Retry-After`) only for a stream the engine alone makes: the cut of a
+  /// carved or trimmed track, voice boost, a format or a bitrate, which a
+  /// re-request mints as the original. The url dies with the session that asked
+  /// for it. A capped account's transcoded stream is never wider than its
+  /// ceiling, whether or not the request carries `maxBitrateKbps` (an original
+  /// played directly is the file itself), and the stream parameters are part of
+  /// the url's credential. A url that serves a file whole for an item that
+  /// plays a stretch of it comes with `spanStartMs`/`spanEndMs` and the client
+  /// plays only that window; a client that does not implement the window MUST
+  /// treat a span-bearing response as unplayable rather than play the served
+  /// audio whole. A trimmed track is served so wherever players seek its format
+  /// exactly. The engine cuts an MP3 or a bare AAC stream instead, which they
+  /// seek by estimate, and a track carved out of a larger file; without the
+  /// engine these come whole with their span too. Trimming a track again, or
+  /// taking the trim off, changes nothing about a url already minted. A
+  /// multi-file audiobook resolves one part per call: pass `positionMs`
+  /// (book-timeline milliseconds) to get the part containing that position, and
+  /// read `partIndex`, `partCount`, and `partStartMs` from the response; when
+  /// playback crosses the end of a part, re-request play-info with the new
+  /// book-timeline position. The response's `durationMs` is always the length
+  /// of what the client plays: the resolved part for multi-file books, the
+  /// item's own window, never the backing file, where the answer carries a
+  /// span, and the whole item or part for a stream cut at `positionMs` (see
+  /// `startOffsetMs`); the book total lives on the item summary and the book
+  /// detail. Positions reported to play-state for multi-file books are always
+  /// book-timeline milliseconds (`partStartMs` plus the in-part position). A
+  /// podcast episode whose audio has not been fetched to the server resolves by
+  /// enclosure passthrough: the url points at `/media/enclosure`, which relays
+  /// the feed's own enclosure through this origin (a proxy, not a redirect, so
+  /// the listener's address never reaches the podcast host and the web build
+  /// can play it). Ranges pass both ways, so scrubbing works when the host
+  /// honours them. Passthrough audio is not analyzed, so the skip map stays
   /// `unavailable` and neither silence trim nor voice boost applies until the
   /// episode is fetched, and `seekable` is best effort for passthrough: whether
   /// the host honours ranges is unknown until the first upstream request. The
@@ -71,6 +76,8 @@ abstract interface class PlaybackApi {
     bool? voiceBoostDefault,
     int? maxBitrateKbps,
     bool? hls,
+    int? trimStartMs,
+    int? trimEndMs,
   });
 
   /// `GET /items/{pid}/download-info`: Resolve an offline download for an item.
@@ -88,8 +95,9 @@ abstract interface class PlaybackApi {
   /// `essenceHash` identifies the audio content independently of tags and
   /// location; clients key their download store on it, so a retag or move never
   /// forces a re-download of audio they already hold (the restarted transfer
-  /// replaces the stored file under the same key). Items carved out of a larger
-  /// file (CUE-backed virtual tracks) resolve to their containing file plus a
+  /// replaces the stored file under the same key). An item that plays a stretch
+  /// of its file, a trimmed track or one carved out of a larger file
+  /// (CUE-backed virtual tracks), resolves to the whole file plus a
   /// `spanStartMs`/`spanEndMs` playback window. When a URL expires
   /// mid-download, re-request download-info and resume by range against the
   /// fresh URL. A download URL whose file changed on disk answers
@@ -253,13 +261,15 @@ abstract interface class PlaybackApi {
   /// 16-bit, narrowed by truncation. A cue-carved track answers its window of
   /// its file's envelope, placed by the audio the buckets were measured over:
   /// `resolution` is its share of the buckets, `essenceHash` names the file,
-  /// and the `ETag` carries the window and the decoded length placing it.
-  /// Waveforms are per audio file: for a multi-file audiobook, pass `partIndex`
-  /// to get the envelope of one part, in that part's own timeline, and the
-  /// answer echoes the `partIndex` it describes. An omitted `partIndex` is part
-  /// zero, so a client that does not know about parts gets the first one rather
-  /// than nothing. `span=item` answers one envelope over the whole item
-  /// instead: the parts stitched in reading order into the same `Waveform`
+  /// and the `ETag` carries the window and the decoded length placing it. So
+  /// does a trimmed track, whose window ends with the decoded audio where it
+  /// would run past it. `span=file` answers the whole file's envelope for
+  /// either. Waveforms are per audio file: for a multi-file audiobook, pass
+  /// `partIndex` to get the envelope of one part, in that part's own timeline,
+  /// and the answer echoes the `partIndex` it describes. An omitted `partIndex`
+  /// is part zero, so a client that does not know about parts gets the first
+  /// one rather than nothing. `span=item` answers one envelope over the whole
+  /// item instead: the parts stitched in reading order into the same `Waveform`
   /// shape, with the buckets spread evenly across the total duration and each
   /// part given bucket-space in proportion to how long it is. That is what a
   /// book scrubber draws, because a book's timeline is the book rather than the
@@ -280,10 +290,11 @@ abstract interface class PlaybackApi {
   /// A book part not yet analyzed is `pending`, so a partly analyzed book can
   /// report both states across its parts. A `ready` answer is content-addressed
   /// by the audio essence of the file being described (so a multi-file book's
-  /// parts carry different validators) and cacheable for a day; revalidate with
-  /// `If-None-Match`. `pending` and `unavailable` are `no-store`, since both
-  /// are expected to change.
-  Future<Waveform> getWaveform(String pid, {bool wholeItem = false});
+  /// parts carry different validators) and by the window of a carved or trimmed
+  /// track, and is asked about again on every use, with `If-None-Match`.
+  /// `pending` and `unavailable` are `no-store`, since both are expected to
+  /// change.
+  Future<Waveform> getWaveform(String pid, {WaveformSpan? span});
 
   /// `POST /play-states`: Read the caller's playback state for many items.
   ///

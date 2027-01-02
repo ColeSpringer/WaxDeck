@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/colespringer/waxflow"
+	"github.com/colespringer/waxflow/container"
 	"github.com/colespringer/waxflow/server"
 	"github.com/colespringer/waxflow/source"
 
@@ -141,6 +145,76 @@ func TestTheEngineTakesHighRateMusic(t *testing.T) {
 			}
 			if code, body := fetchFirst(t, b, res.URL); code != http.StatusOK {
 				t.Errorf("a rendered queue answers %d %s", code, body)
+			}
+		})
+	}
+}
+
+// seconds is how long what rec answered plays, by the engine's own decoder.
+func seconds(t *testing.T, rec *httptest.ResponseRecorder, format string) float64 {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("answers %d %s", rec.Code, rec.Body.String())
+	}
+	res, err := waxflow.New().Transcode(t.Context(), container.BytesSource(rec.Body.Bytes()), format,
+		io.Discard, waxflow.TranscodeOptions{Format: "wav"})
+	if err != nil {
+		t.Fatalf("decoding the stream: %v", err)
+	}
+	return float64(res.Samples) / float64(res.Format.Rate)
+}
+
+// What is minted for a trimmed track plays as long as its trim: cut by the
+// engine for a client that cannot place one, and for an MP3 for the app too,
+// as a stream and as a presentation. The app's FLAC is the file, with its
+// span.
+func TestTheEngineCutsATrimmedTrackToItsTrim(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, c := range []struct {
+		codec  fixtures.Codec
+		format string
+		appCut bool
+	}{{fixtures.CodecMP3, "mp3", true}, {fixtures.CodecFLAC, "flac", false}} {
+		t.Run(c.format, func(t *testing.T) {
+			t.Parallel()
+			src := generated(t, root, fixtures.Spec{Name: "trimmed " + c.format, Codec: c.codec, SampleRate: 44100, Duration: 5 * time.Second})
+			src.BitrateKbps, src.FileDurationMS = 192, src.DurationMS
+			src.Trimmed, src.FromSample, src.ToSample = true, 44100*5/4, 44100*15/4
+			src.StartMS, src.EndMS, src.DurationMS = 1250, 3750, 2500
+			b := newRealEngineBridge(t, root, staticResolver{src})
+			fetch := func(opts PlayOptions) (PlayInfo, *httptest.ResponseRecorder) {
+				t.Helper()
+				info, err := b.PlayInfoFor(t.Context(), "us-1", "tr-1", opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec := httptest.NewRecorder()
+				if info.MimeType != hlsMimeType {
+					b.ServeStream(rec, httptest.NewRequest(http.MethodGet, info.URL, nil))
+				}
+				return info, rec
+			}
+			_, rec := fetch(PlayOptions{CapFormat: "mp3"})
+			if got := seconds(t, rec, c.format); math.Abs(got-2.5) > 0.06 {
+				t.Errorf("a client that places nothing is sent %.3f s, want 2.5", got)
+			}
+			_, rec = fetch(PlayOptions{CapFormat: "mp3", StartMS: 1000, CutOriginal: true})
+			if got := seconds(t, rec, c.format); math.Abs(got-1.5) > 0.06 {
+				t.Errorf("from a second in it is sent %.3f s, want 1.5", got)
+			}
+			app, rec := fetch(PlayOptions{PlaysSpan: true})
+			format, want := c.format, 5.0
+			if c.appCut {
+				format, want = "ogg", 2.5
+			}
+			if got := seconds(t, rec, format); math.Abs(got-want) > 0.06 || app.HasSpan == c.appCut || app.DurationMS != 2500 {
+				t.Errorf("the app is sent %.3f s, span %v, of %d ms; want %v s", got, app.HasSpan, app.DurationMS, want)
+			}
+			if hls, _ := fetch(PlayOptions{PlaysSpan: true, HLS: true}); (hls.MimeType == hlsMimeType) != c.appCut {
+				t.Errorf("an app that plays HLS is sent %s", hls.MimeType)
+			} else if code, body := fetchFirst(t, b, hls.URL); code != http.StatusOK {
+				t.Errorf("which answers %d %s", code, body)
 			}
 		})
 	}
