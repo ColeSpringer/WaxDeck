@@ -19,13 +19,17 @@ type writeDrift struct {
 	owed     []string
 	// refusedID is an artist's id a person gave that the file cannot take.
 	refusedID bool
+	// untold is a value no owed key tells of that the file may be without: one it
+	// refused by its tag or cannot hold, or any of a cue sheet's track, whose file
+	// takes no write. A write refused whole leaves each of its values owed.
+	untold bool
 }
 
 func (d writeDrift) any() bool { return d.unsynced || len(d.owed) > 0 }
 
 // add takes in what another file of the item lags by.
 func (d *writeDrift) add(o writeDrift) {
-	d.unsynced, d.refusedID = d.unsynced || o.unsynced, d.refusedID || o.refusedID
+	d.unsynced, d.refusedID, d.untold = d.unsynced || o.unsynced, d.refusedID || o.refusedID, d.untold || o.untold
 	for _, key := range o.owed {
 		if !slices.Contains(d.owed, key) {
 			d.owed = append(d.owed, key)
@@ -53,11 +57,12 @@ func fileDrift(rows []model.FileDiagnostic) writeDrift {
 		switch r.Code {
 		case model.DiagTagWriteUnsynced, model.DiagTagWriteLost:
 			d.unsynced = d.unsynced || !refusedID(r)
+			d.untold = d.untold || r.Code == model.DiagTagWriteLost || r.TagKey != "" && !refusedID(r)
 		case model.DiagTagWriteOwed:
 			switch {
 			case cleanedUp(r), r.TagKey == model.OwedArtistMBID && r.Source != model.SourceUser:
 			case r.TagKey == model.OwedArtistMBID && r.SeenAt <= refused:
-				d.refusedID = true
+				d.refusedID, d.untold = true, true
 			default:
 				d.owed = append(d.owed, r.TagKey)
 			}
@@ -81,6 +86,7 @@ func (l *Ingest) itemWriteDrift(ctx context.Context, it *model.ItemView) (writeD
 	for _, f := range l.Health.gradedFiles(ctx, it) {
 		d.add(fileDrift(byFile[f.FilePID]))
 	}
+	d.untold = d.untold || it.Virtual && d.unsynced
 	var held recordingHolders
 	if it.Kind == model.KindTrack && slices.Contains(d.owed, recordingIDField) {
 		if held, err = readRecordingHolders(ctx, l.lib, []string{it.MBID}); err != nil {

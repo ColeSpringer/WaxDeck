@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../metadata/tags_owed.dart';
 import '../shell/semantics_ids.dart';
 import 'notifications_controller.dart';
 import 'open_notification.dart';
@@ -36,9 +37,12 @@ class NotificationsBell extends ConsumerWidget {
       // the container, as the menu can be read after a rebuild has retired
       // this element and its `ref`.
       // A problem cut short here is read once it is opened.
-      onShown: () => container
-          .read(localNotificationsProvider.notifier)
-          .markSeen(rows.where((row) => !row.cutOnBell(l10n))),
+      onShown: () {
+        container
+            .read(localNotificationsProvider.notifier)
+            .markSeen(rows.where((row) => !row.cutOnBell(l10n)));
+        unawaited(settleWrittenTags(container));
+      },
       items: <WaxMenuItem<_Pick>>[
         for (final row in rows)
           WaxMenuItem<_Pick>(

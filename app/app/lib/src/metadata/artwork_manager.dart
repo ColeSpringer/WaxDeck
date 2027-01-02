@@ -19,6 +19,7 @@ import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import '../uploads/audio_drop_area.dart';
 import '../uploads/file_picker_port.dart';
+import 'item_provenance.dart';
 import 'tags_owed.dart';
 
 /// The image formats the artwork endpoints accept: the six the catalog
@@ -786,7 +787,10 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
             }
             return WaxSettingRow(
               title: l10n.artworkLockTitle,
-              info: l10n.artworkLockHelp,
+              info: _withHolder(
+                l10n.artworkLockHelp,
+                _pinnedBy(l10n, own[ArtSlot.front.role]?.pin),
+              ),
               control: WaxSwitch(
                 label: l10n.artworkLockTitle,
                 value: value,
@@ -857,6 +861,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
     final source = read
         ? _sourceLine(l10n, info, inherited, roles.value?.artSource)
         : null;
+    final pinnedBy = widget.editable ? _pinnedBy(l10n, info?.pin) : null;
     final working = _workOn(ArtSlot.front);
     bool live(_ArtAction action) => !busy || working == action;
     // Which of the automatic two applies turns on what is held and on the
@@ -959,7 +964,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
                           ? title
                           : l10n.artworkSlotSpoken(
                               title,
-                              source == null ? state : '$state, $source',
+                              [state, ?source, ?pinnedBy].join(', '),
                             ),
                     ),
                     if (working != null)
@@ -975,7 +980,7 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
                       ),
                   ],
                 );
-                // The image's own label says both.
+                // The image's own label says all of them.
                 final lines = ExcludeSemantics(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -983,6 +988,8 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
                       if (state != null)
                         ArtworkCaption(state, emphasis: held, maxLines: 3),
                       if (source != null) ArtworkCaption(source, maxLines: 3),
+                      if (pinnedBy != null)
+                        ArtworkCaption(pinnedBy, maxLines: 3),
                     ],
                   ),
                 );
@@ -1040,9 +1047,10 @@ class _ArtworkManagerState extends ConsumerState<ArtworkManager>
           const SizedBox(height: WaxSpace.s12),
           WaxSettingRow(
             title: keepLabel,
-            info: round
-                ? l10n.artworkPictureKeepHelp
-                : l10n.artworkCoverKeepHelp,
+            info: _withHolder(
+              round ? l10n.artworkPictureKeepHelp : l10n.artworkCoverKeepHelp,
+              pinnedBy,
+            ),
             control: WaxSwitch(
               label: keepLabel,
               value: kept ?? false,
@@ -1071,6 +1079,19 @@ String _heldState(AppLocalizations l10n, ArtRoleInfo held) {
       : l10n.artworkStateSizeUnknown;
   return <String>[held.format ?? l10n.artworkStateImage, size].join(', ');
 }
+
+/// Who holds [pin], in the words of a picture, or null while it is off.
+String? _pinnedBy(AppLocalizations l10n, LockHolder? pin) => pin == null
+    ? null
+    : switch (pin.service) {
+        _ when pin.person => l10n.artworkPinnedByPerson,
+        final service? => l10n.artworkPinnedByMatch(service),
+        null => l10n.artworkPinnedByUnnamedMatch,
+      };
+
+/// A pin switch's [help], and who holds the pin while it is on.
+String _withHolder(String help, String? pinnedBy) =>
+    [help, ?pinnedBy].join('. ');
 
 /// Where a picture drawn for a slot came from. A slot held carries its own
 /// attribution; a front showing an inherited cover reports the rung that
@@ -1198,6 +1219,9 @@ class _SlotTile extends ConsumerWidget {
     final source = state == null
         ? null
         : _sourceLine(l10n, info, inherited, resolved);
+    // The whole-artwork pin, whose switch is under the grid: a slot's own is
+    // the button below.
+    final pinnedBy = locked == null ? _pinnedBy(l10n, info?.pin) : null;
     final store = ref.watch(artworkStoreProvider);
     // Whether this slot holds a picture of its own, which is the one
     // question the three controls below each used to answer for
@@ -1232,7 +1256,7 @@ class _SlotTile extends ConsumerWidget {
                         ? slot.labelOf(l10n)
                         : l10n.artworkSlotSpoken(
                             slot.labelOf(l10n),
-                            source == null ? state : '$state, $source',
+                            [state, ?source, ?pinnedBy].join(', '),
                           ),
                   ),
                   if (working != null)
@@ -1244,7 +1268,7 @@ class _SlotTile extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: WaxSpace.s8),
-              // The image's own label says all three.
+              // The image's own label says all of them.
               ExcludeSemantics(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1258,6 +1282,7 @@ class _SlotTile extends ConsumerWidget {
                     // an empty line is not as tall as a worded one.
                     ArtworkCaption(state ?? '\u00A0', emphasis: info != null),
                     if (source != null) ArtworkCaption(source, maxLines: 3),
+                    if (pinnedBy != null) ArtworkCaption(pinnedBy, maxLines: 3),
                   ],
                 ),
               ),
@@ -1298,6 +1323,9 @@ class _SlotTile extends ConsumerWidget {
                       label: pinned
                           ? l10n.artworkUnpinSlot(slot.inlineOf(l10n))
                           : l10n.artworkPinSlot(slot.inlineOf(l10n)),
+                      detail: pinned ? _pinnedBy(l10n, info?.pin) : null,
+                      active: pinned && (info?.pin?.person ?? false),
+                      color: pinned ? colors.accent : null,
                       size: 16,
                       semanticsId: SemanticsIds.artLockRole(slot.role),
                       busy: working == _ArtAction.pin,

@@ -84,7 +84,10 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
   /// release; a detach with write-back pays them and reports none.
   int? detachStripsOwed;
 
-  /// Whether a catalog-only [detachItem] that reports strips owed also says
+  /// How many of them it reports still holding what the release gave.
+  int? detachValuesOwed;
+
+  /// Whether a catalog-only [detachItem] that reports either also says
   /// the file cannot be written, as a read-only library or server does.
   bool detachReadOnly = false;
 
@@ -254,7 +257,9 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     if (editItemMetadataGate case final gate?) await gate.future;
     _requireUnlocked(pid, fields.keys, force);
     (itemFieldsByPid[pid] ??= {}).addAll(fields);
-    if (lock) (lockedFieldsByPid[pid] ??= {}).addAll(fields.keys);
+    // A write that does not lock takes the locks of what it wrote off.
+    final locks = lockedFieldsByPid[pid] ??= {};
+    lock ? locks.addAll(fields.keys) : locks.removeAll(fields.keys);
     return MetadataEditResult(
       applied: true,
       writeBackFailures: writeBack ? itemWriteBackFailures : const [],
@@ -1032,6 +1037,72 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     tagsByPid[pid]?.remove(key);
   }
 
+  /// What [listTagsOwed] answers by pid. A pid with no entry owes nothing,
+  /// and one mapped to null is left out, as one that is gone.
+  final Map<String, TagsOwed?> tagsOwedByPid = {};
+  final List<List<String>> listTagsOwedCalls = [];
+
+  /// Thrown by [listTagsOwed] where set.
+  WaxDeckApiException? listTagsOwedError;
+
+  @override
+  Future<List<TagsOwed>> listTagsOwed(List<String> pids) async {
+    listTagsOwedCalls.add(List.of(pids));
+    if (listTagsOwedError case final error?) throw error;
+    return [
+      for (final pid in pids)
+        if (!tagsOwedByPid.containsKey(pid))
+          TagsOwed(pid: pid, keys: const [], unwritten: false)
+        else
+          ?tagsOwedByPid[pid],
+    ];
+  }
+
+  final List<
+    ({String entityType, String entityPid, List<String> fields, bool locked})
+  >
+  setEntityLocksCalls = [];
+
+  /// Locks as a person's, on the rows [entityCurationByKey] answers.
+  @override
+  Future<List<String>> setEntityLocks(
+    String entityType,
+    String entityPid, {
+    required List<String> fields,
+    required bool locked,
+  }) async {
+    final error = metadataError;
+    if (error != null) throw error;
+    setEntityLocksCalls.add((
+      entityType: entityType,
+      entityPid: entityPid,
+      fields: List.of(fields),
+      locked: locked,
+    ));
+    final key = '$entityType/$entityPid';
+    final rows = [...?entityCurationByKey[key]];
+    for (final field in fields) {
+      final at = rows.indexWhere((row) => row.field == field);
+      final was = at < 0 ? null : rows[at];
+      final row = EntityCuratedField(
+        field: field,
+        value: was?.value,
+        source: was?.source ?? 'tag',
+        provider: was?.provider,
+        providerName: was?.providerName,
+        locked: locked,
+        lockSource: locked ? 'user' : null,
+        updatedAt: was?.updatedAt,
+      );
+      at < 0 ? rows.add(row) : rows[at] = row;
+    }
+    entityCurationByKey[key] = rows;
+    return [
+      for (final row in rows)
+        if (row.locked) row.field,
+    ]..sort();
+  }
+
   /// Held open, a lock write waits on it: a save in flight.
   Completer<void>? setItemLocksGate;
 
@@ -1077,6 +1148,22 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
     };
     (entityEditsByKey['$entityType/$entityPid'] ??= {}).addAll(stored);
     entityValuesByKey['$entityType/$entityPid']?.addAll(stored);
+    // A write that does not lock takes the locks of what it wrote off.
+    final rows = entityCurationByKey['$entityType/$entityPid'];
+    if (rows != null && !lock) {
+      entityCurationByKey['$entityType/$entityPid'] = [
+        for (final row in rows)
+          if (stored.containsKey(row.field))
+            EntityCuratedField(
+              field: row.field,
+              value: stored[row.field],
+              source: 'user',
+              locked: false,
+            )
+          else
+            row,
+      ];
+    }
     // The edit lands in the album the read surface answers, so a test can
     // save and then look at what a refetch brings back.
     if (entityType == 'album') {
@@ -1206,7 +1293,11 @@ mixin FakeMetadata on FakeRepositoryState implements MetadataApi {
           oldAlbumPid: 'al-01JZX5N8QW3F4V9T2B7KDALBUM',
           newAlbumPid: 'al-01JZX5N8QW3F4V9T2B7KDLOOSE',
           stripsOwed: writeBack ? null : detachStripsOwed,
-          readOnly: !writeBack && detachStripsOwed != null && detachReadOnly,
+          valuesOwed: writeBack ? null : detachValuesOwed,
+          readOnly:
+              !writeBack &&
+              (detachStripsOwed ?? detachValuesOwed) != null &&
+              detachReadOnly,
         );
   }
 

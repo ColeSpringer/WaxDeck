@@ -101,6 +101,8 @@
   "libraryMenuDetached": "Separada del lanzamiento.",
   "libraryMenuDetachedReadOnly": "Separada del lanzamiento. El archivo de la pista sigue nombrando el lanzamiento y no se puede escribir desde aquí, así que el próximo escaneo que lo relea la devolverá. Salud de la biblioteca lo lista en \"{rule}\" hasta que se pueda escribir",
   "libraryMenuDetachedStripsOwed": "Separada del lanzamiento. El archivo de la pista sigue nombrando el lanzamiento, así que el próximo escaneo que lo relea la devolverá",
+  "libraryMenuDetachedValuesOwed": "Separada del lanzamiento. El archivo de la pista sigue con el sello y otros datos del lanzamiento",
+  "libraryMenuDetachedValuesReadOnly": "Separada del lanzamiento. El archivo de la pista sigue con el sello y otros datos del lanzamiento y no se puede escribir desde aquí. Salud de la biblioteca lo lista en \"{rule}\" hasta que se pueda escribir",
   "libraryMenuDetails": "Detalles",
   "libraryMenuGoToAlbum": "Ir al álbum",
   "libraryMenuGoToArtist": "Ir al artista",

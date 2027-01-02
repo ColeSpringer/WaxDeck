@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/colespringer/waxdeck/server/internal/service"
 )
@@ -54,6 +56,9 @@ func (s *Server) editResultJSON(ctx context.Context, uc *service.UserCtx, o serv
 	}
 	if o.StripsOwed > 0 {
 		out.StripsOwed = new(o.StripsOwed)
+	}
+	if o.ValuesOwed > 0 {
+		out.ValuesOwed = new(o.ValuesOwed)
 	}
 	out.Folded = foldedJSON(o.Folded)
 	return out
@@ -168,6 +173,7 @@ func (s *Server) itemMetadataJSON(d service.ItemMetadataDTO) ItemMetadata {
 	for _, p := range d.Provenance {
 		fp := FieldProvenance{Field: p.Field, Source: p.Source, Locked: p.Locked}
 		fp.Provider, fp.ProviderName = s.providerJSON(p.Provider)
+		fp.LockSource, fp.LockProvider, fp.LockProviderName = s.lockHolderJSON(p.LockSource, p.LockProvider)
 		if p.SourceURL != "" {
 			fp.SourceUrl = new(p.SourceURL)
 		}
@@ -869,12 +875,11 @@ func uploaderAlbumField(name string) bool {
 // EditEntity is for administrators, and on an album for whoever may curate
 // it, in the fields uploaderAlbumField names.
 func (s *Server) EditEntity(ctx context.Context, req EditEntityRequestObject) (EditEntityResponseObject, error) {
-	uc := userCtx(ctx)
-	if req.EntityType != EntityTypeAlbum {
-		if err := requireAdmin(ctx); err != nil {
-			return nil, err
-		}
-	} else if err := s.requireAlbumCurator(ctx, uc, req.EntityPid); err != nil {
+	var fields []string
+	if req.Body != nil {
+		fields = slices.Collect(maps.Keys(req.Body.Edits))
+	}
+	if err := s.requireEntityEditor(ctx, req.EntityType, req.EntityPid, fields); err != nil {
 		return nil, err
 	}
 	if req.Body == nil {
@@ -883,20 +888,64 @@ func (s *Server) EditEntity(ctx context.Context, req EditEntityRequestObject) (E
 	if len(req.Body.Edits) == 0 {
 		return nil, refuse(http.StatusBadRequest, "invalid-request", "an edits body is required")
 	}
-	if !uc.Admin {
-		for field := range req.Body.Edits {
-			if !uploaderAlbumField(field) {
-				return nil, refuse(http.StatusForbidden, "forbidden",
-					"only the barcode, label, catalog number, media and country of an album are its uploader's to change")
-			}
-		}
-	}
 	out, err := s.svc.Editor.EditEntity(ctx, string(req.EntityType), req.EntityPid, req.Body.Edits,
 		editParams(req.Body.WriteBack, req.Body.Lock, req.Body.Force))
 	if err != nil {
 		return nil, err
 	}
-	return EditEntity200JSONResponse(s.editResultJSON(ctx, uc, out)), nil
+	return EditEntity200JSONResponse(s.editResultJSON(ctx, userCtx(ctx), out)), nil
+}
+
+// SetEntityLocks is for whoever may edit the fields: an administrator, and on
+// an album its curator, in the fields uploaderAlbumField names.
+func (s *Server) SetEntityLocks(ctx context.Context, req SetEntityLocksRequestObject) (SetEntityLocksResponseObject, error) {
+	var fields []string
+	if req.Body != nil {
+		fields = req.Body.Fields
+	}
+	if err := s.requireEntityEditor(ctx, req.EntityType, req.EntityPid, fields); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, errNoBody()
+	}
+	locked, err := s.svc.Editor.SetEntityLocks(ctx, string(req.EntityType), req.EntityPid, req.Body.Fields, req.Body.Locked)
+	if err != nil {
+		return nil, err
+	}
+	return SetEntityLocks200JSONResponse(LocksResult{LockedFields: locked}), nil
+}
+
+// requireEntityEditor refuses a caller who may not change fields of an entity.
+func (s *Server) requireEntityEditor(ctx context.Context, et EntityType, pid string, fields []string) error {
+	uc := userCtx(ctx)
+	if et != EntityTypeAlbum {
+		return requireAdmin(ctx)
+	}
+	if err := s.requireAlbumCurator(ctx, uc, pid); err != nil {
+		return err
+	}
+	if !uc.Admin && slices.ContainsFunc(fields, func(f string) bool { return !uploaderAlbumField(f) }) {
+		return refuse(http.StatusForbidden, "forbidden",
+			"only the barcode, label, catalog number, media and country of an album are its uploader's to change")
+	}
+	return nil
+}
+
+// ListTagsOwed answers anybody, each for what they can see.
+func (s *Server) ListTagsOwed(ctx context.Context, req ListTagsOwedRequestObject) (ListTagsOwedResponseObject, error) {
+	if req.Body == nil {
+		return nil, errNoBody()
+	}
+	owed, err := s.svc.Editor.TagsOwed(ctx, userCtx(ctx), req.Body.Pids)
+	if err != nil {
+		return nil, err
+	}
+	out := TagsOwedList{Owed: make([]TagsOwed, 0, len(owed))}
+	for _, o := range owed {
+		out.Owed = append(out.Owed, TagsOwed{Pid: o.PID, Keys: append([]string{}, o.Keys...), Unwritten: o.Unwritten})
+	}
+	return ListTagsOwed200JSONResponse(out), nil
 }
 
 // FillAlbumFromRelease fills an album in from the release its id names, for
@@ -975,6 +1024,7 @@ func (s *Server) GetEntityCuration(ctx context.Context, req GetEntityCurationReq
 	for _, r := range cur.Curated {
 		cf := EntityCuratedField{Field: r.Field, Source: r.Source, Locked: r.Locked}
 		cf.Provider, cf.ProviderName = s.providerJSON(r.Provider)
+		cf.LockSource, cf.LockProvider, cf.LockProviderName = s.lockHolderJSON(r.LockSource, r.LockProvider)
 		if r.Value != "" {
 			cf.Value = new(r.Value)
 		}
@@ -1028,9 +1078,12 @@ func (s *Server) DetachItem(ctx context.Context, req DetachItemRequestObject) (D
 	}
 	if out.StripsOwed > 0 {
 		res.StripsOwed = new(out.StripsOwed)
-		if out.ReadOnly {
-			res.ReadOnly = new(true)
-		}
+	}
+	if out.ValuesOwed > 0 {
+		res.ValuesOwed = new(out.ValuesOwed)
+	}
+	if out.ReadOnly {
+		res.ReadOnly = new(true)
 	}
 	if fs := s.writeBackFailuresJSON(ctx, uc, out.Failures); len(fs) > 0 {
 		res.Failures = &fs

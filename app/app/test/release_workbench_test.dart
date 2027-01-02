@@ -31,6 +31,7 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import 'app_host.dart';
 import 'fake_browser.dart';
 import 'fakes.dart';
+import 'left_page.dart';
 import 'router_stack.dart';
 import 'row_finders.dart';
 import 'sheet_notes.dart';
@@ -728,6 +729,7 @@ void main() {
         'country',
       ]) {
         expect(_byId(SemanticsIds.metadataField(field)), findsOneWidget);
+        expect(_byId(SemanticsIds.fieldLock(field)), findsOneWidget);
       }
       for (final id in [
         SemanticsIds.metadataWriteback,
@@ -745,6 +747,8 @@ void main() {
         SemanticsIds.albumEditorNames,
         SemanticsIds.metadataField('sort'),
         SemanticsIds.metadataField('mbid'),
+        SemanticsIds.fieldLock('sort'),
+        SemanticsIds.fieldLock('mbid'),
         SemanticsIds.albumEditReleaseGroup,
         SemanticsIds.albumRewrite,
         SemanticsIds.workbenchSelectToggle,
@@ -1594,6 +1598,142 @@ void main() {
       expect(health.actionLabel, 'Open');
       expect(health.actionSemanticsId, SemanticsIds.entityStripsOpen);
       expect(repo.entityEdits, hasLength(1));
+    });
+
+    const rightId = 'cc197bad-dc9c-440d-a5b5-d52ba2e14234';
+
+    /// Puts [rightId] in place of the album's, with a sort name beside it.
+    Future<void> correct(WidgetTester tester) async {
+      for (final (field, text) in [
+        ('sort', 'Long Exposure, The'),
+        ('mbid', rightId),
+      ]) {
+        final input = _byId(SemanticsIds.metadataField(field));
+        await tester.ensureVisible(input);
+        await tester.pumpAndSettle();
+        await tester.enterText(input, text);
+        await tester.pumpAndSettle();
+      }
+      final save = _byId(SemanticsIds.metadataSave);
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a wrong ID put right with write-back off counts the files '
+        'with what its release gave, and the write sends the ID again', (
+      tester,
+    ) async {
+      final repo = holding(
+        const MetadataEditResult(applied: true, valuesOwed: 3),
+      );
+      await _pump(tester, repo);
+      final raised = _raised(tester);
+      await flip(tester, SemanticsIds.metadataLock);
+      await correct(tester);
+
+      final offer = raised.single;
+      expect(
+        shellMessageText(offer),
+        '3 files still have the label and other details of the old release',
+      );
+      expect(offer.actionLabel, 'Write to files');
+      expect(offer.actionSemanticsId, SemanticsIds.entityStripsWrite);
+      expect(repo.entityEdits.single.edits, {
+        'sort': 'Long Exposure, The',
+        'mbid': rightId,
+      });
+
+      repo.entityEditResult = const MetadataEditResult(applied: true);
+      offer.onAction!();
+      await tester.pumpAndSettle();
+
+      final repeat = repo.entityEdits.last;
+      expect(repo.entityEdits, hasLength(2));
+      expect(repeat.edits, {'mbid': rightId});
+      expect(repeat.writeBack, isTrue);
+      expect(repeat.force, isTrue);
+      expect(repeat.lock, isFalse);
+      expect(raised.map(shellMessageText).last, 'Saved');
+      expect(bellRows(_containerOf(tester)), isEmpty);
+    });
+
+    testWidgets('a corrected ID one file would not take is kept with the '
+        'file', (tester) async {
+      final repo = holding(
+        const MetadataEditResult(applied: true, valuesOwed: 1),
+      );
+      await _pump(tester, repo);
+      final container = _containerOf(tester);
+      await container.read(authControllerProvider.future);
+      final raised = _raised(tester);
+      await correct(tester);
+      repo.entityEditResult = const MetadataEditResult(
+        applied: true,
+        writeBackFailures: [
+          WriteBackFailure(filePid: 'fl-2', path: 'b.flac', reason: 'denied'),
+        ],
+      );
+      raised.single.onAction!();
+      await tester.pumpAndSettle();
+
+      final row = bellRows(container).single;
+      expect(row.text, AppLocalizationsEn().metadataWriteBackWarning);
+      expect(row.openNames, ['Long Exposure: MusicBrainz ID']);
+      expect(row.details, ['b.flac: denied']);
+    });
+
+    testWidgets('a clear says both what names the ID and what its release '
+        'gave, each with its own count', (tester) async {
+      final repo = holding(
+        const MetadataEditResult(applied: true, stripsOwed: 2, valuesOwed: 3),
+      );
+      await _pump(tester, repo);
+      final raised = _raised(tester);
+      await clearMbid(tester);
+      await tester.pumpAndSettle();
+      expect(
+        shellMessageText(raised.single),
+        '2 files still name the old MusicBrainz ID. 3 files still have the '
+        'label and other details of the old release',
+      );
+
+      // Some refused the write.
+      repo.entityEditResult = const MetadataEditResult(
+        applied: true,
+        stripsOwed: 1,
+        valuesOwed: 1,
+      );
+      raised.single.onAction!();
+      await tester.pumpAndSettle();
+      expect(repo.entityEdits.last.edits, {'mbid': ''});
+      expect(
+        shellMessageText(raised.last),
+        '1 file still names the old MusicBrainz ID. 1 file still has the '
+        'label and other details of the old release. Library health lists '
+        'it under "File tags out of sync with the catalog"',
+      );
+    });
+
+    testWidgets('a corrected ID the files refused points at Health', (
+      tester,
+    ) async {
+      final repo = holding(
+        const MetadataEditResult(applied: true, valuesOwed: 2),
+      );
+      await _pump(tester, repo);
+      final raised = _raised(tester);
+      await flip(tester, SemanticsIds.metadataWriteback);
+      await correct(tester);
+
+      expect(
+        shellMessageText(raised.single),
+        '2 files still have the label and other details of the old release. '
+        'Library health lists them under "File tags out of sync with the '
+        'catalog"',
+      );
+      expect(raised.single.actionSemanticsId, SemanticsIds.entityStripsOpen);
     });
 
     testWidgets('a merge says so, then points at Health', (tester) async {
@@ -3240,6 +3380,20 @@ void main() {
       await tester.pumpAndSettle();
       expectSaidIn(tester, albumSheet(), 'Saved');
       expect(raised, isEmpty);
+    });
+
+    testWidgets('a refused lock is said in the sheet, and kept', (
+      tester,
+    ) async {
+      final repo = await openAlbum(tester);
+      final raised = _raised(tester);
+      repo.metadataError = refusal;
+      await press(tester, SemanticsIds.fieldLock('label'));
+      await tester.pumpAndSettle();
+      final said = explainError(en, refusal);
+      expectSaidIn(tester, albumSheet(), said);
+      expect(raised.map(shellMessageText), [said]);
+      expect(raised.single.subject, 'lock-label:$_album');
     });
 
     testWidgets('a refused album save leaves Save in view under the line, on '

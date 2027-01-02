@@ -91,6 +91,15 @@ func (a approvalEdits) keepsAlbum(pid model.PID) bool {
 		identity.MatchKey(cmp.Or(fields["album_artist"], by)) == identity.MatchKey(by)
 }
 
+// renames reports whether an approval credits an item otherwise than it does, which
+// can take the last song off an artist.
+func (a approvalEdits) renames(pid model.PID) bool {
+	it, fields := a.before[pid], a.fields[pid]
+	artist, writes := fields["artist"]
+	by, writesBy := fields["album_artist"]
+	return a.lists[pid] != nil || writes && artist != it.Artist || writesBy && by != it.AlbumArtist
+}
+
 // name is what the warnings call an item, its file's name.
 func (a approvalEdits) name(pid model.PID) string {
 	return filepath.Base(string(a.before[pid].Path))

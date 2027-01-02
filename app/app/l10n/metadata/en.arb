@@ -494,6 +494,23 @@
   "@metadataLockTitle": {
     "description": "Switch that keeps later scans from overwriting what was typed."
   },
+  "metadataLockedByMatch": "Locked by a match from {provider}",
+  "@metadataLockedByMatch": {
+    "description": "Second line of a lock button's tooltip, read after its name: an approved match from a service holds the lock, which an edit passes without Force. {provider} is the service's own name.",
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "metadataLockedByPerson": "Locked by a person",
+  "@metadataLockedByPerson": {
+    "description": "Second line of a lock button's tooltip, read after its name: a person holds the lock, so an edit needs Force. Nobody recorded which person."
+  },
+  "metadataLockedByUnnamedMatch": "Locked by a match",
+  "@metadataLockedByUnnamedMatch": {
+    "description": "Second line of a lock button's tooltip: an approved match holds the lock and the server did not name its service."
+  },
   "metadataLyricsByHand": "Lyrics set by hand",
   "@metadataLyricsByHand": {
     "description": "Where the item's lyrics came from: somebody typed or pasted them."

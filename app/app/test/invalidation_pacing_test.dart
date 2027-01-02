@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import 'package:waxdeck/src/admin/admin_providers.dart';
 import 'package:waxdeck/src/artwork/artwork_providers.dart';
 import 'package:waxdeck/src/artwork/artwork_store.dart';
+import 'package:waxdeck/src/auth/auth_controller.dart';
 import 'package:waxdeck/src/books/book_screen.dart';
 import 'package:waxdeck/src/books/books_controller.dart';
 import 'package:waxdeck/src/books/series_controller.dart';
@@ -26,6 +27,7 @@ import 'package:waxdeck/src/music/entity_facts.dart';
 import 'package:waxdeck/src/music/listing_screen.dart';
 import 'package:waxdeck/src/music/music_controllers.dart';
 import 'package:waxdeck/src/player/lyrics.dart';
+import 'package:waxdeck/src/notifications/notifications_controller.dart';
 import 'package:waxdeck/src/playlists/playlist_screen.dart';
 import 'package:waxdeck/src/playlists/playlists_controller.dart';
 import 'package:waxdeck/src/podcasts/podcasts_controller.dart';
@@ -36,6 +38,7 @@ import 'package:waxdeck/src/settings/prefs_controller.dart';
 import 'package:waxdeck/src/sharing/shares_controller.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
+import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/stats/stats_controller.dart';
 import 'package:waxdeck/src/sync/catalog_reads.dart';
 import 'package:waxdeck/src/sync/catalog_writes.dart';
@@ -1214,6 +1217,45 @@ void main() {
         invalidations.seen.intersection(quiet.toSet()),
         isEmpty,
         reason: 'once a run',
+      );
+      await _unbind(tester, s.container);
+    });
+
+    testWidgets('a row about files that kept their old tags goes once a scan '
+        'has read what another program wrote', (tester) async {
+      final repo = _Library(3)
+        ..sessionState = const SessionState(
+          authenticated: true,
+          user: WaxDeckUser(id: 'us-1', username: 'admin'),
+        );
+      final s = _bound(repo);
+      await s.container.read(authControllerProvider.future);
+      await tester.pump(kCatalogRefreshWindow * 3);
+      s.container
+          .read(shellMessengerProvider)
+          .problem(
+            'kept their old tags',
+            about: NotificationKind.library,
+            channel: ShellChannel.tagsOwed,
+            subject: 'title:tr-1',
+          );
+      for (var second = 0; second < 12; second++) {
+        repo.changeCatalog();
+        await s.sync.pullCatalog();
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(repo.listTagsOwedCalls, isEmpty, reason: 'not during the run');
+
+      await tester.pump(kCatalogRefreshWindow);
+      await tester.pump();
+      expect(repo.listTagsOwedCalls, [
+        ['tr-1'],
+      ]);
+      expect(
+        s.container
+            .read(localNotificationsProvider.notifier)
+            .openOn(ShellChannel.tagsOwed),
+        isEmpty,
       );
       await _unbind(tester, s.container);
     });

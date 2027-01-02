@@ -68,8 +68,10 @@ type WriteBackFailureDTO struct {
 // clear re-keys an entity, so only that edit can leave the caller's pid
 // gone (merged into a heuristic twin) or shed differently titled albums
 // out of a release group; every other edit leaves both empty.
-// StripsOwed counts, for an album's or a release group's mbid clear, the
-// member files still naming an id the catalog gave up.
+// StripsOwed counts, for an mbid clear, the member files still naming an id
+// the catalog gave up. ValuesOwed counts,
+// for any edit of an album's mbid, those still holding what enrichment wrote
+// into them by a release the album no longer has.
 type EditOutcomeDTO struct {
 	Failures    []WriteBackFailureDTO
 	Warnings    []string
@@ -77,6 +79,7 @@ type EditOutcomeDTO struct {
 	MovedAlbums []string
 	Folded      []FoldedDTO
 	StripsOwed  int
+	ValuesOwed  int
 }
 
 // FoldedDTO is an album or release group a write dissolved, and the one
@@ -134,7 +137,10 @@ type FieldProvenanceDTO struct {
 	Provider  string
 	SourceURL string
 	Locked    bool
-	UpdatedAt time.Time
+	// LockSource and LockProvider are whose lock it is, empty while unlocked.
+	LockSource   string
+	LockProvider string
+	UpdatedAt    time.Time
 }
 
 // CreditDTO is one credit role with its people in stored order.
@@ -167,12 +173,15 @@ type WriteBackIssueDTO struct {
 
 // EntityCuratedFieldDTO is one curated entity field.
 type EntityCuratedFieldDTO struct {
-	Field     string
-	Value     string
-	Source    string
-	Provider  string
-	Locked    bool
-	UpdatedAt time.Time
+	Field    string
+	Value    string
+	Source   string
+	Provider string
+	Locked   bool
+	// LockSource and LockProvider are as on FieldProvenanceDTO.
+	LockSource   string
+	LockProvider string
+	UpdatedAt    time.Time
 }
 
 // ItemMetadataDTO is everything the editor shows for one item.

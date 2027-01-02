@@ -458,17 +458,6 @@ Every entry carries a gate tag saying what actually blocks it:
   owner left it out of the review overhaul as its natural next step, to
   be built when the owner says.
 
-- `[in-repo]` **A fix on Health leaves the bell's rows about files that
-  owed their tags.** A save whose files kept their old tags is a row on
-  the bell until it is put right. Another save that writes the files
-  takes it away. Health's fix for "File tags out of sync with the
-  catalog" does not: it works through the last sweep's list, so its end
-  does not say whether a file that fell behind after that sweep was
-  written, and the row stays until it is read. Real use: titles saved
-  while a share was away, written later from Health. Wanted: a fix that
-  answers which items' files it wrote, so the app takes off the rows
-  about those alone.
-
 - `[third-party]` **Swiping a form's sheet down drops unsaved typing
   without asking** (2026-12-28). On a phone the workbench's album and
   bulk forms are sheets. Back, and a tap beside the sheet, ask before

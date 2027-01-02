@@ -457,9 +457,15 @@ with a button that copies it, until you delete it, for thirty days at
 most and the newest fifty. The same problem again counts the row up, with
 a line for each thing it is about, and one put right (the setting saved
 on the second try) takes its line away, the last one the row. So does
-deleting the thing itself. It counts as read once you open it, close its
-message by hand, see it whole in the bell's list, leave the screen, or
-press **Mark all read**. Problems are this device's own and your
+deleting the thing itself. A row about files that kept their old tags
+goes once the files are written, whatever wrote them: a fix on Library
+health, a save on another device, or a scan after another program
+retagged them. The app asks about that as it starts, as a fix or a health
+sweep ends, a few seconds after a scan's changes stop coming, and as you
+open the bell or this screen. A row counts as read
+once you open it, close its message by hand, see it whole in the bell's
+list, leave the screen, or press **Mark all read**. Problems are this
+device's own and your
 account's: they outlive a reload, another account
 here does not see them, and signing out removes them.
 

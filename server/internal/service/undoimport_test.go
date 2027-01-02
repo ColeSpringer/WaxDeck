@@ -622,7 +622,14 @@ func TestAStartFinishesAnUndoAStopCutOff(t *testing.T) {
 			stop()
 
 			ctx, svc, uc, _ = downloadsAt(t, dataDir)
-			waitFor(t, func() bool { return storedEntry(t, ctx, svc, id).Status == reviewPending }, "the start to finish the undo")
+			waitFor(t, func() bool {
+				// Pending a moment before the start lets go of it.
+				free, ok := svc.Ingest.claimEntry(id)
+				if ok {
+					free()
+				}
+				return ok && storedEntry(t, ctx, svc, id).Status == reviewPending
+			}, "the start to finish the undo")
 			wantWaitingAgain(t, ctx, svc, uc, id)
 			for i, path := range wantStagedAgain(t, ctx, svc, id) {
 				if want := []string{"Unit One", "Unit Two"}[i]; fileTag(t, path, tag.Title) != want || fileTag(t, path, tag.Album) != "Unit Album" {

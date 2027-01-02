@@ -1615,9 +1615,9 @@ func TestAnApprovalRecordsTheReleasesArtistID(t *testing.T) {
 	}
 }
 
-// An artist that already holds an id keeps it, whatever the release says,
-// and so does one a person locked with no id, as they do after clearing a
-// wrong match.
+// An artist whose id a person or an earlier approval gave keeps it, whatever the
+// release says, and so does one a person locked with no id, as they do after
+// clearing a wrong match.
 func TestAnApprovalKeepsAnArtistsOwnID(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -1625,7 +1625,10 @@ func TestAnApprovalKeepsAnArtistsOwnID(t *testing.T) {
 		edit waxbin.EntityEditOptions
 		id   string
 	}{
-		{"its id", waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOff}, trackArtistID},
+		{"a person's id", waxbin.EntityEditOptions{Source: model.SourceUser, Lock: model.LockOff}, trackArtistID},
+		{"the pass's, which a person locked", waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOn,
+			LockBy: &model.Attribution{Source: model.SourceUser}}, trackArtistID},
+		{"an earlier approval's", waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: enrich.ProviderMusicBrainz, Lock: model.LockOn}, trackArtistID},
 		{"a lock on no id", waxbin.EntityEditOptions{Source: model.SourceUser, Lock: model.LockOn}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -3156,13 +3159,16 @@ func TestAFreedFieldIsTheApprovalsOnceItLocksIt(t *testing.T) {
 	}
 }
 
-// A type the nightly pass gave a group leaves no row to say so: a rematch
-// to a release of no known type clears it as it would an approval's.
+// A type the nightly pass gave a group is MusicBrainz's as an approval's is: a
+// rematch to a release of no known type clears it.
 func TestARematchClearsATypeTheNightlyPassGave(t *testing.T) {
 	t.Parallel()
 	f := openApprovalTracks(t, &fakeReleaseCovers{}, approvalTrack{title: "One", album: "Typed"})
 	group := f.items[0].ReleaseGroupPID
-	plant(t, catalogDB(t, f.svc), 1, "UPDATE release_group SET type = 'single' WHERE pid = ?", string(group))
+	if _, err := f.svc.lib.EditEntity(f.ctx, model.MergeReleaseGroup, group, map[string]string{"type": "single"},
+		waxbin.EntityEditOptions{Source: model.SourceEnrichment, Provider: reviewMatchProvider}); err != nil {
+		t.Fatal(err)
+	}
 	id, _ := f.approve(t, candidateOver(approvedRelease, approvedGroup, "One"), 0)
 	if got := groupTypeOf(t, f.ctx, f.svc, group); got != "" {
 		t.Errorf("group type = %q, want none known", got)

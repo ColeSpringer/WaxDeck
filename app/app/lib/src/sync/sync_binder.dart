@@ -18,6 +18,7 @@ import '../downloads/held_covers.dart';
 import '../health/health_controller.dart';
 import '../home/home_shelves.dart';
 import '../home/pinned_controller.dart';
+import '../metadata/tags_owed.dart';
 import '../organize/organize_screen.dart';
 import '../player/entity_play_state_controller.dart';
 import '../player/play_progress.dart';
@@ -336,6 +337,16 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     quiet: kCatalogRefreshWindow,
   );
 
+  // A bell row about files that kept their old tags: another program may
+  // have written them, which a scan reads.
+  final owedOnceQuiet = QuietRefresh(
+    fanOut: () {
+      unawaited(settleWrittenTags(ref.container));
+      return true;
+    },
+    quiet: kCatalogRefreshWindow,
+  );
+
   // A pass re-reads a paged listing's head alone, so a change made
   // elsewhere to a row past it shows here: the loaded extent, read once
   // a run of catalog changes goes quiet. Once a run, not once a pass:
@@ -450,6 +461,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     probeOnceQuiet.hint();
     countsOnceQuiet.hint();
     queueOnceQuiet.hint();
+    owedOnceQuiet.hint();
     pagedOnceQuiet.hint();
     auditsOnceQuiet.hint();
   }
@@ -580,6 +592,7 @@ final syncBinderProvider = Provider.autoDispose<void>((ref) {
     probeOnceQuiet.dispose();
     countsOnceQuiet.dispose();
     queueOnceQuiet.dispose();
+    owedOnceQuiet.dispose();
     pinsOnceQuiet.dispose();
     pagedOnceQuiet.dispose();
     auditsOnceQuiet.dispose();

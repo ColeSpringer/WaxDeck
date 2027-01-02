@@ -5476,6 +5476,47 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
 
+  /metadata/tags-owed:
+    post:
+      operationId: listTagsOwed
+      summary: Read what files still owe the catalog
+      description: >
+        For each PID, which of the catalog's values its files are without,
+        an edit having changed them in the catalog alone or its write
+        having failed. A client that told somebody of files that kept their
+        old tags asks here to take that back once something else has
+        written them: the `write-unsynced` rule's fix, a later edit, or a
+        scan that found the file changed. Ask on the `health` marker of the
+        delta and once a run of catalog changes goes quiet. A POST because the PID list rides the body;
+        nothing changes server-side.
+
+
+        An item answers for its own files, an album or a release group for
+        those of its tracks, and an artist for those of everything that
+        credits them. Answers come in request order. PIDs that cannot be
+        answered for are left out: nothing by them is there any more, or
+        nothing the caller can see.
+      tags: [metadata]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TagsOwedQuery"
+      responses:
+        "200":
+          description: What the files of each PID owe.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TagsOwedList"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+
   /items/{pid}/metadata:
     parameters:
       - $ref: "#/components/parameters/Pid"
@@ -6603,7 +6644,9 @@ paths:
         Edits an entity's own fields, normalizing `barcode` and `country`.
         Clearing an `mbid` re-keys the entity, which may merge it into a twin
         (`mergedInto`) or move albums out of a release group (`movedAlbums`).
-        `stripsOwed` counts member files that still name a cleared id.
+        `stripsOwed` counts member files that still name a cleared id, and
+        `valuesOwed` those that still hold what enrichment wrote by an id
+        the album lost.
 
 
         For administrators, and on an album for whoever may curate it
@@ -6641,6 +6684,59 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/CatalogMaintenance"
+
+  /entities/{entityType}/{entityPid}/locks:
+    parameters:
+      - $ref: "#/components/parameters/EntityType"
+      - $ref: "#/components/parameters/EntityPid"
+    put:
+      operationId: setEntityLocks
+      summary: Lock or unlock an entity's fields
+      description: >
+        Locks or unlocks fields of an artist, a release group or an album
+        without editing them. The lock is a person's: a locked value is kept
+        from enrichment, scans and edits without `force`, and a locked empty
+        field stays empty, but for a `sort`, which takes the name the entity
+        sorts by now. An approved match keeps to the lock too, but
+        for the release id, which is what it decides. The fields are those
+        `editEntity` takes for the type; the artwork has a lock of its own
+        (`setEntityArtworkLock`).
+
+
+        A lock on an album's or a release group's `mbid` holds its tracks
+        on it as well, whatever release their files come to name.
+        Unlocking leaves a value as it is, but for one the lock alone held,
+        a sort name or an album's edition field, which goes by the files
+        again. An empty field is looked up again by the next enrichment
+        pass.
+
+
+        For administrators, and on an album for whoever may curate it, in
+        the fields `editEntity` lets them change.
+      tags: [metadata]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LocksEdit"
+      responses:
+        "200":
+          description: The entity's locked fields after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocksResult"
+        "400":
+          $ref: "#/components/responses/InvalidRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/CatalogMaintenance"
 
@@ -6924,9 +7020,10 @@ paths:
         track left. That is what stops the next scan adopting it back. A
         file that cannot be written is reported in `failures` while the
         detach stands. Without it the file keeps the ids and
-        `stripsOwed` counts it. A detach that leaves strips owed queues a
-        health sweep, which lists their items under the `write-unsynced`
-        rule.
+        `stripsOwed` counts it. What enrichment wrote into the file by the
+        id it left comes off with it, and is counted by `valuesOwed` while
+        it has not. A detach that leaves either owed queues a health sweep,
+        which lists the items under the `write-unsynced` rule.
       tags: [metadata]
       requestBody:
         required: false
@@ -12477,7 +12574,8 @@ paths:
         it differs from the release's) on the artist the tracks credit
         under that name (compared ignoring case, accents and
         punctuation), the album artist included, where that artist holds
-        no id and no lock on it: locked, and in the files where no track
+        no id, or one the enrichment pass found, and no lock on it: locked,
+        and in the files where no track
         outside the unit credits that artist. An id an earlier approval
         gave the artist goes into the unit's files with the credit. A track
         whose credit names several artists the catalog would otherwise
@@ -12832,7 +12930,10 @@ paths:
         renamed the artist the tracks credited, as it does when it
         re-files every track that artist has, the revert names it back:
         the same artist, with its star and the id it held before the
-        decision.
+        decision. The id and the picture an enrichment pass had found for an
+        artist of that name are back too, where the artist has none. An id the enrichment pass had found for an artist comes
+        back in the place of the decision's, unless another approval that
+        stands gave the same or another track's own file names it.
 
 
         The entry then goes back to `pending` with its candidates and
@@ -22417,6 +22518,20 @@ components:
             Whether this slot is pinned against enrichment and scan
             re-derives, under the whole-artwork pin or its own. See the
             schema description for which.
+        lockSource:
+          type: string
+          description: >
+            Whose pin holds a locked slot, as `FieldProvenance.lockSource`
+            says of a field: the slot's own where it has one, else the
+            whole-artwork pin.
+        lockProvider:
+          type: string
+          description: The service whose match holds an `enrichment` pin.
+        lockProviderName:
+          type: string
+          description: >
+            Its name as a person reads it, present whenever `lockProvider`
+            is.
         roleLocked:
           type: boolean
           description: >
@@ -22943,7 +23058,8 @@ components:
             companion file beside the audio - a `cover.jpg`, an `.lrc`),
             `user` (set through the curation surface), `enrichment`
             (supplied by a metadata provider, named in `provider`),
-            `organize` (written by an organize tag write-back),
+            `organize` (the album artist an organize gives a compilation
+            that names none),
             `normalize` (written by a clean-up pass: the genre
             normalizer, in the catalog alone, or the `<Title> - Single`
             album a download with none is given), or `feed` (a
@@ -22973,6 +23089,24 @@ components:
         locked:
           type: boolean
           description: Whether the field is locked.
+        lockSource:
+          type: string
+          description: >
+            Whose lock it is, on a locked field alone: `user` (a person, by
+            an edit, a lock button or a pin) or `enrichment` (an approved
+            match or a fill from the release, `lockProvider` naming the
+            service). The last to lock the field is the one named. An
+            `enrichment` lock keeps out scans and enrichment alone; any
+            other holds against edits without `force` too. A string, not a
+            closed enum.
+        lockProvider:
+          type: string
+          description: The service whose match holds an `enrichment` lock.
+        lockProviderName:
+          type: string
+          description: >
+            Its name as a person reads it, present whenever `lockProvider`
+            is.
         updatedAt:
           type: string
           format: date-time
@@ -23278,7 +23412,8 @@ components:
           type: integer
           minimum: 1
           description: >
-            For an album's or a release group's `mbid` clear: how many
+            For the clear of an `mbid`, an album's, a release group's or
+            an artist's: how many
             member files the clear left owing the strip of an id the
             catalog gave up, this clear's or an earlier one's, once the
             call is done. These are the files that still name the id,
@@ -23293,6 +23428,19 @@ components:
             (`mergedInto`, `movedAlbums`) are settled by that fix. An
             edit that leaves strips owed queues a health sweep, which
             lists their items under that rule.
+        valuesOwed:
+          type: integer
+          minimum: 1
+          description: >
+            For an edit of an album's `mbid`, a change as well as a clear:
+            how many member files still hold a label, catalog number,
+            barcode or country that enrichment wrote into them by a release
+            id the album no longer has, once the call is done. They have no
+            say in the album. Absent when none. The same edit made again
+            with `writeBack`, and `force` while the field is locked, takes
+            them off and leaves what a file states of its own, and the
+            `write-unsynced` rule's fix does the same. An edit that leaves
+            some queues a health sweep, as one that leaves strips does.
         folded:
           type: array
           default: []
@@ -23797,6 +23945,58 @@ components:
           items:
             $ref: "#/components/schemas/WriteBackFailure"
 
+    TagsOwedQuery:
+      type: object
+      description: The items and entities to ask about.
+      required: [pids]
+      properties:
+        pids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: >
+            Type-prefixed PIDs of items, albums, release groups and artists,
+            in any mix.
+          items:
+            type: string
+          example: [tr-01JZX5N8QW3F4V9T2B7KD3M9R6, al-01JZX5N8QW3F4V9T2B7KD3M9R6]
+
+    TagsOwedList:
+      type: object
+      description: Answers in request order, less the PIDs there is no answer for.
+      required: [owed]
+      properties:
+        owed:
+          type: array
+          items:
+            $ref: "#/components/schemas/TagsOwed"
+
+    TagsOwed:
+      type: object
+      description: What the files behind one PID owe the catalog.
+      required: [pid, keys, unwritten]
+      properties:
+        pid:
+          type: string
+          description: The item or entity asked about, as it was asked.
+        keys:
+          type: array
+          description: >
+            The catalog's names of the values some file is without, as
+            `WriteBackIssue.tagKey` gives them on a `tag-write-owed` issue:
+            `title`, `credit.composer`, `tag.MOOD`, `art`, `album.label`,
+            `album.mbid`. Each once, sorted. Empty when they have them all.
+          items:
+            type: string
+        unwritten:
+          type: boolean
+          description: >
+            Whether a file may be without a value `keys` does not name: one
+            it refused by its tag or whose format cannot hold it, or any of
+            a cue sheet's track, whose file takes no write. A write
+            refused whole, as in a folder that cannot be written, leaves
+            its values among `keys`.
+
     LocksEdit:
       type: object
       description: A lock or unlock for named fields.
@@ -23815,7 +24015,7 @@ components:
 
     LocksResult:
       type: object
-      description: The item's locks after the change.
+      description: The locks of the item or entity after the change.
       required: [lockedFields]
       properties:
         lockedFields:
@@ -23940,13 +24140,22 @@ components:
             the call is done: the track's, and those of tracks put on its
             album that went along. Absent when none. The same call made
             again with `writeBack` strips them, unless `readOnly` is set.
+        valuesOwed:
+          type: integer
+          minimum: 1
+          description: >
+            How many of those files still hold a label, catalog number,
+            barcode or country that enrichment wrote into them by the id of
+            an album they are off, once the call is done. Absent when none.
+            The same call made again with `writeBack` takes them off.
         readOnly:
           type: boolean
           description: >
-            Present, and true, only beside `stripsOwed`, when the track's
-            library or the whole server is read-only. Its file cannot be
-            written from here (a call with `writeBack` is refused), and
-            the `write-unsynced` health rule lists it until it can be.
+            Present, and true, only beside `stripsOwed` or `valuesOwed`,
+            when the track's library or the whole server is read-only. Its
+            file cannot be written from here (a call with `writeBack` is
+            refused), and the `write-unsynced` health rule lists it until
+            it can be.
         failures:
           type: array
           default: []
@@ -24139,10 +24348,10 @@ components:
         curated:
           type: array
           description: >
-            Curated fields with provenance. A scalar field that holds a
-            value and has no row has never been curated; its value is the
-            scan's own, except an artist's `mbid` and a release group's
-            `type`, which enrichment fills without a row.
+            Curated fields with provenance, one an enrichment pass filled
+            included. A scalar field that holds a value and has no row has
+            the files' own, and a release group's `type` with none was
+            stated by nobody.
           items:
             $ref: "#/components/schemas/EntityCuratedField"
         namesOwed:
@@ -24179,6 +24388,24 @@ components:
         locked:
           type: boolean
           description: Whether the field is locked.
+        lockSource:
+          type: string
+          description: >
+            Whose lock it is, on a locked field alone: `user` (a person, by
+            an edit, a lock button or a pin) or `enrichment` (an approved
+            match or a fill from the release, `lockProvider` naming the
+            service). The last to lock the field is the one named. An
+            `enrichment` lock keeps out scans and enrichment alone; any
+            other holds against edits without `force` too. A string, not a
+            closed enum.
+        lockProvider:
+          type: string
+          description: The service whose match holds an `enrichment` lock.
+        lockProviderName:
+          type: string
+          description: >
+            Its name as a person reads it, present whenever `lockProvider`
+            is.
         updatedAt:
           type: string
           format: date-time

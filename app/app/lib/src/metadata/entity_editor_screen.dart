@@ -22,18 +22,19 @@ import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'artwork_manager.dart';
 import 'edit_refused.dart';
+import 'field_lock_button.dart';
 import 'field_source_chip.dart';
 import 'item_provenance.dart';
 import 'leave_guard.dart';
+import 'metadata_form.dart';
 import 'rename_section.dart';
 import 'strips_owed.dart';
 import 'tags_owed.dart';
 
 /// The two catalog entities editable at their own location beside the
 /// release: an artist and a release group. One screen, because their
-/// forms differ only in the field list and whether a value fans out to
-/// files - an artist's sort is written into member tags on request,
-/// while everything on a release group is a database-only override.
+/// forms differ only in the field list and in what fans out to files on
+/// request: an artist's sort and id, a release group's id alone.
 enum EditableEntity {
   artist('artist', MusicDimension.artists),
   releaseGroup('release-group', MusicDimension.releaseGroups);
@@ -74,8 +75,8 @@ const kReleaseGroupTypes = [
   'audiobook',
 ];
 
-/// What one entity holds and the rows of the fields somebody curated. A
-/// value with no row is the scan's or the enrichment pass's.
+/// What one entity holds and the rows of the fields somebody, a match or the
+/// enrichment pass gave. A value with no row is the files'.
 final entityCurationProvider = FutureProvider.autoDispose
     .family<EntityCuration, ({String type, String pid})>(
       (ref, key) =>
@@ -170,6 +171,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
   var _writeBack = false;
   var _lock = true;
   var _force = false;
+  final _ownLocks = LocksOverTyped();
   var _busy = false;
 
   /// What the rename section holds unsaved.
@@ -275,6 +277,14 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
       lock: _lock,
       edits: changed,
     );
+    final curation = ref.read(entityCurationProvider(_curationKey)).value;
+    final ownLocks = _ownLocks.passed(
+      changed.keys,
+      (field) => curation?.rowFor(field)?.lock,
+    );
+    final locks = _locks;
+    final held = _lock ? const <String>[] : _ownLocks.among(changed.keys);
+    final labels = {for (final field in held) field: _labelOf(l10n, field)};
     final writeBack = _writeBack;
     final pid = widget.pid;
     final subject = 'save:$pid';
@@ -287,7 +297,7 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
             edits: changed,
             writeBack: _writeBack,
             lock: _lock,
-            force: _force,
+            force: _force || ownLocks,
           );
       // The save may land while this screen is being left: its own state
       // is touched only while it is up, and the rest goes through what
@@ -304,10 +314,17 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
           }
         }
       }
+      _ownLocks.saved(changed.keys);
       // The editor's stored fields are among the reads this sweeps.
       writes.landed();
       asked.settled(ShellChannel.metadata, subject);
-      if (result.mergedInto != null) settleMerged(asked, pid);
+      if (result.mergedInto != null) {
+        settleMerged(asked, pid);
+      } else {
+        for (final field in held) {
+          await locks.set(field, labels[field]!, locked: true);
+        }
+      }
       // Keeps what the files of [now] still owe, and says whether they do.
       // What is owed on a cleared ID points at the files already.
       bool owes(String now) {
@@ -522,16 +539,68 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
     EntityCuration curation,
     String field,
   ) {
-    final row = curatedSource(curation.rowFor(field), curation.stored(field));
-    // The nightly pass fills an artist's id without a record, so with no row
-    // it may be the file's or MusicBrainz's.
-    if (row == null && widget.entity == EditableEntity.artist) return null;
+    final row = curation.rowFor(field);
+    // A type nobody stated is the catalog's own, as is the sort name a lock
+    // took: the row of one names the files whether they say it or not.
+    if (field != 'mbid' && (row == null || row.source == 'tag')) return null;
     return fieldSourceName(
       l10n,
       source: row?.source,
       providerName: row?.providerName ?? row?.provider,
       hasValue: curation.stored(field).isNotEmpty,
     );
+  }
+
+  /// What stands beside [field]: where its value came from, and its lock.
+  Widget _marks(EntityCuration curation, String field, {required bool dirty}) {
+    final l10n = context.l10n;
+    final label = _labelOf(l10n, field);
+    final source = _sourceOf(l10n, curation, field);
+    final lock = curation.rowFor(field)?.lock;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (source != null) FieldSourceChip(source, field: label, dirty: dirty),
+        FieldLockButton(
+          field: field,
+          label: label,
+          lock: lock,
+          detail:
+              field == 'mbid' && widget.entity == EditableEntity.releaseGroup
+              ? l10n.musicFieldIdLockDetail
+              : null,
+          onPressed: () => _toggleLock(field, label, locked: lock == null),
+        ),
+      ],
+    );
+  }
+
+  EntityLocks get _locks => EntityLocks.of(
+    context,
+    ref,
+    entityType: widget.entity.wire,
+    pid: widget.pid,
+    title: ref.read(entityCardProvider(widget.pid)).value?.title,
+  );
+
+  Future<void> _toggleLock(
+    String field,
+    String label, {
+    required bool locked,
+  }) async {
+    if (_busy) return;
+    final curation = ref.read(entityCurationProvider(_curationKey)).value;
+    final typed = curation != null && _changed(curation).containsKey(field);
+    setState(() {
+      _busy = true;
+      _note = null;
+    });
+    try {
+      final done = await _locks.set(field, label, locked: locked);
+      if (done) _ownLocks.pressed(field, locked: locked, typed: typed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Widget _body(EntityCuration curation) {
@@ -568,35 +637,53 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
               SectionHeader(title: l10n.musicEntityEditorDetailsTitle),
               for (final field in widget.entity.fields) ...<Widget>[
                 if (field == 'type')
-                  WaxChoice<String>(
-                    label: _labelOf(l10n, field),
-                    // Staged over seeded, never the curation: after
-                    // a save the seed already holds what was sent, so
-                    // the picker keeps it while the refetch is in
-                    // flight instead of snapping to the stale value.
-                    value: _typeStaged ?? _typeSeeded ?? '',
-                    semanticsId: SemanticsIds.metadataField(field),
-                    options: kReleaseGroupTypes,
-                    labelFor: (value) => releaseGroupTypeLabel(l10n, value),
-                    onChanged: _busy
-                        ? null
-                        : (v) => setState(() => _typeStaged = v),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: <Widget>[
+                      Expanded(
+                        child: MetadataFieldNamed(
+                          label: _labelOf(l10n, field),
+                          child: WaxChoice<String>(
+                            label: _labelOf(l10n, field),
+                            // Staged over seeded, never the curation: after
+                            // a save the seed already holds what was sent, so
+                            // the picker keeps it while the refetch is in
+                            // flight instead of snapping to the stale value.
+                            value: _typeStaged ?? _typeSeeded ?? '',
+                            semanticsId: SemanticsIds.metadataField(field),
+                            options: kReleaseGroupTypes,
+                            labelFor: (value) =>
+                                releaseGroupTypeLabel(l10n, value),
+                            onChanged: _busy
+                                ? null
+                                : (v) => setState(() => _typeStaged = v),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: WaxSpace.s8),
+                      _marks(
+                        curation,
+                        field,
+                        dirty: changed.containsKey(field),
+                      ),
+                    ],
                   )
                 else
-                  _EntityFieldRow(
+                  WaxTextField(
                     label: _labelOf(l10n, field),
-                    wire: field,
                     controller: _controllerFor(field, curation.stored(field)),
-                    source: _sourceOf(l10n, curation, field),
-                    locked: curation.rowFor(field)?.locked ?? false,
-                    dirty: changed.containsKey(field),
+                    semanticsId: SemanticsIds.metadataField(field),
+                    beside: _marks(
+                      curation,
+                      field,
+                      dirty: changed.containsKey(field),
+                    ),
                   ),
                 const SizedBox(height: WaxSpace.s12),
               ],
               const SizedBox(height: WaxSpace.s12),
               // The item editor's own switches, down to the semantics
-              // identifiers. Write-back reaches the member files: an
-              // artist's sort, a release group's id.
+              // identifiers.
               WaxSettingRow(
                 title: l10n.metadataWriteBackTitle,
                 info: artist
@@ -649,61 +736,6 @@ class _EntityEditorScreenState extends ConsumerState<EntityEditorScreen> {
           const SizedBox(height: WaxSpace.s24),
           _renameSection(),
           const SizedBox(height: WaxSpace.s32),
-        ],
-      ),
-    );
-  }
-}
-
-/// One entity field with its curation marks: the album pane's row, for
-/// the two entities that have no pane.
-class _EntityFieldRow extends StatelessWidget {
-  const _EntityFieldRow({
-    required this.label,
-    required this.wire,
-    required this.controller,
-    required this.source,
-    required this.locked,
-    required this.dirty,
-  });
-
-  final String label;
-  final String wire;
-  final TextEditingController controller;
-
-  /// Where the value came from, or null with nothing to say.
-  final String? source;
-
-  /// Whether the field is locked. Force overrides a lock somebody set, and a
-  /// save needs none for one that came with a match's value.
-  final bool locked;
-
-  final bool dirty;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = WaxColors.of(context);
-    final l10n = context.l10n;
-    return WaxTextField(
-      label: label,
-      controller: controller,
-      semanticsId: SemanticsIds.metadataField(wire),
-      beside: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (source case final source?)
-            FieldSourceChip(source, field: label, dirty: dirty),
-          if (locked)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(start: WaxSpace.s4),
-              child: WaxIcon(
-                WaxIcons.lock,
-                size: 16,
-                color: colors.accent,
-                active: true,
-                semanticLabel: l10n.musicAlbumEditorFieldLocked(label),
-              ),
-            ),
         ],
       ),
     );

@@ -155,3 +155,21 @@ bool _takesFocus(SemanticsData data) {
       data.value.isNotEmpty ||
       data.hint.isNotEmpty;
 }
+
+/// What the lock or pin at [id] says and how it is drawn: its name, who it
+/// says holds it (heard, and shown in its tooltip), the open or closed
+/// padlock, and whether that is filled.
+({String name, String who, bool closed, bool filled}) lockAt(
+  WidgetTester tester,
+  String id,
+) {
+  final node = tester.getSemantics(find.bySemanticsIdentifier(id));
+  final button = tester.widget<WaxIconButton>(waxControl<WaxIconButton>(id));
+  expect(button.detail ?? '', node.hint, reason: 'shown as it is heard');
+  return (
+    name: node.label,
+    who: node.hint,
+    closed: button.glyph == WaxIcons.lock,
+    filled: button.active,
+  );
+}

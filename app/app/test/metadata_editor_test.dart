@@ -1747,6 +1747,62 @@ void main() {
     expect(repo.lockedFieldsByPid['tr-1'], contains('album'));
   });
 
+  for (final (first, saved) in [('typed', true), ('locked', false)]) {
+    testWidgets('a field $first first and ${saved ? 'locked' : 'typed'} after '
+        '${saved ? 'saves' : 'is refused'}', (tester) async {
+      final repo = _repo();
+      await _pump(tester, _container(repo));
+      final lock = find.bySemanticsIdentifier(SemanticsIds.fieldLock('title'));
+      Future<void> type() async {
+        await tester.enterText(_field('title'), 'Neon Meridian');
+        await tester.pump();
+      }
+
+      if (saved) await type();
+      await tester.ensureVisible(lock);
+      await tester.pumpAndSettle();
+      await tester.tap(lock);
+      await tester.pumpAndSettle();
+      if (!saved) await type();
+      final save = find.bySemanticsIdentifier(SemanticsIds.metadataSave);
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+
+      expect(repo.commitCalls.single.commit.force, saved);
+      expect(
+        repo.itemFieldsByPid['tr-1']?['title'],
+        saved ? 'Neon Meridian' : 'Old Title',
+      );
+    });
+  }
+
+  testWidgets("a lock put beside what is typed stays through a save that "
+      'locks nothing', (tester) async {
+    final repo = _repo();
+    await _pump(tester, _container(repo));
+    await tester.enterText(_field('title'), 'Neon Meridian');
+    await tester.enterText(_field('album'), 'Meridian');
+    await tester.pump();
+    for (final control in [
+      SemanticsIds.fieldLock('title'),
+      SemanticsIds.metadataLock,
+      SemanticsIds.metadataSave,
+    ]) {
+      final at = find.bySemanticsIdentifier(control);
+      await tester.ensureVisible(at);
+      await tester.pumpAndSettle();
+      await tester.tap(at);
+      await tester.pumpAndSettle();
+    }
+
+    final sent = repo.commitCalls.single.commit;
+    expect((sent.force, sent.lock), (true, false));
+    expect(repo.itemFieldsByPid['tr-1']?['title'], 'Neon Meridian');
+    expect(repo.lockedFieldsByPid['tr-1'], {'title'});
+  });
+
   testWidgets('the unofficial switch stages; the save commits', (tester) async {
     final repo = _repo();
     await _pump(tester, _container(repo));
@@ -2913,6 +2969,195 @@ void main() {
     await tester.pumpAndSettle();
     expect(repo.setItemLocksCalls.single.fields, ['artist']);
     expect(repo.setItemLocksCalls.single.locked, isFalse);
+  });
+
+  group('a lock says who holds it', () {
+    FieldProvenance row(
+      String field, {
+      String? by,
+      String? provider,
+      String? name,
+    }) => FieldProvenance(
+      field: field,
+      source: 'tag',
+      locked: true,
+      lockSource: by,
+      lockProvider: provider,
+      lockProviderName: name,
+    );
+    const musicBrainz = ('musicbrainz', 'MusicBrainz');
+
+    Future<FakeRepository> open(
+      WidgetTester tester,
+      List<FieldProvenance> rows, {
+      Locale locale = const Locale('en'),
+      Size size = const Size(800, 3000),
+    }) async {
+      final repo = _repo()
+        ..itemProvenance['tr-1'] = rows
+        ..lockedFieldsByPid['tr-1'] = {for (final row in rows) row.field};
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpApp(
+        tester,
+        const MetadataScreen(pid: 'tr-1'),
+        container: _container(repo),
+        locale: locale,
+      );
+      return repo;
+    }
+
+    for (final (locale, unlock, person, match, unnamed) in [
+      (
+        'en',
+        'Unlock',
+        'Locked by a person',
+        'Locked by a match from MusicBrainz',
+        'Locked by a match',
+      ),
+      (
+        'es',
+        'Desbloquear',
+        'Bloqueado por una persona',
+        'Bloqueado por una coincidencia de MusicBrainz',
+        'Bloqueado por una coincidencia',
+      ),
+    ]) {
+      testWidgets('$locale: a person, or a match by its service', (
+        tester,
+      ) async {
+        await open(tester, [
+          row('title', by: 'user'),
+          row(
+            'album',
+            by: 'enrichment',
+            provider: musicBrainz.$1,
+            name: musicBrainz.$2,
+          ),
+          // A match's credit, under the credit's own name.
+          row('credit.artist', by: 'enrichment'),
+        ], locale: Locale(locale));
+
+        final title = lockAt(tester, SemanticsIds.fieldLock('title'));
+        expect(title.name, startsWith(unlock));
+        expect((title.who, title.closed, title.filled), (person, true, true));
+        final album = lockAt(tester, SemanticsIds.fieldLock('album'));
+        expect((album.who, album.closed, album.filled), (match, true, false));
+        final artist = lockAt(tester, SemanticsIds.fieldLock('artist'));
+        expect(artist.name, startsWith(unlock));
+        expect(
+          (artist.who, artist.closed, artist.filled),
+          (unnamed, true, false),
+        );
+        final year = lockAt(tester, SemanticsIds.fieldLock('year'));
+        expect((year.who, year.closed, year.filled), ('', false, false));
+      });
+    }
+
+    testWidgets('a person over a match on a field and its credit, and for a '
+        'holder this build does not know', (tester) async {
+      await open(tester, [
+        row(
+          'artist',
+          by: 'enrichment',
+          provider: musicBrainz.$1,
+          name: musicBrainz.$2,
+        ),
+        row('credit.artist', by: 'user'),
+        row('title', by: 'committee'),
+        row('year'),
+      ]);
+      for (final field in ['artist', 'title', 'year']) {
+        final lock = lockAt(tester, SemanticsIds.fieldLock(field));
+        expect((lock.who, lock.filled), ('Locked by a person', true));
+      }
+    });
+
+    testWidgets('on a phone, by a long press', (tester) async {
+      await open(tester, [
+        row(
+          'title',
+          by: 'enrichment',
+          provider: musicBrainz.$1,
+          name: musicBrainz.$2,
+        ),
+      ], size: const Size(360, 3000));
+      expect(find.textContaining('Locked by a match'), findsNothing);
+      await tester.longPress(
+        find.bySemanticsIdentifier(SemanticsIds.fieldLock('title')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Unlock Title\nLocked by a match from MusicBrainz'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets("a book's chapters", (tester) async {
+      final repo = _bookRepo()
+        ..lockedFieldsByPid['bk-1'] = {'chapters'}
+        ..itemProvenance['bk-1'] = [row('chapters', by: 'user')];
+      await _pump(tester, _container(repo), pid: 'bk-1');
+      final lock = lockAt(tester, SemanticsIds.fieldLock('chapters'));
+      expect((lock.who, lock.filled), ('Locked by a person', true));
+    });
+
+    for (final (locale, person, match) in [
+      ('en', 'Pinned by a person', 'Pinned by a match from MusicBrainz'),
+      (
+        'es',
+        'Fijada por una persona',
+        'Fijada por una coincidencia de MusicBrainz',
+      ),
+    ]) {
+      testWidgets("$locale: a picture's pin", (tester) async {
+        ArtRoleInfo slot(String role, {bool match = false}) => ArtRoleInfo(
+          role: role,
+          format: 'jpeg',
+          width: 600,
+          height: 600,
+          source: 'tag',
+          locked: true,
+          roleLocked: true,
+          lockSource: match ? 'enrichment' : 'user',
+          lockProvider: match ? musicBrainz.$1 : null,
+          lockProviderName: match ? musicBrainz.$2 : null,
+        );
+        final repo = _repo()
+          ..artRoles.addAll([
+            slot('front', match: true),
+            slot('back'),
+            slot('disc', match: true),
+          ]);
+        tester.view.physicalSize = const Size(800, 3000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await pumpApp(
+          tester,
+          const MetadataScreen(pid: 'tr-1'),
+          container: _container(repo),
+          locale: Locale(locale),
+        );
+
+        final back = lockAt(tester, SemanticsIds.artLockRole('back'));
+        expect((back.who, back.closed, back.filled), (person, true, true));
+        final disc = lockAt(tester, SemanticsIds.artLockRole('disc'));
+        expect((disc.who, disc.closed, disc.filled), (match, true, false));
+        // The front's pin is the switch under the grid: said under its
+        // picture, with the picture, and in the switch's own tip.
+        final front = find.bySemanticsIdentifier(SemanticsIds.artSlot('front'));
+        expect(
+          find.descendant(of: front, matching: find.text(match)),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel(RegExp('600.*, ${RegExp.escape(match)}\$')),
+          findsOneWidget,
+        );
+        expect(infoTipContaining('. $match'), findsOneWidget);
+      });
+    }
   });
 
   testWidgets('credits are chips per role; edits save the changed role', (

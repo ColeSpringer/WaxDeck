@@ -73,16 +73,16 @@ func (l *Editor) EditEntity(ctx context.Context, entityType, apiEntityPID string
 			out.MovedAlbums = append(out.MovedAlbums, apiPID(PrefixAlbum, moved))
 		}
 		out.Folded = foldedOf(rep.Merges, pid)
-		out.StripsOwed = rep.StripsOwed
+		out.StripsOwed, out.ValuesOwed = rep.StripsOwed, rep.ValuesOwed
 		l.repointMerged(ctx, rep.Merges)
 	}
 	// Files left owing a strip are listed by the write rule, which reads
-	// the health index only a sweep writes. A clear written to the files
-	// asks too: it pays the strips an earlier one left, which the index
-	// lists until a sweep.
-	if mbid, ok := edits["mbid"]; out.StripsOwed > 0 || p.WriteBack && ok && mbid == "" {
+	// the health index only a sweep writes. An id written to the files asks
+	// too: it pays what an earlier edit left, which the index lists until a
+	// sweep.
+	if _, ok := edits["mbid"]; out.StripsOwed+out.ValuesOwed > 0 || p.WriteBack && ok {
 		if err := l.Health.requestHealthSweep(ctx, "entity-edit"); err != nil {
-			l.log.Warn("editor: asking for a sweep after a clear", "entity", apiEntityPID, "err", err)
+			l.log.Warn("editor: asking for a sweep after an id's edit", "entity", apiEntityPID, "err", err)
 		}
 	}
 	return out, nil
@@ -306,6 +306,7 @@ func (l *Editor) EntityCurationFor(ctx context.Context, uc *UserCtx, entityType,
 	for _, r := range rows {
 		dto := EntityCuratedFieldDTO{
 			Field: r.Field, Value: r.Value, Source: string(r.Source), Provider: r.Provider, Locked: r.Locked,
+			LockSource: string(r.LockSource), LockProvider: r.LockProvider,
 		}
 		if r.UpdatedAt > 0 {
 			dto.UpdatedAt = time.Unix(0, r.UpdatedAt).UTC()
@@ -354,8 +355,11 @@ type DetachOutcomeDTO struct {
 	// once the call is done: the track's, and those of songs put on its
 	// album that went along.
 	StripsOwed int
-	// ReadOnly is set beside StripsOwed when the track's library or the
-	// server is read-only, so the owed strip cannot be written from here.
+	// ValuesOwed counts those of them still holding what enrichment wrote by
+	// the id of an album they are off.
+	ValuesOwed int
+	// ReadOnly is set beside either when the track's library or the server is
+	// read-only, so what is owed cannot be written from here.
 	ReadOnly bool
 	Failures []WriteBackFailureDTO
 }
@@ -433,15 +437,16 @@ func (l *Editor) DetachItem(ctx context.Context, uc *UserCtx, apiPID string, wri
 		NewAlbumPID:        entityAPIPID(PrefixAlbum, rep.NewAlbumPID),
 		NewReleaseGroupPID: entityAPIPID(PrefixReleaseGroup, rep.NewReleaseGroupPID),
 		StripsOwed:         rep.StripsOwed,
+		ValuesOwed:         rep.ValuesOwed,
 		Failures:           out.Failures,
 	}
-	if dto.StripsOwed > 0 && !writeBack {
+	if dto.StripsOwed+dto.ValuesOwed > 0 && !writeBack {
 		dto.ReadOnly = l.readOnlyAt(ctx, it)
 	}
 	// Files left owing a strip are listed by the write rule, which reads
 	// the health index only a sweep writes. A detach written to the files
 	// asks too: it pays the strips an earlier one left.
-	if dto.StripsOwed > 0 || writeBack {
+	if dto.StripsOwed+dto.ValuesOwed > 0 || writeBack {
 		if err := l.Health.requestHealthSweep(ctx, "detach"); err != nil {
 			l.log.Warn("editor: asking for a sweep after a detach", "item", apiPID, "err", err)
 		}

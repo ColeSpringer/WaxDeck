@@ -378,6 +378,45 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('opening it takes off a row whose files something else has '
+      'written since', (tester) async {
+    final repo = _inboxRepo(const <ServerNotification>[]);
+    final container = await _pump(tester, repo: repo);
+    await container.read(authControllerProvider.future);
+    for (final pid in const ['tr-1', 'tr-2']) {
+      container
+          .read(shellMessengerProvider)
+          .problem(
+            'kept its old tags: $pid',
+            about: NotificationKind.library,
+            channel: ShellChannel.tagsOwed,
+            subject: 'title:$pid',
+            // Which keeps the row unread until its screen is opened.
+            details: const ['a.flac: denied'],
+          );
+    }
+    repo.tagsOwedByPid['tr-2'] = const TagsOwed(
+      pid: 'tr-2',
+      keys: ['title'],
+      unwritten: false,
+    );
+    await tester.pumpAndSettle();
+    expect(repo.listTagsOwedCalls, isEmpty);
+
+    Future<void> open() async {
+      await tester.tap(_byId(SemanticsIds.notificationsBell));
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    expect(repo.listTagsOwedCalls.single, unorderedEquals(['tr-1', 'tr-2']));
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await open();
+    expect(find.textContaining('kept its old tags: tr-2'), findsOneWidget);
+    expect(find.textContaining('kept its old tags: tr-1'), findsNothing);
+  });
+
   testWidgets('a bell rebuilt while its menu is up still reads it', (
     tester,
   ) async {

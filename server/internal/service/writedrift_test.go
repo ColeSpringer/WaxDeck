@@ -971,3 +971,36 @@ func TestAWriteDriftFixKeepsAPerformersInstruments(t *testing.T) {
 		t.Errorf("file performers = %v, want the instruments kept", got)
 	}
 }
+
+// Two composers typed as chips are written apart, and stay two.
+func TestAWriteDriftFixKeepsComposersApart(t *testing.T) {
+	t.Parallel()
+	ctx, svc, uc, path, pid := managedTrackFixture(t)
+	want := []string{"Ada Credit", "Bo Credit"}
+	if _, err := svc.Editor.SetItemCredits(ctx, uc, pid, "composer", want, MetadataEditParams{Lock: true}); err != nil {
+		t.Fatal(err)
+	}
+	start, err := svc.Health.StartHealthFix(ctx, uc, ruleWriteUnsynced, []string{pid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum := fixSummary(t, ctx, svc, uc, start.TaskID); sum.Filled != 1 {
+		t.Fatalf("summary %+v, want the track filled", sum)
+	}
+	if got := fileTags(t, path, tag.Composer); !slices.Equal(got, want) {
+		t.Errorf("file composers = %q, want %q", got, want)
+	}
+	md, err := svc.Editor.ItemMetadataFor(ctx, uc, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(md.Credits, func(c CreditDTO) bool { return c.Role == "composer" })
+	if i < 0 || !slices.Equal(md.Credits[i].Names, want) {
+		t.Errorf("credits = %+v, want both composers", md.Credits)
+	}
+	for _, p := range md.Provenance {
+		if strings.HasSuffix(p.Field, "composer") && (p.Source != "user" || !p.Locked) {
+			t.Errorf("provenance = %+v, want the person's, locked", p)
+		}
+	}
+}

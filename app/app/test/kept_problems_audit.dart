@@ -35,8 +35,8 @@
 /// What it cannot see:
 ///
 ///  * a problem in fixed words outside a `catch` ("Could not load more"),
-///    or one told by anything but those two lists: `stripsOwed`, an
-///    outcome's name, a failed job's own `error`;
+///    or one told by anything but those two lists: `stripsOwed` and
+///    `valuesOwed`, an outcome's name, a failed job's own `error`;
 ///  * a function with no text of its own that says something, called in a
 ///    `catch`; a `catch` that only sets what is said after it;
 ///  * a closure written in a `catch`, which runs later: a Retry's outcome;

@@ -131,6 +131,7 @@ final catalogRule = CatalogRule(
   readsByAnotherVerb: const {
     'resolveEntities': _batchRead,
     'resolveItems': _batchRead,
+    'listTagsOwed': _batchRead,
     'createInstantMix':
         'computes a mix and answers its tracks: POST for the seed it '
         'takes, and nothing is written',
@@ -151,6 +152,9 @@ final catalogRule = CatalogRule(
     'listHealthIssues': _sweptHealth,
     'listFileDiagnostics': _fileLog,
     'getDiagnosticSummary': _fileLog,
+    'listTagsOwed':
+        'what files lack of the catalog, asked about the bell\'s rows and '
+        'kept nowhere',
   },
   readsElsewhere: const {
     'listTrash':

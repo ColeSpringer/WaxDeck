@@ -317,8 +317,7 @@ func TestAHandEditedRecordingIDReachesTheFile(t *testing.T) {
 	}
 }
 
-// The editor's vocabulary writes every MusicBrainz id but an artist's
-// into the files.
+// The editor's vocabulary writes every MusicBrainz id into the files.
 func TestTheEditorWritesTheReleaseAndRecordingIDsBack(t *testing.T) {
 	t.Parallel()
 	for _, f := range editorFieldsForKind(model.KindTrack) {
@@ -328,8 +327,8 @@ func TestTheEditorWritesTheReleaseAndRecordingIDsBack(t *testing.T) {
 	}
 	for _, et := range editorEntityFields {
 		for _, f := range et.Fields {
-			if f.Name == "mbid" && f.WriteBack != (et.EntityType != "artist") {
-				t.Errorf("%s mbid writeBack = %v", et.EntityType, f.WriteBack)
+			if f.Name == "mbid" && !f.WriteBack {
+				t.Errorf("%s mbid stays in the catalog, want it written back", et.EntityType)
 			}
 		}
 	}

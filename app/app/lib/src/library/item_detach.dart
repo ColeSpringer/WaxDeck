@@ -28,11 +28,12 @@ const _healthRule = 'write-unsynced';
 /// the whole call with it on, and the catalog-only detach the API
 /// supports is the only way to fix a mis-scan there. A switch says
 /// which one is happening; pinning it hid the choice and the failure.
-/// A catalog-only detach whose file still names the release says so and
-/// offers the same detach again with write-back, which strips it. Where
-/// the track's library or the server is read-only that repeat is refused,
-/// so the message points at the health rule that keeps listing the file,
-/// with a way there for an administrator only.
+/// A catalog-only detach whose file still names the release, or still has
+/// what enrichment wrote there from it, says so and offers the same detach
+/// again with write-back, which strips it. Where the track's library or the
+/// server is read-only that repeat is refused, so the message points at the
+/// health rule that keeps listing the file, with a way there for an
+/// administrator only.
 ///
 /// Takes no `ref`, like [confirmDeleteItem] beside it: the sheet that
 /// offered this is popped before the server answers, so the listings
@@ -98,14 +99,20 @@ Future<void> confirmDetachItem(
       // the index that now lists one more. The server's hint is on its way
       // too; this is what makes the move show now.
       writes.landed();
-      final owed = result.stripsOwed != null;
+      final named = result.stripsOwed != null;
+      final owed = named || result.valuesOwed != null;
       final stuck = owed && result.readOnly;
       from.settled(ShellChannel.itemDetach, pid);
-      final text = stuck
-          ? l10n.libraryMenuDetachedReadOnly(l10n.healthWriteUnsynced)
-          : owed
-          ? l10n.libraryMenuDetachedStripsOwed
-          : l10n.libraryMenuDetached;
+      final rule = l10n.healthWriteUnsynced;
+      // A file that names the release is put back by a scan, which is the
+      // more to say of one that has its label too.
+      final text = switch ((owed, named)) {
+        (false, _) => l10n.libraryMenuDetached,
+        (_, true) when stuck => l10n.libraryMenuDetachedReadOnly(rule),
+        (_, true) => l10n.libraryMenuDetachedStripsOwed,
+        _ when stuck => l10n.libraryMenuDetachedValuesReadOnly(rule),
+        _ => l10n.libraryMenuDetachedValuesOwed,
+      };
       if (!owed && result.writeBackFailures.isEmpty) {
         from.messenger.answer(
           text,
@@ -114,12 +121,11 @@ Future<void> confirmDetachItem(
         );
         return;
       }
-      // The file still names the release, so a rescan of it puts the track
-      // back. Without write-back the strip is one tap away, or the health
+      // Without write-back the strip is one tap away, or the health
       // rule when the file cannot be written. With it the write was refused
       // or failed, and the lines under it say so.
       final admin = container.read(isAdminProvider);
-      final rule = WaxRoute.healthRule(_healthRule);
+      final health = WaxRoute.healthRule(_healthRule);
       final offersWrite = owed && !strip && !stuck;
       // Health is an administrator's page, so an uploader gets the message
       // alone.
@@ -133,7 +139,7 @@ Future<void> confirmDetachItem(
         about: NotificationKind.library,
         // The row has no Write to files: the rule that lists the file has
         // a fix, for who may open it.
-        location: owed && !strip && admin ? rule : from.location,
+        location: owed && !strip && admin ? health : from.location,
         details: [
           for (final failure in result.writeBackFailures)
             writeBackLine(l10n, failure),
@@ -149,7 +155,7 @@ Future<void> confirmDetachItem(
         onAction: offersWrite
             ? () => unawaited(detach(strip: true, repeat: true))
             : offersHealth
-            ? () => router.go(rule)
+            ? () => router.go(health)
             : null,
         actionReads: offersHealth && !offersWrite,
         actionSemanticsId: offersWrite

@@ -71,9 +71,6 @@ func (l *Ingest) entityFacts(ctx context.Context, et model.MergeEntity, pid mode
 			case "media":
 				f.Value = info.Media
 			}
-		} else if field == "type" && value != "" && value != defaultGroupType {
-			// Only the nightly pass types a group without a row.
-			f.Source, f.Provider = model.SourceEnrichment, reviewMatchProvider
 		}
 		f.unset = field == "type" && value == defaultGroupType && f.Source == model.SourceTag
 		facts[field] = f
@@ -108,8 +105,8 @@ func (f entityFact) approvals() bool {
 	return !f.persons() && f.Source == model.SourceEnrichment && f.Provider == reviewMatchProvider
 }
 
-// found reports a value of an album the nightly pass has by its id, which goes with
-// that and is owed by no file.
+// found reports a value the nightly pass has: an album's by its id, which goes with
+// that, or an artist's id, by the name. No file owes one.
 func (f entityFact) found() bool {
 	return !f.Locked && f.Source == model.SourceEnrichment && (f.Provider == reviewMatchProvider || f.Provider == model.EnrichProviderMBEdition)
 }
@@ -471,6 +468,26 @@ func (r *approvalRecords) naming(ctx context.Context, release, pid string) []rev
 	}
 	r.read[key] = out
 	return out
+}
+
+// saying reports whether an approval that stands gave an artist the id, or came
+// upon it.
+func (r *approvalRecords) saying(ctx context.Context, artist model.PID, id string) bool {
+	return slices.ContainsFunc(r.naming(ctx, "", string(artist)), func(s reviewSnapshot) bool {
+		d, ok := s.factDoc(model.MergeArtist, artist, "mbid")
+		return ok && d.Applied == id
+	})
+}
+
+// guess is the id the nightly pass had found for an artist where an approval that
+// stands gave them another over it, or the same, and what that one keeps of theirs.
+func (r *approvalRecords) guess(ctx context.Context, artist model.PID, id string) (entityFact, []reviewFoundDoc, bool) {
+	for _, s := range r.naming(ctx, "", string(artist)) {
+		if d, ok := s.factDoc(model.MergeArtist, artist, "mbid"); ok && d.Applied == id && d.before().found() {
+			return d.before(), slices.DeleteFunc(slices.Clone(s.Found), func(f reviewFoundDoc) bool { return !strings.EqualFold(f.ID, d.Value) }), true
+		}
+	}
+	return entityFact{Source: model.SourceTag}, nil, false
 }
 
 // beforeApprovals walks back from now through what each approval that wrote

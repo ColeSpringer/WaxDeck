@@ -622,6 +622,20 @@
   "@libraryMenuDetachedStripsOwed": {
     "description": "Message after a detach that left the track's file naming the release: the catalog moved, a rescan of the file undoes it until the tags are written."
   },
+  "libraryMenuDetachedValuesOwed": "Detached. The track's file still has the label and other details of the release",
+  "@libraryMenuDetachedValuesOwed": {
+    "description": "Message after a detach whose file does not name the release but still holds the label, catalog number, barcode or country looked up for it, until the tags are written."
+  },
+  "libraryMenuDetachedValuesReadOnly": "Detached. The track's file still has the label and other details of the release and cannot be written from here. Library health lists it under \"{rule}\" until it can be written",
+  "@libraryMenuDetachedValuesReadOnly": {
+    "description": "The same when the track's library or the server is read-only: the message names the Health rule that keeps listing the file.",
+    "placeholders": {
+      "rule": {
+        "type": "String",
+        "example": "File tags out of sync with the catalog"
+      }
+    }
+  },
   "libraryMenuDetails": "Details",
   "@libraryMenuDetails": {
     "description": "Row in an item's overflow menu that opens the facts sheet."

@@ -771,6 +771,7 @@ operations:
   listSubscribedEpisodes:
     params:
       filter: {default: latest}
+  listTagsOwed: {positional: [pids], unwrap: owed}
   listTrash:
     params:
       includeRestored: {default: false}
@@ -910,6 +911,7 @@ operations:
     params:
       roleLocked: {omit: true}
       role: {default: front}
+  setEntityLocks: {unwrap: lockedFields}
   setItemArtwork:
     body: bytes
     params:

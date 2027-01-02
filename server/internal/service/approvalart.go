@@ -42,7 +42,8 @@ type ReleaseCovers interface {
 }
 
 // reviewCoverDirName is the data dir folder an approval keeps the
-// fronts it replaced in, one folder per entry.
+// fronts it replaced in, and the pictures fetched for artists it takes songs
+// off or gives an id, one folder per entry.
 const reviewCoverDirName = "review-covers"
 
 // reviewCoverDoc is the front an approval replaced on one item, its
@@ -100,7 +101,7 @@ type reviewEntityDoc struct {
 // clear: a revert leaves a value that changed since alone. Joined marks one
 // it wrote nothing over, as an earlier approval had given it already to the
 // album its tracks joined, Value being then what the tracks' own files say, or to
-// the artist they came to credit.
+// an artist they credit, Value being what the nightly pass had found.
 // Handed is, while the approval is under way, what it first puts back there
 // (planHandBack), which a stop can leave standing. InFile is, of an album
 // the approval renamed its tracks off, what their files said in place of an
@@ -1211,14 +1212,16 @@ func (l *Ingest) fileFacts(ctx context.Context, et model.MergeEntity, pid model.
 // artist ids on, and keeps in the snapshot what each held for the revert.
 // An artist takes the id of the credit its name matches: the track's own
 // credit where its pairing has one, else the release's (an album artist
-// always the release's). Only an artist with no id of its own takes one,
-// so nothing is relabelled, and a person's lock on its empty id stands.
+// always the release's). Only an artist with no id of its own takes one, or
+// one the nightly pass found, which went by the name alone: an id a file, a
+// person or an earlier approval gave stays, as does a person's lock on none.
 // One an earlier attempt gave an id takes this one's. One this approval
 // renamed, which an earlier approval gave an id, loses it with the name,
 // whatever the release has for it. An artist named
 // for a joint credit (an album artist "A & B") matches no single credit,
 // and an artist whose name two credits share with two ids takes neither.
-func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDoc, trackCredits map[model.PID][]reviewCreditDoc, order []model.PID, snap *reviewSnapshot) []entityWrite {
+func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDoc, trackCredits map[model.PID][]reviewCreditDoc, order []model.PID, records *approvalRecords) []entityWrite {
+	snap := records.own
 	type credited struct {
 		name    string
 		ids     []string
@@ -1283,11 +1286,19 @@ func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDo
 		earlier := slices.ContainsFunc(snap.Entities, func(e reviewEntityDoc) bool {
 			return e.Type == model.MergeArtist && e.PID == string(pid)
 		})
-		if len(c.ids) == 1 && have.Value == c.ids[0] {
-			if _, held := snap.factDoc(model.MergeArtist, pid, "mbid"); !held && !has(snap.CreditedAs, string(pid)) && have.Locked && have.approvals() {
-				// Another approval's, which these songs came to credit: the last of
-				// them taken back takes it off.
-				snap.entityDocs(model.MergeArtist, pid)["mbid"] = reviewFactDoc{Source: model.SourceTag, Applied: have.Value, Joined: true}
+		if len(c.ids) == 1 && have.Value == c.ids[0] && !have.found() {
+			if _, held := snap.factDoc(model.MergeArtist, pid, "mbid"); !held && have.Locked && have.approvals() {
+				// Another approval's: the last of them taken back takes it off, where
+				// these songs came to credit the artist or it was over the pass's.
+				before, found, over := records.guess(ctx, pid, have.Value)
+				if over || !has(snap.CreditedAs, string(pid)) {
+					for _, d := range found {
+						l.keepFound(records.entryID, snap, d)
+					}
+					doc := factDocOf(before)
+					doc.Applied, doc.Joined = have.Value, true
+					snap.entityDocs(model.MergeArtist, pid)["mbid"] = doc
+				}
 			}
 			continue
 		}
@@ -1296,7 +1307,7 @@ func (l *Ingest) planArtistIdentity(ctx context.Context, cand *reviewCandidateDo
 			writes = append(writes, snap.planEntity(model.MergeArtist, pid, c.name, facts, nil, map[string]entityFact{"mbid": {Source: model.SourceTag}}))
 			have = entityFact{}
 		}
-		if len(c.ids) == 1 && (earlier || have.Value == "" && !have.Locked) {
+		if len(c.ids) == 1 && (earlier || have.found() || have.Value == "" && !have.Locked) {
 			writes = append(writes, snap.planEntity(model.MergeArtist, pid, c.name, facts, map[string]string{"mbid": c.ids[0]}, nil))
 		}
 	}
@@ -1947,7 +1958,7 @@ func (l *Ingest) coverWarnings(ctx context.Context, readers decisionReaders, nam
 // nothing unattended would give it again). With the release id goes what
 // MusicBrainz gave by it since, as an album's fill does. It fails where the
 // catalog cannot be read or written.
-func (l *Ingest) revertEntity(ctx context.Context, snap reviewSnapshot, e reviewEntityDoc, pids []model.PID, said *undoWords) error {
+func (l *Ingest) revertEntity(ctx context.Context, entryID string, snap reviewSnapshot, e reviewEntityDoc, pids []model.PID, said *undoWords) error {
 	pid := model.PID(e.PID)
 	facts, err := l.entityFacts(ctx, e.Type, pid)
 	if KindOf(err) == KindNotFound {
@@ -2010,11 +2021,101 @@ func (l *Ingest) revertEntity(ctx context.Context, snap reviewSnapshot, e review
 			}
 		}
 	}
+	if guess := back["mbid"]; e.Type == model.MergeArtist && guess.found() {
+		return l.guessAgain(ctx, entryID, pid, pids, facts["mbid"], guess, others, l.unitWritable(ctx, pids), said)
+	}
 	if others {
 		l.log.Info("reverting an approved release: other items share it; left as it is", "entity", e.Type, "pid", e.PID)
 		return nil
 	}
 	return l.putBack(ctx, e.Type, pid, back, l.unitWritable(ctx, pids), said)
+}
+
+// guessAgain gives an artist the id the nightly pass had found back, in the place of
+// given, an approval's: also one others credit, whom the approval took for somebody
+// else, unless another approval that stands says the same, or another song's own file,
+// which says more than a name. It is the catalog's alone, as it was, and the files of
+// pids, which the approval may have written, lose given, but where that would take it
+// out of another song's file.
+func (l *Ingest) guessAgain(ctx context.Context, entryID string, pid model.PID, pids []model.PID, given, guess entityFact, others, writeBack bool, said *undoWords) error {
+	listed, err := l.fileLists(ctx, pids, given.Value)
+	if err != nil {
+		return err
+	}
+	same := strings.EqualFold(given.Value, guess.Value)
+	if others {
+		records := &approvalRecords{l: l, entryID: entryID}
+		if stands := records.saying(ctx, pid, given.Value); records.err != nil || stands {
+			return records.err
+		}
+		if listed || !same {
+			named, err := l.namedElsewhere(ctx, pid, given, pids)
+			if err != nil || named && !same {
+				return err
+			}
+			listed = listed && !named
+		}
+	}
+	if listed {
+		off := factEdit{map[string]string{"mbid": ""}, entityEditAs(model.SourceTag, "", false, writeBack)}
+		if err := l.makeBackEdits(ctx, model.MergeArtist, pid, []factEdit{off}, said); err != nil {
+			return err
+		}
+		if err := l.stopHere("guess"); err != nil {
+			return err
+		}
+	}
+	return l.makeBackEdits(ctx, model.MergeArtist, pid, factEdits(map[string]entityFact{"mbid": guess}, false), said)
+}
+
+// namedElsewhere reports whether the file of a song besides items names an artist's id,
+// given, as the artist holds it.
+func (l *Ingest) namedElsewhere(ctx context.Context, artist model.PID, given entityFact, items []model.PID) (bool, error) {
+	if given.Value == "" {
+		return false, nil
+	}
+	// The edit of the id as it stands changes nothing, and answers every item that
+	// credits the artist or whose file names the id.
+	e := factEdits(map[string]entityFact{"mbid": given}, false)[0]
+	rep, err := l.lib.EditEntity(ctx, model.MergeArtist, artist, e.fields, e.opts)
+	if err != nil {
+		return false, classify(err)
+	}
+	return l.fileLists(ctx, slices.DeleteFunc(rep.CreditedPIDs, func(item model.PID) bool { return slices.Contains(items, item) }), given.Value)
+}
+
+// fileLists reports whether a file of any of items lists an artist's id, by its tags.
+// An item that is gone has no file: songs made one audiobook leave one item.
+func (l *Ingest) fileLists(ctx context.Context, items []model.PID, id string) (bool, error) {
+	if id == "" {
+		return false, nil
+	}
+	for _, item := range items {
+		files, err := l.lib.ItemFiles(ctx, item)
+		if err = classify(err); KindOf(err) == KindNotFound {
+			continue
+		} else if err != nil {
+			return false, err
+		}
+		for _, f := range files {
+			doc, err := waxlabel.ParseFile(ctx, string(f.Path), waxlabel.WithUnmeasuredAudio())
+			if ctx.Err() != nil {
+				return false, classify(ctx.Err())
+			}
+			if err != nil {
+				l.log.Info("reading whom a file names", "item", item, "err", err)
+				continue
+			}
+			artists, _ := doc.Get(tag.MBArtistID)
+			albumArtists, _ := doc.Get(tag.MBAlbumArtistID)
+			if slices.ContainsFunc(slices.Concat(artists, albumArtists), func(v string) bool {
+				return strings.Contains(strings.ToLower(v), strings.ToLower(id))
+			}) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // remarkPlaceholder marks a restored front a placeholder again: the track's

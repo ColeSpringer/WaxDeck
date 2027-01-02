@@ -6,8 +6,10 @@ import '../artwork/art_source_label.dart';
 import '../l10n/l10n.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/sheet_list.dart';
+import 'field_lock_button.dart';
 import 'field_source_chip.dart';
 import 'genre_edit.dart';
+import 'item_provenance.dart';
 import 'metadata_controller.dart';
 import 'tags_owed.dart';
 
@@ -260,6 +262,17 @@ class MetadataChanges {
       (trim != null ? 1 : 0);
 
   bool get isEmpty => count == 0;
+
+  /// The fields these write whose locks can refuse them. The unofficial mark
+  /// and taking lyrics or a tag off pass a lock, and the start and end have
+  /// none.
+  List<String> get lockFields => [
+    ...fields.keys,
+    for (final role in credits.keys) 'credit.$role',
+    if (lyrics != null) 'lyrics',
+    for (final key in tagSets.keys) 'tag.$key',
+    if (chapters != null) 'chapters',
+  ];
 
   /// Whether [sent] holds every one of these as it is here.
   bool isWithin(MetadataChanges sent) {
@@ -1324,7 +1337,6 @@ class MetadataFieldRow extends StatelessWidget {
     final colors = WaxColors.of(context);
     final l10n = context.l10n;
     final dirty = draft.fieldChanged(state, field.name);
-    final locked = state.isLocked(field.name);
     // Once: the lock's two names and every control arm below must all
     // say the same field.
     final fieldLabel = metadataFieldLabel(l10n, field.name);
@@ -1335,15 +1347,10 @@ class MetadataFieldRow extends StatelessWidget {
         children: <Widget>[
           if (source != null)
             FieldSourceChip(source, field: fieldLabel, dirty: dirty),
-          WaxIconButton(
-            glyph: locked ? WaxIcons.lock : WaxIcons.lockOpen,
-            label: locked
-                ? l10n.metadataUnlockField(fieldLabel)
-                : l10n.metadataLockField(fieldLabel),
-            active: locked,
-            size: 16,
-            color: locked ? colors.accent : null,
-            semanticsId: SemanticsIds.fieldLock(field.name),
+          FieldLockButton(
+            field: field.name,
+            label: fieldLabel,
+            lock: state.metadata.lockOf(field.name),
             onPressed: onToggleLock,
           ),
         ],

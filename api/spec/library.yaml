@@ -2229,6 +2229,20 @@ components:
             Whether this slot is pinned against enrichment and scan
             re-derives, under the whole-artwork pin or its own. See the
             schema description for which.
+        lockSource:
+          type: string
+          description: >
+            Whose pin holds a locked slot, as `FieldProvenance.lockSource`
+            says of a field: the slot's own where it has one, else the
+            whole-artwork pin.
+        lockProvider:
+          type: string
+          description: The service whose match holds an `enrichment` pin.
+        lockProviderName:
+          type: string
+          description: >
+            Its name as a person reads it, present whenever `lockProvider`
+            is.
         roleLocked:
           type: boolean
           description: >

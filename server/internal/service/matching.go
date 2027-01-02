@@ -418,7 +418,8 @@ func (p reviewPayload) waitDigest() string {
 // is in the snapshot of an import that wrote nothing. A start finishes it, but one
 // Refused, which whoever asked was told of.
 // TakenBack is the items it let go of (letGo), whose album's before-values stay
-// for the entries that took them.
+// for the entries that took them. Found is what the nightly pass had for the artists
+// the decision takes songs off or gives an id.
 type reviewSnapshot struct {
 	Items    map[string]map[string]string            `json:"items"`
 	Locked   map[string]map[string]reviewAttribution `json:"locked,omitempty"`
@@ -447,6 +448,7 @@ type reviewSnapshot struct {
 	Tried      map[string]map[string]string `json:"tried,omitempty"`
 	AsTyped    bool                         `json:"asTyped,omitempty"`
 	TakenBack  []string                     `json:"takenBack,omitempty"`
+	Found      []reviewFoundDoc             `json:"found,omitempty"`
 	// lockedBefore is, per item, the fields locked as the decision began,
 	// read ahead of its writes (noteLocks), which record keeps with the
 	// values it records.
@@ -1266,7 +1268,7 @@ func (l *Ingest) retrySnapshot(ctx context.Context, entry *wdb.ReviewEntry) revi
 	}
 	// The artists credited before the first attempt, which a later one
 	// would read as including that attempt's own, and the sort names it took off.
-	snap.CreditedAs, snap.Sorts = was.CreditedAs, was.Sorts
+	snap.CreditedAs, snap.Sorts, snap.Found = was.CreditedAs, was.Sorts, was.Found
 	for pid, c := range was.Covers {
 		prov, err := l.lib.ArtProvenance(ctx, model.EntityRef{Type: model.ArtTrack, PID: model.PID(pid)}, model.ArtRoleFront)
 		if err != nil || prov.Level != model.ArtTrack || !c.gave(prov.SourceHash) {
@@ -3320,6 +3322,12 @@ func (l *Ingest) applyOnce(ctx context.Context, entry *wdb.ReviewEntry, payload 
 			}
 		}
 	}
+	renamed := slices.DeleteFunc(slices.Clone(order), func(pid model.PID) bool { return !edits.renames(pid) })
+	losing, err := l.creditedBy(ctx, renamed)
+	if err != nil {
+		return stop(err)
+	}
+	l.keepFoundOf(ctx, entry.ID, &snapshot, losing...)
 	// An item's artists as they stood go with the fields where the field
 	// restore alone would not give them back: where it credited several,
 	// or where the apply writes a list.
@@ -3553,7 +3561,14 @@ func (l *Ingest) applyOnce(ctx context.Context, entry *wdb.ReviewEntry, payload 
 			return stop(records.err)
 		}
 		warn(said...)
-		ids = append(ids, l.planArtistIdentity(ctx, cand, edits.credits, order, &snapshot)...)
+		artists := l.planArtistIdentity(ctx, cand, edits.credits, order, records)
+		if records.err != nil {
+			return stop(records.err)
+		}
+		for _, w := range artists {
+			l.keepFoundOf(ctx, entry.ID, &snapshot, w.pid)
+		}
+		ids = append(ids, artists...)
 		if err := l.recordApplying(ctx, entry, snapshot); err != nil {
 			return stop(&Error{Kind: KindInternal, Err: err})
 		}
@@ -3564,6 +3579,9 @@ func (l *Ingest) applyOnce(ctx context.Context, entry *wdb.ReviewEntry, payload 
 		}
 		said, failed := l.writeReleaseIdentity(ctx, ids, edits, &snapshot, readers)
 		warn(said...)
+		if err := l.foundStays(ctx, &snapshot, order); err != nil {
+			l.log.Warn("keeping an artist's pictures through a new spelling", "entry", entry.ID, "err", err)
+		}
 		if snapshot.Release != "" && opts.WriteBack {
 			said, err := l.payGiven(ctx, edits, failed, readers)
 			warn(said...)
@@ -3914,7 +3932,8 @@ func (l *Ingest) undoFailedApply(ctx context.Context, entry *wdb.ReviewEntry, sa
 // those locked before it, a person's as theirs and an earlier approval's as that
 // approval's, then the custom tags it set, what the albums it renamed the items
 // off held (putBackLeft), and the fronts it replaced. An artist the decision renamed
-// has its MusicBrainz id again with the name (renamedBack). said takes what could not
+// has its MusicBrainz id again with the name (renamedBack), and every artist what the
+// nightly pass had found for it (foundBack). said takes what could not
 // go back: a value the catalog refuses, and a file that keeps the decision's.
 // It fails where the catalog cannot be written, for the next try to finish.
 func (l *Ingest) restoreSnapshot(ctx context.Context, entry *wdb.ReviewEntry, snap reviewSnapshot, said *undoWords) error {
@@ -3939,6 +3958,19 @@ func (l *Ingest) restoreSnapshot(ctx context.Context, entry *wdb.ReviewEntry, sn
 		}
 		if err := l.settleHalf(ctx, snap, pids); err != nil {
 			return err
+		}
+	}
+	// An id taken off the files goes for a moment, where the artist has the same after.
+	artists, err := l.creditedBy(ctx, pids)
+	if err != nil {
+		return err
+	}
+	var found []reviewFoundDoc
+	for _, artist := range artists {
+		if d, ok, err := l.foundFor(ctx, artist); err != nil {
+			return err
+		} else if ok {
+			found = append(found, d)
 		}
 	}
 	if err := l.keepSetSince(ctx, entry, &snap, pids, said); err != nil {
@@ -3972,7 +4004,7 @@ func (l *Ingest) restoreSnapshot(ctx context.Context, entry *wdb.ReviewEntry, sn
 	// album still held.
 	for _, e := range snap.Entities {
 		e.part(left)
-		if err := l.revertEntity(ctx, snap, e, pids, said); err != nil {
+		if err := l.revertEntity(ctx, entry.ID, snap, e, pids, said); err != nil {
 			return err
 		}
 	}
@@ -4206,6 +4238,18 @@ func (l *Ingest) restoreSnapshot(ctx context.Context, entry *wdb.ReviewEntry, sn
 	}
 	l.sayStaying(ctx, snap, leaves, said)
 	l.pinsBack(ctx, snap)
+	for _, e := range snap.Entities {
+		if e.Type == model.MergeArtist {
+			artists = append(artists, model.PID(e.PID))
+		}
+	}
+	credited, err := l.creditedBy(ctx, pids)
+	if err == nil {
+		err = l.foundBack(ctx, slices.Compact(slices.Sorted(slices.Values(slices.Concat(artists, credited)))), slices.Concat(found, snap.Found))
+	}
+	if err != nil {
+		return err
+	}
 	return l.revertApprovalCovers(ctx, entryID, snap, pids, said)
 }
 

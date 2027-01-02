@@ -3,6 +3,8 @@ import 'dart:ui' show Tristate;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:waxdeck/src/l10n/explain_error.dart';
+import 'package:waxdeck/src/l10n/gen/app_localizations_en.dart';
 import 'package:waxdeck/src/metadata/release_workbench.dart';
 import 'package:waxdeck/src/music/album_screen.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
@@ -91,6 +93,22 @@ class _PinRefused extends FakeRepository {
       message: 'not an administrator',
       statusCode: 403,
     );
+  }
+}
+
+/// The curation's read held until [answer] completes.
+class _CurationWaits extends FakeRepository {
+  _CurationWaits() : super(sessionState: _repo().sessionState);
+
+  final answer = Completer<void>();
+
+  @override
+  Future<EntityCuration> getEntityCuration(
+    String entityType,
+    String entityPid,
+  ) async {
+    await answer.future;
+    return super.getEntityCuration(entityType, entityPid);
   }
 }
 
@@ -200,6 +218,239 @@ void main() {
       matching: find.byType(CodecChip),
     );
     expect(tester.widget<CodecChip>(chip).label, 'the file\'s tags');
+  });
+
+  group('the lock beside a field', () {
+    Future<void> press(WidgetTester tester, String field) async {
+      final lock = _byId(SemanticsIds.fieldLock(field));
+      await tester.ensureVisible(lock);
+      await tester.pumpAndSettle();
+      await tester.tap(lock);
+      await tester.pumpAndSettle();
+    }
+
+    String held(WidgetTester tester, String field) => tester
+        .widget<EditableText>(
+          find.descendant(
+            of: _byId(SemanticsIds.metadataField(field)),
+            matching: find.byType(EditableText),
+          ),
+        )
+        .controller
+        .text;
+
+    testWidgets('says whose it is', (tester) async {
+      await _pump(
+        tester,
+        _repo(
+          curation: const [
+            EntityCuratedField(
+              field: 'label',
+              value: 'Meridian Sound',
+              source: 'enrichment',
+              locked: true,
+              lockSource: 'enrichment',
+              lockProvider: 'musicbrainz',
+              lockProviderName: 'MusicBrainz',
+            ),
+            EntityCuratedField(
+              field: 'country',
+              value: 'US & Europe',
+              source: 'user',
+              locked: true,
+              lockSource: 'user',
+            ),
+          ],
+        ),
+      );
+
+      final label = lockAt(tester, SemanticsIds.fieldLock('label'));
+      expect(label.name, 'Unlock Label');
+      expect(label.who, 'Locked by a match from MusicBrainz');
+      expect((label.closed, label.filled), (true, false));
+      final country = lockAt(tester, SemanticsIds.fieldLock('country'));
+      expect(country.who, 'Locked by a person');
+      expect((country.closed, country.filled), (true, true));
+    });
+
+    testWidgets('locks at once and lets go, an empty field too, and keeps '
+        'what is typed', (tester) async {
+      final repo = _repo();
+      await _pump(tester, repo);
+      final label = _byId(SemanticsIds.metadataField('label'));
+      await tester.ensureVisible(label);
+      await tester.enterText(label, 'half-typed');
+      await tester.pump();
+
+      await press(tester, 'label');
+      await press(tester, 'catalog_number');
+      expect(
+        [
+          for (final call in repo.setEntityLocksCalls)
+            (call.entityType, call.entityPid, call.fields.single, call.locked),
+        ],
+        [
+          ('album', _album, 'label', true),
+          ('album', _album, 'catalog_number', true),
+        ],
+      );
+      expect(repo.entityEdits, isEmpty);
+      expect(held(tester, 'label'), 'half-typed');
+      for (final field in ['label', 'catalog_number']) {
+        final lock = lockAt(tester, SemanticsIds.fieldLock(field));
+        expect((lock.closed, lock.who), (true, 'Locked by a person'));
+      }
+
+      await press(tester, 'label');
+      expect(repo.setEntityLocksCalls.last.locked, isFalse);
+      expect(lockAt(tester, SemanticsIds.fieldLock('label')).closed, isFalse);
+      expect(held(tester, 'label'), 'half-typed');
+    });
+
+    for (final (why, other, force) in [
+      ('and its save passes that lock', null, true),
+      ("but no lock of somebody else's", 'country', false),
+    ]) {
+      testWidgets('is for what is typed already, $why', (tester) async {
+        final repo = _repo(
+          curation: [
+            if (other != null)
+              EntityCuratedField(
+                field: other,
+                value: 'XE',
+                source: 'user',
+                locked: true,
+                lockSource: 'user',
+              ),
+          ],
+        );
+        await _pump(tester, repo);
+        for (final field in ['label', ?other]) {
+          final input = _byId(SemanticsIds.metadataField(field));
+          await tester.ensureVisible(input);
+          await tester.enterText(input, 'DE');
+          await tester.pump();
+        }
+        await press(tester, 'label');
+
+        final save = _byId(SemanticsIds.metadataSave);
+        await tester.ensureVisible(save);
+        await tester.pumpAndSettle();
+        await tester.tap(save);
+        await tester.pumpAndSettle();
+        expect(repo.entityEdits.single.edits.keys, ['label', ?other]);
+        expect(repo.entityEdits.single.force, force);
+      });
+    }
+
+    testWidgets('stays through a save that locks nothing', (tester) async {
+      final repo = _repo();
+      await _pump(tester, repo);
+      for (final field in ['label', 'country']) {
+        final input = _byId(SemanticsIds.metadataField(field));
+        await tester.ensureVisible(input);
+        await tester.enterText(input, 'DE');
+        await tester.pump();
+      }
+      await press(tester, 'label');
+      for (final control in [
+        SemanticsIds.metadataLock,
+        SemanticsIds.metadataSave,
+      ]) {
+        await tester.ensureVisible(_byId(control));
+        await tester.pumpAndSettle();
+        await tester.tap(_byId(control));
+        await tester.pumpAndSettle();
+      }
+
+      final edit = repo.entityEdits.single;
+      expect((edit.force, edit.lock), (true, false));
+      final call = repo.setEntityLocksCalls.last;
+      expect(repo.setEntityLocksCalls, hasLength(2));
+      expect((call.fields.single, call.locked), ('label', true));
+      expect(lockAt(tester, SemanticsIds.fieldLock('label')).closed, isTrue);
+      expect(lockAt(tester, SemanticsIds.fieldLock('country')).closed, isFalse);
+    });
+
+    testWidgets('takes no press until the locks are read', (tester) async {
+      final repo = _CurationWaits()
+        ..albums[_album] = const AlbumDetail(
+          pid: _album,
+          title: 'Long Exposure',
+        );
+      await _pump(tester, repo);
+      VoidCallback? label() => tester
+          .widget<WaxIconButton>(
+            waxControl<WaxIconButton>(SemanticsIds.fieldLock('label')),
+          )
+          .onPressed;
+      expect(label(), isNull);
+      repo.answer.complete();
+      await tester.pumpAndSettle();
+      expect(label(), isNotNull);
+    });
+
+    testWidgets('let go, shows the value the files give the field', (
+      tester,
+    ) async {
+      final repo = _repo(
+        curation: const [
+          EntityCuratedField(
+            field: 'label',
+            value: 'Meridian Sound',
+            source: 'tag',
+            locked: true,
+            lockSource: 'user',
+          ),
+        ],
+      );
+      await _pump(tester, repo);
+      repo.albums[_album] = const AlbumDetail(
+        pid: _album,
+        title: 'Long Exposure',
+        label: 'The File Label',
+      );
+      await press(tester, 'label');
+      expect(held(tester, 'label'), 'The File Label');
+    });
+
+    testWidgets('on the release ID says it holds the tracks', (tester) async {
+      await _pump(tester, _repo());
+      const holds =
+          'Locked, it keeps its tracks whatever release their files name';
+      expect(lockAt(tester, SemanticsIds.fieldLock('mbid')).who, holds);
+      await press(tester, 'mbid');
+      expect(
+        lockAt(tester, SemanticsIds.fieldLock('mbid')).who,
+        'Locked by a person\n$holds',
+      );
+      expect(lockAt(tester, SemanticsIds.fieldLock('sort')).who, isEmpty);
+    });
+
+    testWidgets('refused, is kept as a problem of the album and the field', (
+      tester,
+    ) async {
+      final repo = _repo()
+        ..metadataError = const WaxDeckApiException(
+          code: 'catalog-maintenance',
+          message: 'boom',
+          statusCode: 503,
+        );
+      await _pump(tester, repo);
+      await press(tester, 'label');
+
+      final said = ProviderScope.containerOf(
+        tester.element(find.byType(ReleaseWorkbench)),
+      ).read(shellMessagesProvider)!;
+      expect(said.problem, isTrue);
+      expect(
+        shellMessageText(said),
+        explainError(AppLocalizationsEn(), repo.metadataError!),
+      );
+      expect(said.channel, ShellChannel.metadata);
+      expect(said.subject, 'lock-label:$_album');
+      expect(lockAt(tester, SemanticsIds.fieldLock('label')).closed, isFalse);
+    });
   });
 
   testWidgets('only the fields that changed are sent, and they lock', (

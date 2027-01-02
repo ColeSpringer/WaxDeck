@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../metadata/tags_owed.dart';
 import '../playlists/playlist_sync_controller.dart';
 import '../playlists/playlists_controller.dart';
 import '../sync/server_event_bus.dart';
@@ -23,6 +24,16 @@ final notificationsBinderProvider = Provider.autoDispose<void>((ref) {
   Timer? coalescing;
   ref.onDispose(() => coalescing?.cancel());
 
+  // The rows about files that kept their old tags: those of the last session
+  // now, and all of them once a fix or a sweep ends, one question a burst.
+  void askTagsOwed() {
+    if (ref.mounted) unawaited(settleWrittenTags(ref.container));
+  }
+
+  Timer? asking;
+  ref.onDispose(() => asking?.cancel());
+  unawaited(local.stored.then((_) => askTagsOwed()));
+
   // The refetches the markers call for: the sync chip and sheet watch
   // the binding, and nothing else would tell an open playlist screen that
   // a background run just moved it. The review, upload and task markers
@@ -36,6 +47,10 @@ final notificationsBinderProvider = Provider.autoDispose<void>((ref) {
       coalescing = Timer(const Duration(milliseconds: 300), () {
         if (ref.mounted) ref.invalidate(notificationsProvider);
       });
+    }
+    if (event.kind == 'health') {
+      asking?.cancel();
+      asking = Timer(const Duration(milliseconds: 300), askTagsOwed);
     }
     final pid = event.pid;
     if (event.kind == 'playlist-synced' && pid != null) {

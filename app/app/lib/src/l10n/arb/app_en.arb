@@ -4714,6 +4714,23 @@
       }
     }
   },
+  "artworkPinnedByMatch": "Pinned by a match from {provider}",
+  "@artworkPinnedByMatch": {
+    "description": "Who pinned a picture: an approved match from a service. {provider} is the service's own name. Under the front cover and in the tooltip of a slot's pin button.",
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "artworkPinnedByPerson": "Pinned by a person",
+  "@artworkPinnedByPerson": {
+    "description": "Who pinned a picture: a person, by choosing it or with the pin itself. Nobody recorded which person. Under the front cover and in the tooltip of a slot's pin button."
+  },
+  "artworkPinnedByUnnamedMatch": "Pinned by a match",
+  "@artworkPinnedByUnnamedMatch": {
+    "description": "Who pinned a picture: an approved match whose service the server did not name."
+  },
   "artworkReleaseCover": "Use the release's cover",
   "@artworkReleaseCover": {
     "description": "Button under an album's artwork: put the cover its MusicBrainz release has in place of the one there."
@@ -9267,6 +9284,20 @@
   "@libraryMenuDetachedStripsOwed": {
     "description": "Message after a detach that left the track's file naming the release: the catalog moved, a rescan of the file undoes it until the tags are written."
   },
+  "libraryMenuDetachedValuesOwed": "Detached. The track's file still has the label and other details of the release",
+  "@libraryMenuDetachedValuesOwed": {
+    "description": "Message after a detach whose file does not name the release but still holds the label, catalog number, barcode or country looked up for it, until the tags are written."
+  },
+  "libraryMenuDetachedValuesReadOnly": "Detached. The track's file still has the label and other details of the release and cannot be written from here. Library health lists it under \"{rule}\" until it can be written",
+  "@libraryMenuDetachedValuesReadOnly": {
+    "description": "The same when the track's library or the server is read-only: the message names the Health rule that keeps listing the file.",
+    "placeholders": {
+      "rule": {
+        "type": "String",
+        "example": "File tags out of sync with the catalog"
+      }
+    }
+  },
   "libraryMenuDetails": "Details",
   "@libraryMenuDetails": {
     "description": "Row in an item's overflow menu that opens the facts sheet."
@@ -9809,6 +9840,23 @@
   "metadataLockTitle": "Lock edited fields",
   "@metadataLockTitle": {
     "description": "Switch that keeps later scans from overwriting what was typed."
+  },
+  "metadataLockedByMatch": "Locked by a match from {provider}",
+  "@metadataLockedByMatch": {
+    "description": "Second line of a lock button's tooltip, read after its name: an approved match from a service holds the lock, which an edit passes without Force. {provider} is the service's own name.",
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "metadataLockedByPerson": "Locked by a person",
+  "@metadataLockedByPerson": {
+    "description": "Second line of a lock button's tooltip, read after its name: a person holds the lock, so an edit needs Force. Nobody recorded which person."
+  },
+  "metadataLockedByUnnamedMatch": "Locked by a match",
+  "@metadataLockedByUnnamedMatch": {
+    "description": "Second line of a lock button's tooltip: an approved match holds the lock and the server did not name its service."
   },
   "metadataLyricsByHand": "Lyrics set by hand",
   "@metadataLyricsByHand": {
@@ -10399,16 +10447,6 @@
   "@musicAlbumEditReleaseGroup": {
     "description": "Door from the release workbench to the release-group editor: the album across its editions."
   },
-  "musicAlbumEditorFieldLocked": "{field} is locked",
-  "@musicAlbumEditorFieldLocked": {
-    "description": "Accessible name of the lock mark beside an album-editor field. {field} is that field's label.",
-    "placeholders": {
-      "field": {
-        "type": "String",
-        "example": "Barcode"
-      }
-    }
-  },
   "musicAlbumEditorForbiddenTitle": "Only administrators and whoever uploaded all of its tracks can edit a release",
   "@musicAlbumEditorForbiddenTitle": {
     "description": "Heading of the refusal shown where the album editor would be, to an account that may not write it, naming who may: an administrator, or the account whose uploads brought in every track on the release."
@@ -10747,7 +10785,7 @@
   },
   "musicEntityStripsOwedCount": "{count, plural, =1{1 file still names the old MusicBrainz ID} other{{count} files still name the old MusicBrainz ID}}",
   "@musicEntityStripsOwedCount": {
-    "description": "Message after an album's or release group's MusicBrainz ID was cleared without writing to the files: how many member files still carry the old ID (the count is the files that name it, those whose tags gave it and those a write put it on).",
+    "description": "Message after an album's, a release group's or an artist's MusicBrainz ID was cleared without writing to the files: how many member files still carry the old ID (the count is the files that name it, those whose tags gave it and those a write put it on).",
     "placeholders": {
       "count": {
         "type": "int"
@@ -10769,7 +10807,29 @@
   },
   "musicEntityStripsOwedWrite": "Write to files",
   "@musicEntityStripsOwedWrite": {
-    "description": "Action on the message counting files that still name a cleared MusicBrainz ID: repeats the clear with write-back so the files lose it."
+    "description": "Action on the message counting files that still name an old MusicBrainz ID or hold its release's details: repeats the save of the ID with write-back so the files lose them."
+  },
+  "musicEntityValuesOwedCount": "{count, plural, =1{1 file still has the label and other details of the old release} other{{count} files still have the label and other details of the old release}}",
+  "@musicEntityValuesOwedCount": {
+    "description": "Message after an album's MusicBrainz ID was changed or cleared without writing to the files: how many of its files still hold the label, catalog number, barcode or country that was looked up by the old ID. After a clear it can follow musicEntityStripsOwedCount and a full stop.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "musicEntityValuesOwedHealth": "{count, plural, =1{1 file still has the label and other details of the old release. Library health lists it under \"{rule}\"} other{{count} files still have the label and other details of the old release. Library health lists them under \"{rule}\"}}",
+  "@musicEntityValuesOwedHealth": {
+    "description": "The same where the files cannot be written from here (they refused it, or sit under another album): how many files, and the Health rule that lists them.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "rule": {
+        "type": "String",
+        "example": "File tags out of sync with the catalog"
+      }
+    }
   },
   "musicFieldArtistMbid": "MusicBrainz artist ID",
   "@musicFieldArtistMbid": {
@@ -10779,9 +10839,9 @@
   "@musicFieldArtistName": {
     "description": "Label of the artist editor's rename input."
   },
-  "musicFieldArtistWriteBackHelp": "Also rewrites the matching sort tag in every file crediting this name",
+  "musicFieldArtistWriteBackHelp": "Writes the sort name to their songs, the ID wherever they're credited",
   "@musicFieldArtistWriteBackHelp": {
-    "description": "Info tip on the artist editor's write-back switch: the sort tag is rewritten in every file that credits the artist."
+    "description": "Info tip on the artist editor's write-back switch. In full: the sort name goes into the files of the songs the artist is the main artist of, the MusicBrainz ID into every file that credits them where the IDs of everybody else it credits are known."
   },
   "musicFieldBarcode": "Barcode",
   "@musicFieldBarcode": {
@@ -10802,6 +10862,10 @@
   "musicFieldCountryHint": "Two-letter code, e.g. GB",
   "@musicFieldCountryHint": {
     "description": "Placeholder in the country field of the release editor. The codes themselves are standards and stay as they are."
+  },
+  "musicFieldIdLockDetail": "Locked, it keeps its tracks whatever release their files name",
+  "@musicFieldIdLockDetail": {
+    "description": "Last line of the tooltip of the lock button beside an album's or a release group's MusicBrainz ID, read after its name: what the lock does there besides keeping the value."
   },
   "musicFieldLabel": "Label",
   "@musicFieldLabel": {

@@ -183,6 +183,9 @@ class ArtRoleInfo {
     this.sourceUrl,
     this.updatedAt,
     this.locked = false,
+    this.lockSource,
+    this.lockProvider,
+    this.lockProviderName,
     this.roleLocked,
   });
 
@@ -234,6 +237,16 @@ class ArtRoleInfo {
   /// Whether this slot is pinned against enrichment and scan re-derives, under
   /// the whole-artwork pin or its own. See the schema description for which.
   final bool locked;
+
+  /// Whose pin holds a locked slot, as `FieldProvenance.lockSource` says of a
+  /// field: the slot's own where it has one, else the whole-artwork pin.
+  final String? lockSource;
+
+  /// The service whose match holds an `enrichment` pin.
+  final String? lockProvider;
+
+  /// Its name as a person reads it, present whenever `lockProvider` is.
+  final String? lockProviderName;
 
   /// Whether this slot's **own** pin is set, ignoring the entity's
   /// whole-artwork one. Equal to `locked` on `front`, where the two are one

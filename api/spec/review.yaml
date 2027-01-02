@@ -404,7 +404,8 @@ paths:
         it differs from the release's) on the artist the tracks credit
         under that name (compared ignoring case, accents and
         punctuation), the album artist included, where that artist holds
-        no id and no lock on it: locked, and in the files where no track
+        no id, or one the enrichment pass found, and no lock on it: locked,
+        and in the files where no track
         outside the unit credits that artist. An id an earlier approval
         gave the artist goes into the unit's files with the credit. A track
         whose credit names several artists the catalog would otherwise
@@ -759,7 +760,10 @@ paths:
         renamed the artist the tracks credited, as it does when it
         re-files every track that artist has, the revert names it back:
         the same artist, with its star and the id it held before the
-        decision.
+        decision. The id and the picture an enrichment pass had found for an
+        artist of that name are back too, where the artist has none. An id the enrichment pass had found for an artist comes
+        back in the place of the decision's, unless another approval that
+        stands gave the same or another track's own file names it.
 
 
         The entry then goes back to `pending` with its candidates and

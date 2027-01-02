@@ -148,6 +148,13 @@ release. Decisions:
   lists one recording twice writes it into the first of the two
   tracks' files alone, for the same reason.
 
+  An approved album keeps its songs whatever another program writes into
+  their files afterwards. A file that then names another release is listed
+  in Library health as out of sync, and the fix there writes the approved
+  release's ID over it. Where the other release is the right one, match
+  the album again or give it that ID in its form. To tag the files by
+  hand, Revert the approval first.
+
   Where an album of the same library holds the release already, the
   tracks join it, whatever folder they lie in, and stay on it when the
   files are read again or moved. An upload's or a download's files go
@@ -211,8 +218,11 @@ release. Decisions:
   somebody emptied and locked. The release's artist ids go onto the
   artists the tracks credit, as
   performers and
-  as album artist, wherever such an artist holds no id of its own: an
-  id already there is never replaced. An id goes into the files where
+  as album artist, wherever such an artist holds no id of its own, or
+  only the one the nightly pass found by the name, which can be somebody
+  else's of that name. An id out of the files, one somebody typed or
+  locked and one an earlier approval gave are never replaced. An id goes
+  into the files where
   these tracks are all the library has of the artist. Of one with other
   tracks it stays in WaxDeck, and Library health lists no file for it.
   An artist who has an id from an earlier approval is another matter:
@@ -222,7 +232,8 @@ release. Decisions:
   An artist the approval renames, because these tracks were its only
   ones, first gives up the id it held under its old name, one an earlier
   approval gave it included, unless someone set or locked it, and takes
-  the release's. A track marked unofficial loses the mark, unless
+  the release's. Where the two are one id, the name only spelled another
+  way, its picture stays. A track marked unofficial loses the mark, unless
   MusicBrainz lists the approved release as a bootleg.
 - **The suggested name**, a row offered for a single song downloaded
   as music whose own tags do not read it already, files the track under
@@ -296,10 +307,17 @@ release. Decisions:
   account changed it since. A song still
   on the album the approval put it on keeps a cover you set for that
   album since. It takes off an artist id the approval gave wherever no
-  other track credits that artist. An artist the approval renamed is the
+  other track credits that artist. Where it took the place of one the
+  nightly pass had found, that one comes back, with other tracks or
+  without, unless another approval or another track's own file says the
+  same as this one did. An artist the approval renamed is the
   one it was, with its name, its star and the id it held under that
   name, attributed and locked as it was, whatever id somebody gave the
-  release's artist since. A file names every label, catalog number and
+  release's artist since. What the nightly pass had found for an artist
+  comes back to whoever has the name again: the id it had guessed, where
+  they have none, and the picture, where they have no other by then. The
+  other names the pass knew them by come with its next run. A file names
+  every label, catalog number and
   artist it named before, with the MusicBrainz ids it listed for those
   artists. The sort names of the title and the album come back with
   them, and the artist's where the library has no other tracks of the
@@ -909,18 +927,29 @@ The catalog database is the working copy: edits land there first and
 touch files only when the request opts into write-back. Edits lock
 their fields by default so scans and enrichment respect curation.
 A lock somebody set, by an edit or with the lock button, holds against
-other edits too, which take **Force** to pass it. A rename, an album's
+other edits too, which take **Force** to pass it. Set with the button
+beside something typed and not saved yet, it is for that: the save goes
+through, and the field stays locked. A rename, an album's
 genres, the removal of a custom tag and the unofficial mark pass it
-without. Each lock says who set it last, a person or an approved match.
+without. Each lock says who set it last, a person or an approved match:
+a person's is drawn filled and a match's in outline, and its tooltip, a
+long press on a phone, says which, with the service a match came from.
+Which person it was is not recorded. A picture's pin says the same, the
+front cover's under the picture.
 A match's keeps out scans and enrichment alone, over a field somebody
 had locked too: the next edit of the field goes through, and is locked
 as that person's. A match's value somebody locks with the lock button,
 or merges a duplicate into whose value they had locked, is theirs: no
-match applies itself over it, and no Revert takes it away. A date and
-its year are under one lock. Locks are visible and reversible
-in the editor, and each field and
-credit role names where its value came from: the file's tags, a hand
-edit, the provider by name, the organizer, a podcast's feed, or the
+match applies itself over it, and no Revert takes it away. The button
+opens a match's lock first, and a second press makes the lock yours. A date and
+its year are under one lock. The fields of the item, album, artist and
+release group editors have a lock button each, which locks or unlocks at
+once without an edit. An empty field can be locked too: it stays empty,
+and enrichment looks nothing up for it. An empty sort name is the
+exception, filled with the name the artist or release sorts by now, which
+the lock then keeps. Each field and credit role
+names where its value came from: the file's tags, a hand edit, the
+provider by name, the organizer, a podcast's feed, or the
 clean-up pass for a genre put under the vocabulary's name. The header
 says how long the item is. A write-back that fails after the catalog
 committed
@@ -1107,8 +1136,15 @@ The album form holds the cover in the same artwork grid the item editor
 uses (set, clear, the source mark, and the pin), the release's own name
 and handle (**Sort name** and the **MusicBrainz release ID**), and its
 edition columns (barcode, label, catalog number, media, country), each
-showing where its current value came from and whether it is locked. The
-media are those its tracks name, each once, until one is typed here. On a
+showing where its current value came from, with a lock button beside it:
+that keeps a right value from the nightly pass and the next match without
+typing it again, but for the release ID, which an approved match decides
+whoever locked it. An uploader has the button on the edition columns,
+which are what they may edit. A lock on the release ID also keeps the
+album's tracks on it, whatever release their files come to name.
+Unlocking an edition column or the sort name gives it back to the files
+where the lock alone held it, so the value shown can change. The media
+are those its tracks name, each once, until one is typed here. On a
 release with an ID, **Fill in from the release** asks MusicBrainz for
 that release and fills in the edition columns that are empty, and its
 tracks' missing track and disc totals, media, genres and credits: for an album
@@ -1128,11 +1164,15 @@ is a DVD. Clearing the release ID with
 write-back off leaves it in the member files: the form counts the files
 that still name it and offers to write the clear now. A clear of an ID
 the enrichment pass matched, with its tag writes off, owes nothing: no
-file names it. When the clear merged the album into another, the files
-refused the write, or the server is read-only, the form points to
-Health's **File tags out of sync with the catalog** rule instead. A
-clear that leaves files owing the strip queues a health sweep, so that
-rule lists them. Only the fields that changed are sent, so a one-word
+file names it. Putting another ID in a wrong one's place, or clearing
+it, can also leave the label, catalog number, barcode and country that
+enrichment wrote into the files by the old ID. The form counts those
+files too, and its offer sends the same ID again with write-back, which
+takes the old release's values off. When the clear merged the album into
+another, the files refused the write, or the server is read-only, the
+form points to Health's **File tags out of sync with the catalog** rule
+instead. An edit that leaves files owing either queues a health sweep, so
+that rule lists them. Only the fields that changed are sent, so a one-word
 correction does not lock the other six. Total tracks appears among them
 as a derived number, not a field: the release stores none - it is its
 membership counted - so the row shows the count and marks it derived.
@@ -1198,11 +1238,13 @@ the form says both.
 
 The other two catalog entities edit at the same location, by their
 own pids. An artist's editor is headed by the artist's own name and
-holds their picture (see Pinned covers), the sort name - the one artist
-field that fans out to the crediting files' tags, behind the same
-write-back switch - the MusicBrainz artist ID, and the rename, which
-starts from that name and has a write-back switch of its own. In a
-credit the artist shares, only their name changes: with Alpha renamed
+holds their picture (see Pinned covers), the sort name, the MusicBrainz
+artist ID, and the rename, which starts from that name and has a
+write-back switch of its own. Behind the editor's write-back switch the
+sort name goes into the files of the songs the artist is the main artist
+of, and the ID into every file that credits them where the IDs of
+everybody else it credits are known: a file lists an ID for each of them
+or for none. In a credit the artist shares, only their name changes: with Alpha renamed
 Gamma, "Alpha feat. Beta" reads "Gamma feat. Beta". A name that a credit
 reads as several artists, such as "Gamma feat. Delta", is refused.
 A release group's holds its sort name, its MusicBrainz ID, and its type
@@ -1215,9 +1257,12 @@ album form does. Its picture is its releases' and is not managed here.
 Both are administrators-only. The ID and the
 type open on what the catalog holds, whoever set it, so a wrong ID out
 of a file's tags can be cleared here. A sort name nobody has set opens
-empty rather than echoing the derived one. An artist's ID with no source
-beside it came from the files or from the enrichment pass, which keeps
-no record of which.
+empty rather than echoing the derived one. An ID says beside
+it where it came from: the files, a hand edit, or MusicBrainz, whether a
+match or the enrichment pass found it there. A type nobody stated says
+nothing. Each field has the lock
+button, and one on a release group's ID keeps its tracks on it as an
+album's does.
 The doors are the artist screen's overflow, the overflow on an author's
 or a narrator's page (**Edit author**, **Edit narrator**) and, for the
 release group, the workbench's album pane; only the fields that changed
@@ -1307,8 +1352,9 @@ clear or a detach owes the strip only on files that name the id, those
 whose tags gave it and those a write put it on. An entity edit or a
 detach that leaves strips owed queues a sweep, so the rule lists them
 without waiting for the next scheduled one. A detach without write-back
-says that the track's file still names the release and offers to write,
-or on a read-only library or server points at this rule instead.
+says that the track's file still names the release, or still has the
+label and other details enrichment wrote there from it, and offers to
+write, or on a read-only library or server points at this rule instead.
 Items marked unofficial are exempt from the rules that assume a
 canonical release.
 An administrator can fix a rule in bulk where this install has what

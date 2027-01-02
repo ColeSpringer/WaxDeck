@@ -2141,6 +2141,24 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
     );
   });
 
+  Future<Response<Object?>> _listTagsOwed({required TagsOwedQuery body}) =>
+      _send(
+        'POST',
+        '/metadata/tags-owed',
+        body: encodeTagsOwedQuery(body),
+        contentType: 'application/json',
+      );
+
+  @override
+  Future<List<TagsOwed>> listTagsOwed(List<String> pids) => _guard(() async {
+    final response = await _listTagsOwed(body: TagsOwedQuery(pids: pids));
+    return _decode(
+      response,
+      'listTagsOwed',
+      (v, at) => decodeTagsOwedList(wireObject(v, at), _wire).owed,
+    );
+  });
+
   Future<Response<Object?>> _getItemMetadata(String pid) =>
       _send('GET', '/items/${Uri.encodeComponent(pid)}/metadata');
 
@@ -2760,6 +2778,36 @@ mixin _MetadataCalls on _WaxDeckTransport implements MetadataApi {
       response,
       'editEntity',
       (v, at) => decodeMetadataEditResult(wireObject(v, at), _wire),
+    );
+  });
+
+  Future<Response<Object?>> _setEntityLocks(
+    String entityType,
+    String entityPid, {
+    required LocksEdit body,
+  }) => _send(
+    'PUT',
+    '/entities/${Uri.encodeComponent(entityType)}/${Uri.encodeComponent(entityPid)}/locks',
+    body: encodeLocksEdit(body),
+    contentType: 'application/json',
+  );
+
+  @override
+  Future<List<String>> setEntityLocks(
+    String entityType,
+    String entityPid, {
+    required List<String> fields,
+    required bool locked,
+  }) => _guard(() async {
+    final response = await _setEntityLocks(
+      entityType,
+      entityPid,
+      body: LocksEdit(fields: fields, locked: locked),
+    );
+    return _decode(
+      response,
+      'setEntityLocks',
+      (v, at) => decodeLocksResult(wireObject(v, at), _wire).lockedFields,
     );
   });
 

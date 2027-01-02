@@ -181,6 +181,7 @@ export 'models/metadata.g.dart'
         MetadataEditResult,
         MetadataFields,
         TagEditResult,
+        TagsOwed,
         WriteBackFailure,
         WriteBackIssue;
 export 'models/notifications.g.dart'

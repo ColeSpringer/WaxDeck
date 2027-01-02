@@ -1468,6 +1468,10 @@ type ArtRoleInfoDTO struct {
 	UpdatedAt  time.Time
 	Locked     bool
 	RoleLocked bool
+	// LockSource and LockProvider are whose pin holds the slot: its own where
+	// it has one, else the whole-artwork pin. Empty while neither stands.
+	LockSource   string
+	LockProvider string
 }
 
 // ArtRolesDTO is an entity's own artwork slots plus the provenance of
@@ -1531,6 +1535,7 @@ func (l *Reads) ItemArtRoles(ctx context.Context, uc *UserCtx, apiPID string) (A
 			SourceURL:  mark.SourceURL,
 			Locked:     i.Locked,
 			RoleLocked: i.RoleLocked,
+			LockSource: string(i.LockSource), LockProvider: i.LockProvider,
 		}
 		if i.UpdatedAt != 0 {
 			role.UpdatedAt = time.Unix(0, i.UpdatedAt).UTC()

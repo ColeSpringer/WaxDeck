@@ -17,13 +17,15 @@ import '../shell/shell_messages.dart';
 import '../sync/catalog_writes.dart';
 import 'tags_owed.dart';
 
-/// What an album's or release group's edit says when member files still
-/// name a MusicBrainz ID it cleared, taken before the write is sent so
-/// the words and the follow-up outlive the pane that asked.
+/// What an album's, release group's or artist's edit says when member files
+/// still name a MusicBrainz ID it cleared, or still hold the label and the
+/// like that an album's old ID brought them, which a change of the ID leaves
+/// too. Taken before the write is sent so the words and the follow-up
+/// outlive the pane that asked.
 ///
-/// A clear sent with write-back off leaves the old ID in the files, and
-/// the same clear sent again with write-back (and force, as the first
-/// one locked the field) strips it. That is offered only where the files
+/// An edit of the ID sent with write-back off leaves both in the files, and
+/// the same edit sent again with write-back (and force, as the first one
+/// locked the field) strips them. That is offered only where the files
 /// can take it: when write-back was already on they refused it, and when
 /// the clear merged or moved albums the files sit under another entity,
 /// so those point at the health rule whose fix strips them. A read-only
@@ -44,8 +46,8 @@ class StripsOwed {
 
   static const _rule = 'write-unsynced';
 
-  /// What the files owe and what a write that failed is about: the ID they
-  /// still name, apart from the record's other tags.
+  /// What the files owe and what a write that failed is about: the ID and
+  /// what it brought, apart from the record's other tags.
   String get _subject => tagsOwedOf(_now, 'strips');
 
   final String entityType;
@@ -76,9 +78,8 @@ class StripsOwed {
   /// hides the shell's bar.
   bool say(MetadataEditResult result, {void Function(String words)? inline}) {
     _now = result.mergedInto ?? pid;
-    final count = result.stripsOwed;
     final failures = result.writeBackFailures;
-    if (count == null) {
+    if (!_owes(result)) {
       // The files have the ID they were sent.
       if (writeBack && edits.containsKey('mbid') && failures.isEmpty) {
         _asked.settled(ShellChannel.tagsOwed, _subject);
@@ -97,7 +98,7 @@ class StripsOwed {
         result.movedAlbums.isEmpty &&
         !_container.read(serverReadOnlyProvider)) {
       _raise(
-        _l10n.musicEntityStripsOwedCount(count),
+        _said(result),
         inline: inline,
         about: NotificationKind.library,
         // The row has no Write to files, and the editor holds no change to
@@ -112,7 +113,7 @@ class StripsOwed {
       );
     } else {
       _pointAtHealth(
-        count,
+        result,
         inline: inline,
         failures: failures,
         others: failures.isEmpty ? const <String>[] : others,
@@ -121,10 +122,26 @@ class StripsOwed {
     return true;
   }
 
+  static bool _owes(MetadataEditResult result) =>
+      result.stripsOwed != null || result.valuesOwed != null;
+
+  /// How many files name the ID, and how many hold what it brought: mostly
+  /// the same ones, so never added up. With [rule], where Health lists them.
+  String _said(MetadataEditResult result, {String? rule}) => <String>[
+    if (result.stripsOwed case final count?)
+      rule == null || result.valuesOwed != null
+          ? _l10n.musicEntityStripsOwedCount(count)
+          : _l10n.musicEntityStripsOwedHealth(count, rule),
+    if (result.valuesOwed case final count?)
+      rule == null
+          ? _l10n.musicEntityValuesOwedCount(count)
+          : _l10n.musicEntityValuesOwedHealth(count, rule),
+  ].join('. ');
+
   /// Health is an administrator's page, so anyone else gets the words alone.
   /// [failures] are why, and [others] what else the files lack for them.
   void _pointAtHealth(
-    int count, {
+    MetadataEditResult result, {
     void Function(String words)? inline,
     required List<WriteBackFailure> failures,
     List<String> others = const <String>[],
@@ -132,10 +149,7 @@ class StripsOwed {
     final details = [
       for (final failure in failures) writeBackLine(_l10n, failure),
     ];
-    final text = _l10n.musicEntityStripsOwedHealth(
-      count,
-      _l10n.healthWriteUnsynced,
-    );
+    final text = _said(result, rule: _l10n.healthWriteUnsynced);
     if (!_container.read(isAdminProvider)) {
       _raise(
         text,
@@ -182,7 +196,7 @@ class StripsOwed {
       subject: _subject,
       alsoSubjects: others,
       names: {
-        // The sentence says it is the ID.
+        // The sentence says what of it.
         _subject: ?title,
         ...tagsOwedNames(_l10n, others, (_) => title),
       },
@@ -196,8 +210,8 @@ class StripsOwed {
     );
   }
 
-  /// The clear again, with write-back and force, and the lock the form
-  /// sent the first time. The first save's other fields are not repeated.
+  /// The edit of the ID again, with write-back and force, and the lock the
+  /// form sent the first time. The first save's other fields are not repeated.
   Future<void> _write() async {
     // Asked for on the first one's bar, wherever that is.
     _asked = _asked.again();
@@ -208,27 +222,39 @@ class StripsOwed {
           .editEntity(
             entityType,
             pid,
-            edits: const {'mbid': ''},
+            edits: {'mbid': edits['mbid'] ?? ''},
             writeBack: true,
             lock: lock,
             force: true,
           );
       writes.landed();
       _asked.settled(ShellChannel.metadata, _subject);
-      final count = result.stripsOwed;
-      if (count == null) {
-        // Nor is an ID an earlier save set and could not write owed now.
-        _asked.settled(ShellChannel.tagsOwed, tagsOwedOf(pid, 'mbid'));
+      final failures = result.writeBackFailures;
+      if (_owes(result)) {
+        _pointAtHealth(result, failures: failures);
+        return;
+      }
+      // A file that held nothing of the old ID can still refuse the new one;
+      // written, one an earlier save could not write is not owed now either.
+      final kept = sayWriteBack(
+        _asked,
+        _l10n,
+        parts: [tagsOwedOf(pid, 'mbid')],
+        failures: failures,
+        titleOf: (_) => title,
+        location: WaxRoute.metadata(pid),
+      );
+      if (kept) {
+        _asked.settled(ShellChannel.tagsOwed, _subject);
+      } else {
         _asked.messenger.answer(
           _l10n.musicAlbumEditorSaved,
           channel: ShellChannel.tagsOwed,
           subject: _subject,
         );
-      } else {
-        _pointAtHealth(count, failures: result.writeBackFailures);
       }
     } on WaxDeckApiException catch (e) {
-      // A fixed repeat of the clear, nothing typed: the table's words. On
+      // A fixed repeat of the edit, nothing typed: the table's words. On
       // another channel than what is owed, which it leaves said.
       _asked.failed(
         explainError(_l10n, e),

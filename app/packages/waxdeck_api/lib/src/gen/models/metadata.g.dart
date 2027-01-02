@@ -321,6 +321,7 @@ class DetachResult {
     this.newAlbumPid,
     this.newReleaseGroupPid,
     this.stripsOwed,
+    this.valuesOwed,
     this.readOnly = false,
     this.writeBackFailures = const [],
   });
@@ -347,10 +348,16 @@ class DetachResult {
   /// unless `readOnly` is set.
   final int? stripsOwed;
 
-  /// Present, and true, only beside `stripsOwed`, when the track's library or
-  /// the whole server is read-only. Its file cannot be written from here (a
-  /// call with `writeBack` is refused), and the `write-unsynced` health rule
-  /// lists it until it can be.
+  /// How many of those files still hold a label, catalog number, barcode or
+  /// country that enrichment wrote into them by the id of an album they are
+  /// off, once the call is done. Absent when none. The same call made again
+  /// with `writeBack` takes them off.
+  final int? valuesOwed;
+
+  /// Present, and true, only beside `stripsOwed` or `valuesOwed`, when the
+  /// track's library or the whole server is read-only. Its file cannot be
+  /// written from here (a call with `writeBack` is refused), and the
+  /// `write-unsynced` health rule lists it until it can be.
   final bool readOnly;
 
   /// Files whose tags could not be updated.
@@ -521,6 +528,9 @@ class EntityCuratedField {
     this.value,
     this.provider,
     this.providerName,
+    this.lockSource,
+    this.lockProvider,
+    this.lockProviderName,
     this.updatedAt,
   });
 
@@ -542,6 +552,20 @@ class EntityCuratedField {
   /// Whether the field is locked.
   final bool locked;
 
+  /// Whose lock it is, on a locked field alone: `user` (a person, by an edit, a
+  /// lock button or a pin) or `enrichment` (an approved match or a fill from
+  /// the release, `lockProvider` naming the service). The last to lock the
+  /// field is the one named. An `enrichment` lock keeps out scans and
+  /// enrichment alone; any other holds against edits without `force` too. A
+  /// string, not a closed enum.
+  final String? lockSource;
+
+  /// The service whose match holds an `enrichment` lock.
+  final String? lockProvider;
+
+  /// Its name as a person reads it, present whenever `lockProvider` is.
+  final String? lockProviderName;
+
   /// When the value last changed.
   final DateTime? updatedAt;
 }
@@ -559,10 +583,9 @@ class EntityCuration {
   /// alone, or on the album's own read.
   final Map<String, String> values;
 
-  /// Curated fields with provenance. A scalar field that holds a value and has
-  /// no row has never been curated; its value is the scan's own, except an
-  /// artist's `mbid` and a release group's `type`, which enrichment fills
-  /// without a row.
+  /// Curated fields with provenance, one an enrichment pass filled included. A
+  /// scalar field that holds a value and has no row has the files' own, and a
+  /// release group's `type` with none was stated by nobody.
   final List<EntityCuratedField> curated;
 
   /// How many of an album's tracks have a file without the album title or album
@@ -722,6 +745,9 @@ class FieldProvenance {
     this.provider,
     this.providerName,
     this.sourceUrl,
+    this.lockSource,
+    this.lockProvider,
+    this.lockProviderName,
     this.updatedAt,
   });
 
@@ -732,12 +758,12 @@ class FieldProvenance {
   /// The producer: `tag` (the file's own tags), `sidecar` (a companion file
   /// beside the audio - a `cover.jpg`, an `.lrc`), `user` (set through the
   /// curation surface), `enrichment` (supplied by a metadata provider, named in
-  /// `provider`), `organize` (written by an organize tag write-back),
-  /// `normalize` (written by a clean-up pass: the genre normalizer, in the
-  /// catalog alone, or the `<Title> - Single` album a download with none is
-  /// given), or `feed` (a podcast feed). A string, not a closed enum. `sidecar`
-  /// and `feed` reach only artifact rows; a scalar field is never produced from
-  /// a cover image or a feed.
+  /// `provider`), `organize` (the album artist an organize gives a compilation
+  /// that names none), `normalize` (written by a clean-up pass: the genre
+  /// normalizer, in the catalog alone, or the `<Title> - Single` album a
+  /// download with none is given), or `feed` (a podcast feed). A string, not a
+  /// closed enum. `sidecar` and `feed` reach only artifact rows; a scalar field
+  /// is never produced from a cover image or a feed.
   final String source;
 
   /// The enrichment provider, for enriched fields.
@@ -757,6 +783,20 @@ class FieldProvenance {
 
   /// Whether the field is locked.
   final bool locked;
+
+  /// Whose lock it is, on a locked field alone: `user` (a person, by an edit, a
+  /// lock button or a pin) or `enrichment` (an approved match or a fill from
+  /// the release, `lockProvider` naming the service). The last to lock the
+  /// field is the one named. An `enrichment` lock keeps out scans and
+  /// enrichment alone; any other holds against edits without `force` too. A
+  /// string, not a closed enum.
+  final String? lockSource;
+
+  /// The service whose match holds an `enrichment` lock.
+  final String? lockProvider;
+
+  /// Its name as a person reads it, present whenever `lockProvider` is.
+  final String? lockProviderName;
 
   /// When the value last changed.
   final DateTime? updatedAt;
@@ -1085,7 +1125,7 @@ class LocksEdit {
   final bool locked;
 }
 
-/// The item's locks after the change.
+/// The locks of the item or entity after the change.
 class LocksResult {
   const LocksResult({required this.lockedFields});
 
@@ -1327,6 +1367,7 @@ class MetadataEditResult {
     this.mergedInto,
     this.movedAlbums = const [],
     this.stripsOwed,
+    this.valuesOwed,
     this.folded = const [],
   });
 
@@ -1351,19 +1392,30 @@ class MetadataEditResult {
   /// longer reachable through the edited group.
   final List<String> movedAlbums;
 
-  /// For an album's or a release group's `mbid` clear: how many member files
-  /// the clear left owing the strip of an id the catalog gave up, this clear's
-  /// or an earlier one's, once the call is done. These are the files that still
-  /// name the id, those whose tags gave it and those a write put it on, so a
-  /// clear of an id no file names owes none. Absent when none. The same clear
-  /// made again with `writeBack`, and `force` while the field is locked,
-  /// settles the files still under the entity and writes to those that still
-  /// name the id. A file in a read-only library keeps the id until the library
-  /// takes writes and the clear is made again or the `write-unsynced` health
-  /// rule's fix runs. Files the clear moved under another entity (`mergedInto`,
-  /// `movedAlbums`) are settled by that fix. An edit that leaves strips owed
-  /// queues a health sweep, which lists their items under that rule.
+  /// For the clear of an `mbid`, an album's, a release group's or an artist's:
+  /// how many member files the clear left owing the strip of an id the catalog
+  /// gave up, this clear's or an earlier one's, once the call is done. These
+  /// are the files that still name the id, those whose tags gave it and those a
+  /// write put it on, so a clear of an id no file names owes none. Absent when
+  /// none. The same clear made again with `writeBack`, and `force` while the
+  /// field is locked, settles the files still under the entity and writes to
+  /// those that still name the id. A file in a read-only library keeps the id
+  /// until the library takes writes and the clear is made again or the
+  /// `write-unsynced` health rule's fix runs. Files the clear moved under
+  /// another entity (`mergedInto`, `movedAlbums`) are settled by that fix. An
+  /// edit that leaves strips owed queues a health sweep, which lists their
+  /// items under that rule.
   final int? stripsOwed;
+
+  /// For an edit of an album's `mbid`, a change as well as a clear: how many
+  /// member files still hold a label, catalog number, barcode or country that
+  /// enrichment wrote into them by a release id the album no longer has, once
+  /// the call is done. They have no say in the album. Absent when none. The
+  /// same edit made again with `writeBack`, and `force` while the field is
+  /// locked, takes them off and leaves what a file states of its own, and the
+  /// `write-unsynced` rule's fix does the same. An edit that leaves some queues
+  /// a health sweep, as one that leaves strips does.
+  final int? valuesOwed;
 
   /// The other albums and release groups an entity edit dissolved by re-keying
   /// the entity, which only an `mbid` clear does, each with the one its members
@@ -1478,6 +1530,46 @@ class TagEditResult {
   /// Files the write-back could not update; the catalog edit stands. Absent
   /// when every file took the values or no write-back was asked for.
   final List<WriteBackFailure> writeBackFailures;
+}
+
+/// What the files behind one PID owe the catalog.
+class TagsOwed {
+  const TagsOwed({
+    required this.pid,
+    required this.keys,
+    required this.unwritten,
+  });
+
+  /// The item or entity asked about, as it was asked.
+  final String pid;
+
+  /// The catalog's names of the values some file is without, as
+  /// `WriteBackIssue.tagKey` gives them on a `tag-write-owed` issue: `title`,
+  /// `credit.composer`, `tag.MOOD`, `art`, `album.label`, `album.mbid`. Each
+  /// once, sorted. Empty when they have them all.
+  final List<String> keys;
+
+  /// Whether a file may be without a value `keys` does not name: one it refused
+  /// by its tag or whose format cannot hold it, or any of a cue sheet's track,
+  /// whose file takes no write. A write refused whole, as in a folder that
+  /// cannot be written, leaves its values among `keys`.
+  final bool unwritten;
+}
+
+/// Answers in request order, less the PIDs there is no answer for.
+class TagsOwedList {
+  const TagsOwedList({required this.owed});
+
+  final List<TagsOwed> owed;
+}
+
+/// The items and entities to ask about.
+class TagsOwedQuery {
+  const TagsOwedQuery({required this.pids});
+
+  /// Type-prefixed PIDs of items, albums, release groups and artists, in any
+  /// mix.
+  final List<String> pids;
 }
 
 /// One file a write-back could not update. A caller who is not an administrator

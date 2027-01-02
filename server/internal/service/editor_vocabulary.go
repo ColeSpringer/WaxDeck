@@ -48,12 +48,12 @@ var editorBookRoles = []EditableFieldDTO{
 
 // editorEntityFields is the entity edit vocabulary. An album's release
 // identifiers, MBID, country, and sort, a release group's MBID, and an
-// artist's sort fan out to member files; an artist's MBID, a release
-// group's sort and type, and an album's media stay database-only (MEDIA
-// is a per-medium tag, so an album-level fan-out would stamp one value
-// across mixed media).
+// artist's sort and MBID fan out to member files, the MBID to every file
+// crediting the artist; a release group's sort and type, and an album's
+// media stay database-only (MEDIA is a per-medium tag, so an album-level
+// fan-out would stamp one value across mixed media).
 var editorEntityFields = []EntityTypeFieldsDTO{
-	{EntityType: "artist", Fields: []EditableFieldDTO{{"sort", true}, {"mbid", false}}},
+	{EntityType: "artist", Fields: []EditableFieldDTO{{"sort", true}, {"mbid", true}}},
 	{EntityType: "release-group", Fields: []EditableFieldDTO{{"sort", false}, {"mbid", true}, {"type", false}}},
 	{EntityType: "album", Fields: []EditableFieldDTO{
 		{"sort", true}, {"mbid", true}, {"barcode", true}, {"label", true}, {"catalog_number", true},

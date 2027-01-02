@@ -359,6 +359,23 @@
       }
     }
   },
+  "artworkPinnedByMatch": "Pinned by a match from {provider}",
+  "@artworkPinnedByMatch": {
+    "description": "Who pinned a picture: an approved match from a service. {provider} is the service's own name. Under the front cover and in the tooltip of a slot's pin button.",
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "artworkPinnedByPerson": "Pinned by a person",
+  "@artworkPinnedByPerson": {
+    "description": "Who pinned a picture: a person, by choosing it or with the pin itself. Nobody recorded which person. Under the front cover and in the tooltip of a slot's pin button."
+  },
+  "artworkPinnedByUnnamedMatch": "Pinned by a match",
+  "@artworkPinnedByUnnamedMatch": {
+    "description": "Who pinned a picture: an approved match whose service the server did not name."
+  },
   "artworkReleaseCover": "Use the release's cover",
   "@artworkReleaseCover": {
     "description": "Button under an album's artwork: put the cover its MusicBrainz release has in place of the one there."

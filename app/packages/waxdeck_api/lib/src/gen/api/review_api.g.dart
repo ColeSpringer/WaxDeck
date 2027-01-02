@@ -78,37 +78,38 @@ abstract interface class ReviewApi {
   /// artist's MusicBrainz id (a track's own credit where it differs from the
   /// release's) on the artist the tracks credit under that name (compared
   /// ignoring case, accents and punctuation), the album artist included, where
-  /// that artist holds no id and no lock on it: locked, and in the files where
-  /// no track outside the unit credits that artist. An id an earlier approval
-  /// gave the artist goes into the unit's files with the credit. A track whose
-  /// credit names several artists the catalog would otherwise keep as one
-  /// (`A & B`, `A x B`) is credited to each of them, its files carrying one
-  /// `ARTIST` value for each, so each takes its own id. A credit the catalog
-  /// splits itself (`A feat. B`) is written as MusicBrainz shows it. The album
-  /// artist stays the release's credit as one value, and one naming artists the
-  /// catalog keeps as one (`A & B`) takes no id. An id another artist already
-  /// holds is not recorded and is named in `warnings`. A track marked
-  /// unofficial (`RELEASESTATUS` of `unofficial` or `bootleg`) loses the mark,
-  /// in the catalog and the files, unless the release's `status` is `Bootleg`
-  /// or absent. It takes the release's front cover, else its release group's,
-  /// else a cover provider's answer for the release, and waits for none of
-  /// them: one the server fetched already to show the candidates is in place as
-  /// the decision answers, and the full-sized one follows on its own
-  /// (`coverOwed`). Until the release's own arrives, the next best stands in. A
-  /// source that does not answer is asked again for seven days, restarts
-  /// included, at most six hours apart. That cover replaces a cover that came
-  /// with a download (`ArtSource.source` `acquisition`) and fills a missing
-  /// one; the release's own front also replaces a provider's cover found by
-  /// name or by release group, a looser match, and another release's. It is
-  /// locked, and written into the files once, when nothing better is awaited. A
-  /// cover an earlier approval wrote gives way to a later approval's; a cover a
-  /// person set or locked, on the track or on its album, and a file's own art
-  /// (embedded in an uploaded or scanned file, or an image beside it), are
-  /// kept. An item that gets none, because no source has one or none answered
-  /// in the seven days, keeps what it had, which a later enrichment may still
-  /// replace: the entry's `warnings` then name it, and `cover-not-found` says
-  /// so. A cover set or pinned by hand meanwhile, another release applied to
-  /// the track and a revert each end the wait.
+  /// that artist holds no id, or one the enrichment pass found, and no lock on
+  /// it: locked, and in the files where no track outside the unit credits that
+  /// artist. An id an earlier approval gave the artist goes into the unit's
+  /// files with the credit. A track whose credit names several artists the
+  /// catalog would otherwise keep as one (`A & B`, `A x B`) is credited to each
+  /// of them, its files carrying one `ARTIST` value for each, so each takes its
+  /// own id. A credit the catalog splits itself (`A feat. B`) is written as
+  /// MusicBrainz shows it. The album artist stays the release's credit as one
+  /// value, and one naming artists the catalog keeps as one (`A & B`) takes no
+  /// id. An id another artist already holds is not recorded and is named in
+  /// `warnings`. A track marked unofficial (`RELEASESTATUS` of `unofficial` or
+  /// `bootleg`) loses the mark, in the catalog and the files, unless the
+  /// release's `status` is `Bootleg` or absent. It takes the release's front
+  /// cover, else its release group's, else a cover provider's answer for the
+  /// release, and waits for none of them: one the server fetched already to
+  /// show the candidates is in place as the decision answers, and the
+  /// full-sized one follows on its own (`coverOwed`). Until the release's own
+  /// arrives, the next best stands in. A source that does not answer is asked
+  /// again for seven days, restarts included, at most six hours apart. That
+  /// cover replaces a cover that came with a download (`ArtSource.source`
+  /// `acquisition`) and fills a missing one; the release's own front also
+  /// replaces a provider's cover found by name or by release group, a looser
+  /// match, and another release's. It is locked, and written into the files
+  /// once, when nothing better is awaited. A cover an earlier approval wrote
+  /// gives way to a later approval's; a cover a person set or locked, on the
+  /// track or on its album, and a file's own art (embedded in an uploaded or
+  /// scanned file, or an image beside it), are kept. An item that gets none,
+  /// because no source has one or none answered in the seven days, keeps what
+  /// it had, which a later enrichment may still replace: the entry's `warnings`
+  /// then name it, and `cover-not-found` says so. A cover set or pinned by hand
+  /// meanwhile, another release applied to the track and a revert each end the
+  /// wait.
   ///
   /// The release's credits and genres follow the same way: a track with no
   /// composer, lyricist, writer, arranger, conductor, producer or remixer takes
@@ -295,7 +296,11 @@ abstract interface class ReviewApi {
   /// so the artist a track goes back to never takes it on. Where the decision
   /// renamed the artist the tracks credited, as it does when it re-files every
   /// track that artist has, the revert names it back: the same artist, with its
-  /// star and the id it held before the decision.
+  /// star and the id it held before the decision. The id and the picture an
+  /// enrichment pass had found for an artist of that name are back too, where
+  /// the artist has none. An id the enrichment pass had found for an artist
+  /// comes back in the place of the decision's, unless another approval that
+  /// stands gave the same or another track's own file names it.
   ///
   /// The entry then goes back to `pending` with its candidates and waits in the
   /// queue again, `appliedMbid`, `decidedAt`, `decidedBy` and `filedName`

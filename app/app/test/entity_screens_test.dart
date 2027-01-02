@@ -1542,6 +1542,61 @@ void main() {
       );
     });
 
+    for (final readOnly in [false, true]) {
+      testWidgets('a detach whose file only keeps what the release gave says '
+          'so, ${readOnly ? 'and points at Health' : 'and offers to write'}', (
+        tester,
+      ) async {
+        final repository = FakeRepository(sessionState: _adminSession)
+          ..detachValuesOwed = 1
+          ..detachReadOnly = readOnly;
+        final container = await _pump(
+          tester,
+          const AlbumScreen(pid: 'al-1'),
+          repository,
+        );
+        final raised = <ShellMessage>[];
+        final heard = container.listen(shellMessagesProvider, (_, next) {
+          if (next != null) raised.add(next);
+        });
+        addTearDown(heard.close);
+        unawaited(
+          confirmDetachItem(
+            tester.element(find.byType(AlbumScreen)),
+            pid: 'tr-One',
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(_byId(SemanticsIds.itemMenuDetachWriteBack));
+        await tester.pump();
+        await tester.tap(_byId(SemanticsIds.itemMenuDetachConfirm));
+        await tester.pumpAndSettle();
+
+        final offer = raised.single;
+        if (readOnly) {
+          expect(
+            shellMessageText(offer),
+            'Detached. The track\'s file still has the label and other '
+            'details of the release and cannot be written from here. Library '
+            'health lists it under "File tags out of sync with the catalog" '
+            'until it can be written',
+          );
+          expect(offer.actionSemanticsId, SemanticsIds.itemMenuDetachOpen);
+          return;
+        }
+        expect(
+          shellMessageText(offer),
+          'Detached. The track\'s file still has the label and other details '
+          'of the release',
+        );
+        expect(offer.actionSemanticsId, SemanticsIds.itemMenuDetachWrite);
+        offer.onAction!();
+        await tester.pumpAndSettle();
+        expect(repository.detachCalls.last.writeBack, isTrue);
+        expect(shellMessageText(raised.last), 'Detached from the release.');
+      });
+    }
+
     testWidgets('an uploader who is not an administrator gets that message '
         'with no way into the admin-only Health page', (tester) async {
       final repository =

@@ -84,6 +84,10 @@ mixin StoredSetting<T> on Notifier<T> {
   /// The read still out, by its [_generation].
   int? _reading;
 
+  /// Ends once what was stored at the last [hydrate] is here.
+  Future<void> get stored => _stored;
+  Future<void> _stored = Future<void>.value();
+
   /// Whether the stored value is still being read. A change made now meets
   /// it in [merge].
   @protected
@@ -121,7 +125,7 @@ mixin StoredSetting<T> on Notifier<T> {
       return defaultValue;
     }
     _reading = ++_generation;
-    unawaited(_load(store, key, _generation));
+    _stored = _load(store, key, _generation);
     return defaultValue;
   }
 

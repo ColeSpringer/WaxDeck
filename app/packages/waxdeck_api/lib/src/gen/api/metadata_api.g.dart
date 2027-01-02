@@ -61,6 +61,23 @@ abstract interface class MetadataApi {
   /// pattern as the smart playlist rule fields.
   Future<MetadataFields> getMetadataFields();
 
+  /// `POST /metadata/tags-owed`: Read what files still owe the catalog.
+  ///
+  /// For each PID, which of the catalog's values its files are without, an edit
+  /// having changed them in the catalog alone or its write having failed. A
+  /// client that told somebody of files that kept their old tags asks here to
+  /// take that back once something else has written them: the `write-unsynced`
+  /// rule's fix, a later edit, or a scan that found the file changed. Ask on
+  /// the `health` marker of the delta and once a run of catalog changes goes
+  /// quiet. A POST because the PID list rides the body; nothing changes
+  /// server-side.
+  ///
+  /// An item answers for its own files, an album or a release group for those
+  /// of its tracks, and an artist for those of everything that credits them.
+  /// Answers come in request order. PIDs that cannot be answered for are left
+  /// out: nothing by them is there any more, or nothing the caller can see.
+  Future<List<TagsOwed>> listTagsOwed(List<String> pids);
+
   /// `GET /items/{pid}/metadata`: Read an item's full metadata.
   ///
   /// Everything the editor shows for one item: the scalar fields, credits by
@@ -550,7 +567,9 @@ abstract interface class MetadataApi {
   /// Edits an entity's own fields, normalizing `barcode` and `country`.
   /// Clearing an `mbid` re-keys the entity, which may merge it into a twin
   /// (`mergedInto`) or move albums out of a release group (`movedAlbums`).
-  /// `stripsOwed` counts member files that still name a cleared id.
+  /// `stripsOwed` counts member files that still name a cleared id, and
+  /// `valuesOwed` those that still hold what enrichment wrote by an id the
+  /// album lost.
   ///
   /// For administrators, and on an album for whoever may curate it (`mayCurate`
   /// on the album's own read), who may change its `barcode`, `label`,
@@ -562,6 +581,32 @@ abstract interface class MetadataApi {
     bool writeBack = false,
     bool lock = true,
     bool force = false,
+  });
+
+  /// `PUT /entities/{entityType}/{entityPid}/locks`: Lock or unlock an entity's
+  /// fields.
+  ///
+  /// Locks or unlocks fields of an artist, a release group or an album without
+  /// editing them. The lock is a person's: a locked value is kept from
+  /// enrichment, scans and edits without `force`, and a locked empty field
+  /// stays empty, but for a `sort`, which takes the name the entity sorts by
+  /// now. An approved match keeps to the lock too, but for the release id,
+  /// which is what it decides. The fields are those `editEntity` takes for the
+  /// type; the artwork has a lock of its own (`setEntityArtworkLock`).
+  ///
+  /// A lock on an album's or a release group's `mbid` holds its tracks on it as
+  /// well, whatever release their files come to name. Unlocking leaves a value
+  /// as it is, but for one the lock alone held, a sort name or an album's
+  /// edition field, which goes by the files again. An empty field is looked up
+  /// again by the next enrichment pass.
+  ///
+  /// For administrators, and on an album for whoever may curate it, in the
+  /// fields `editEntity` lets them change.
+  Future<List<String>> setEntityLocks(
+    String entityType,
+    String entityPid, {
+    required List<String> fields,
+    required bool locked,
   });
 
   /// `POST /albums/{pid}/fill`: Fill an album in from its release.
@@ -698,9 +743,10 @@ abstract interface class MetadataApi {
   /// each only from a file that names an id of what the track left. That is
   /// what stops the next scan adopting it back. A file that cannot be written
   /// is reported in `failures` while the detach stands. Without it the file
-  /// keeps the ids and `stripsOwed` counts it. A detach that leaves strips owed
-  /// queues a health sweep, which lists their items under the `write-unsynced`
-  /// rule.
+  /// keeps the ids and `stripsOwed` counts it. What enrichment wrote into the
+  /// file by the id it left comes off with it, and is counted by `valuesOwed`
+  /// while it has not. A detach that leaves either owed queues a health sweep,
+  /// which lists the items under the `write-unsynced` rule.
   Future<DetachResult> detachItem(String pid, {bool writeBack = false});
 
   /// `PUT /items/{pid}/release-status`: Mark content unofficial.

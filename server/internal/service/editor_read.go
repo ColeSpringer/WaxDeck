@@ -308,6 +308,7 @@ func (l *Editor) ItemMetadataFor(ctx context.Context, uc *UserCtx, apiPID string
 			// carries the show's enclosure URL, credentials and all,
 			// and this read answers everyone who can see the item.
 			SourceURL: redactedSourceURL(r.SourceURL), Locked: r.Locked,
+			LockSource: string(r.LockSource), LockProvider: providers.Giver(r.LockProvider),
 		}
 		if r.UpdatedAt > 0 {
 			dto.UpdatedAt = time.Unix(0, r.UpdatedAt).UTC()

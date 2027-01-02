@@ -5,12 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_ui/waxdeck_ui.dart';
 
 import '../l10n/l10n.dart';
+import '../metadata/tags_owed.dart';
 import '../settings/integrations_sections.dart';
 import '../shell/routes.dart';
 import '../shell/semantics_ids.dart';
 import '../shell/shell_messages.dart';
 import 'notifications_controller.dart';
 import 'open_notification.dart';
+
+/// Asks what files still owe as the screen opens, as opening the bell does.
+final _openedProvider = Provider.autoDispose<void>(
+  (ref) => unawaited(settleWrittenTags(ref.container)),
+);
 
 /// Notifications as a topic: what happened, and how this account is told
 /// about it.
@@ -82,6 +88,7 @@ class NotificationsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final colors = WaxColors.of(context);
+    ref.watch(_openedProvider);
     final view = ref.watch(notificationsViewProvider);
     final rows = view.rows;
     final notifier = ref.read(notificationsProvider.notifier);

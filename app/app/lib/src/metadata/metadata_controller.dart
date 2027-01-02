@@ -128,26 +128,46 @@ class MetadataController extends AsyncNotifier<MetadataEditorState> {
   /// reason the field exists. One refetch at the end whatever happened,
   /// so the parts that landed are adopted and only the rest stays
   /// dirty.
+  ///
+  /// Without [lock] the locks of what is written go. Those of [hold] are
+  /// put on again.
   Future<MetadataSaveOutcome> saveAll(
     MetadataChanges changes, {
     required bool writeBack,
     required bool lock,
     required bool force,
+    List<String> hold = const [],
   }) async {
-    if (ref.read(compoundSaveProvider)) {
-      final outcome = await _commitAll(
-        changes,
-        writeBack: writeBack,
-        lock: lock,
-        force: force,
-      );
-      if (outcome != null) return outcome;
+    final repository = ref.read(repositoryProvider);
+    final writes = ref.read(catalogWritesProvider);
+    final outcome =
+        (ref.read(compoundSaveProvider)
+            ? await _commitAll(
+                changes,
+                writeBack: writeBack,
+                lock: lock,
+                force: force,
+              )
+            : null) ??
+        await _saveSequentially(
+          changes,
+          writeBack: writeBack,
+          lock: lock,
+          force: force,
+        );
+    if (hold.isEmpty) return outcome;
+    WaxDeckApiException? unheld;
+    try {
+      await repository.setItemLocks(pid, fields: hold, locked: true);
+      writes.landed();
+      await _refetchedQuietly();
+    } on WaxDeckApiException catch (e) {
+      unheld = e;
     }
-    return _saveSequentially(
-      changes,
-      writeBack: writeBack,
-      lock: lock,
-      force: force,
+    return MetadataSaveOutcome(
+      writeBackFailures: outcome.writeBackFailures,
+      warnings: outcome.warnings,
+      refusal: outcome.refusal ?? unheld,
     );
   }
 

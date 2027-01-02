@@ -13,10 +13,13 @@ import 'package:waxdeck/src/metadata/artwork_manager.dart';
 import 'package:waxdeck/src/metadata/bulk_pane.dart';
 import 'package:waxdeck/src/metadata/entity_editor_screen.dart';
 import 'package:waxdeck/src/metadata/metadata_screen.dart';
+import 'package:waxdeck/src/notifications/notifications_binder.dart';
 import 'package:waxdeck/src/shell/routes.dart';
 import 'package:waxdeck/src/shell/semantics_ids.dart';
 import 'package:waxdeck/src/shell/shell_messages.dart';
 import 'package:waxdeck/src/shell/sheet_note.dart';
+import 'package:waxdeck/src/sync/server_event_bus.dart';
+import 'package:waxdeck/src/sync/sync_providers.dart';
 import 'package:waxdeck/src/uploads/add_to_library.dart';
 import 'package:waxdeck/src/uploads/file_picker_port.dart';
 import 'package:waxdeck/src/uploads/uploads_controller.dart';
@@ -166,6 +169,7 @@ Future<ProviderContainer> _open(
   Widget screen,
   FakeRepository repo, {
   FilePickerPort? picker,
+  ServerEventBus? bus,
 }) {
   tester.view.physicalSize = const Size(900, 3000);
   tester.view.devicePixelRatio = 1;
@@ -174,7 +178,13 @@ Future<ProviderContainer> _open(
     tester,
     screen,
     repo,
-    extra: [filePickerProvider.overrideWithValue(picker)],
+    extra: [
+      filePickerProvider.overrideWithValue(picker),
+      if (bus != null) ...[
+        serverEventBusProvider.overrideWithValue(bus),
+        syncEngineProvider.overrideWithValue(null),
+      ],
+    ],
   );
 }
 
@@ -580,6 +590,62 @@ void main() {
         ],
         [WaxRoute.metadata(_survivor)],
       );
+    });
+
+    testWidgets("what Health's fix has written leaves the bell and the bar, "
+        'and what is owed still stays', (tester) async {
+      final bus = ServerEventBus();
+      addTearDown(bus.dispose);
+      final repo = entities()
+        ..entityEditResult = const MetadataEditResult(
+          applied: true,
+          writeBackFailures: _unwritten,
+        );
+      final container = await _open(
+        tester,
+        const ShellMessageHost(
+          child: EntityEditorScreen(
+            entity: EditableEntity.artist,
+            pid: _artist,
+          ),
+        ),
+        repo,
+        bus: bus,
+      );
+      final alive = container.listen(notificationsBinderProvider, (_, _) {});
+      addTearDown(alive.close);
+      await tester.pump();
+      keepProblems(container, ShellChannel.tagsOwed, ['title:tr-1']);
+      await _press(tester, SemanticsIds.metadataWriteback);
+      await _type(tester, 'sort', 'Bree Trio, The');
+      await _press(tester, SemanticsIds.metadataSave);
+      expect(bellRows(container), hasLength(2));
+      final bar = find.text(_en.metadataWriteBackWarning);
+      expect(bar, findsOneWidget);
+
+      // The sweep as the save ended: nothing is written yet.
+      repo.tagsOwedByPid.addAll({
+        _artist: const TagsOwed(
+          pid: _artist,
+          keys: ['artist.sort'],
+          unwritten: true,
+        ),
+        'tr-1': const TagsOwed(pid: 'tr-1', keys: ['title'], unwritten: false),
+      });
+      Future<void> tell() async {
+        bus.add(const ServerSyncEvent(kind: 'health'));
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pumpAndSettle();
+      }
+
+      await tell();
+      expect(bellRows(container), hasLength(2));
+      expect(bar, findsOneWidget);
+
+      repo.tagsOwedByPid.remove(_artist);
+      await tell();
+      expect(bellWords(container), ['tagsOwed title:tr-1']);
+      expect(bar, findsNothing);
     });
 
     testWidgets('an ID its files still name is kept, until it is written', (

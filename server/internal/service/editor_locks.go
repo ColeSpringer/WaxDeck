@@ -52,6 +52,48 @@ func (l *Editor) SetItemLocks(ctx context.Context, uc *UserCtx, apiPID string, f
 	return l.lockedFieldsFor(ctx, it.PID)
 }
 
+// SetEntityLocks locks fields of an artist, a release group or an album as a
+// person's, or unlocks them, and returns every one locked afterward. Its
+// artwork has a lock of its own.
+func (l *Editor) SetEntityLocks(ctx context.Context, entityType, apiEntityPID string, fields []string, locked bool) ([]string, error) {
+	et, ok := mergeEntityForType(entityType)
+	if !ok || !model.EntityEditable(et) {
+		return nil, errInvalid("a " + entityType + " has no fields to lock")
+	}
+	pid, err := editorEntityPID(entityType, apiEntityPID)
+	if err != nil {
+		return nil, err
+	}
+	if len(fields) == 0 {
+		return nil, errInvalid("at least one field is required")
+	}
+	for _, f := range fields {
+		if !model.IsEntityEditField(et, f) {
+			return nil, errInvalid("field " + f + " is not lockable on a " + entityType + " entity")
+		}
+	}
+	if locked {
+		err = l.lib.LockEntity(ctx, et, pid, waxbin.LockOptions{}, fields...)
+	} else {
+		err = l.lib.UnlockEntity(ctx, et, pid, fields...)
+	}
+	if err != nil {
+		return nil, entityMiss(classify(err), entityType, apiEntityPID)
+	}
+	rows, err := l.lib.EntityCuration(ctx, et, pid)
+	if err != nil {
+		return nil, entityMiss(classify(err), entityType, apiEntityPID)
+	}
+	out := []string{}
+	for _, r := range rows {
+		if r.Locked {
+			out = append(out, r.Field)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // lockedFieldsFor lists every currently locked field, sorted for a
 // stable response.
 func (l *Editor) lockedFieldsFor(ctx context.Context, pid model.PID) ([]string, error) {

@@ -4,6 +4,8 @@ import 'package:waxdeck_ui/waxdeck_ui.dart';
 import '../books/books_controller.dart';
 import '../l10n/l10n.dart';
 import '../shell/semantics_ids.dart';
+import 'field_lock_button.dart';
+import 'item_provenance.dart';
 import 'metadata_controller.dart';
 import 'metadata_form.dart';
 
@@ -73,22 +75,11 @@ class MetadataChaptersSection extends ConsumerWidget {
                   info: l10n.bookChapterEditorHelp,
                 ),
               ),
-              Builder(
-                builder: (context) {
-                  final colors = WaxColors.of(context);
-                  final locked = state.isLocked('chapters');
-                  return WaxIconButton(
-                    glyph: locked ? WaxIcons.lock : WaxIcons.lockOpen,
-                    label: locked
-                        ? l10n.metadataUnlockField(l10n.bookChaptersTitle)
-                        : l10n.metadataLockField(l10n.bookChaptersTitle),
-                    active: locked,
-                    size: 16,
-                    color: locked ? colors.accent : null,
-                    semanticsId: SemanticsIds.fieldLock('chapters'),
-                    onPressed: busy ? null : onToggleLock,
-                  );
-                },
+              FieldLockButton(
+                field: 'chapters',
+                label: l10n.bookChaptersTitle,
+                lock: state.metadata.lockOf('chapters'),
+                onPressed: busy ? null : onToggleLock,
               ),
             ],
           ),

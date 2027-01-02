@@ -1122,6 +1122,16 @@ class LocalNotifications extends Notifier<List<WaxNotification>>
     return shown;
   }
 
+  /// The open subjects on [channel], each with the [WaxNotification.localId]
+  /// of the last row about it, which is another once it is said again.
+  Map<String, int?> openOn(ShellChannel channel) => <String, int?>{
+    if (ref.mounted)
+      for (final row in state.reversed)
+        for (final saying in row.sayings)
+          if (saying.channel == channel.name)
+            for (final subject in saying.open) subject: row.localId,
+  };
+
   /// The open subjects of [rows] on [channel] that are [thing], or have it
   /// among their parts.
   static Set<String> _openAbout(

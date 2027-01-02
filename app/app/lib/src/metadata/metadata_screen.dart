@@ -28,6 +28,8 @@ import 'artwork_manager.dart';
 import 'chapter_section.dart';
 import 'edit_refused.dart';
 import 'enrich_preview_sheet.dart';
+import 'field_lock_button.dart';
+import 'item_provenance.dart';
 import 'leave_guard.dart';
 import 'metadata_controller.dart';
 import 'metadata_form.dart';
@@ -132,6 +134,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
   var _writeBack = false;
   var _lock = true;
   var _force = false;
+  final _ownLocks = LocksOverTyped();
 
   /// Write-back failures from the last save, rendered as a warning
   /// list beside the save bar; a partial tag write is not an error.
@@ -241,12 +244,15 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     final asked = AskedFrom.of(context);
     final subject = 'lock-$field:${widget.pid}';
     final l10n = context.l10n;
+    final locked = !state.isLocked(field);
+    final typed = _draft.changes(state).lockFields.contains(field);
     return _run(
       _Work.lock,
       () async {
         await ref
             .read(metadataControllerProvider(widget.pid).notifier)
-            .setLock(field, locked: !state.isLocked(field));
+            .setLock(field, locked: locked);
+        _ownLocks.pressed(field, locked: locked, typed: typed);
         asked.settled(ShellChannel.metadata, subject);
       },
       subject: subject,
@@ -279,7 +285,15 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
     try {
       outcome = await ref
           .read(metadataControllerProvider(widget.pid).notifier)
-          .saveAll(changes, writeBack: writeBack, lock: _lock, force: _force);
+          .saveAll(
+            changes,
+            writeBack: writeBack,
+            lock: _lock,
+            force:
+                _force ||
+                _ownLocks.passed(changes.lockFields, state.metadata.lockOf),
+            hold: _lock ? const [] : _ownLocks.among(changes.lockFields),
+          );
     } on WaxDeckApiException {
       _sent = null;
       if (mounted) _reportDirty();
@@ -289,6 +303,7 @@ class _MetadataPaneState extends ConsumerState<MetadataPane>
       // Re-seed to what was sent only when everything landed: after a
       // refusal the parts that did not land must stay the user's edits.
       if (outcome.refusal == null) {
+        _ownLocks.saved(changes.lockFields);
         _draft.markSaved(state, changes);
         // The read after the save came before that, when what was sent still
         // counted as an edit: what the server made of it is taken up now.

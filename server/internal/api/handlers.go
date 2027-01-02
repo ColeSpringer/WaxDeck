@@ -937,6 +937,7 @@ func (s *Server) GetItemArtRoles(ctx context.Context, req GetItemArtRolesRequest
 			Locked:     new(i.Locked),
 			RoleLocked: new(i.RoleLocked),
 		}
+		info.LockSource, info.LockProvider, info.LockProviderName = s.lockHolderJSON(i.LockSource, i.LockProvider)
 		if i.Format != "" {
 			info.Format = new(i.Format)
 		}
@@ -962,6 +963,16 @@ func (s *Server) providerJSON(id string) (provider, name *string) {
 		return nil, nil
 	}
 	return new(id), new(s.svc.Enrichment.ProviderName(id))
+}
+
+// lockHolderJSON renders whose lock a field or a picture is under, nothing for
+// one that is not locked.
+func (s *Server) lockHolderJSON(source, provider string) (by, id, name *string) {
+	if source == "" {
+		return nil, nil, nil
+	}
+	id, name = s.providerJSON(provider)
+	return new(source), id, name
 }
 
 // artSourceJSON renders a picture's provenance, or nothing when the

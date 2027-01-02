@@ -138,6 +138,8 @@ export 'models.g.dart'
         StarUpdate,
         SubscribeRequest,
         TagEdit,
+        TagsOwedList,
+        TagsOwedQuery,
         ThumbnailPruneRequest,
         TimelineCreate,
         TrashPurgeResult,
@@ -652,6 +654,9 @@ ArtRoleInfo decodeArtRoleInfo(Map<String, Object?> json, WireContext ctx) {
     sourceUrl: readOptional(json, 'sourceUrl', type, wireString),
     updatedAt: readOptional(json, 'updatedAt', type, wireDateTime),
     locked: readOptional(json, 'locked', type, wireBool) ?? false,
+    lockSource: readOptional(json, 'lockSource', type, wireString),
+    lockProvider: readOptional(json, 'lockProvider', type, wireString),
+    lockProviderName: readOptional(json, 'lockProviderName', type, wireString),
     roleLocked: readOptional(json, 'roleLocked', type, wireBool),
   );
 }
@@ -668,6 +673,9 @@ Map<String, Object?> encodeArtRoleInfo(ArtRoleInfo value) => {
   'sourceUrl': ?value.sourceUrl,
   if (value.updatedAt case final v?) 'updatedAt': v.toUtc().toIso8601String(),
   'locked': value.locked,
+  'lockSource': ?value.lockSource,
+  'lockProvider': ?value.lockProvider,
+  'lockProviderName': ?value.lockProviderName,
   'roleLocked': ?value.roleLocked,
 };
 
@@ -2359,6 +2367,7 @@ DetachResult decodeDetachResult(Map<String, Object?> json, WireContext ctx) {
       wireString,
     ),
     stripsOwed: readOptional(json, 'stripsOwed', type, wireInt),
+    valuesOwed: readOptional(json, 'valuesOwed', type, wireInt),
     readOnly: readOptional(json, 'readOnly', type, wireBool) ?? false,
     writeBackFailures:
         readOptional(
@@ -2381,6 +2390,7 @@ Map<String, Object?> encodeDetachResult(DetachResult value) => {
   'newAlbumPid': ?value.newAlbumPid,
   'newReleaseGroupPid': ?value.newReleaseGroupPid,
   'stripsOwed': ?value.stripsOwed,
+  'valuesOwed': ?value.valuesOwed,
   'readOnly': value.readOnly,
   'failures': [
     for (final e in value.writeBackFailures) encodeWriteBackFailure(e),
@@ -3423,6 +3433,9 @@ EntityCuratedField decodeEntityCuratedField(
     provider: readOptional(json, 'provider', type, wireString),
     providerName: readOptional(json, 'providerName', type, wireString),
     locked: readRequired(json, 'locked', type, wireBool),
+    lockSource: readOptional(json, 'lockSource', type, wireString),
+    lockProvider: readOptional(json, 'lockProvider', type, wireString),
+    lockProviderName: readOptional(json, 'lockProviderName', type, wireString),
     updatedAt: readOptional(json, 'updatedAt', type, wireDateTime),
   );
 }
@@ -3434,6 +3447,9 @@ Map<String, Object?> encodeEntityCuratedField(EntityCuratedField value) => {
   'provider': ?value.provider,
   'providerName': ?value.providerName,
   'locked': value.locked,
+  'lockSource': ?value.lockSource,
+  'lockProvider': ?value.lockProvider,
+  'lockProviderName': ?value.lockProviderName,
   if (value.updatedAt case final v?) 'updatedAt': v.toUtc().toIso8601String(),
 };
 
@@ -4063,6 +4079,9 @@ FieldProvenance decodeFieldProvenance(
     providerName: readOptional(json, 'providerName', type, wireString),
     sourceUrl: readOptional(json, 'sourceUrl', type, wireString),
     locked: readRequired(json, 'locked', type, wireBool),
+    lockSource: readOptional(json, 'lockSource', type, wireString),
+    lockProvider: readOptional(json, 'lockProvider', type, wireString),
+    lockProviderName: readOptional(json, 'lockProviderName', type, wireString),
     updatedAt: readOptional(json, 'updatedAt', type, wireDateTime),
   );
 }
@@ -4074,6 +4093,9 @@ Map<String, Object?> encodeFieldProvenance(FieldProvenance value) => {
   'providerName': ?value.providerName,
   'sourceUrl': ?value.sourceUrl,
   'locked': value.locked,
+  'lockSource': ?value.lockSource,
+  'lockProvider': ?value.lockProvider,
+  'lockProviderName': ?value.lockProviderName,
   if (value.updatedAt case final v?) 'updatedAt': v.toUtc().toIso8601String(),
 };
 
@@ -6482,6 +6504,7 @@ MetadataEditResult decodeMetadataEditResult(
         ) ??
         const [],
     stripsOwed: readOptional(json, 'stripsOwed', type, wireInt),
+    valuesOwed: readOptional(json, 'valuesOwed', type, wireInt),
     folded:
         readOptional(
           json,
@@ -6506,6 +6529,7 @@ Map<String, Object?> encodeMetadataEditResult(MetadataEditResult value) => {
   'mergedInto': ?value.mergedInto,
   'movedAlbums': value.movedAlbums,
   'stripsOwed': ?value.stripsOwed,
+  'valuesOwed': ?value.valuesOwed,
   'folded': [for (final e in value.folded) encodeFoldedEntity(e)],
 };
 
@@ -11126,6 +11150,59 @@ TagRule decodeTagRule(Map<String, Object?> json, WireContext ctx) {
 Map<String, Object?> encodeTagRule(TagRule value) => {
   'key': value.key,
   'value': ?value.value,
+};
+
+TagsOwed decodeTagsOwed(Map<String, Object?> json, WireContext ctx) {
+  const type = 'TagsOwed';
+  return TagsOwed(
+    pid: readRequired(json, 'pid', type, wireString),
+    keys: readRequired(
+      json,
+      'keys',
+      type,
+      (v, at) => wireList(v, at, wireString),
+    ),
+    unwritten: readRequired(json, 'unwritten', type, wireBool),
+  );
+}
+
+Map<String, Object?> encodeTagsOwed(TagsOwed value) => {
+  'pid': value.pid,
+  'keys': value.keys,
+  'unwritten': value.unwritten,
+};
+
+TagsOwedList decodeTagsOwedList(Map<String, Object?> json, WireContext ctx) {
+  const type = 'TagsOwedList';
+  return TagsOwedList(
+    owed: readRequired(
+      json,
+      'owed',
+      type,
+      (v, at) =>
+          wireList(v, at, (e, at) => decodeTagsOwed(wireObject(e, at), ctx)),
+    ),
+  );
+}
+
+Map<String, Object?> encodeTagsOwedList(TagsOwedList value) => {
+  'owed': [for (final e in value.owed) encodeTagsOwed(e)],
+};
+
+TagsOwedQuery decodeTagsOwedQuery(Map<String, Object?> json, WireContext ctx) {
+  const type = 'TagsOwedQuery';
+  return TagsOwedQuery(
+    pids: readRequired(
+      json,
+      'pids',
+      type,
+      (v, at) => wireList(v, at, wireString),
+    ),
+  );
+}
+
+Map<String, Object?> encodeTagsOwedQuery(TagsOwedQuery value) => {
+  'pids': value.pids,
 };
 
 ThumbnailCacheReport decodeThumbnailCacheReport(

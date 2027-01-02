@@ -120,8 +120,9 @@ Future<void> _pump(
   required EditableEntity entity,
   required String pid,
   Locale locale = const Locale('en'),
+  double width = 800,
 }) async {
-  tester.view.physicalSize = const Size(800, 2400);
+  tester.view.physicalSize = Size(width, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await pumpApp(
@@ -530,39 +531,18 @@ void main() {
     expect(_chips(tester), ['MusicBrainz']);
   });
 
-  testWidgets('an artist\'s id with no row fills the field, says nothing of '
-      'where it came from, and can be cleared', (tester) async {
+  testWidgets('an artist\'s id with no row is the file\'s, and can be '
+      'cleared', (tester) async {
     final repo = _repo()
       ..entityValuesByKey['artist/$_artist'] = {'mbid': _heldId};
     await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
 
     expect(find.text(_heldId), findsOneWidget);
-    // The nightly pass fills an artist's id without a record, so it may be
-    // the file's or MusicBrainz's.
-    expect(find.byType(CodecChip), findsNothing);
+    expect(_chips(tester), ['the file\'s tags']);
 
     await _clearMbid(tester);
     expect(repo.entityEdits.single.edits, {'mbid': ''});
     expect(find.text(_heldId), findsNothing);
-  });
-
-  testWidgets('an id found after somebody cleared one is not their edit', (
-    tester,
-  ) async {
-    final repo = _repo()
-      ..entityValuesByKey['artist/$_artist'] = {'mbid': _heldId};
-    repo.entityCurationByKey['artist/$_artist'] = const [
-      EntityCuratedField(
-        field: 'mbid',
-        value: '',
-        source: 'user',
-        locked: false,
-      ),
-    ];
-    await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
-
-    expect(find.text(_heldId), findsOneWidget);
-    expect(find.byType(CodecChip), findsNothing);
   });
 
   testWidgets('a release group\'s id with no row is the file\'s, and its type '
@@ -581,6 +561,166 @@ void main() {
       _buttonAt(_id(SemanticsIds.metadataSave)),
     );
     expect(save.onPressed, isNull);
+  });
+
+  for (final (entity, pid, field) in [
+    (EditableEntity.artist, _artist, 'mbid'),
+    (EditableEntity.artist, _artist, 'sort'),
+    (EditableEntity.releaseGroup, _group, 'type'),
+  ]) {
+    testWidgets("the lock beside ${entity.wire}'s $field locks it at once and "
+        'lets it go', (tester) async {
+      final repo = _repo();
+      await _pump(tester, repo, entity: entity, pid: pid);
+      final lock = _id(SemanticsIds.fieldLock(field));
+      expect(lockAt(tester, SemanticsIds.fieldLock(field)).closed, isFalse);
+
+      await _press(tester, lock);
+      final on = lockAt(tester, SemanticsIds.fieldLock(field));
+      expect(
+        (on.who, on.closed, on.filled),
+        ('Locked by a person', true, true),
+      );
+      await _press(tester, lock);
+      expect(lockAt(tester, SemanticsIds.fieldLock(field)).closed, isFalse);
+
+      expect(
+        [
+          for (final call in repo.setEntityLocksCalls)
+            (call.entityType, call.entityPid, call.fields.single, call.locked),
+        ],
+        [(entity.wire, pid, field, true), (entity.wire, pid, field, false)],
+      );
+      expect(repo.entityEdits, isEmpty);
+    });
+  }
+
+  testWidgets('a lock put beside a typed sort name is for it, so its save '
+      'passes, and the next edit does not', (tester) async {
+    final repo = _repo();
+    await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
+    await tester.enterText(_field('sort'), 'Trio, Bree');
+    await tester.pump();
+    await _press(tester, _id(SemanticsIds.fieldLock('sort')));
+    await _press(tester, _id(SemanticsIds.metadataSave));
+    expect(repo.entityEdits.single.force, isTrue);
+
+    repo.entityEdits.clear();
+    await tester.enterText(_field('sort'), 'Trio');
+    await tester.pump();
+    await _press(tester, _id(SemanticsIds.metadataSave));
+    expect(repo.entityEdits.single.force, isFalse);
+  });
+
+  testWidgets('a sort name and a type that a lock alone holds are not said to '
+      "be the files'", (tester) async {
+    final repo = _repo()
+      ..entityValuesByKey['release-group/$_group'] = {'type': 'album'};
+    repo.entityCurationByKey['release-group/$_group'] = const [
+      EntityCuratedField(
+        field: 'sort',
+        value: 'Night Drive',
+        source: 'tag',
+        locked: true,
+        lockSource: 'user',
+      ),
+      EntityCuratedField(
+        field: 'type',
+        value: 'album',
+        source: 'tag',
+        locked: true,
+        lockSource: 'user',
+      ),
+    ];
+    await _pump(tester, repo, entity: EditableEntity.releaseGroup, pid: _group);
+    expect(
+      lockAt(tester, SemanticsIds.fieldLock('sort')).who,
+      'Locked by a person',
+    );
+    expect(_chips(tester), isEmpty);
+  });
+
+  for (final width in [360.0, 1200.0]) {
+    testWidgets("a group's type at $width says where it came from and who "
+        'locked it, and a choice made stays through a lock', (tester) async {
+      final repo = _repo()
+        ..entityValuesByKey['release-group/$_group'] = {
+          'mbid': _heldId,
+          'type': 'ep',
+        };
+      repo.entityCurationByKey['release-group/$_group'] = const [
+        EntityCuratedField(
+          field: 'type',
+          value: 'ep',
+          source: 'enrichment',
+          provider: 'musicbrainz',
+          providerName: 'MusicBrainz',
+          locked: true,
+          lockSource: 'enrichment',
+          lockProvider: 'musicbrainz',
+          lockProviderName: 'MusicBrainz',
+        ),
+      ];
+      await _pump(
+        tester,
+        repo,
+        entity: EditableEntity.releaseGroup,
+        pid: _group,
+        locale: const Locale('es'),
+        width: width,
+      );
+      expect(tester.takeException(), isNull);
+      expect(_chips(tester), ['las etiquetas del archivo', 'MusicBrainz']);
+      final lock = lockAt(tester, SemanticsIds.fieldLock('type'));
+      expect(lock.who, 'Bloqueado por una coincidencia de MusicBrainz');
+      expect((lock.closed, lock.filled), (true, false));
+
+      await _press(tester, _field('type'));
+      await tester.tap(find.text('Sencillo').last);
+      await tester.pumpAndSettle();
+      await _press(tester, _id(SemanticsIds.fieldLock('type')));
+      expect(lockAt(tester, SemanticsIds.fieldLock('type')).closed, isFalse);
+      expect(find.text('Sencillo'), findsOneWidget);
+    });
+  }
+
+  testWidgets('a lock refused is kept as a problem of the artist and the '
+      'field', (tester) async {
+    final repo = _repo()
+      ..metadataError = const WaxDeckApiException(
+        code: 'catalog-maintenance',
+        message: 'boom',
+        statusCode: 503,
+      );
+    await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
+    final raised = _raised(tester);
+    await _press(tester, _id(SemanticsIds.fieldLock('mbid')));
+
+    final said = raised.single;
+    expect(said.problem, isTrue);
+    expect(
+      shellMessageText(said),
+      explainError(AppLocalizationsEn(), repo.metadataError!),
+    );
+    expect(said.subject, 'lock-mbid:$_artist');
+  });
+
+  testWidgets("an artist's kept picture says who keeps it", (tester) async {
+    final repo = _repo()
+      ..artRoles.add(
+        const ArtRoleInfo(
+          role: 'front',
+          format: 'jpeg',
+          width: 600,
+          height: 600,
+          source: 'user',
+          locked: true,
+          lockSource: 'user',
+        ),
+      )
+      ..entityArtworkLocks[_pin] = true;
+    await _pump(tester, repo, entity: EditableEntity.artist, pid: _artist);
+    expect(find.text('Pinned by a person'), findsOneWidget);
   });
 
   testWidgets('a held id being edited keeps what is typed over a refetch', (
@@ -652,8 +792,7 @@ void main() {
     // The label says "files"; the tip says whose.
     expect(
       infoTipHolding(
-        'Also rewrites the matching sort tag in every file crediting this '
-        'name',
+        "Writes the sort name to their songs, the ID wherever they're credited",
       ),
       findsOneWidget,
     );

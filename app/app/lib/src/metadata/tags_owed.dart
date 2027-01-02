@@ -1,8 +1,12 @@
+import 'dart:math' as math;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:waxdeck_api/waxdeck_api.dart';
 
 import '../l10n/l10n.dart';
 import '../music/album_detail.dart';
 import '../notifications/notifications_controller.dart';
+import '../providers.dart';
 import '../shell/asked_from.dart';
 import '../shell/shell_messages.dart';
 import 'metadata_form.dart';
@@ -68,6 +72,124 @@ String partLabel(AppLocalizations l10n, String part) => switch (part) {
             ?.labelOf(l10n) ??
         metadataFieldLabel(l10n, part),
 };
+
+/// What enrichment writes into an album's files by its release ID, as the
+/// catalog names it where a file owes it.
+const _foundByRelease = {
+  'album.barcode',
+  'album.label',
+  'album.catalog_number',
+  'album.country',
+};
+
+/// The parts of an album or a release group that are its tracks' own fields.
+const _ofTracks = {
+  'album',
+  'album_artist',
+  'genre',
+  'media',
+  'track_total',
+  'disc_total',
+};
+
+/// The fields that are also a credit role, one value under two names.
+const _alsoCredits = {
+  'artist',
+  'album_artist',
+  'composer',
+  'author',
+  'narrator',
+};
+
+/// [field], a credit that is also a field by the field's name.
+String _oneName(String field) {
+  const credit = 'credit.';
+  final role = field.startsWith(credit) ? field.substring(credit.length) : '';
+  return _alsoCredits.contains(role) ? role : field;
+}
+
+/// Whether [key], the catalog's name of a value a file is without, is [part]
+/// of [pid].
+bool _names(String key, String pid, String part) {
+  final entity = switch (pid.split('-').first) {
+    'al' => 'album',
+    'rg' => 'release_group',
+    'ar' => 'artist',
+    _ => null,
+  };
+  return switch (part) {
+    'unofficial' => key == 'tag.RELEASESTATUS',
+    'origin' => key == 'acquisition',
+    'cover' => key == (entity == null ? 'art' : '$entity.art'),
+    'release' =>
+      key == 'album.mbid' ||
+          key == 'release_group.mbid' ||
+          _foundByRelease.contains(key),
+    'strips' =>
+      key == '$entity.mbid' ||
+          entity == 'album' && _foundByRelease.contains(key),
+    // An artist's name, and a fill's credits, are in any of them.
+    'name' ||
+    'credits' => key.startsWith('credit.') || _alsoCredits.contains(key),
+    'year' => key == 'year' || key == 'date',
+    _ when entity != null && !_ofTracks.contains(part) =>
+      key == '$entity.$part',
+    _ => _oneName(key) == _oneName(part),
+  };
+}
+
+/// Takes off the bell what files have been written since it was said of them,
+/// by whatever wrote them. Says nothing, and takes nothing off where the
+/// server does not answer.
+Future<void> settleWrittenTags(ProviderContainer container) async {
+  const channel = ShellChannel.tagsOwed;
+  final bell = container.read(localNotificationsProvider.notifier);
+  final said = bell.openOn(channel);
+  final parts = <String, List<String>>{};
+  for (final subject in said.keys) {
+    final at = subject.lastIndexOf(':');
+    final pid = subject.substring(at + 1);
+    // A change of kind is kept by the bare id, which nobody can be asked about.
+    if (pid.contains('-')) {
+      (parts[pid] ??= <String>[]).add(subject.substring(0, at));
+    }
+  }
+  if (parts.isEmpty) return;
+  final messenger = container.read(shellMessengerProvider);
+  final repository = container.read(repositoryProvider);
+  final pids = parts.keys.toList();
+  try {
+    for (var from = 0; from < pids.length; from += itemLookupCap) {
+      final some = pids.sublist(
+        from,
+        math.min(from + itemLookupCap, pids.length),
+      );
+      final answers = <String, TagsOwed>{
+        for (final owed in await repository.listTagsOwed(some)) owed.pid: owed,
+      };
+      // None for what is gone, or out of this account's sight.
+      bool owes(String pid, String part) => switch (answers[pid]) {
+        null => false,
+        // Which value a file is without is not said.
+        TagsOwed(unwritten: true) => true,
+        // Written beside the file, so no answer tells.
+        _ when part == _lyrics => true,
+        final owed => owed.keys.any((key) => _names(key, pid, part)),
+      };
+      final now = bell.openOn(channel);
+      messenger.withdrawAll(channel, {
+        for (final pid in some)
+          for (final part in parts[pid]!)
+            if (tagsOwedOf(pid, part) case final subject
+                // Said again since, it is about a later write.
+                when now[subject] == said[subject] && !owes(pid, part))
+              subject,
+      });
+    }
+  } on WaxDeckApiException {
+    // Asked again with the next of what asks.
+  }
+}
 
 /// The line of each of [parts], a [tagsOwedOf] each: what [titleOf] calls the
 /// record, and the part. None for a record it has no title of.

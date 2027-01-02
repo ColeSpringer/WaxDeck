@@ -284,41 +284,6 @@ The standing list of things WaxDeck wants from the sibling Wax repos.
   place, and one a retag files anew reads as new. The Subsonic lists
   `newest` and `byYear` are made from an index of every track the server
   keeps for that API.
-- **An artist's id the enrichment pass finds records no source.**
-  `ApplyArtistEnrichment` fills `artist.mbid` and writes no
-  `entity_curation` row, where a release group's and an album's id each
-  get an unlocked one that names MusicBrainz (`enrichedIDLandedTx` in
-  `store/sqlite/enrich.go`). By the rule that no row means the files
-  said it, the id then reads as the files' own. A release group's type
-  is overwritten in the same way, and one a person set without a lock
-  leaves their row behind, saying "ep" is theirs while the group reads
-  "album". Real use: a library tagged without MusicBrainz ids goes
-  through the nightly pass, a namesake is picked, and an administrator
-  opens the artist to see where the wrong id came from. Wanted: the row
-  the other two ids get on both writes, whenever the value changes,
-  taking over an unlocked row that stands there. The id must still count
-  as found and not as edited: `editedIDJoin`
-  (`store/sqlite/creditlists.go`) reads any row naming the artist's id
-  as an edit, so with the row alone the next credit written to a file
-  leaves it owing the id. Shipped workaround: the artist editor shows
-  the id and names no source for it, whether the pass found it or the
-  files said it. Reverting a review that renamed the artist puts such an
-  id back as the files'.
-- **An organize tag write takes over the source of values it only
-  copied.** Where organize changes any tag of a file it moves, it stamps
-  `organize` over the source of every field it wrote
-  (`organize/organize.go`): the album artist, the track and disc numbers
-  and their totals, though each came from the catalog and the file may
-  have held it already. Locked fields are left alone, and a file that
-  changes nowhere gets no stamp. Real use: an administrator corrects the
-  album artist of an album in the catalog, without a lock, and then
-  organizes it under a profile that writes tags. The correction no
-  longer says who made it, and the track numbers the files always had
-  say the organizer supplied them. Wanted: the stamp only on a value
-  that is organize's own, which `TagField.Substitute` marks already, a
-  compilation's "Various Artists". Any other field keeps the row it has,
-  or goes without one. Shipped workaround: none. The metadata editor
-  names the organizer as the source.
 - **A year written into a file cuts the date it has.** An edit of `year`
   with write-back puts the bare year over the file's date, also where
   the year is the same: `2019-03-08` becomes `2019`
@@ -373,6 +338,18 @@ The standing list of things WaxDeck wants from the sibling Wax repos.
   long a busy MusicBrainz is asked again. Injected providers pace
   themselves and do not pass through it. Shipped workaround: none. The
   two run side by side.
+- **A refused write's note outlives the file being put right.** A
+  write-back a folder's permissions refuse leaves `tag_write_owed` rows,
+  one a value, and a `tag_write_unsynced` row that names none
+  (`recordWriteBackDrift`, `waxbin.go`). A scan that finds the file
+  holding what the catalog does settles the first and leaves the second,
+  which only a write-back that lands takes away. Real use: titles saved
+  while a share was mounted read-only, the same titles put into the files
+  with Picard later and read by a scan. Library health goes on listing
+  every one of them as out of sync. Wanted: a scan that settles the last
+  value a refused write left owed takes that write's note with it.
+  Shipped workaround: none. Health's fix writes the files once more,
+  which clears the note.
 - **Another album title for one song of a merged album renames the whole
   album.** An album of three songs, one in folder a and two in folder b,
   made one by a merge or by moving two of the three. The song in a is the
@@ -412,7 +389,31 @@ The standing list of things WaxDeck wants from the sibling Wax repos.
   to the wrong artist, who is in the library, and undone. Wanted: an
   artist whose songs an edit credits to another is kept with star and pid
   for when they come back, as an album with no songs is. Shipped
-  workaround: none.
+  workaround: an approval keeps the picture and the id a pass had found,
+  and its undo gives both to the artist of that name. The pid and the star
+  have none.
+- **An artist's alternate names cannot be given back.** An edit that
+  changes an artist's MusicBrainz id, or takes the name from one without
+  an id, drops what enrichment had matched on it: the pictures, the
+  alternate names and the relations (`artistIDMovedTx`,
+  `store/sqlite/enrich.go`). A host can put the pictures back with
+  `SetEntityArt` and has no call for the other two. Real use: a download
+  approved to the wrong release and undone. The artist has its id and its
+  picture again, and a search for a name it is also known by finds
+  nothing until the next nightly pass. Wanted: an artist whose id an edit
+  puts back has what was matched on it back as well. Shipped workaround:
+  none.
+- **Which files list an artist's id cannot be asked for.** A file row has
+  the ids its tags list (`file.artist_mbids`, `album_artist_mbids`), and
+  the one answer drawn from them, an edit's
+  `EntityEditReport.CreditedPIDs`, also names every item that credits the
+  artist (`artistIDPIDsTx`, `store/sqlite/creditlists.go`). Real use: a
+  Revert of an approval that gave an artist another id than the nightly
+  pass had guessed, which leaves the id where another song's own file
+  lists it. Wanted: the items whose files list an id, without an edit.
+  Shipped workaround: an edit of the id as it stands answers the items,
+  and the tags of each file are read, some 0.4 ms a file on a local disk
+  and more on a share, for all the songs of an artist where none lists it.
 - **A track's ALBUMARTISTSORT cannot be written, nor one file's
   ARTISTSORT.** An edit that changes a track's artist or album artist
   takes the sort tag off with the name, and no edit puts it back: the

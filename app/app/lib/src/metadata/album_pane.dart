@@ -25,6 +25,7 @@ import 'album_genres_section.dart';
 import 'artwork_manager.dart';
 import 'edit_refused.dart';
 import 'entity_editor_screen.dart';
+import 'field_lock_button.dart';
 import 'field_source_chip.dart';
 import 'item_provenance.dart';
 import 'leave_guard.dart';
@@ -120,6 +121,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
   var _writeBack = false;
   var _lock = true;
   var _force = false;
+  final _ownLocks = LocksOverTyped();
   var _busy = false;
 
   /// What the last save came to, said here while this pane is in a sheet.
@@ -265,8 +267,13 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
 
   Widget _body(AlbumDetail album) {
     final l10n = context.l10n;
-    final curation =
-        ref.watch(albumCurationProvider(widget.pid)).value?.fields ?? const {};
+    final curationRead = ref.watch(albumCurationProvider(widget.pid)).value;
+    final curation = curationRead?.fields ?? const {};
+    // None until it is read: an open padlock is only a guess till then, and a
+    // press would take a match's lock for a person's.
+    VoidCallback? toggleLock(String wire, String label) => curationRead == null
+        ? null
+        : () => _toggleLock(wire, label, curation[wire]);
     final changed = _changed(album);
     final admin = ref.watch(isAdminProvider);
     return Semantics(
@@ -348,6 +355,10 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
                       stored: albumNameValue(album, field),
                       curated: curation[field.wire],
                       dirty: changed.containsKey(field.wire),
+                      lockDetail: field == AlbumNameField.mbid
+                          ? l10n.musicFieldIdLockDetail
+                          : null,
+                      onToggleLock: toggleLock(field.wire, field.labelOf(l10n)),
                     ),
                 ],
               ),
@@ -368,6 +379,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
                     stored: albumIdentityValue(album, field),
                     curated: curation[field.wire],
                     dirty: changed.containsKey(field.wire),
+                    onToggleLock: toggleLock(field.wire, field.labelOf(l10n)),
                   ),
                 if (album.mayFill)
                   _fillButton(idTyped: changed.containsKey('mbid')),
@@ -606,6 +618,37 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
     }
   }
 
+  /// Locks [field], called [label], or unlocks it where [row] has it locked.
+  EntityLocks get _locks => EntityLocks.of(
+    context,
+    ref,
+    entityType: 'album',
+    pid: widget.pid,
+    title: ref.read(albumDetailProvider(widget.pid)).value?.title,
+    inline: (refusal) => setState(() => _note = (text: refusal, failed: true)),
+  );
+
+  Future<void> _toggleLock(
+    String field,
+    String label,
+    EntityCuratedField? row,
+  ) async {
+    if (_busy) return;
+    final locked = !(row?.locked ?? false);
+    final album = ref.read(albumDetailProvider(widget.pid)).value;
+    final typed = album != null && _changed(album).containsKey(field);
+    setState(() {
+      _busy = true;
+      _note = null;
+    });
+    try {
+      final done = await _locks.set(field, label, locked: locked);
+      if (done) _ownLocks.pressed(field, locked: locked, typed: typed);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _save(Map<String, String> changed) async {
     if (_busy) return;
     setState(() {
@@ -632,6 +675,13 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
       lock: _lock,
       edits: changed,
     );
+    final curation = ref.read(albumCurationProvider(widget.pid)).value?.fields;
+    final ownLocks = _ownLocks.passed(
+      changed.keys,
+      (field) => curation?[field]?.lock,
+    );
+    final locks = _locks;
+    final held = _lock ? const <String>[] : _ownLocks.among(changed.keys);
     final writeBack = _writeBack;
     final pid = widget.pid;
     final subject = 'save:$pid';
@@ -644,7 +694,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
             edits: changed,
             writeBack: _writeBack,
             lock: _lock,
-            force: _force,
+            force: _force || ownLocks,
           );
       // The save may land while this pane is being left - a merge below
       // replaces the route, and the sheet or the workbench can be closed
@@ -664,6 +714,7 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
         }
         _reportDirty();
       }
+      _ownLocks.saved(changed.keys);
       // The release's own reads are among those this sweeps, and so are
       // the survivor's where the edit merged it away.
       writes.landed();
@@ -672,7 +723,19 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
         // What the last fill came to was about the ID before.
         if (changed.containsKey('mbid')) _fillSubject(pid),
       ]);
-      if (result.mergedInto != null) settleMerged(asked, pid);
+      var unheld = false;
+      if (result.mergedInto != null) {
+        settleMerged(asked, pid);
+      } else {
+        for (final field in held) {
+          final on = await locks.set(
+            field,
+            partLabel(l10n, field),
+            locked: true,
+          );
+          if (!on) unheld = true;
+        }
+      }
       // Keeps what the files of [now] still owe, and says whether they do:
       // in the sheet too, which hides the bar of the page under it.
       bool owes(String now) {
@@ -722,7 +785,8 @@ class _AlbumPaneState extends ConsumerState<AlbumPane> {
         return;
       }
       unawaited(follow?.folded(result.folded));
-      if (owes(pid)) return;
+      // In a sheet, what is said last is all there is to read.
+      if (owes(pid) || unheld && asked.overPage) return;
       if (asked.overPage && asked.stillThere) {
         note(l10n.musicAlbumEditorSaved, failed: false);
       } else {
@@ -1002,6 +1066,8 @@ class _FieldRow extends StatelessWidget {
     required this.stored,
     required this.curated,
     required this.dirty,
+    required this.onToggleLock,
+    this.lockDetail,
     this.hint,
   });
 
@@ -1019,19 +1085,21 @@ class _FieldRow extends StatelessWidget {
   /// The value the pane opened on, which is what the chip attributes.
   final String stored;
 
-  /// The field's curation row, where it has one. Force overrides a lock
-  /// somebody set, and a save needs none for one that came with a match's
-  /// value.
+  /// The field's curation row, where it has one.
   final EntityCuratedField? curated;
 
   final bool dirty;
 
+  /// Null until the field's lock is read.
+  final VoidCallback? onToggleLock;
+
+  /// See [FieldLockButton.detail].
+  final String? lockDetail;
+
   @override
   Widget build(BuildContext context) {
-    final colors = WaxColors.of(context);
     final l10n = context.l10n;
-    final row = curated;
-    final setBy = curatedSource(row, stored);
+    final setBy = curatedSource(curated, stored);
     final source = fieldSourceName(
       l10n,
       source: setBy?.source,
@@ -1048,19 +1116,13 @@ class _FieldRow extends StatelessWidget {
         children: <Widget>[
           if (source != null)
             FieldSourceChip(source, field: label, dirty: dirty),
-          // Read-only: a lock is set by the save below (through "Lock
-          // edited fields"), or came with a match's value.
-          if (row?.locked ?? false)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(start: WaxSpace.s4),
-              child: WaxIcon(
-                WaxIcons.lock,
-                size: 16,
-                color: colors.accent,
-                active: true,
-                semanticLabel: l10n.musicAlbumEditorFieldLocked(label),
-              ),
-            ),
+          FieldLockButton(
+            field: wire,
+            label: label,
+            lock: curated?.lock,
+            detail: lockDetail,
+            onPressed: onToggleLock,
+          ),
         ],
       ),
     );

@@ -372,3 +372,49 @@ func TestAnUndoneRecordingIDIsNobodysLock(t *testing.T) {
 		t.Errorf("held by a person = %q, want nothing", got)
 	}
 }
+
+// A label the files gave, locked in the album form without an edit, and a barcode
+// locked while it was empty are a person's: the next approval leaves both, and
+// fills in what nobody locked. A match that would apply itself waits where the
+// release ID is locked so.
+func TestALockOnAnAlbumsFieldHoldsAgainstTheNextApproval(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T, fields ...string) (tracksFixture, string) {
+		t.Helper()
+		f := openApprovalTracksWith(t, &fakeReleaseCovers{}, func(c *Config) { c.MatchSource = bestReleases{} },
+			approvalTrack{title: "One", album: "Held", tags: map[string]string{"LABEL": "File Label", "MUSICBRAINZ_ALBUMID": priorRelease}})
+		album := apiPID(PrefixAlbum, f.items[0].AlbumPID)
+		if _, err := f.svc.Editor.SetEntityLocks(f.ctx, "album", album, fields, true); err != nil {
+			t.Fatal(err)
+		}
+		return f, album
+	}
+	t.Run("approved", func(t *testing.T) {
+		t.Parallel()
+		f, _ := setup(t, "label", "barcode")
+		cand := approvedFacts("One")
+		if cand.Label == "" || cand.Barcode == "" || cand.Country == "" {
+			t.Fatalf("candidate = %+v, want one that has all three", cand)
+		}
+		id, _ := f.approve(t, cand, 0)
+		info := albumFacts(t, f.ctx, f.svc, f.item(t, 0).AlbumPID)
+		if info.Label != "File Label" || info.Barcode != "" || info.Country != cand.Country {
+			t.Errorf("approved, the album has label %q, barcode %q, country %q; want the locked two as they were", info.Label, info.Barcode, info.Country)
+		}
+		f.revert(t, id)
+		for _, field := range []string{"label", "barcode"} {
+			if row := curationOf(t, f.ctx, f.svc, model.MergeAlbum, f.item(t, 0).AlbumPID, field); row == nil || !lockedByPerson(row.Locked, row.LockSource) {
+				t.Errorf("undone, the %s's row = %+v, want it locked by a person still", field, row)
+			}
+		}
+	})
+	t.Run("applied by itself", func(t *testing.T) {
+		t.Parallel()
+		f, _ := setup(t, "mbid")
+		cand := approvedFacts("One")
+		cand.Status = "Official"
+		if status, payload := f.autoApply(t, cand, false, 0); status != reviewPending || !strings.Contains(payload.ApplyFailed, "release ID") {
+			t.Errorf("entry = %s, saying %q, want it to wait and name the release ID", status, payload.ApplyFailed)
+		}
+	})
+}
