@@ -34,6 +34,7 @@
 # app it can no longer hear. The runner ends a waiting tool at once and
 # counts both as the harness, and either way the suite gets one more
 # try on the same emulator, minutes cheaper than the attempt below.
+# The late ones were the guest running short of memory: see ram-size.
 #
 # The fourth is the device's network: once, the emulator's Wi-Fi came
 # up with its routes flushed, and every load in both suites failed as a
@@ -215,6 +216,14 @@ jobs:
           # for a device that discards what it is given, which is exactly
           # what a silenced conformance run wants.
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          # The emulator's own default, 2560M, loses suites. Each 64K that
+          # adbd sends the host takes the guest's kernel one unbroken 128K
+          # piece of memory; with none free the send fails, without a line
+          # in the kernel's log, and adbd drops the transport ("connection
+          # terminated: write failed"). An app's launch uses those pieces
+          # up just as the tool asks its VM service for the first large
+          # answer.
+          ram-size: 4096M
           script: >-
             bash "$GITHUB_WORKSPACE/tools/ci/android-conformance.sh"
             "$RUNNER_TEMP/android-diagnostics/attempt-1"
@@ -237,6 +246,7 @@ jobs:
           # there: a retry that runs a different emulator answers a
           # different question.
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none
+          ram-size: 4096M
           script: >-
             bash "$GITHUB_WORKSPACE/tools/ci/android-conformance.sh"
             "$RUNNER_TEMP/android-diagnostics/attempt-2"

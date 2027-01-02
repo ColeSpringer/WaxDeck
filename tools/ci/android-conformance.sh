@@ -263,15 +263,14 @@ transport_dropped_since() {
 }
 
 # The first try's record stays beside the retry's, under its own name -
-# the picker probe's capture included, which run-saf-probe.sh clears as
-# it starts.
+# a probe's capture included, which its script clears as it starts. Only
+# this suite's: the other probe's is that one's last try.
 keep_first_try() {
-  local name=$1
+  local name=$1 capture=${1%_channel}-capture
   [ -e "$OUT/$name.log" ] && mv "$OUT/$name.log" "$OUT/$name.first-try.log"
   [ -e "$OUT/$name.report.json" ] && mv "$OUT/$name.report.json" "$OUT/$name.first-try.report.json"
   [ -e "$OUT/$name.verdict" ] && mv "$OUT/$name.verdict" "$OUT/$name.first-try.verdict"
-  [ -d "$OUT/saf-capture" ] && mv "$OUT/saf-capture" "$OUT/saf-capture.first-try"
-  [ -d "$OUT/share-capture" ] && mv "$OUT/share-capture" "$OUT/share-capture.first-try"
+  [ -d "$OUT/$capture" ] && mv "$OUT/$capture" "$OUT/$capture.first-try"
   return 0
 }
 

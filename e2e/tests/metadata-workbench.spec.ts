@@ -2,6 +2,7 @@ import { test, expect } from './fixtures';
 import type { Request } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { components } from './api-types';
 import { J, T, retryCatalogBusy } from './driver';
 import type { App } from './driver';
@@ -89,7 +90,10 @@ async function importOwnAlbum(
     }),
   );
 
-  // The import fills the entry's tracks with their catalog pids.
+  // The import fills the entry's tracks with their catalog pids. A pair an
+  // earlier worker imported is added no second time, and the entry names the
+  // tracks it is a copy of: a failure restarts the worker, and the journeys
+  // after it go on with the same pair.
   let trackPids: string[] = [];
   await expect
     .poll(
@@ -98,7 +102,7 @@ async function importOwnAlbum(
           path: { entryId: entryId! },
         });
         trackPids = (entry?.tracks ?? [])
-          .map((t) => t.pid)
+          .map((t) => t.pid ?? t.duplicate?.itemPid)
           .filter((p): p is string => p !== undefined);
         return trackPids.length;
       },
@@ -122,9 +126,8 @@ async function importOwnAlbum(
   return { albumPid, trackPids };
 }
 
-/// The run's own pair, imported once a worker: a second import of the
-/// same audio is a duplicate the stack holds for review. A journey run
-/// alone imports it itself.
+/// The run's own pair, imported once a worker. A journey run alone imports
+/// it itself.
 let own: Promise<{ albumPid: string; trackPids: string[] }> | undefined;
 const ownAlbum = (app: App, stamp: string) =>
   (own ??= importOwnAlbum(app, stamp));
@@ -178,6 +181,13 @@ test('the workbench edits a member, bulk-writes the pair, and renames the releas
   test.setTimeout(J.journey);
   const stamp = Date.now().toString(36);
   const { albumPid, trackPids } = await ownAlbum(app, stamp);
+  // A try before this one locked what it wrote in bulk.
+  for (const pid of trackPids) {
+    await app.api.put('/items/{pid}/locks', {
+      path: { pid },
+      data: { fields: ['comment', 'track_total'], locked: false },
+    });
+  }
 
   await app.metadata.openWorkbench(albumPid);
   // The release opens on its own pane: the album entity form.
@@ -369,21 +379,6 @@ test('the workbench edits a member, bulk-writes the pair, and renames the releas
     )
     .toBe(false);
   await expect(row).toBeHidden();
-
-  // The group's fold goes too, so a later run's import of the same pair
-  // makes a release of its own rather than joining this one's group.
-  const groupFolds = folds.filter(
-    (f) => f.entityType === 'release-group' && f.entityName === renamed,
-  );
-  // The album's unfold job, or another worker's scan, can hold the
-  // library's files a moment.
-  if (groupFolds.length > 0) {
-    await retryCatalogBusy(() =>
-      app.api.post('/library/folds/unfold', {
-        data: { entityType: 'release-group', keys: groupFolds.map((f) => f.key) },
-      }),
-    );
-  }
 });
 
 test('a track given a start and an end is as long as its trim on its row, and whole again once they are taken off', async ({ app, page }) => {
@@ -395,11 +390,16 @@ test('a track given a start and an end is as long as its trim on its row, and wh
   // Goal first, then the click, as for the bulk save.
   const save = async (wanted: Awaited<ReturnType<typeof trimOf>>) =>
     expect(async () => {
-      if (JSON.stringify(await trimOf()) !== JSON.stringify(wanted)) {
+      if (!isDeepStrictEqual(await trimOf(), wanted)) {
         await app.metadata.save().click({ timeout: T.step });
       }
       expect(await trimOf()).toEqual(wanted);
     }).toPass({ timeout: T.fetch });
+
+  // A try before this one may have left its trim on.
+  if ((await trimOf()) !== undefined) {
+    await app.api.put('/items/{pid}/trim', { path: { pid }, data: { startMs: 0, endMs: 0 } });
+  }
 
   // Tall enough for the form to show whole: wheeling down it takes longer
   // than a wheel into view is given.
